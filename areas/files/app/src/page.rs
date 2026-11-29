@@ -123,6 +123,7 @@ pub type Changes = Result<Vec<Changed>, String>;
 pub struct FilesPage {
     pub host: Host,
     pub focus: FocusHandle,
+    pub media_focus: FocusHandle,
     pub tree: Tree,
     /// No node has answered since the app started, and none answers now:
     /// the tree says so instead of reading. Kept as each draw begins.
@@ -652,6 +653,7 @@ impl FilesPage {
         );
         Self {
             focus: cx.focus_handle().tab_stop(true),
+            media_focus: cx.focus_handle(),
             host,
             tree: Tree::from_kept(&kept.tree),
             query,
@@ -1542,6 +1544,29 @@ impl FilesPage {
             }
         }
     }
+    pub(crate) fn media_neighbor(&self, forward: bool) -> Option<String> {
+        let o = self.opened.as_ref()?;
+        if self.place.is_some()
+            || o.diff_open
+            || o.node != self.tree.node
+            || !store::kinds::browsable(&o.name)
+        {
+            return None;
+        }
+        let folder = paths::parent(&o.path);
+        let entries = store::listing::shown(self.tree.listings.get(&folder)?);
+        let mut media = entries
+            .into_iter()
+            .filter(|e| !e.folder && store::kinds::browsable(&e.name));
+        let neighbor = if forward {
+            media.find(|e| e.name == o.name)?;
+            media.next()
+        } else {
+            media.rev().skip_while(|e| e.name != o.name).nth(1)
+        }?;
+        Some(paths::join(&folder, &neighbor.name))
+    }
+
     /// Opens a file in a tab of its own, and shows it in the tree.
     pub fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_as(path, true, window, cx)
@@ -1567,6 +1592,15 @@ impl FilesPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if store::kinds::browsable(&path) {
+            let folder = paths::parent(&path);
+            if !self.tree.listings.contains_key(&folder) && !self.listing.contains(&folder) {
+                self.list(folder, cx);
+            }
+            if !self.unasked {
+                window.focus(&self.media_focus, cx);
+            }
+        }
         let key = (self.tree.node.clone(), path.clone());
         let same = self.opened.as_ref().is_some_and(|o| o.key() == key);
         if !same {
@@ -2104,6 +2138,17 @@ impl FilesPage {
     /// The page's keys: those that move between files wherever the
     /// keyboard is in the page, then the list's.
     pub fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &e.keystroke;
+        if self.media_focus.is_focused(window)
+            && key.modifiers == Default::default()
+            && matches!(key.key.as_str(), "left" | "right")
+        {
+            if let Some(path) = self.media_neighbor(key.key == "right") {
+                self.open_as(path, false, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.files_key(e, window, cx) {
             cx.stop_propagation();
             cx.notify();

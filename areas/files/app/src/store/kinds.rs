@@ -16,6 +16,13 @@ pub enum Kind {
     Other,
 }
 
+pub fn browsable(name: &str) -> bool {
+    matches!(
+        kind(name),
+        Kind::Image | Kind::Audio | Kind::Video | Kind::Pdf | Kind::Model
+    )
+}
+
 const TEXT: &[&str] = &[
     "adoc",
     "asm",

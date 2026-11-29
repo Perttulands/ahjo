@@ -2611,6 +2611,37 @@ fn picture_zoom_can_switch_between_fit_and_actual_size(cx: &mut TestAppContext) 
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[gpui::test]
+fn arrows_and_buttons_browse_media_in_folder_order(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-media-step");
+    std::fs::write(root.join("pixel.png"), include_bytes!("pixel.png")).unwrap();
+    std::fs::write(root.join("q.txt"), "notes").unwrap();
+    std::fs::write(root.join("z.glb"), []).unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[ahjo_files_app::build], Some(url), None, w, cx)
+    });
+    tree(cx, "file-row-pixel.png");
+    click(cx, "file-row-pixel.png");
+    until(cx, "zoom controls", |cx| {
+        cx.debug_bounds("zoom-1").is_some()
+    });
+    cx.simulate_keystrokes("right");
+    until(cx, "model after image", |cx| {
+        cx.debug_bounds("file-view-z.glb").is_some()
+    });
+    click(cx, "media-prev");
+    until(cx, "previous image", |cx| {
+        cx.debug_bounds("file-view-pixel.png").is_some()
+    });
+    assert!(cx.debug_bounds("media-prev").is_none());
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The side shows the folders or what changed by where, and is kept;
 /// Changes opens a group as a place; Ctrl+B hides the side, the find
 /// opening over the files, and shows it again as it was.

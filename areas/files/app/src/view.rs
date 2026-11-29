@@ -1091,6 +1091,21 @@ impl FilesPage {
                 })
                 .children(self.symbol_crumb(t, cx)),
         );
+        for (forward, id, label, tip) in [
+            (false, "media-prev", "‹", "Previous media (Left)"),
+            (true, "media-next", "›", "Next media (Right)"),
+        ] {
+            if let Some(path) = self.media_neighbor(forward) {
+                head = head.child(
+                    pane::act(t, id, label)
+                        .debug_selector(move || id.into())
+                        .tooltip(kit::tip(tip))
+                        .on_click(
+                            cx.listener(move |p, _, w, cx| p.open_as(path.clone(), false, w, cx)),
+                        ),
+                );
+            }
+        }
         let text = matches!(o.show, Show::Text { .. });
         let dirty = self.drafts.contains_key(&o.key());
         if o.editing {
@@ -1516,6 +1531,17 @@ impl FilesPage {
             head = head.px(px(size::PAD));
         }
         let body = div()
+            .when(
+                self.opened
+                    .as_ref()
+                    .is_some_and(|o| crate::store::kinds::browsable(&o.name) && !o.diff_open),
+                |d| {
+                    d.track_focus(&self.media_focus).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|p, _, w, cx| w.focus(&p.media_focus, cx)),
+                    )
+                },
+            )
             .size_full()
             .flex()
             .flex_col()
