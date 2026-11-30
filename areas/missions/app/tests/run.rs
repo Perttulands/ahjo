@@ -130,7 +130,7 @@ const MISSIONS: Listing = Listing {
     build,
     ..ahjo_missions::LISTING
 };
-fn start() -> Served<()> {
+fn start(required_journey: bool) -> Served<std::path::PathBuf> {
     serve(move || async move {
         let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, MISSIONS], "")
             .await
@@ -148,7 +148,19 @@ fn start() -> Served<()> {
             include_str!("fixtures/admission-findings.mission.toml"),
         )
         .unwrap();
-        Started::new(node, ()).then(|| *FAKE.lock().unwrap() = None)
+        if required_journey {
+            let journey = include_str!("fixtures/gated.mission.toml")
+                .replace("msn_gated", "msn_required_journey")
+                .replace("slug = \"gated\"", "slug = \"required-journey\"")
+                .replace("title = \"Gated\"", "title = \"Required journey\"")
+                .replace(
+                    "goal = \"Deliver the brief\"",
+                    "goal = \"Deliver the brief\"\ninputs = [{ name = \"zeta\", kind = \"text\", required = true, description = \"Describe the project and its intended result. Include the details that the person starting the mission needs to make this input clear.\" }, { name = \"alpha\", kind = \"text\", required = true, description = \"Describe the change, including its constraints and the evidence needed to tell whether the result is complete.\" }]",
+                );
+            std::fs::write(dir.join("required-journey.mission.toml"), journey).unwrap();
+        }
+        let node_dir = node.dir().to_owned();
+        Started::new(node, node_dir).then(|| *FAKE.lock().unwrap() = None)
     })
 }
 fn click(cx: &mut VisualTestContext, selector: &str) {
@@ -168,7 +180,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
 ) {
     let (release, receiver) = mpsc::channel();
     *RELEASE.lock().unwrap() = Some(receiver);
-    let running = start();
+    let running = start(false);
     let settings = std::env::temp_dir()
         .join(format!("ahjo-missions-run-{}", std::process::id()))
         .join("app.json");
@@ -637,4 +649,158 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
         });
     }
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+fn assert_missing_input_visible(
+    cx: &mut VisualTestContext,
+    input: &'static str,
+    reason: &'static str,
+) {
+    let field = cx.debug_bounds(input).unwrap();
+    let reason = cx.debug_bounds(reason).unwrap();
+    let popup = cx.debug_bounds("start-dialog").unwrap();
+    let actions = cx.debug_bounds("run-start-actions").unwrap();
+    for bounds in [field, reason] {
+        assert!(
+            bounds.top() >= popup.top() && bounds.bottom() <= actions.top(),
+            "missing field and reason must be visible"
+        );
+    }
+    assert!(
+        (reason.top() >= field.bottom() && reason.top() - field.bottom() < px(40.))
+            || (field.top() >= reason.bottom() && field.top() - reason.bottom() < px(40.)),
+        "reason should be next to the field"
+    );
+}
+
+#[gpui::test]
+fn missing_start_inputs_are_visible_and_the_draft_survives(cx: &mut TestAppContext) {
+    let (release, receiver) = mpsc::channel();
+    *RELEASE.lock().unwrap() = Some(receiver);
+    let running = start(true);
+    let settings = running.value.join("app-settings.json");
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        ahjo_app_shell::prepare(cx);
+        cx.set_app_identity("io.ahjo.test", "Ahjo test");
+    });
+    let (url, path) = (running.url.clone(), settings.clone());
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_missions_app::build, other],
+            Some(url),
+            Some(path),
+            window,
+            cx,
+        )
+    });
+    shell.update(cx, |s, cx| {
+        Host::new(s.hub())
+            .for_page("test", &[])
+            .ask(
+                Ask::Reveal {
+                    what: "mission".into(),
+                    id: "required-journey".into(),
+                    node: Some(NodeId(running.id.clone())),
+                    part: None,
+                    beside: false,
+                },
+                cx,
+            )
+            .unwrap();
+    });
+    until(cx, "mission", |cx| cx.debug_bounds("prepare-run").is_some());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
+    let runs =
+        || runtime.block_on(async { common::call(&client, "run_list", json!({})).await.unwrap() });
+    let baseline = runs()["runs"].as_array().unwrap().len();
+
+    for (width, height) in [(1024., 600.), (1280., 800.)] {
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        click(cx, "prepare-run");
+        until(cx, "start", |cx| cx.debug_bounds("run-start").is_some());
+        if cx.debug_bounds("run-start-more").is_some() {
+            click(cx, "run-start-more");
+        }
+        let popup = cx.debug_bounds("start-dialog").unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: popup.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.run_until_parked();
+        click(cx, "run-keep-sessions");
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        cx.run_until_parked();
+        if width == 1024. {
+            let popup = cx.debug_bounds("start-dialog").unwrap();
+            cx.simulate_event(gpui::ScrollEvent {
+                position: popup.center(),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+                modifiers: Default::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+            cx.run_until_parked();
+            let first = cx.debug_bounds("run-input-zeta").unwrap();
+            assert!(
+                first.top() < popup.top(),
+                "first field must start out of view, field={first:?}, popup={popup:?}"
+            );
+        }
+        click(cx, "run-start");
+        until(cx, "first missing reason", |cx| {
+            cx.debug_bounds("run-required-zeta").is_some()
+        });
+        assert_missing_input_visible(cx, "run-input-zeta", "run-required-zeta");
+        assert_eq!(runs()["runs"].as_array().unwrap().len(), baseline);
+        cx.simulate_input("the first value");
+        click(cx, "run-start");
+        until(cx, "second missing reason", |cx| {
+            cx.debug_bounds("run-required-alpha").is_some()
+        });
+        assert_missing_input_visible(cx, "run-input-alpha", "run-required-alpha");
+        assert_eq!(runs()["runs"].as_array().unwrap().len(), baseline);
+        if width == 1024. {
+            click(cx, "run-cancel");
+        } else {
+            cx.simulate_input("the second value");
+            click(cx, "run-start");
+        }
+    }
+    until(cx, "one run", |_| {
+        runs()["runs"].as_array().unwrap().len() == baseline + 1
+    });
+    let list = runs();
+    let run_id = list["runs"][0]["run_id"].as_str().unwrap();
+    let shown = runtime.block_on(async {
+        common::call(&client, "run_show", json!({"run": run_id, "events": true}))
+            .await
+            .unwrap()
+    });
+    let inputs = shown["state"]["inputs"].as_array().unwrap();
+    assert!(
+        inputs
+            .iter()
+            .any(|input| input["name"] == "zeta" && input["value"] == "the first value")
+    );
+    assert!(
+        inputs
+            .iter()
+            .any(|input| input["name"] == "alpha" && input["value"] == "the second value")
+    );
+    let ledger = std::fs::read_to_string(
+        running
+            .value
+            .join("missions/runs")
+            .join(format!("{run_id}.ndjson")),
+    )
+    .unwrap();
+    let first_event: serde_json::Value =
+        serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
+    assert_eq!(first_event["data"]["keep_sessions"], true);
+    release.send(()).unwrap();
 }

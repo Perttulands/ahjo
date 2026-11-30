@@ -45,6 +45,8 @@ pub(super) struct RunUi {
     pub(super) issue: Entity<TextField>,
     pub(super) paths: Entity<TextField>,
     keep_sessions: bool,
+    missing_input: Option<String>,
+    fields_scroll: popup::FormScroll,
     pub(super) busy: bool,
     /// Stop's confirmation, beside Stop, while it is open.
     pub(super) stop_popup: Option<PopupId>,
@@ -106,6 +108,8 @@ impl RunUi {
             issue: cx.new(|cx| TextField::new(cx, "Issue reference")),
             paths: cx.new(|cx| TextField::new(cx, "Context paths, one per line").prose()),
             keep_sessions: false,
+            missing_input: None,
+            fields_scroll: Default::default(),
             busy: false,
             stop_popup: None,
             stop_reason: cx.new(|cx| TextField::new(cx, "Why (optional)")),
@@ -331,6 +335,8 @@ impl MissionsPage {
     }
     fn clear_start_context(&mut self, cx: &mut Context<Self>) {
         self.run.keep_sessions = false;
+        self.run.missing_input = None;
+        self.run.fields_scroll = Default::default();
         for field in [
             &self.run.repository,
             &self.run.base,
@@ -616,7 +622,8 @@ impl MissionsPage {
                 field,
                 window,
                 move |page, _, event: &FieldEvent, window, cx| match event {
-                    FieldEvent::Submit | FieldEvent::SubmitAlt => page.start_run(cx),
+                    FieldEvent::Submit | FieldEvent::SubmitAlt => page.start_run(window, cx),
+                    FieldEvent::Changed if page.run.missing_input.is_some() => cx.notify(),
                     FieldEvent::Tab => ahjo_app_kit::widgets::field::focus(
                         &order[(index + 1) % order.len()],
                         window,
@@ -735,7 +742,7 @@ impl MissionsPage {
             self.host.close_popup(id, cx);
         }
     }
-    pub(super) fn start_run(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.run.busy {
             return;
         }
@@ -745,6 +752,7 @@ impl MissionsPage {
         ) else {
             return;
         };
+        self.run.missing_input = None;
         if self.run.uncertain.is_none()
             && self
                 .state
@@ -779,18 +787,18 @@ impl MissionsPage {
                     .map(|i| i.name.as_str())
                     .collect()
             };
-            let missing: Vec<String> = required
-                .into_iter()
-                .filter(|name| {
-                    self.run
-                        .fields
-                        .get(*name)
-                        .is_none_or(|f| f.read(cx).text.trim().is_empty())
-                })
-                .map(|name| format!("{name} is required."))
-                .collect();
-            if !missing.is_empty() {
-                self.run.findings = missing;
+            if let Some(name) = required.into_iter().find(|name| {
+                self.run
+                    .fields
+                    .get(*name)
+                    .is_none_or(|field| field.read(cx).text.trim().is_empty())
+            }) {
+                self.run.missing_input = Some(name.to_owned());
+                if let Some(field) = self.run.fields.get(name) {
+                    ahjo_app_kit::widgets::field::focus(field, window, cx);
+                }
+                self.run.fields_scroll.reveal(name, window, cx);
+                self.run.findings.clear();
                 self.run.error = None;
                 cx.notify();
                 return;
@@ -1389,16 +1397,27 @@ impl MissionsPage {
                     .filter(|kind| !kind.is_empty())
                     .unwrap_or("text");
                 let selector = format!("run-input-{name}");
-                form = form
-                    .child(kit::label(
-                        t,
-                        format!("{name}{}", if required { "" } else { " (optional)" }),
-                    ))
-                    .child(
+                let label = kit::label(
+                    t,
+                    format!("{name}{}", if required { "" } else { " (optional)" }),
+                );
+                form = form.child(self.run.fields_scroll.field(name, label));
+                if self.run.missing_input.as_deref() == Some(name)
+                    && field.read(cx).text.trim().is_empty()
+                {
+                    let error_selector = format!("run-required-{name}");
+                    form = form.child(
                         div()
-                            .debug_selector(move || selector.clone())
-                            .child(field.clone()),
+                            .text_color(t.error)
+                            .debug_selector(move || error_selector.clone())
+                            .child(format!("{name} is required.")),
                     );
+                }
+                form = form.child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .child(field.clone()),
+                );
                 if !description.is_empty() {
                     form = form.child(div().text_color(t.dim).child(description.to_owned()));
                 }
@@ -1520,11 +1539,7 @@ impl MissionsPage {
                 d.child(div().text_color(t.error).child(message))
             });
             for (i, finding) in self.run.findings.iter().enumerate() {
-                let selector = if finding.ends_with(" is required.") {
-                    format!("run-required-{}", finding.trim_end_matches(" is required."))
-                } else {
-                    format!("run-finding-{i}-{finding}")
-                };
+                let selector = format!("run-finding-{i}-{finding}");
                 let display = self
                     .run
                     .start_definition
@@ -1561,9 +1576,12 @@ impl MissionsPage {
             actions = actions.child(
                 kit::button(t, "run-start", "Start", Kind::Primary)
                     .debug_selector(|| "run-start".into())
-                    .on_click(cx.listener(|p, _, _, cx| p.start_run(cx))),
+                    .on_click(cx.listener(|p, _, window, cx| p.start_run(window, cx))),
             );
-            let dialog = popup::form("start-fields", form, actions)
+            let dialog = self
+                .run
+                .fields_scroll
+                .form("start-fields", form, actions)
                 .debug_selector(|| "start-dialog".into())
                 .w(px(size::NOTICE))
                 .max_h(px(START_FORM_MAX));
