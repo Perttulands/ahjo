@@ -131,7 +131,7 @@ async fn listing_does_not_touch_sessions_with_other_clients() {
             && listed.iter().all(|s| {
                 s.panes
                     .first()
-                    .and_then(|p| first_sessions.screen(p.0))
+                    .and_then(|p| first_sessions.screen(p.id))
                     .is_some()
             }))
         .then_some(())
