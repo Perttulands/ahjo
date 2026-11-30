@@ -317,9 +317,16 @@ async fn a_client_watches_and_types_into_a_pane() {
     // The session list arrives on connect and again as the engine finds panes.
     until(&mut ws, "alpha in the session list", |f| {
         f[0] == protocol::SESSIONS
-            && std::str::from_utf8(&f[1..]).unwrap().contains(&format!(
-                "\"name\":\"alpha\",\"panes\":[{{\"id\":{pane},\"cols\":100,\"rows\":30}}]"
-            ))
+            && serde_json::from_slice::<Vec<Value>>(&f[1..]).is_ok_and(|sessions| {
+                sessions.iter().any(|session| {
+                    session["name"] == "alpha"
+                        && session["panes"].as_array().is_some_and(|panes| {
+                            panes.iter().any(|entry| {
+                                entry["id"] == pane && entry["cols"] == 100 && entry["rows"] == 30
+                            })
+                        })
+                })
+            })
     })
     .await;
 
