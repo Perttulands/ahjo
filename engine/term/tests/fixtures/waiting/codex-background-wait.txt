@@ -1,0 +1,14 @@
+  └ -rw-r--r-- 1 perttu perttu 0 Nov 29 21:42 cgroup.max.depth
+    -rw-r--r-- 1 perttu perttu 0 Nov 29 21:42 cgroup.max.descendants
+    -rw-r--r-- 1 perttu perttu 0 Nov 29 21:42 cgroup.pressure
+    + 28 lines (^t to expand)
+
+Waiting for background terminal (6m 20s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+  └ export AHJO_REQUIRE_TMUX=1 AHJO_TMUX=/home/linuxbrew/.linuxbrew/bin/tmux PKG_CONFIG=/usr/bin/pkg-config…
+  └ Tip: Use /rename to rename your threads for easier thread resuming.
+
+
+› [2mAsk Codex to do anything[22m
+
+  GPT-6.2-Astra medium · Context 14% used · 5h 0% left
+  ← for agents · ? for shortcuts                                                                                                      ⚠ 2 warnings · f2 to view[11;3H

@@ -45,19 +45,18 @@ fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
         .find(|&i| rows[i].trim_start().starts_with(glyph))
 }
 
-/// The active status is the nearest nonempty row above the editor, ignoring
-/// the horizontal rule Claude draws around it and the `└ Tip: …` row Codex
-/// puts under its status.
+/// The active status is the nearest nonempty row within five rows above the
+/// editor, ignoring the horizontal rule Claude draws around it. A `└ …` row
+/// is never the status and does not count toward the five, for any harness:
+/// Codex hangs them under its status (the running command, a tip).
 fn status_above(rows: &[String], editor: usize) -> Option<&str> {
-    rows[editor.saturating_sub(5)..editor]
+    rows[..editor]
         .iter()
         .rev()
         .map(|line| line.trim())
-        .find(|line| {
-            !line.is_empty()
-                && !line.chars().all(|c| c == '─' || c == '━')
-                && !line.starts_with("└ Tip:")
-        })
+        .filter(|line| !line.starts_with("└ "))
+        .take(5)
+        .find(|line| !line.is_empty() && !line.chars().all(|c| c == '─' || c == '━'))
 }
 
 /// Whether the harness is currently running a turn.
@@ -317,11 +316,17 @@ mod tests {
     }
     /// A screen captured from a real pane, in `tests/fixtures/waiting`.
     fn fixture(name: &str) -> Screen {
+        rendered_rows(&fixture_text(name))
+    }
+    fn fixture_text(name: &str) -> String {
         let path = format!(
             "{}/tests/fixtures/waiting/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+    /// One screen row per line, 240 columns wide.
+    fn rendered_rows(text: &str) -> Screen {
         let rows = text.lines().count() as u16;
         let mut p = vt100::Parser::new(rows.try_into().unwrap(), 240_u16.try_into().unwrap(), 0);
         p.process(text.trim_end_matches('\n').replace('\n', "\r\n").as_bytes());
@@ -337,6 +342,36 @@ mod tests {
         let codex = fixture("codex-working.txt");
         assert!(working(Harness::Codex, &codex));
         assert!(!ready(Harness::Codex, &codex));
+    }
+    /// `codex-background-wait.txt` with its rows changed, the cursor kept
+    /// in the editor as Codex keeps it.
+    fn background_wait(change: impl Fn(&mut Vec<String>)) -> Screen {
+        let text = fixture_text("codex-background-wait.txt");
+        let (rows, _cursor) = text.trim_end().rsplit_once("\x1b[").unwrap();
+        let mut rows: Vec<String> = rows.lines().map(str::to_owned).collect();
+        change(&mut rows);
+        let editor = rows.iter().position(|r| r.starts_with('›')).unwrap() + 1;
+        rendered_rows(&format!("{}\x1b[{editor};3H", rows.join("\n")))
+    }
+    #[test]
+    fn codex_waiting_on_a_background_terminal_is_working() {
+        // Captured: the command preview and the tip hang under the status.
+        let captured = fixture("codex-background-wait.txt");
+        assert!(working(Harness::Codex, &captured));
+        assert!(!ready(Harness::Codex, &captured));
+        assert!(!input_clear(Harness::Codex, &captured));
+        // One more row under the status does not push it out of reach.
+        let more = background_wait(|rows| {
+            let at = rows.iter().position(|r| r.contains("└ export")).unwrap();
+            rows.insert(at + 1, "  └ cargo nextest run -p ahjo-term".into());
+        });
+        assert!(working(Harness::Codex, &more));
+        assert!(!input_clear(Harness::Codex, &more));
+        // The turn over, the rows left under no status: the seat is idle.
+        let ended = background_wait(|rows| rows.retain(|r| !r.starts_with("Waiting for")));
+        assert!(!working(Harness::Codex, &ended));
+        assert!(ready(Harness::Codex, &ended));
+        assert!(input_clear(Harness::Codex, &ended));
     }
     #[test]
     fn trust_dialog_is_not_quoted_text_above_operator_input() {

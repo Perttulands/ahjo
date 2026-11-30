@@ -11,6 +11,7 @@ comes from:
 - **Captured mid-turn**, for `src/waiting/harness.rs`'s `working()`:
   - `claude-working.txt`: Claude Code on its `·` spinner frame, 8 minutes into a turn.
   - `codex-working.txt`: Codex 0.170 working, its status without a leading bullet and a `└ Tip:` row under it.
+  - `codex-background-wait.txt`: Codex mid-turn waiting on a background terminal, with the command's `└ export …` preview row and a `└ Tip:` row under its status (ahjo-ro1). It's the bottom of a live mission seat, captured 2026-11-30 with `capture-pane -p` at 160 columns. Two escapes are put back that plain text loses: the editor placeholder's dim attribute, and the cursor in the editor at column 2, where Codex keeps it.
 - **Codex's own snapshot tests**, codex-rs `tui/src/bottom_pane/approval_overlay`. Codex 0.134 doesn't start in WSL here, so these weren't captured:
   - `codex-network.txt` is the `network_exec_prompt` snapshot.
   - `codex-narrow.txt` is the 40x7 clipped exec approval, where the question is cut off.
