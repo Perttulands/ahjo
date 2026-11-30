@@ -956,6 +956,123 @@ fn recent_changes_come_first_and_open_in_one_click(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A breadcrumb step's menu acts, in the side panel and on the page:
+/// Show in the list, a folder in it, and a file in it.
+#[gpui::test]
+fn a_breadcrumb_menu_shows_the_folder_and_opens_what_is_in_it(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-crumb-menu");
+    std::fs::create_dir_all(root.join("iris/sub")).unwrap();
+    std::fs::write(root.join("iris/a.txt"), "a").unwrap();
+    std::fs::write(root.join("iris/b.txt"), "b").unwrap();
+    std::fs::write(root.join("iris/sub/c.txt"), "c").unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[toy, ahjo_files_app::build], Some(url), None, w, cx)
+    });
+    until(cx, "node connected", |cx| {
+        shell.read_with(cx, |s, cx| {
+            !ahjo_app_kit::Host::new(s.hub()).nodes(cx).is_empty()
+        })
+    });
+    shell.update(cx, |s, cx| {
+        s.hub()
+            .update(cx, |h, cx| h.set_panel_width(640., false, cx))
+    });
+    cx.simulate_keystrokes("alt-o");
+    slid(cx);
+    tree(cx, "file-row-iris");
+    click(cx, "file-row-iris");
+    tree(cx, "file-row-a.txt");
+    click(cx, "file-row-a.txt");
+    until(cx, "the panel's file and its breadcrumb", |cx| {
+        cx.debug_bounds("file-view-a.txt").is_some() && cx.debug_bounds("crumb-iris").is_some()
+    });
+    // The menu is a snapshot of the listing it had when it opened.
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    click(cx, "crumb-iris");
+    until(cx, "the crumb menu, listed", |cx| {
+        cx.debug_bounds("menu-label-Show in the list").is_some()
+            && cx.debug_bounds("menu-label-b.txt").is_some()
+            && cx.debug_bounds("menu-label-sub/").is_some()
+    });
+    menu(cx, "Show in the list");
+    until(cx, "crumb menu closed", |cx| {
+        cx.debug_bounds("menu-label-Show in the list").is_none()
+    });
+    until(cx, "the folder shown in the panel's list", |cx| {
+        cx.debug_bounds("file-view-a.txt").is_none() && cx.debug_bounds("picked-iris").is_some()
+    });
+    click(cx, "file-row-a.txt");
+    until(cx, "the file again", |cx| {
+        cx.debug_bounds("crumb-iris").is_some()
+    });
+    click(cx, "crumb-iris");
+    until(cx, "folder row", |cx| {
+        cx.debug_bounds("menu-label-sub/").is_some()
+    });
+    menu(cx, "sub/");
+    until(cx, "the folder from the menu, in the list", |cx| {
+        cx.debug_bounds("file-view-a.txt").is_none() && cx.debug_bounds("picked-sub").is_some()
+    });
+    click(cx, "file-row-a.txt");
+    until(cx, "back on the file", |cx| {
+        cx.debug_bounds("crumb-iris").is_some()
+    });
+    click(cx, "crumb-iris");
+    until(cx, "file row", |cx| {
+        cx.debug_bounds("menu-label-b.txt").is_some()
+    });
+    menu(cx, "b.txt");
+    until(cx, "the file from the menu", |cx| {
+        cx.debug_bounds("file-view-b.txt").is_some()
+    });
+
+    cx.simulate_keystrokes("alt-e");
+    slid(cx);
+    until(cx, "panel away", |cx| {
+        cx.debug_bounds("panel-right").is_none()
+    });
+    click(cx, "tab-files");
+    tree(cx, "file-row-iris");
+    click(cx, "file-row-iris");
+    tree(cx, "file-row-a.txt");
+    click(cx, "file-row-a.txt");
+    until(cx, "the page's file and its breadcrumb", |cx| {
+        cx.debug_bounds("file-view-a.txt").is_some() && cx.debug_bounds("crumb-iris").is_some()
+    });
+    click(cx, "crumb-iris");
+    until(cx, "the page's crumb menu", |cx| {
+        cx.debug_bounds("menu-label-Show in the list").is_some()
+            && cx.debug_bounds("menu-label-b.txt").is_some()
+    });
+    menu(cx, "Show in the list");
+    until(cx, "the folder picked in the page's list", |cx| {
+        cx.debug_bounds("picked-iris").is_some()
+    });
+    click(cx, "crumb-iris");
+    until(cx, "folder row on the page", |cx| {
+        cx.debug_bounds("menu-label-sub/").is_some()
+    });
+    menu(cx, "sub/");
+    until(cx, "the folder opened in the page's list", |cx| {
+        cx.debug_bounds("picked-sub").is_some() && cx.debug_bounds("file-row-c.txt").is_some()
+    });
+    click(cx, "crumb-iris");
+    until(cx, "file row on the page", |cx| {
+        cx.debug_bounds("menu-label-b.txt").is_some()
+    });
+    menu(cx, "b.txt");
+    until(cx, "the page shows the file from the menu", |cx| {
+        cx.debug_bounds("file-view-b.txt").is_some()
+    });
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// What the page shows follows the disk while it is seen: a folder gains
 /// a file, an open file reads again in place, an edit is never replaced.
 #[gpui::test]

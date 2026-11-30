@@ -1143,6 +1143,19 @@ impl FilesPage {
         self.keep(cx);
         cx.notify();
     }
+    /// A breadcrumb's folder: in the list when the side is the folders,
+    /// otherwise as a place. The panel is the file or the list, so the
+    /// file gives way or the list never appears.
+    pub fn show_crumb(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.is_panel && self.opened.take().is_some() {
+            self.keep(cx);
+        }
+        if self.side == Side::Folders {
+            self.show_in_tree(path, cx);
+        } else {
+            self.show_place(path.to_owned(), cx);
+        }
+    }
     /// Opens the tree down to `path` and picks its row: what was asked
     /// for from elsewhere shows where it is.
     pub fn show_in_tree(&mut self, path: &str, cx: &mut Context<Self>) {

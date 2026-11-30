@@ -290,13 +290,7 @@ impl FilesPage {
                     "Show this folder"
                 },
                 move |_, cx| {
-                    let _ = me.update(cx, |p, cx| {
-                        if p.side == Side::Folders {
-                            p.show_in_tree(&here, cx);
-                        } else {
-                            p.show_place(here.clone(), cx);
-                        }
-                    });
+                    let _ = me.update(cx, |p, cx| p.show_crumb(&here, cx));
                 },
             ),
             MenuRow::rule(),
@@ -325,9 +319,13 @@ impl FilesPage {
                             if !is_folder {
                                 p.open(path.clone(), w, cx);
                             } else if p.side == Side::Folders {
-                                p.show_in_tree(&path, cx);
+                                // Open it, so the list shows what is in it.
+                                if p.is_panel && p.opened.take().is_some() {
+                                    p.keep(cx);
+                                }
+                                p.show_folder(path.clone(), cx);
                             } else {
-                                p.show_place(path.clone(), cx);
+                                p.show_crumb(&path, cx);
                             }
                         });
                     }));
