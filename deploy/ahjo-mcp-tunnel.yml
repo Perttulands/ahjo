@@ -1,7 +1,8 @@
 # Cloudflare tunnel publishing the node's assistant tool set as
 # https://ahjo.perttuland.dev/mcp/assistant for the Grok and Claude connectors
 # (srv-nzg1.3). Cloudflare Access (Managed OAuth, Perttu's login only) guards
-# the hostname. Only that path reaches the node. The credentials file is the
+# the hostname. Only that path reaches the node, which must list the
+# hostname in [node] names of ~/.config/ahjo/config.toml or it answers 403. The credentials file is the
 # tunnel's secret and stays out of the repository.
 tunnel: 555f407d-8572-4d58-a09e-564a6f2d88dd
 credentials-file: /home/perttu/.cloudflared/555f407d-8572-4d58-a09e-564a6f2d88dd.json
