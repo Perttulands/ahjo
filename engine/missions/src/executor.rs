@@ -115,6 +115,10 @@ pub struct OpenDispatch {
     pub canceled: Option<Arc<AtomicBool>>,
     pub stopping: Option<Arc<AtomicBool>>,
     pub final_judge: bool,
+    /// A person resumed the run, so a seat that stopped short may be asked to
+    /// go on. A restart takes up only what it cut short: such a seat waits
+    /// for the operator, as it does in a live run.
+    pub by_person: bool,
     /// What the step's Limit cards leave a reattached dispatch: once `spent`
     /// is raised the executor ends its seat and returns, as a live one does.
     pub limits: crate::AttemptLimits,

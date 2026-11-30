@@ -33,6 +33,10 @@ struct Agent {
     finishes_at_shutdown: AtomicBool,
     /// How many times the step's work was sent to a seat.
     dispatched: AtomicUsize,
+    /// Ending the seat for an abort takes until the node stops.
+    slow_to_end: AtomicBool,
+    /// The seat has seen the abort.
+    aborting: AtomicBool,
 }
 
 /// A seat executor that behaves as the real one does across a restart: on
@@ -88,7 +92,13 @@ impl Executor for Seat {
                     emit(&sink, "seat_result", seat, json!({"dispatch_id":dispatch,"status":"ok","sentinel":{"run_id":request.run_id,"status":"ok"}}))?;
                     return Ok(result(&request.step));
                 }
-                if stopping || request.canceled.load(Ordering::Acquire) {
+                let canceled = request.canceled.load(Ordering::Acquire);
+                if canceled && !stopping && self.0.slow_to_end.load(Ordering::Acquire) {
+                    self.0.aborting.store(true, Ordering::Release);
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                if stopping || canceled {
                     if stopping {
                         emit(&sink, "seat_cleanup", seat, json!({"dispatch_id":dispatch,"outcome":"left_shutdown","cause":"shutdown"}))?;
                         return Err("coordinator shutdown".into());
@@ -414,4 +424,48 @@ fn a_block_the_restart_did_not_cause_still_waits_for_the_operator() {
     assert_eq!(run.block_code, "seat_idle_without_sentinel");
     assert_eq!(node.restart_resumes(&id), 0);
     assert_eq!(node.ledger_text(&id), before);
+}
+
+#[test]
+fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
+    let node = Node::new();
+    node.agent.slow_to_end.store(true, Ordering::Release);
+    let c = node.start();
+    let id = node.start_run(&c);
+    node.until(&id, "the agent to be working", |events| {
+        events.iter().any(|e| e.kind == "seat_dispatch")
+    });
+    let aborting = {
+        let (c, id) = (c.clone(), id.clone());
+        std::thread::spawn(move || c.abort(&id, "human:operator", "not needed"))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !node.agent.aborting.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "the abort never reached the seat"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    node.stop(c, &id);
+    let _ = aborting.join().unwrap();
+    let block = node
+        .events(&id)
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "run_blocked")
+        .unwrap();
+    assert_eq!(block.data["aborted_by"], "human:operator");
+
+    let c = node.start();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(c.run(&id).unwrap().status, "blocked");
+    assert_eq!(node.restart_resumes(&id), 0, "{}", node.ledger_text(&id));
+    assert!(
+        !c.notifications(&id).unwrap().is_empty(),
+        "the operator is told"
+    );
+    c.abort(&id, "human:operator", "not needed").unwrap();
+    assert_eq!(c.run(&id).unwrap().status, "canceled");
+    assert_eq!(node.dispatches(&id), 1);
 }

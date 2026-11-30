@@ -131,17 +131,37 @@ fn open() -> OpenDispatch {
         canceled: None,
         stopping: None,
         final_judge: false,
+        by_person: true,
         limits: Default::default(),
     }
 }
 
 fn resume(seats: &Arc<Kept>) -> Result<String, String> {
+    reattach(seats, open())
+}
+
+fn reattach(seats: &Arc<Kept>, request: OpenDispatch) -> Result<String, String> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let executor = SeatExecutor::new(seats.clone(), runtime.handle().clone());
     executor
-        .reattach(open())
+        .reattach(request)
         .map(|done| done.text)
         .map_err(|error| error.message)
+}
+
+#[test]
+fn a_restart_never_asks_a_seat_that_stopped_short_to_go_on() {
+    let seats = Arc::new(Kept::default());
+    let error = reattach(
+        &seats,
+        OpenDispatch {
+            by_person: false,
+            ..open()
+        },
+    )
+    .unwrap_err();
+    assert!(error.starts_with("seat_idle_without_sentinel"), "{error}");
+    assert!(seats.dispatched.lock().unwrap().is_empty());
 }
 
 #[test]

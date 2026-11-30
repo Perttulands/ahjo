@@ -4,6 +4,9 @@ use crate::{BindingsSnapshot, Coordinator};
 use ahjo_mission_model::RunStart;
 use std::{io, path::PathBuf, sync::Arc};
 
+/// Who resumes a run that a restart took up again.
+pub(crate) const RESTART: &str = "ahjo:restart";
+
 impl Coordinator {
     pub(crate) fn recover(&self) -> io::Result<()> {
         let runs = self.inner.root.join("runs");
@@ -33,7 +36,8 @@ impl Coordinator {
             }
             if projection.status == "blocked" {
                 // A blocked epoch cannot accept completion events. Leave the
-                // evidence staged for explicit resume to reconcile.
+                // evidence staged for the resume, the restart's or a
+                // person's, to reconcile.
                 if projection.resume_allowed {
                     let events = self.ledger(id)?.read().map_err(crate::error::to_io)?;
                     let open = crate::run_open_dispatch::unresolved(&events);
@@ -57,8 +61,18 @@ impl Coordinator {
                 }
                 // A shutdown left this run's seats working; the restart
                 // takes them up again as it does after a crash. Every other
-                // block waits for a person.
-                if projection.block_code == "coordinator_shutdown" {
+                // block waits for a person, and so does a run someone was
+                // aborting when the node stopped.
+                if projection.block_code == "coordinator_shutdown"
+                    && !self
+                        .ledger(id)?
+                        .read()
+                        .map_err(crate::error::to_io)?
+                        .iter()
+                        .rev()
+                        .find(|e| e.kind == "run_blocked")
+                        .is_some_and(|block| block.data.contains_key("aborted_by"))
+                {
                     interrupted.push(id.to_owned());
                 }
                 continue;
@@ -196,7 +210,7 @@ impl Coordinator {
     /// run again and choices that discard work stay the operator's.
     fn resume_after_restart(&self, id: &str) {
         let request = ahjo_mission_model::ResumeRequest {
-            actor: "ahjo:restart".into(),
+            actor: RESTART.into(),
             ..Default::default()
         };
         if let Err(error) = self.resume(id, request) {

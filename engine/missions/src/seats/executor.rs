@@ -385,6 +385,9 @@ impl SeatExecutor {
                 continue;
             }
             if self.seats.dispatch_info(&id).is_err() {
+                if !request.by_person {
+                    return Err(result.text);
+                }
                 let original = self
                     .seats
                     .dispatch_info(&request.dispatch_id)

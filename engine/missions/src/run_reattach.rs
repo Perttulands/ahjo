@@ -38,6 +38,7 @@ fn request(
                 .last()
                 .is_some_and(|judge| judge.id == dispatch.card_id)
         }),
+        by_person: false,
         limits: Default::default(),
     })
 }
@@ -239,6 +240,8 @@ fn cut_off(
 pub(crate) struct ResumeDispatches<'a> {
     pub blocked: &'a RunEvent,
     pub mode: ResumeMode,
+    /// A person resumed the run, not a restart.
+    pub by_person: bool,
 }
 
 pub(crate) fn resolve(
@@ -250,7 +253,11 @@ pub(crate) fn resolve(
     control: &Control,
     resume: ResumeDispatches<'_>,
 ) -> io::Result<bool> {
-    let ResumeDispatches { blocked, mode } = resume;
+    let ResumeDispatches {
+        blocked,
+        mode,
+        by_person,
+    } = resume;
     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
     let named: Vec<_> = blocked
         .data
@@ -302,6 +309,7 @@ pub(crate) fn resolve(
         // count what it worked before the restart.
         let mut limits = None;
         let result = request(c, id, mission, &dispatch, Some(control)).and_then(|mut request| {
+            request.by_person = by_person;
             let staged = c
                 .inner
                 .recovered

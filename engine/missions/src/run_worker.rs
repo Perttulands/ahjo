@@ -74,7 +74,25 @@ pub fn execute(
                 .as_deref()
                 .map(crate::run_open_dispatch::unresolved)
                 .unwrap_or_default();
-            if let Err(e) = c.append(&id, RunEvent { kind:"run_blocked".into(), timestamp:now(), data:json!({"code":"coordinator_shutdown","reason":"Ahjo shut down while the run was going; resume to continue","resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone(), ..Default::default() }) { eprintln!("ahjo: cannot record shutdown of run {id}: {e}"); }
+            let mut data = json!({"code":"coordinator_shutdown","reason":"Ahjo shut down while the run was going; resume to continue","resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone();
+            // An abort the shutdown overtook stays the operator's to finish:
+            // the next node does not take this run up again by itself.
+            let aborted_by = control.actor.lock().unwrap().clone();
+            if !aborted_by.is_empty() {
+                data.insert("aborted_by".into(), aborted_by.into());
+                data.insert("reason".into(), "Ahjo shut down while the run was being aborted; abort it again, or resume to go on".into());
+            }
+            if let Err(e) = c.append(
+                &id,
+                RunEvent {
+                    kind: "run_blocked".into(),
+                    timestamp: now(),
+                    data,
+                    ..Default::default()
+                },
+            ) {
+                eprintln!("ahjo: cannot record shutdown of run {id}: {e}");
+            }
         }
         *done = true;
         control.finished.notify_all();
