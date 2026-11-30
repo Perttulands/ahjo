@@ -4745,3 +4745,78 @@ fn a_session_is_renamed_where_its_name_is_shown(cx: &mut TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
+
+/// An alternate-screen program that records its terminal input, with the
+/// foreground executable named as the real harness is named by tmux.
+fn wheel_codex(cx: &mut TestAppContext, before_attach: bool) {
+    let Some(running) = start("terminals-codex-wheel") else {
+        return;
+    };
+    let executable = running.fixture.join("codex");
+    std::fs::copy("/bin/cat", &executable).unwrap();
+    let received = running.fixture.join("input");
+    let launch = format!(
+        "stty raw -echo; printf '\\033[?1049h\\033[?1007hCodex ready'; exec '{}' > '{}'",
+        executable.display(),
+        received.display()
+    );
+    if before_attach {
+        tmux(&running, &["send-keys", "-t", "alpha", &launch, "Enter"]);
+    }
+    let (_shell, cx, settings) = open_with_alpha(&running, "codex-wheel", cx);
+    if !before_attach {
+        tmux(&running, &["send-keys", "-t", "alpha", &launch, "Enter"]);
+    }
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    until(
+        cx,
+        "the foreground pane is Codex on the alternate screen",
+        |cx| {
+            page.read_with(cx, |p, _| {
+                let Some(at) = p.slot_pane(0) else {
+                    return false;
+                };
+                let command = p
+                    .fleet
+                    .session_of_pane(&at.node, at.pane)
+                    .and_then(|s| s.panes.iter().find(|pane| pane.id == at.pane))
+                    .and_then(|pane| pane.command.as_deref());
+                command == Some("codex")
+                    && p.fleet.screen(&at.node, at.pane).is_some_and(|s| {
+                        s.lock()
+                            .mode()
+                            .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+                    })
+            })
+        },
+    );
+    let at = cx.debug_bounds("window-0").unwrap().center();
+    let wheel = |cx: &mut VisualTestContext, y| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., y)),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+    };
+    wheel(cx, 3.);
+    until(cx, "page up reaches Codex", |_| {
+        std::fs::read(&received).is_ok_and(|b| b == b"\x1b[5~")
+    });
+    wheel(cx, -3.);
+    until(cx, "page down reaches Codex", |_| {
+        std::fs::read(&received).is_ok_and(|b| b == b"\x1b[5~\x1b[6~")
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+#[gpui::test]
+fn wheel_reaches_codex_started_before_attachment(cx: &mut TestAppContext) {
+    wheel_codex(cx, true);
+}
+
+#[gpui::test]
+fn wheel_reaches_codex_started_after_attachment(cx: &mut TestAppContext) {
+    wheel_codex(cx, false);
+}

@@ -2430,6 +2430,36 @@ impl Terminals {
             && let Some((screen, Some(pane))) = self.shown_screen(i)
         {
             let mode = screen.lock().mode();
+            if mode.contains(TermMode::ALT_SCREEN)
+                && self
+                    .fleet
+                    .session_of_pane(&pane.node, pane.pane)
+                    .is_some_and(|session| {
+                        let shown = session.panes.iter().find(|p| p.id == pane.pane);
+                        let command = shown.and_then(|p| p.command.as_deref()).or_else(|| {
+                            (session.panes.len() == 1)
+                                .then_some(session.command.as_deref())
+                                .flatten()
+                        });
+                        command.is_some_and(|c| crate::store::sessions::program(c) == "codex")
+                    })
+            {
+                // Codex owns its transcript on the alternate screen. Page keys
+                // scroll it without changing the command being composed.
+                let rest = match self.codex_scroll_rest {
+                    (slot, rest) if slot == i => rest,
+                    _ => 0,
+                };
+                let lines = rest + n;
+                let pages = lines / 9;
+                self.codex_scroll_rest = (i, lines % 9);
+                let key: &[u8] = if pages > 0 { b"\x1b[5~" } else { b"\x1b[6~" };
+                for _ in 0..pages.unsigned_abs() {
+                    self.fleet.input(&pane.node, pane.pane, key);
+                    self.flush(cx);
+                }
+                return;
+            }
             if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
                 let app = mode.contains(TermMode::APP_CURSOR);
                 let key = match (n > 0, app) {

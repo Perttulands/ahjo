@@ -37,6 +37,10 @@ pub fn sessions(sessions: &[SessionInfo], events: &HashMap<String, Event>, me: u
                 json.push(',');
             }
             json.push_str(&format!("{{\"id\":{id},\"cols\":{cols},\"rows\":{rows}"));
+            if let Some((_, command)) = session.pane_commands.iter().find(|(pane, _)| pane == id) {
+                json.push_str(",\"command\":");
+                push_json_string(&mut json, command);
+            }
             if let Some((_, question)) = session.waiting.iter().find(|(pane, _)| pane == id) {
                 json.push_str(",\"waiting\":");
                 push_json_string(&mut json, question);
@@ -220,6 +224,7 @@ mod tests {
                     id: "$0".into(),
                     name: "say \"hi\"\\\n".into(),
                     panes: vec![(1, 80, 24), (2, 40, 24)],
+                    pane_commands: vec![],
                     seat: None,
                     facts: Some(Facts {
                         windows: 2,
@@ -240,6 +245,7 @@ mod tests {
                     id: "$1".into(),
                     name: "empty".into(),
                     panes: vec![],
+                    pane_commands: vec![],
                     seat: None,
                     facts: None,
                     activity: Activity::default(),
@@ -271,6 +277,7 @@ mod tests {
             id: "$0".into(),
             name: "a".into(),
             panes: vec![],
+            pane_commands: vec![],
             seat: Some(7),
             facts: None,
             activity: Activity::default(),

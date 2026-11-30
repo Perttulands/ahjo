@@ -889,6 +889,7 @@ mod tests {
                     cols: 80,
                     rows: 24,
                     waiting: None,
+                    command: None,
                 })
                 .collect(),
             ..Default::default()

@@ -194,6 +194,7 @@ impl Session {
 struct Pane {
     /// The session whose client feeds this pane.
     owner: String,
+    command: String,
     screen: vt100::Parser,
     synced: bool,
     /// A capture has been asked for and not yet applied.
@@ -282,6 +283,8 @@ pub struct SessionInfo {
     pub name: String,
     /// (pane id, cols, rows)
     pub panes: Vec<(PaneId, u16, u16)>,
+    /// Each pane’s foreground program, as reported by tmux.
+    pub pane_commands: Vec<(PaneId, String)>,
     /// Who holds the sizing seat through us, as given to [`Engine::claim`].
     pub seat: Option<u64>,
     /// `None` until tmux has told us.
@@ -533,6 +536,14 @@ impl Engine {
                     .filter_map(|pane_id| {
                         let (rows, cols) = state.panes.get(pane_id)?.screen.screen().size();
                         Some((*pane_id, cols.get(), rows.get()))
+                    })
+                    .collect(),
+                pane_commands: session
+                    .panes
+                    .iter()
+                    .filter_map(|id| {
+                        let command = &state.panes.get(id)?.command;
+                        (!command.is_empty()).then(|| (*id, command.clone()))
                     })
                     .collect(),
                 seat: session.seat,
@@ -1113,7 +1124,7 @@ async fn follow_when_needed(
     follow(shared, session, requests, supervisor).await;
 }
 
-type PaneSize = (PaneId, NonZeroU16, NonZeroU16);
+type PaneSize = (PaneId, NonZeroU16, NonZeroU16, String);
 
 #[derive(Default)]
 struct Discovery {
@@ -1124,8 +1135,9 @@ struct Discovery {
 
 /// Read all unopened sessions with a fixed number of tmux commands.
 async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
-    let pane_format =
-        format!("#{{session_id}}\t#{{pane_id}} #{{pane_width}} #{{pane_height}} {ACTIVITY_FORMAT}");
+    let pane_format = format!(
+        "#{{session_id}}\t#{{pane_id}} #{{pane_width}} #{{pane_height}} {ACTIVITY_FORMAT}\t#{{pane_current_command}}"
+    );
     let fact_format = format!("#{{session_id}}\t{FACTS_FORMAT}");
     let pane_args = ["list-panes", "-a", "-F", &pane_format];
     let fact_args = ["list-sessions", "-F", &fact_format];
@@ -1161,6 +1173,7 @@ async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
         let Some((session, fields)) = line.split_once('\t') else {
             continue;
         };
+        let (fields, command) = fields.split_once('\t').unwrap_or((fields, ""));
         let mut fields = fields.split_whitespace();
         let (Some(id), Some(cols), Some(rows)) = (
             fields.next().and_then(control::parse_pane),
@@ -1169,6 +1182,7 @@ async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
         ) else {
             continue;
         };
+        let command = command.to_string();
         let Some(activity) = starting_output(&fields.collect::<Vec<_>>().join(" ")) else {
             continue;
         };
@@ -1176,7 +1190,7 @@ async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
             .panes
             .entry(session.to_owned())
             .or_default()
-            .push((id, cols, rows));
+            .push((id, cols, rows, command));
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(activity);
         found
             .activity
@@ -1199,11 +1213,13 @@ fn discover_unfollowed(shared: &Shared, session: &str, name: &str, found: &Disco
         return;
     }
     let mut changed = false;
-    for &(id, cols, rows) in listed {
+    for (id, cols, rows, command) in listed {
+        let (id, cols, rows) = (*id, *cols, *rows);
         let pane = state.panes.entry(id).or_insert_with(|| {
             changed = true;
             Pane {
                 owner: session.to_owned(),
+                command: command.clone(),
                 screen: pane_screen(rows, cols, false),
                 synced: false,
                 seeding: false,
@@ -1216,12 +1232,16 @@ fn discover_unfollowed(shared: &Shared, session: &str, name: &str, found: &Disco
                 looked: 0,
             }
         });
+        if pane.command != *command {
+            pane.command.clone_from(command);
+            changed = true;
+        }
         if pane.owner == session && pane.screen.screen().size() != (rows, cols) {
             pane.screen.set_size(rows, cols);
             changed = true;
         }
     }
-    let ids: Vec<_> = listed.iter().map(|&(id, _, _)| id).collect();
+    let ids: Vec<_> = listed.iter().map(|(id, _, _, _)| *id).collect();
     let before = state.panes.len();
     state
         .panes
@@ -1447,7 +1467,7 @@ fn leave_output(session: &str, wrote: SystemTime) -> Option<[String; 2]> {
     ])
 }
 
-const LIST_PANES_FORMAT: &str = "#{pane_id} #{pane_width} #{pane_height}";
+const LIST_PANES_FORMAT: &str = "#{pane_id} #{pane_width} #{pane_height}\t#{pane_current_command}";
 
 /// Whether `after` shows text none of the screens `before` did. A redraw for a new size
 /// shows the same text laid out again: lines wrapped at other places, rules
@@ -1837,11 +1857,13 @@ async fn follow_inner(
                     }
                     shared.bump();
                     // A program that started or ended wrote first.
+                    send(&mut out, &mut pending, list_panes(session), Pending::ListPanes);
                     request_facts(session, &mut out, &mut pending);
                 }
             }
             () = &mut look, if looking => {
                 looking = false;
+                send(&mut out, &mut pending, list_panes(session), Pending::ListPanes);
                 if std::mem::take(&mut facts_after_look) {
                     request_facts(session, &mut out, &mut pending);
                 }
@@ -2191,19 +2213,22 @@ fn on_reply(
             let listed: Vec<PaneSize> = lines
                 .iter()
                 .filter_map(|line| {
-                    let mut fields = line.split(' ');
+                    let (dimensions, command) = line.split_once('\t').unwrap_or((line, ""));
+                    let mut fields = dimensions.split_whitespace();
                     let id = control::parse_pane(fields.next()?)?;
                     let cols = fields.next()?.parse().ok()?;
                     let rows = fields.next()?.parse().ok()?;
-                    Some((id, cols, rows))
+                    Some((id, cols, rows, command.to_owned()))
                 })
                 .collect();
             let mut changed = false;
-            for &(id, cols, rows) in &listed {
+            for (id, cols, rows, command) in &listed {
+                let (id, cols, rows) = (*id, *cols, *rows);
                 let pane = state.panes.entry(id).or_insert_with(|| {
                     changed = true;
                     Pane {
                         owner: session.to_owned(),
+                        command: command.clone(),
                         screen: pane_screen(rows, cols, replace_invalid_utf8),
                         synced: false,
                         seeding: false,
@@ -2219,6 +2244,10 @@ fn on_reply(
                 if pane.owner != session {
                     continue;
                 }
+                if pane.command != *command {
+                    pane.command.clone_from(command);
+                    changed = true;
+                }
                 let size = pane.screen.screen().size();
                 // A new pane needs seeding. A resized one does too, because
                 // tmux reflows the pane itself and sends no output for that.
@@ -2228,7 +2257,7 @@ fn on_reply(
                     changed = true;
                 }
             }
-            let listed_ids: Vec<PaneId> = listed.iter().map(|&(id, _, _)| id).collect();
+            let listed_ids: Vec<PaneId> = listed.iter().map(|(id, _, _, _)| *id).collect();
             let before = state.panes.len();
             state
                 .panes

@@ -13,6 +13,9 @@ pub struct Pane {
     pub id: PaneId,
     pub cols: u16,
     pub rows: u16,
+    /// The foreground program in this pane, when the node reports it.
+    #[serde(default)]
+    pub command: Option<String>,
     /// The screen asks the operator something: the question, or "" when it
     /// isn't on screen. Absent when the pane isn't waiting.
     #[serde(default)]

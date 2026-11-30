@@ -310,6 +310,7 @@ pub struct Terminals {
     /// The part of a line the wheel has moved window `.0` and not yet
     /// scrolled: a touchpad sends fractions.
     pub scroll_rest: (usize, f32),
+    pub codex_scroll_rest: (usize, i32),
     pub drag_scroll_task: Option<Task<()>>,
     pub mouse_down_in: Option<(usize, u8)>,
     /// The cell (window, column, row on screen) the pointer rests on, when
@@ -496,6 +497,7 @@ impl Terminals {
             selecting: None,
             drag_scroll: 0,
             scroll_rest: (0, 0.),
+            codex_scroll_rest: (0, 0),
             drag_scroll_task: None,
             mouse_down_in: None,
             link_hover: None,

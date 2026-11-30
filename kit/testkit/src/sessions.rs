@@ -82,6 +82,7 @@ impl FakeSessions {
             id: id.clone(),
             name: name.to_owned(),
             panes: vec![(pane, 100, 30)],
+            pane_commands: vec![],
             seat: None,
             facts: None,
             activity: Activity::default(),
