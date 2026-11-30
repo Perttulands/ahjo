@@ -250,10 +250,12 @@ impl HostPage {
                 .gap_x(px(size::SECTION_GAP))
                 .gap_y(px(tokens::BAND_GAP))
         } else {
-            // A stable width keeps the time axis under the pointer as
-            // readings replace the live values on hover.
+            // Keep the chart readable even beside an unusually long device name.
             div()
-                .w(px(tokens::LEGEND_W))
+                .min_w(px(tokens::LEGEND_W))
+                .when_some(self.figures_w.get(), |d, width| {
+                    d.max_w(px(width - size::SECTION_GAP - tokens::CHART_MIN))
+                })
                 .flex_none()
                 .flex()
                 .flex_col()
@@ -391,18 +393,34 @@ impl HostPage {
                 .filter(|(p, _)| p.abs_diff(at) <= 2 * MINUTE)
                 .map(|(p, v)| (*p, *v))
         });
-        let (value, whole) = match hovered {
+        let (value, historical) = match hovered {
             // The mouse is over the axis: the figure then.
             Some(Some((at, v))) => {
                 let of = figure
                     .whole(r)
                     .map(|w| format!("{} at {}", store::bytes(store::share_of(v, w)), hhmm(at)))
                     .unwrap_or_else(|| format!("at {}", hhmm(at)));
-                (Some(v), of)
+                (Some(v), Some(of))
             }
-            Some(None) => (None, "nothing read then".to_string()),
-            None => (figure.now(r), whole_now(figure, s)),
+            Some(None) => (None, Some("nothing read then".to_string())),
+            None => (figure.now(r), None),
         };
+        // The live description sizes the column even while the historical
+        // reading covers it, so the time axis stays put under the pointer.
+        let description = |words: String| {
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(t.text2)
+                .child(words)
+        };
+        let whole = div()
+            .relative()
+            .child(description(whole_now(figure, s)).when(historical.is_some(), |d| d.invisible()))
+            .when_some(historical, |d, text| {
+                d.child(description(text).absolute().inset_0())
+            });
         let now = percent(value);
         let (number, unit) = match now.strip_suffix('%') {
             Some(v) => (v.to_string(), "%"),
@@ -425,14 +443,7 @@ impl HostPage {
             .gap(px(tokens::LEGEND_GAP))
             .child(kit::label(t, figure.name(Some(r))))
             .child(kit::glance(t, number, unit, colour))
-            .child(
-                div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(t.text2)
-                    .child(whole),
-            )
+            .child(whole)
             .child(
                 div()
                     .overflow_hidden()

@@ -370,6 +370,11 @@ fn host_journeys(cx: &mut TestAppContext) {
 
     // The mouse over the figures reads one moment in all of them.
     let chart = cx.debug_bounds("host-chart").expect("the figures");
+    let legend = cx.debug_bounds("host-legend-gpu-35%").expect("GPU legend");
+    assert!(
+        legend.size.width > gpui::px(210.),
+        "use available width for the device name"
+    );
     let pointer = chart.center();
     cx.simulate_mouse_move(pointer, None, Modifiers::none());
     until(cx, "the moment under the mouse", |cx| {
