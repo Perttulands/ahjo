@@ -168,7 +168,7 @@ impl Coordinator {
         let control = Arc::new(Control::default());
         let workspace = PathBuf::from(&start.cwd);
         let blocked = blocked.clone();
-        let by_person = actor != crate::run_recovery::RESTART;
+        let may_ask_to_go_on = actor != crate::run_recovery::RESTART;
         self.inner
             .controls
             .lock()
@@ -187,7 +187,7 @@ impl Coordinator {
                 crate::run_reattach::ResumeDispatches {
                     blocked: &blocked,
                     mode: request.mode,
-                    by_person,
+                    may_ask_to_go_on,
                 },
             );
             if control.stopping.load(std::sync::atomic::Ordering::Acquire)

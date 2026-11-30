@@ -667,10 +667,14 @@ Terminal sessions belong to the holder process, not to the node. Installing,
 upgrading or restarting Ahjo never stops a session.
 
 A mission run goes on across a restart too. Stopping the node leaves each
-working seat in its session and blocks the run as `coordinator_shutdown`. The
-next node reattaches to those seats without sending the work again, as it does
-after a crash. Only a block that a restart caused is taken up this way; any
-other block waits for the operator.
+working seat in its session and blocks the run as `coordinator_shutdown`,
+marking the block with the `restart` resume policy when it names every seat
+left working. The next node reattaches to those seats without sending the work
+again, as it does after a crash. Only a block so marked is taken up this way:
+any other block waits for the operator, and so do a shutdown that overtook an
+abort and a block written by a node older than this rule. A restart never asks
+a seat that stopped short to go on; that seat waits for the operator as it
+does in a live run.
 
 When a node attaches a control client, tmux records the session as active.
 Ahjo keeps the pane's earlier output time until the pane writes again.

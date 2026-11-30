@@ -74,13 +74,29 @@ pub fn execute(
                 .as_deref()
                 .map(crate::run_open_dispatch::unresolved)
                 .unwrap_or_default();
-            let mut data = json!({"code":"coordinator_shutdown","reason":"Ahjo shut down while the run was going; resume to continue","resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone();
-            // An abort the shutdown overtook stays the operator's to finish:
-            // the next node does not take this run up again by itself.
+            // The next node takes the run up again by itself (policy
+            // `restart`) only when this block names every seat left working.
+            // An abort the shutdown overtook stays the operator's to finish.
             let aborted_by = control.actor.lock().unwrap().clone();
+            let (policy, reason) = if !aborted_by.is_empty() {
+                (
+                    "explicit",
+                    "Ahjo shut down while the run was being aborted; abort it again, or resume to go on",
+                )
+            } else if events.is_err() {
+                (
+                    "explicit",
+                    "Ahjo shut down while the run was going and could not read which seats were working; resume to continue",
+                )
+            } else {
+                (
+                    "restart",
+                    "Ahjo shut down while the run was going; it goes on when Ahjo starts again, or resume to continue",
+                )
+            };
+            let mut data = json!({"code":"coordinator_shutdown","reason":reason,"resume_allowed":true,"resume_policy":policy,"open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone();
             if !aborted_by.is_empty() {
                 data.insert("aborted_by".into(), aborted_by.into());
-                data.insert("reason".into(), "Ahjo shut down while the run was being aborted; abort it again, or resume to go on".into());
             }
             if let Err(e) = c.append(
                 &id,

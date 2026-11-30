@@ -9,14 +9,14 @@ use ahjo_mission_engine::{
     Coordinator, ExecutionEvent, ExecutionSink, Executor, LeftSeat, OpenDispatch, RunEvent,
     RunSettings, StepExecution, StepResult,
 };
-use ahjo_mission_model::RunStart;
+use ahjo_mission_model::{ResumeRequest, RunStart};
 use run_support::Scratch;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -37,6 +37,8 @@ struct Agent {
     slow_to_end: AtomicBool,
     /// The seat has seen the abort.
     aborting: AtomicBool,
+    /// Whether the last reattach may ask a seat that stopped short to go on.
+    may_ask_to_go_on: Mutex<Option<bool>>,
 }
 
 /// A seat executor that behaves as the real one does across a restart: on
@@ -111,6 +113,7 @@ impl Executor for Seat {
         .map_err(|message| ahjo_mission_engine::Error::new("executor_error", message))
     }
     fn reattach(&self, dispatch: OpenDispatch) -> Result<StepResult, ahjo_mission_engine::Error> {
+        *self.0.may_ask_to_go_on.lock().unwrap() = Some(dispatch.may_ask_to_go_on);
         (|| -> Result<StepResult, String> {
             loop {
                 if self.0.gone.load(Ordering::Acquire) {
@@ -298,6 +301,11 @@ fn a_seat_still_working_is_reattached_when_the_node_comes_back() {
     let c = node.start();
     assert_eq!(node.restart_resumes(&id), 1, "{}", node.ledger_text(&id));
     assert_eq!(c.run(&id).unwrap().status, "running");
+    assert_eq!(
+        *node.agent.may_ask_to_go_on.lock().unwrap(),
+        Some(false),
+        "a restart never asks a seat to go on"
+    );
     not_asked_to_act(&c, &id);
     node.agent.finished.store(true, Ordering::Release);
     let run = node.settle(&c, &id);
@@ -337,6 +345,17 @@ fn a_seat_gone_while_the_node_was_down_waits_for_the_operator() {
         !c.notifications(&id).unwrap().is_empty(),
         "the operator is told"
     );
+    // The operator's own resume may ask a seat to go on.
+    c.resume(
+        &id,
+        ResumeRequest {
+            actor: "human:operator".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    node.settle(&c, &id);
+    assert_eq!(*node.agent.may_ask_to_go_on.lock().unwrap(), Some(true));
 }
 
 #[test]
@@ -468,4 +487,58 @@ fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
     c.abort(&id, "human:operator", "not needed").unwrap();
     assert_eq!(c.run(&id).unwrap().status, "canceled");
     assert_eq!(node.dispatches(&id), 1);
+}
+
+#[test]
+fn a_run_an_older_node_stopped_waits_for_the_operator() {
+    let node = Node::new();
+    let c = node.start();
+    let id = node.start_run(&c);
+    node.stop(c, &id);
+    // Before ahjo-y33 a shutdown block said only that a person resumes it.
+    let ledger = ahjo_mission_engine::Ledger::new(
+        node.root.0.join("runs").join(format!("{id}.ndjson")),
+        &id,
+    );
+    let mut block = node
+        .events(&id)
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "run_blocked")
+        .unwrap();
+    ledger
+        .append(RunEvent {
+            kind: "run_resumed".into(),
+            actor: "human:operator".into(),
+            timestamp: "2026-11-30T00:00:00Z".into(),
+            data: json!({"resume_mode":"reattach"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    block.data.insert("resume_policy".into(), "explicit".into());
+    ledger
+        .append(RunEvent {
+            kind: "run_blocked".into(),
+            timestamp: "2026-11-30T00:00:01Z".into(),
+            data: block.data,
+            ..Default::default()
+        })
+        .unwrap();
+
+    let before = node.ledger_text(&id);
+    let c = node.start();
+    std::thread::sleep(Duration::from_millis(200));
+    let run = c.run(&id).unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.block_code.as_str()),
+        ("blocked", "coordinator_shutdown")
+    );
+    assert_eq!(node.ledger_text(&id), before);
+    assert!(
+        !c.notifications(&id).unwrap().is_empty(),
+        "the operator is told"
+    );
 }

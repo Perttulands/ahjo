@@ -385,7 +385,7 @@ impl SeatExecutor {
                 continue;
             }
             if self.seats.dispatch_info(&id).is_err() {
-                if !request.by_person {
+                if !request.may_ask_to_go_on {
                     return Err(result.text);
                 }
                 let original = self

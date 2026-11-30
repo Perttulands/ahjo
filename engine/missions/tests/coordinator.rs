@@ -158,7 +158,7 @@ fn shutdown_block_with_completed_evidence_keeps_it_on_open_without_sending_again
         .unwrap();
     let dispatch: serde_json::Value = serde_json::from_str(lines[cut]).unwrap();
     std::fs::write(&path, lines[..=cut].join("\n") + "\n").unwrap();
-    ahjo_mission_engine::Ledger::new(&path, &id).append(ahjo_mission_engine::RunEvent { kind:"run_blocked".into(), timestamp:"2026-01-01T00:00:00Z".into(), data:serde_json::json!({"code":"coordinator_shutdown","resume_allowed":true,"open_dispatches":[dispatch["data"]]}).as_object().unwrap().clone(), ..Default::default() }).unwrap();
+    ahjo_mission_engine::Ledger::new(&path, &id).append(ahjo_mission_engine::RunEvent { kind:"run_blocked".into(), timestamp:"2026-01-01T00:00:00Z".into(), data:serde_json::json!({"code":"coordinator_shutdown","resume_allowed":true,"resume_policy":"restart","open_dispatches":[dispatch["data"]]}).as_object().unwrap().clone(), ..Default::default() }).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let c = loop {
         match Coordinator::open(&dir.0, RunSettings::default(), Box::new(CompletedOnly)) {

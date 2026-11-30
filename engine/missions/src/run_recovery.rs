@@ -59,19 +59,12 @@ impl Coordinator {
                         crate::run_reattach::stage_completed(self, id, &mission, dispatch);
                     }
                 }
-                // A shutdown left this run's seats working; the restart
-                // takes them up again as it does after a crash. Every other
-                // block waits for a person, and so does a run someone was
-                // aborting when the node stopped.
+                // A shutdown left this run's seats working and said so; the
+                // restart takes them up again as it does after a crash. Every
+                // other block waits for a person, and so does a shutdown
+                // block an older node wrote or one that overtook an abort.
                 if projection.block_code == "coordinator_shutdown"
-                    && !self
-                        .ledger(id)?
-                        .read()
-                        .map_err(crate::error::to_io)?
-                        .iter()
-                        .rev()
-                        .find(|e| e.kind == "run_blocked")
-                        .is_some_and(|block| block.data.contains_key("aborted_by"))
+                    && projection.resume_policy == "restart"
                 {
                     interrupted.push(id.to_owned());
                 }

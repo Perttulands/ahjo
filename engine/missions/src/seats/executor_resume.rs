@@ -131,7 +131,7 @@ fn open() -> OpenDispatch {
         canceled: None,
         stopping: None,
         final_judge: false,
-        by_person: true,
+        may_ask_to_go_on: true,
         limits: Default::default(),
     }
 }
@@ -155,7 +155,7 @@ fn a_restart_never_asks_a_seat_that_stopped_short_to_go_on() {
     let error = reattach(
         &seats,
         OpenDispatch {
-            by_person: false,
+            may_ask_to_go_on: false,
             ..open()
         },
     )
