@@ -429,7 +429,7 @@ pub fn pane_text(engine: &Engine, session: &str) -> Option<String> {
 /// read it, one line per row, once its screen is read.
 pub fn session_text(sessions: &dyn ahjo_term::Sessions, session: &str) -> Option<String> {
     let listed = sessions.list();
-    let (pane, _, _) = *listed.iter().find(|s| s.name == session)?.panes.first()?;
+    let pane = listed.iter().find(|s| s.name == session)?.panes.first()?.id;
     let screen = sessions.screen(pane)?;
     let rows: Vec<String> = (screen.rows.iter())
         .map(|row| {
