@@ -4746,6 +4746,29 @@ fn a_session_is_renamed_where_its_name_is_shown(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
+/// Child process for the wheel journey: record input like a terminal
+/// application that owns its transcript on the alternate screen.
+#[test]
+fn wheel_codex_fixture() {
+    use std::io::{Read, Write};
+    let Some(path) = std::env::var_os("AHJO_TEST_CODEX_INPUT") else {
+        return;
+    };
+    let mut out = std::io::stdout().lock();
+    out.write_all(b"\x1b[?1049h\x1b[?1007hCodex ready").unwrap();
+    out.flush().unwrap();
+    let mut file = std::fs::File::create(path).unwrap();
+    let mut input = std::io::stdin().lock();
+    let mut bytes = [0; 256];
+    while let Ok(count) = input.read(&mut bytes) {
+        if count == 0 {
+            break;
+        }
+        file.write_all(&bytes[..count]).unwrap();
+        file.flush().unwrap();
+    }
+}
+
 /// An alternate-screen program that records its terminal input, with the
 /// foreground executable named as the real harness is named by tmux.
 fn wheel_codex(cx: &mut TestAppContext, before_attach: bool) {
@@ -4753,12 +4776,15 @@ fn wheel_codex(cx: &mut TestAppContext, before_attach: bool) {
         return;
     };
     let executable = running.fixture.join("codex");
-    std::fs::copy("/bin/cat", &executable).unwrap();
+    let test_binary = std::env::current_exe().unwrap();
+    std::fs::hard_link(&test_binary, &executable)
+        .or_else(|_| std::fs::copy(&test_binary, &executable).map(|_| ()))
+        .unwrap();
     let received = running.fixture.join("input");
     let launch = format!(
-        "stty raw -echo; printf '\\033[?1049h\\033[?1007hCodex ready'; exec '{}' > '{}'",
-        executable.display(),
-        received.display()
+        "stty raw -echo; exec env AHJO_TEST_CODEX_INPUT='{}' '{}' --exact wheel_codex_fixture --nocapture",
+        received.display(),
+        executable.display()
     );
     if before_attach {
         tmux(&running, &["send-keys", "-t", "alpha", &launch, "Enter"]);
