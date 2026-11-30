@@ -1,0 +1,11 @@
+[Unit]
+Description=Ahjo assistant MCP over Cloudflare (ahjo.perttuland.dev)
+After=network-online.target ahjo.service
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate --config /srv/ahjo/deploy/ahjo-mcp-tunnel.yml tunnel run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

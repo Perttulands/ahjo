@@ -21,7 +21,7 @@ pub const AREAS: &[Listing] = &[
 
 /// The tool sets the node serves besides its areas' servers, each at
 /// `/mcp/<name>`.
-pub const TOOL_SETS: &[ToolSet] = &[CHATGPT];
+pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, ASSISTANT];
 
 /// ChatGPT's: handing work to a coding agent and following it, the issues and the host, the images agents leave (screenshots, renders), and the rest of Swarm through `swarm_search`.
 /// The brain is left to Context Citadel's own connector, so ChatGPT has one
@@ -55,6 +55,45 @@ pub const CHATGPT: ToolSet = ToolSet {
         Every tool runs on the user's machine as the user. A handoff session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
+        To see a screenshot or render an agent made, file_list_images in the folder it \
+        saved to, then file_read_image, which gives the picture itself.",
+};
+
+/// A remote assistant's (Grok, Claude): ChatGPT's set plus the brain, since
+/// these clients reach the node through one connector. Published as
+/// `ahjo.perttuland.dev/mcp/assistant` behind Cloudflare Access (srv-nzg1.3).
+pub const ASSISTANT: ToolSet = ToolSet {
+    name: "assistant",
+    tools: &[
+        "project_search",
+        "handoff_launch",
+        "handoff_show",
+        "handoff_reply",
+        "session_list",
+        "issue_list",
+        "issue_search",
+        "issue_show",
+        "issue_create",
+        "host_show",
+        "file_list_images",
+        "file_read_image",
+        "brain_search",
+        "brain_read",
+        "brain_write",
+        "swarm_search",
+        "swarm_read",
+        "swarm_run",
+    ],
+    instructions: "Ahjo Swarm runs coding agents (Claude Code, Grok Build, Codex) in terminal \
+        sessions, handles Beads and GitHub issues, missions and services, and holds the \
+        company brain. To hand work to an agent: project_search, then handoff_launch with a \
+        brief that stands on its own; follow with handoff_show (wait long-polls) and answer \
+        with handoff_reply. swarm_search finds any other Swarm command; run it with \
+        swarm_read if it only reads, swarm_run if it changes something.\n\n\
+        Every tool runs on the user's machine as the user. A handoff session shows in the \
+        Swarm app, where the user can watch and type into it; its name is how to follow it \
+        later. session_list shows every session, including ones the user started. \
+        brain_search and brain_read find what we already know; brain_write saves a page. \
         To see a screenshot or render an agent made, file_list_images in the folder it \
         saved to, then file_read_image, which gives the picture itself.",
 };
