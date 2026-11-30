@@ -666,6 +666,12 @@ failure as the error shape on stderr: `{"error": {code, message}}`.
 Terminal sessions belong to the holder process, not to the node. Installing,
 upgrading or restarting Ahjo never stops a session.
 
+A mission run goes on across a restart too. Stopping the node leaves each
+working seat in its session and blocks the run as `coordinator_shutdown`. The
+next node reattaches to those seats without sending the work again, as it does
+after a crash. Only a block that a restart caused is taken up this way; any
+other block waits for the operator.
+
 When a node attaches a control client, tmux records the session as active.
 Ahjo keeps the pane's earlier output time until the pane writes again.
 

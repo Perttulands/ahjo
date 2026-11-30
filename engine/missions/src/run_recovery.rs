@@ -55,6 +55,12 @@ impl Coordinator {
                         crate::run_reattach::stage_completed(self, id, &mission, dispatch);
                     }
                 }
+                // A shutdown left this run's seats working; the restart
+                // takes them up again as it does after a crash. Every other
+                // block waits for a person.
+                if projection.block_code == "coordinator_shutdown" {
+                    interrupted.push(id.to_owned());
+                }
                 continue;
             }
             let events = self.ledger(id)?.read().map_err(crate::error::to_io)?;

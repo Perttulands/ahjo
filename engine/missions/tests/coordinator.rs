@@ -120,7 +120,7 @@ fn a_legacy_dispatch_is_migrated_and_the_run_still_replays() {
 }
 
 #[test]
-fn shutdown_block_with_completed_evidence_never_schedules_on_open() {
+fn shutdown_block_with_completed_evidence_keeps_it_on_open_without_sending_again() {
     struct CompletedOnly;
     impl Executor for CompletedOnly {
         fn execute_step(
@@ -167,23 +167,19 @@ fn shutdown_block_with_completed_evidence_never_schedules_on_open() {
             Err(e) => panic!("open: {e}"),
         }
     };
-    std::thread::sleep(Duration::from_millis(100));
-    let p = c.run(&id).unwrap();
-    assert_eq!(p.status, "blocked");
-    assert!(
-        !p.events
-            .iter()
-            .any(|e| e.kind == "run_resumed" || e.kind == "card_output" && e.card_id == "fmn_work")
-    );
-    std::fs::remove_file(
-        dir.0
-            .join("artifacts")
-            .join(&id)
-            .join("fmn_work/1/lab-completed.json"),
-    )
-    .unwrap();
-    c.resume(&id, Default::default()).unwrap();
+    // The restart caused this block, so the restart takes the run up again
+    // (ahjo-y33) and keeps the seat's finished work instead of sending it.
+    assert!(resumed_after_restart(&dir.0, &id));
     wait_final(&c, &id);
+    let p = c.run(&id).unwrap();
+    assert_eq!(p.status, "succeeded");
+    assert_eq!(
+        p.events
+            .iter()
+            .filter(|e| e.kind == "seat_dispatch")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -392,7 +388,8 @@ fn shutdown_deadline_covers_a_stalled_git_publication() {
         loop {
             match Coordinator::open(&root.0, settings.clone(), Box::new(LabExecutor)) {
                 Ok(c) => {
-                    assert_eq!(c.run(&id).unwrap().status, "blocked");
+                    assert!(shutdown_block_taken_up_by_restart(&root.0, &id));
+                    wait_final(&c, &id);
                     break;
                 }
                 Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
@@ -645,7 +642,8 @@ fn shutdown_timeout_keeps_the_writer_lock_until_worker_exits() {
             Err(e) => panic!("open: {e}"),
         }
     };
-    assert_eq!(c.run(&id).unwrap().status, "blocked");
+    assert!(shutdown_block_taken_up_by_restart(&dir.0, &id));
+    wait_final(&c, &id);
 }
 
 #[test]
@@ -2003,6 +2001,22 @@ fn resumed_after_restart(root: &std::path::Path, id: &str) -> bool {
         .unwrap()
         .iter()
         .any(|e| e.kind == "run_resumed" && e.actor == "ahjo:restart")
+}
+
+/// The stopped worker's own block landed before the next coordinator took
+/// the run up again: the lock kept the two apart.
+fn shutdown_block_taken_up_by_restart(root: &std::path::Path, id: &str) -> bool {
+    let events =
+        ahjo_mission_engine::Ledger::new(root.join("runs").join(format!("{id}.ndjson")), id)
+            .read()
+            .unwrap();
+    let block = events
+        .iter()
+        .position(|e| e.kind == "run_blocked" && e.data["code"] == "coordinator_shutdown");
+    let resume = events
+        .iter()
+        .position(|e| e.kind == "run_resumed" && e.actor == "ahjo:restart");
+    matches!((block, resume), (Some(block), Some(resume)) if block < resume)
 }
 
 #[tokio::test(flavor = "multi_thread")]
