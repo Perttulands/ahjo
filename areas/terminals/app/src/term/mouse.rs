@@ -14,6 +14,13 @@ pub enum Button {
     None,
 }
 
+/// A press goes to the program when it asked for the mouse, except a press
+/// on a link: that opens the link. Grok turns mouse reporting on
+/// (`mouse_any_flag`), and a path in its pane is still the reader's.
+pub fn click_reaches_the_program(mode: TermMode, on_a_link: bool) -> bool {
+    mode.intersects(TermMode::MOUSE_MODE) && !on_a_link
+}
+
 /// What the program asked to hear about.
 pub fn wants(mode: TermMode, motion: bool, held: bool) -> bool {
     if !motion {
@@ -90,6 +97,14 @@ mod tests {
         assert_eq!(moved, 2);
         assert_eq!(whole_lines(0.5, -0.25), (0, -0.25));
         assert_eq!(whole_lines(0., 3.), (3, 0.));
+    }
+
+    #[test]
+    fn a_click_on_a_link_stays_with_the_reader_when_the_program_has_the_mouse() {
+        let m = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert!(click_reaches_the_program(m, false));
+        assert!(!click_reaches_the_program(m, true));
+        assert!(!click_reaches_the_program(TermMode::empty(), false));
     }
 
     #[test]

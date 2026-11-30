@@ -2102,7 +2102,9 @@ impl Terminals {
             MouseButton::Right => mouse::Button::Right,
             _ => return,
         };
+        let on_link = e.button == MouseButton::Left && self.link_at(i, e.position).is_some();
         if let Some((mode, pane)) = self.mouse_mode(i, e.modifiers.shift)
+            && mouse::click_reaches_the_program(mode, on_link)
             && let Some((col, row, _)) = self.cell_at(i, e.position)
         {
             let mods = (e.modifiers.shift, e.modifiers.alt, e.modifiers.control);
@@ -2178,10 +2180,12 @@ impl Terminals {
         };
         let held = e.pressed_button.is_some();
         let program = self.mouse_mode(i, e.modifiers.shift);
-        // A link shows where the mouse is the reader's: no button held, and
-        // the program not listening to it (or Shift overriding it).
-        let link = (program.is_none() && !held)
-            .then(|| self.link_at(i, e.position))
+        // A link shows under the pointer, including while the program has
+        // the mouse: a click there opens it. Elsewhere the program hears
+        // the motion it asked for.
+        let at_link = self.link_at(i, e.position);
+        let link = (program.is_none() && !held || at_link.is_some())
+            .then_some(at_link)
             .flatten()
             .map(|(col, row, _)| (i, col, row));
         self.hover_link(link, cx);

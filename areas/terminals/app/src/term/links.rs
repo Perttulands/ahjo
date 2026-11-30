@@ -6,13 +6,15 @@
 //! The text is read the way it reads on screen: rows the terminal wrapped
 //! are one line, a wide character is one character in its two cells.
 //!
-//! Claude Code and Codex break long lines themselves, so a path they print
-//! often goes on over several rows with a hanging indentation: Claude Code
-//! at the edge of its box, in the middle of a name; Codex after a `/` or a
-//! `-`, or inside a name too long for a row. Such a break is taken out
-//! when the rows read as one path by the rules of [`Text::continues`],
-//! strict enough that prose after a path stays prose. A path cut off by
-//! the rows read is no link.
+//! Claude Code, Codex and Grok break long lines themselves, so a path they
+//! print often goes on over several rows with a hanging indentation: Claude
+//! Code at the edge of its box, in the middle of a name; Codex after a `/`
+//! or a `-`, or inside a name too long for a row; Grok on a five-space
+//! hanging indent, with a right-aligned clock on the paragraph's first row
+//! (`studio/touch/` then `10:41 PM`, and `media/archive/…` on the next row).
+//! Such a break is taken out when the rows read as one path by the rules of
+//! [`Text::continues`], strict enough that prose after a path stays prose.
+//! A path cut off by the rows read is no link.
 //!
 //! Some paths name their file only with the device's help, which the click
 //! asks for: one an agent shortened with `…` (`areas/termin…/x.rs`) is
@@ -271,8 +273,10 @@ impl Text {
         let mut k = 0;
         while k < self.chars.len() {
             if self.chars[k] == '\n'
-                && let Some(next) = self.continues(&chars, &cells, k)
+                && let Some((keep, next)) = self.continues(&chars, &cells, k)
             {
+                chars.truncate(keep);
+                cells.truncate(keep);
                 k = next;
                 continue;
             }
@@ -288,14 +292,17 @@ impl Text {
     /// goes on after the break at `k`, when the next row holds the rest of
     /// it. Every one of these holds:
     ///
-    /// - the row ends in a path with a slash in it, not shortened by `…`;
+    /// - the row ends in a path with a slash in it, not shortened by `…`
+    ///   (a right-aligned clock, `10:41 PM`, does not count as the end);
     /// - the next row starts, after its indentation, with more of a path,
     ///   not shortened by `…` either;
     /// - that indentation is where the row's text starts, where its text
-    ///   after a bullet starts, or where the path starts;
+    ///   after a bullet starts, where the path starts, or five columns
+    ///   further on (Grok's hanging indent);
     /// - the row could not have held the next row's first piece (up to
     ///   its first `/` or `-`, where programs break a path), give or take
-    ///   a program's own box ([`BOX_MARGIN`]);
+    ///   a program's own box ([`BOX_MARGIN`]); a clock on the row ends it
+    ///   where the clock starts;
     /// - the rest has a slash in it, completes the name of a file that the
     ///   row alone did not (`…_tes` then `ts.rs`, `out.lo` then `g`),
     ///   fills its own row to the edge, a name too long for one row that
@@ -304,16 +311,30 @@ impl Text {
     ///   (Codex's `more-` then `directory-` then `bbbb/long-`), so a file
     ///   named at the end of a row is not joined to the word that starts
     ///   the next.
-    fn continues(&self, before: &[char], cells: &[Option<Point>], k: usize) -> Option<usize> {
+    ///
+    /// Returns where the output is kept to, and where reading resumes.
+    /// A clock after the path is dropped; reading goes on at the rest of the path.
+    fn continues(
+        &self,
+        before: &[char],
+        cells: &[Option<Point>],
+        k: usize,
+    ) -> Option<(usize, usize)> {
         let line_start = before.iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
-        let r1 = (line_start..before.len())
+        let line = &before[line_start..];
+        let (content, clock) = without_clock(line);
+        let mut end_at = line_start + content;
+        while end_at > line_start && before[end_at - 1] == ' ' {
+            end_at -= 1;
+        }
+        let r1 = (line_start..end_at)
             .rev()
             .take_while(|&i| path_char(before[i]))
             .last()?;
         if r1 > 0 && before[r1 - 1] == '…' {
             return None;
         }
-        let head = &before[r1..];
+        let head = &before[r1..end_at];
         if !head.contains(&'/') {
             return None;
         }
@@ -324,11 +345,12 @@ impl Text {
             return None;
         }
         let rest = &t[from..to];
-        let end = cells[before.len() - 1]?;
+        let end = cells[end_at - 1]?;
         let indent = self.cells[from]?.column.0;
         let (lead, after_bullet) = self.margins[(end.line.0 - self.first.0) as usize];
         let path_at = cells[r1]?.column.0;
-        if indent != lead && Some(indent) != after_bullet && indent != path_at {
+        let hanging = indent == lead.saturating_add(5);
+        if indent != lead && Some(indent) != after_bullet && indent != path_at && !hanging {
             return None;
         }
         let piece = rest
@@ -336,7 +358,19 @@ impl Text {
             .position(|c| *c == '/' || *c == '-')
             .map_or(rest.len(), |i| i + 1);
         let slack = BOX_MARGIN.max(indent);
-        if end.column.0 + 1 + piece <= self.cols.saturating_sub(slack) {
+        let room = match clock {
+            Some(at) => cells
+                .get(line_start + at)
+                .copied()
+                .flatten()
+                .map(|p| p.column.0),
+            None => None,
+        };
+        let fits = match room {
+            Some(clock_at) => end.column.0 + 1 + piece <= clock_at,
+            None => end.column.0 + 1 + piece <= self.cols.saturating_sub(slack),
+        };
+        if fits {
             return None;
         }
         if !rest.contains(&'/') {
@@ -354,7 +388,7 @@ impl Text {
                 return None;
             }
         }
-        Some(from)
+        Some((end_at, from))
     }
 
     fn cells(&self, from: usize, len: usize) -> Vec<Point> {
@@ -721,9 +755,44 @@ fn relative_paths(t: &[char]) -> Vec<(usize, usize)> {
     out
 }
 
-/// A relative word that reads as a file: `./` or `../` before it, or a
-/// last name with an extension of letters and digits after a name with a
-/// letter in it.
+/// Where a row's text ends, and the index of a right-aligned clock in it
+/// (`10:41 PM`, `9:39 PM`), after a trailing box edge. The clock is not
+/// part of the text: Grok draws one at the end of a paragraph's first row.
+fn without_clock(line: &[char]) -> (usize, Option<usize>) {
+    let mut n = line.len();
+    while n > 0 && matches!(line[n - 1], ' ' | '│' | '┃') {
+        n -= 1;
+    }
+    let border = n;
+    let mut m = n;
+    if m >= 2 && (line[m - 2..m] == ['A', 'M'] || line[m - 2..m] == ['P', 'M']) {
+        m -= 2;
+        if m > 0 && line[m - 1] == ' ' {
+            m -= 1;
+        }
+    }
+    let mut k = m;
+    while k > 0 && line[k - 1].is_ascii_digit() {
+        k -= 1;
+    }
+    let minutes = k < m && m - k <= 2;
+    if !minutes || k < 3 || line[k - 1] != ':' {
+        return (border, None);
+    }
+    k -= 1;
+    let mut h = k;
+    while h > 0 && line[h - 1].is_ascii_digit() {
+        h -= 1;
+    }
+    if h == k || k - h > 2 || h == 0 || line[h - 1] != ' ' {
+        return (border, None);
+    }
+    (h, Some(h))
+}
+
+/// A relative word that reads as a file: `./` or `../` before it, a last
+/// name with an extension, or a directory of several parts (`studio/touch/media`,
+/// which `and/or` is not).
 fn names_a_file(word: &str) -> bool {
     if word.starts_with('/') || word.contains("//") {
         return false;
@@ -732,6 +801,14 @@ fn names_a_file(word: &str) -> bool {
         return true;
     }
     let last = word.rsplit('/').next().unwrap_or(word);
+    // A directory of several parts (`studio/touch/media`). A short file name
+    // (`rates/app/x.rs`) still has to pass the extension rule below.
+    if !last.contains('.')
+        && word.chars().filter(|c| *c == '/').count() >= 2
+        && word.chars().any(|c| c.is_alphabetic())
+    {
+        return true;
+    }
     let Some((base, ext)) = last.rsplit_once('.') else {
         return false;
     };
@@ -954,6 +1031,26 @@ mod tests {
             Target::Path("/srv/ahjo/c".into(), None)
         );
         assert_eq!(link(&s, 1, 4), None);
+    }
+
+    #[test]
+    fn grok_joins_a_path_broken_before_the_clock_on_a_hanging_indent() {
+        // A Grok Build pane (claude-iris, capture-pane): the paragraph's first
+        // row ends with a right-aligned clock, and the path continues on the
+        // next row at a five-space hanging indent.
+        let s = screen(
+            64,
+            3,
+            "from prompt-c.txt in studio/touch/     10:41 PM\n     media/archive/evidence/v2-base3/.\n",
+        );
+        let want = Target::Path("studio/touch/media/archive/evidence/v2-base3".into(), None);
+        assert_eq!(link(&s, 0, 24).map(|l| l.target), Some(want.clone()));
+        assert_eq!(link(&s, 1, 6).map(|l| l.target), Some(want));
+        // The bare name on the first row is its own link.
+        assert_eq!(
+            link(&s, 0, 5).map(|l| l.target),
+            Some(Target::Path("prompt-c.txt".into(), None))
+        );
     }
 
     #[test]
