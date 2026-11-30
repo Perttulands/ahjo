@@ -4196,7 +4196,7 @@ fn opening_a_session_sizes_it_with_another_node_following(cx: &mut TestAppContex
                 .find(|s| s.name == "alpha")?
                 .panes
                 .first()?
-                .0;
+                .id;
             second_sessions.screen(pane).map(|_| ())
         },
     ));
