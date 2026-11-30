@@ -277,7 +277,7 @@ async fn search(hub: Arc<Hub>, id: u32, query: String, outbox: mpsc::Sender<Vec<
     let panes = hub
         .sessions()
         .iter()
-        .flat_map(|s| s.panes.iter().map(|&(pane, _, _)| pane))
+        .flat_map(|s| s.panes.iter().map(|pane| pane.id))
         .filter_map(|id| {
             let (server, pane) = hub.pane(id)?;
             Some(Target {

@@ -281,10 +281,7 @@ impl Sent {
 pub struct SessionInfo {
     pub id: String,
     pub name: String,
-    /// (pane id, cols, rows)
-    pub panes: Vec<(PaneId, u16, u16)>,
-    /// Each pane’s foreground program, as reported by tmux.
-    pub pane_commands: Vec<(PaneId, String)>,
+    pub panes: Vec<PaneInfo>,
     /// Who holds the sizing seat through us, as given to [`Engine::claim`].
     pub seat: Option<u64>,
     /// `None` until tmux has told us.
@@ -296,6 +293,15 @@ pub struct SessionInfo {
     /// Whose tmux server it is on, if not the service user's own. Set by
     /// the server hub.
     pub user: Option<String>,
+}
+
+/// One pane's identity, dimensions and foreground program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneInfo {
+    pub id: PaneId,
+    pub cols: u16,
+    pub rows: u16,
+    pub command: String,
 }
 
 /// What makes a session not what it looks like (ADR-0017 decision 7).
@@ -533,17 +539,15 @@ impl Engine {
                 panes: session
                     .panes
                     .iter()
-                    .filter_map(|pane_id| {
-                        let (rows, cols) = state.panes.get(pane_id)?.screen.screen().size();
-                        Some((*pane_id, cols.get(), rows.get()))
-                    })
-                    .collect(),
-                pane_commands: session
-                    .panes
-                    .iter()
                     .filter_map(|id| {
-                        let command = &state.panes.get(id)?.command;
-                        (!command.is_empty()).then(|| (*id, command.clone()))
+                        let pane = state.panes.get(id)?;
+                        let (rows, cols) = pane.screen.screen().size();
+                        Some(PaneInfo {
+                            id: *id,
+                            cols: cols.get(),
+                            rows: rows.get(),
+                            command: pane.command.clone(),
+                        })
                     })
                     .collect(),
                 seat: session.seat,
@@ -1124,11 +1128,16 @@ async fn follow_when_needed(
     follow(shared, session, requests, supervisor).await;
 }
 
-type PaneSize = (PaneId, NonZeroU16, NonZeroU16, String);
+struct ListedPane {
+    id: PaneId,
+    cols: NonZeroU16,
+    rows: NonZeroU16,
+    command: String,
+}
 
 #[derive(Default)]
 struct Discovery {
-    panes: HashMap<String, Vec<PaneSize>>,
+    panes: HashMap<String, Vec<ListedPane>>,
     facts: HashMap<String, Facts>,
     activity: HashMap<String, SystemTime>,
 }
@@ -1190,7 +1199,12 @@ async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
             .panes
             .entry(session.to_owned())
             .or_default()
-            .push((id, cols, rows, command));
+            .push(ListedPane {
+                id,
+                cols,
+                rows,
+                command,
+            });
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(activity);
         found
             .activity
@@ -1213,7 +1227,13 @@ fn discover_unfollowed(shared: &Shared, session: &str, name: &str, found: &Disco
         return;
     }
     let mut changed = false;
-    for (id, cols, rows, command) in listed {
+    for ListedPane {
+        id,
+        cols,
+        rows,
+        command,
+    } in listed
+    {
         let (id, cols, rows) = (*id, *cols, *rows);
         let pane = state.panes.entry(id).or_insert_with(|| {
             changed = true;
@@ -1241,7 +1261,7 @@ fn discover_unfollowed(shared: &Shared, session: &str, name: &str, found: &Disco
             changed = true;
         }
     }
-    let ids: Vec<_> = listed.iter().map(|(id, _, _, _)| *id).collect();
+    let ids: Vec<_> = listed.iter().map(|pane| pane.id).collect();
     let before = state.panes.len();
     state
         .panes
@@ -2210,7 +2230,7 @@ fn on_reply(
             unreachable!("handled in follow_inner")
         }
         Pending::ListPanes if ok => {
-            let listed: Vec<PaneSize> = lines
+            let listed: Vec<ListedPane> = lines
                 .iter()
                 .filter_map(|line| {
                     let (dimensions, command) = line.split_once('\t').unwrap_or((line, ""));
@@ -2218,11 +2238,22 @@ fn on_reply(
                     let id = control::parse_pane(fields.next()?)?;
                     let cols = fields.next()?.parse().ok()?;
                     let rows = fields.next()?.parse().ok()?;
-                    Some((id, cols, rows, command.to_owned()))
+                    Some(ListedPane {
+                        id,
+                        cols,
+                        rows,
+                        command: command.to_owned(),
+                    })
                 })
                 .collect();
             let mut changed = false;
-            for (id, cols, rows, command) in &listed {
+            for ListedPane {
+                id,
+                cols,
+                rows,
+                command,
+            } in &listed
+            {
                 let (id, cols, rows) = (*id, *cols, *rows);
                 let pane = state.panes.entry(id).or_insert_with(|| {
                     changed = true;
@@ -2257,7 +2288,7 @@ fn on_reply(
                     changed = true;
                 }
             }
-            let listed_ids: Vec<PaneId> = listed.iter().map(|(id, _, _, _)| *id).collect();
+            let listed_ids: Vec<PaneId> = listed.iter().map(|pane| pane.id).collect();
             let before = state.panes.len();
             state
                 .panes

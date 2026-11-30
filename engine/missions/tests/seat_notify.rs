@@ -13,7 +13,7 @@ async fn a_message_is_not_pasted_into_a_pane_the_seat_no_longer_owns() {
     // Someone else's session now holds the pane id the seat recorded. The
     // fake proves no seat's identity, as a restarted server would not.
     fake.add("someone-else");
-    let pane = fake.list()[0].panes[0].0;
+    let pane = fake.list()[0].panes[0].id;
     let root = node.dir().join("seats");
     let engine: Arc<dyn Sessions> = fake.clone();
     let seats = LocalSeats::new(engine, &root, "local".into(), TranscriptRoots::from_host());

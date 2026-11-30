@@ -761,11 +761,20 @@ async fn a_client_sees_and_uses_another_users_server() {
     // holds both servers' panes when the engines synced first.
     let mut launcher = None;
     let mut both_listed = false;
+    let mut other_pane = None;
     until(&mut ws, "the launcher and both servers' sessions", |f| {
         let json = std::str::from_utf8(&f[1..]).unwrap();
         match f[0] {
             protocol::LAUNCHER => launcher = Some(json.to_owned()),
             protocol::SESSIONS => {
+                let sessions: Vec<Value> = serde_json::from_str(json).unwrap();
+                other_pane = sessions
+                    .iter()
+                    .find(|session| session["name"] == "theirs")
+                    .and_then(|session| session["panes"].as_array())
+                    .and_then(|panes| panes.first())
+                    .filter(|pane| pane["command"] == "sh")
+                    .cloned();
                 both_listed |= json.contains(r#"{"id":"$0","name":"mine","panes":[{"#)
                     && json.contains(&format!(
                         r#"{{"id":"$0@{user}","name":"theirs","user":"{user}","panes":[{{"#
@@ -773,7 +782,7 @@ async fn a_client_sees_and_uses_another_users_server() {
             }
             _ => {}
         }
-        launcher.is_some() && both_listed
+        launcher.is_some() && both_listed && other_pane.is_some()
     })
     .await;
     assert!(
@@ -788,6 +797,12 @@ async fn a_client_sees_and_uses_another_users_server() {
         .unwrap();
     let pane = theirs["panes"][0]["id"].as_u64().unwrap() as u32;
     assert_eq!(pane >> 24, 1, "the other server's pane carries its index");
+    let other_pane = other_pane.unwrap();
+    assert_eq!(other_pane["id"], pane);
+    assert_eq!(
+        other_pane["command"], "sh",
+        "command follows the remapped pane"
+    );
 
     // Typing into their pane reaches their server.
     ws.send(Message::Binary(

@@ -250,14 +250,14 @@ async fn session_summary(
     let panes = info
         .panes
         .iter()
-        .map(|&(id, cols, rows)| PaneSummary {
-            id,
-            cols,
-            rows,
+        .map(|pane| PaneSummary {
+            id: pane.id,
+            cols: pane.cols,
+            rows: pane.rows,
             waiting: info
                 .waiting
                 .iter()
-                .find(|(pane, _)| *pane == id)
+                .find(|(id, _)| *id == pane.id)
                 .map(|(_, question)| question.clone()),
         })
         .collect();
@@ -389,7 +389,7 @@ async fn search(ctx: Arc<Ctx>, args: SessionSearch) -> Result<SessionsSearched> 
     let sessions = ctx.hub.sessions();
     let panes = sessions
         .iter()
-        .flat_map(|s| s.panes.iter().map(|&(pane, _, _)| pane))
+        .flat_map(|s| s.panes.iter().map(|pane| pane.id))
         .filter_map(|id| {
             let (server, pane) = ctx.hub.pane(id)?;
             Some(Target {
@@ -413,7 +413,7 @@ async fn search(ctx: Arc<Ctx>, args: SessionSearch) -> Result<SessionsSearched> 
         .filter_map(|m| {
             let session = sessions
                 .iter()
-                .find(|s| s.panes.iter().any(|&(id, _, _)| id == m.pane))?;
+                .find(|s| s.panes.iter().any(|pane| pane.id == m.pane))?;
             Some(SessionMatch {
                 session: session.name.clone(),
                 pane: m.pane,
@@ -557,7 +557,7 @@ pub(crate) async fn target(
     let session = find(ctx, wanted)?;
     let pane = match pane {
         None => ctx.hub.active_pane(&session.id).await?,
-        Some(pane) if session.panes.iter().any(|&(id, _, _)| id == pane) => pane,
+        Some(pane) if session.panes.iter().any(|entry| entry.id == pane) => pane,
         Some(_) => bail!("session {wanted} has no such pane"),
     };
     Ok((session, pane))

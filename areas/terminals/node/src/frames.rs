@@ -32,16 +32,17 @@ pub fn sessions(sessions: &[SessionInfo], events: &HashMap<String, Event>, me: u
             push_json_string(&mut json, user);
         }
         json.push_str(",\"panes\":[");
-        for (j, (id, cols, rows)) in session.panes.iter().enumerate() {
+        for (j, pane) in session.panes.iter().enumerate() {
+            let (id, cols, rows) = (pane.id, pane.cols, pane.rows);
             if j > 0 {
                 json.push(',');
             }
             json.push_str(&format!("{{\"id\":{id},\"cols\":{cols},\"rows\":{rows}"));
-            if let Some((_, command)) = session.pane_commands.iter().find(|(pane, _)| pane == id) {
+            if !pane.command.is_empty() {
                 json.push_str(",\"command\":");
-                push_json_string(&mut json, command);
+                push_json_string(&mut json, &pane.command);
             }
-            if let Some((_, question)) = session.waiting.iter().find(|(pane, _)| pane == id) {
+            if let Some((_, question)) = session.waiting.iter().find(|(pane, _)| *pane == id) {
                 json.push_str(",\"waiting\":");
                 push_json_string(&mut json, question);
             }
@@ -223,8 +224,20 @@ mod tests {
                 SessionInfo {
                     id: "$0".into(),
                     name: "say \"hi\"\\\n".into(),
-                    panes: vec![(1, 80, 24), (2, 40, 24)],
-                    pane_commands: vec![],
+                    panes: vec![
+                        ahjo_term::engine::PaneInfo {
+                            id: 1,
+                            cols: 80,
+                            rows: 24,
+                            command: String::new(),
+                        },
+                        ahjo_term::engine::PaneInfo {
+                            id: 2,
+                            cols: 40,
+                            rows: 24,
+                            command: String::new(),
+                        },
+                    ],
                     seat: None,
                     facts: Some(Facts {
                         windows: 2,
@@ -245,7 +258,6 @@ mod tests {
                     id: "$1".into(),
                     name: "empty".into(),
                     panes: vec![],
-                    pane_commands: vec![],
                     seat: None,
                     facts: None,
                     activity: Activity::default(),
@@ -277,7 +289,6 @@ mod tests {
             id: "$0".into(),
             name: "a".into(),
             panes: vec![],
-            pane_commands: vec![],
             seat: Some(7),
             facts: None,
             activity: Activity::default(),

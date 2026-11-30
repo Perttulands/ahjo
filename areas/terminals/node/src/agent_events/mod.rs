@@ -278,7 +278,6 @@ mod tests {
                     id: (*id).into(),
                     name: String::new(),
                     panes: vec![],
-                    pane_commands: vec![],
                     seat: None,
                     facts: None,
                     activity: Default::default(),

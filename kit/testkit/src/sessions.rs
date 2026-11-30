@@ -81,8 +81,12 @@ impl FakeSessions {
         state.sessions.push(SessionInfo {
             id: id.clone(),
             name: name.to_owned(),
-            panes: vec![(pane, 100, 30)],
-            pane_commands: vec![],
+            panes: vec![ahjo_term::engine::PaneInfo {
+                id: pane,
+                cols: 100,
+                rows: 30,
+                command: String::new(),
+            }],
             seat: None,
             facts: None,
             activity: Activity::default(),
@@ -140,7 +144,7 @@ impl FakeSessions {
     fn named(&self, pane: PaneId) -> Option<SessionInfo> {
         let state = self.state.lock().unwrap();
         (state.sessions.iter())
-            .find(|s| s.panes.iter().any(|&(p, _, _)| p == pane))
+            .find(|s| s.panes.iter().any(|p| p.id == pane))
             .cloned()
     }
 }
@@ -171,7 +175,7 @@ impl Sessions for FakeSessions {
         Box::pin(async move {
             let state = self.state.lock().unwrap();
             match state.sessions.iter().find(|s| s.id == session) {
-                Some(s) => Ok(s.panes[0].0),
+                Some(s) => Ok(s.panes[0].id),
                 None => bail!("no session {session}"),
             }
         })

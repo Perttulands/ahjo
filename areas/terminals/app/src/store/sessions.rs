@@ -195,6 +195,21 @@ pub fn running(s: &Session) -> Running<'_> {
     }
 }
 
+/// The foreground program in a particular pane. Older nodes report only
+/// the session's active pane, which is unambiguous for a one-pane session.
+pub fn pane_program(session: &Session, pane: u32) -> Option<&str> {
+    let shown = session.panes.iter().find(|p| p.id == pane)?;
+    shown
+        .command
+        .as_deref()
+        .or_else(|| {
+            (session.panes.len() == 1)
+                .then_some(session.command.as_deref())
+                .flatten()
+        })
+        .map(program)
+}
+
 /// An agent runs in it: a known harness, or one that reports through its
 /// hooks. A shell or another program is not one.
 pub fn is_agent(s: &Session) -> bool {

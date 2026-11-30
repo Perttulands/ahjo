@@ -212,8 +212,8 @@ impl Hub {
             .iter()
             .find(|s| s.id == session)
             .with_context(|| format!("no session {session}"))?;
-        if let [(pane, _, _)] = info.panes.as_slice() {
-            return Ok(*pane);
+        if let [pane] = info.panes.as_slice() {
+            return Ok(pane.id);
         }
         let (server, id) = self.session(session)?;
         let panes = server
@@ -285,7 +285,10 @@ impl Hub {
                 session.panes = session
                     .panes
                     .into_iter()
-                    .filter_map(|(id, cols, rows)| Some((self.pane_id(server, id)?, cols, rows)))
+                    .filter_map(|mut pane| {
+                        pane.id = self.pane_id(server, pane.id)?;
+                        Some(pane)
+                    })
                     .collect();
                 session.waiting = session
                     .waiting
