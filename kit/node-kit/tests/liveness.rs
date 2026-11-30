@@ -72,8 +72,8 @@ fn holding(_: &Setup) -> anyhow::Result<Built> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_silent_client_is_let_go_and_an_answering_one_kept() {
     ahjo_node_kit::set_liveness(Duration::from_millis(100), Duration::from_millis(400));
-    let dir = std::env::temp_dir().join(format!("ahjo-liveness-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp_dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir.path().to_path_buf();
     let listing = Listing {
         name: "holding",
         kinds: KINDS,
