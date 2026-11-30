@@ -204,6 +204,7 @@ pub enum SessionHarness {
     ClaudeCode,
     OpenaiCodex,
     Pi,
+    GrokBuild,
     None,
 }
 

@@ -123,6 +123,7 @@ pub fn harness_label(id: &str) -> String {
         "codex" => "Codex".into(),
         "shell" => "Shell".into(),
         "pi" => "Pi".into(),
+        "grok-build" | "grok" => "Grok Build".into(),
         other => {
             let mut c = other.chars();
             c.next()
@@ -451,6 +452,7 @@ mod tests {
         assert_eq!(command_line("claude", " --x "), "claude --x");
         assert_eq!(command_line("", "--x"), "");
         assert_eq!(harness_label("claude-code"), "Claude Code");
+        assert_eq!(harness_label("grok-build"), "Grok Build");
     }
 
     #[test]

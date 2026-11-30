@@ -1,5 +1,5 @@
-//! The harnesses a seat can run, the efforts each accepts, and the Codex
-//! models this host knows.
+//! The harnesses a seat can run, the efforts each accepts, and the Codex and
+//! Grok models this host knows.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use serde::Deserialize;
 struct HarnessOptions {
     id: Harness,
     /// What the CLI's effort flag accepts: `claude --effort`, Codex's
-    /// `model_reasoning_effort`, Pi's thinking level.
+    /// `model_reasoning_effort`, Pi's thinking level, Grok's `--effort`.
     efforts: &'static [Effort],
 }
 
@@ -45,6 +45,10 @@ const HARNESSES: &[HarnessOptions] = &[
             Effort::Max,
         ],
     },
+    HarnessOptions {
+        id: Harness::GrokBuild,
+        efforts: &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh],
+    },
 ];
 
 /// A harness as the operator may name it: the UI's word (`Claude`,
@@ -53,6 +57,7 @@ pub fn harness_id(name: &str) -> String {
     match name.trim().to_lowercase().as_str() {
         "claude" => "claude-code".into(),
         "codex" => "openai-codex".into(),
+        "grok" => "grok-build".into(),
         other => other.into(),
     }
 }
@@ -63,6 +68,7 @@ pub fn harness_word(id: &str) -> &str {
         "claude-code" => "Claude",
         "openai-codex" => "Codex",
         "pi" => "Pi",
+        "grok-build" => "Grok",
         other => other,
     }
 }
@@ -122,10 +128,12 @@ fn effort_policy_text() -> String {
 }
 
 /// What this host knows about harness models: the efforts each Codex model
-/// accepts, from the Codex CLI's model cache.
+/// accepts, from the Codex CLI's model cache, and each Grok model's
+/// `reasoning_efforts`, from Grok's cache.
 #[derive(Debug, Default)]
 pub struct Harnesses {
     codex_models: Vec<CodexModel>,
+    grok_models: Vec<GrokModel>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,19 +156,123 @@ struct CodexCache {
     models: Vec<CodexModel>,
 }
 
+#[derive(Debug)]
+struct GrokModel {
+    id: String,
+    efforts: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct GrokCache {
+    #[serde(default)]
+    models: GrokModelList,
+}
+
+/// Object order in `models_cache.json`, not a sorted map.
+#[derive(Default)]
+struct GrokModelList(Vec<GrokModel>);
+
+impl<'de> Deserialize<'de> for GrokModelList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = GrokModelList;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a map of Grok models")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut models = Vec::new();
+                while let Some((key, value)) = map.next_entry::<String, GrokModelBody>()? {
+                    let id = if value.info.id.is_empty() {
+                        key
+                    } else {
+                        value.info.id
+                    };
+                    if value.info.hidden || id.is_empty() {
+                        continue;
+                    }
+                    let efforts = value
+                        .info
+                        .reasoning_efforts
+                        .iter()
+                        .filter_map(|level| {
+                            let raw = if level.value.is_empty() {
+                                level.id.as_str()
+                            } else {
+                                level.value.as_str()
+                            };
+                            raw.parse::<Effort>()
+                                .ok()
+                                .filter(|effort| !effort.is_unset())
+                                .map(|effort| effort.to_string())
+                        })
+                        .collect();
+                    models.push(GrokModel { id, efforts });
+                }
+                Ok(GrokModelList(models))
+            }
+        }
+        deserializer.deserialize_map(Visit)
+    }
+}
+
+#[derive(Deserialize)]
+struct GrokModelBody {
+    #[serde(default)]
+    info: GrokInfo,
+}
+
+#[derive(Deserialize, Default)]
+struct GrokInfo {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
+    reasoning_efforts: Vec<GrokEffort>,
+}
+
+#[derive(Deserialize, Default)]
+struct GrokEffort {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    value: String,
+}
+
 impl Harnesses {
-    /// Reads `$CODEX_HOME/models_cache.json` (default `~/.codex`). A missing
-    /// or malformed cache means no known Codex models.
+    /// Reads `$CODEX_HOME/models_cache.json` (default `~/.codex`) and
+    /// `$GROK_HOME/models_cache.json` (default `~/.grok`). A missing or
+    /// malformed cache means no known models for that harness.
     pub fn from_host() -> Harnesses {
-        codex_home().map_or_else(Harnesses::default, |home| Harnesses::from_codex_home(&home))
+        Harnesses {
+            codex_models: codex_home()
+                .and_then(|home| read_codex_cache(&home))
+                .unwrap_or_default(),
+            grok_models: grok_home()
+                .and_then(|home| read_grok_cache(&home))
+                .unwrap_or_default(),
+        }
     }
 
     /// Reads the model cache in a Codex home directory.
     pub fn from_codex_home(home: &Path) -> Harnesses {
-        let cache = std::fs::read(home.join("models_cache.json")).ok();
-        let cache: Option<CodexCache> = cache.and_then(|raw| serde_json::from_slice(&raw).ok());
         Harnesses {
-            codex_models: cache.map(|cache| cache.models).unwrap_or_default(),
+            codex_models: read_codex_cache(home).unwrap_or_default(),
+            ..Harnesses::default()
+        }
+    }
+
+    /// Reads the model cache in a Grok home directory.
+    pub fn from_grok_home(home: &Path) -> Harnesses {
+        Harnesses {
+            grok_models: read_grok_cache(home).unwrap_or_default(),
+            ..Harnesses::default()
         }
     }
 
@@ -214,6 +326,19 @@ impl Harnesses {
                         .levels
                         .iter()
                         .filter_map(|level| level.effort.parse::<Effort>().ok())
+                        .filter(|effort| !effort.is_unset())
+                        .collect(),
+                })
+                .collect(),
+            "grok-build" => self
+                .grok_models
+                .iter()
+                .map(|m| HarnessModel {
+                    id: m.id.clone(),
+                    efforts: m
+                        .efforts
+                        .iter()
+                        .filter_map(|effort| effort.parse::<Effort>().ok())
                         .filter(|effort| !effort.is_unset())
                         .collect(),
                 })
@@ -308,34 +433,68 @@ impl Harnesses {
     }
 
     /// The models a harness is known to offer here, when that can be known:
-    /// Claude's names and Codex's cached list. Claude also takes a full
-    /// `claude-…` id.
+    /// Claude's names, and Codex's or Grok's cached list. Claude also takes
+    /// a full `claude-…` id. An empty model means the harness default.
     fn offered(&self, harness: &str) -> Option<Vec<String>> {
         let ids: Vec<String> = self.models(harness).into_iter().map(|m| m.id).collect();
         match harness {
-            "openai-codex" if !ids.is_empty() => Some(ids),
+            "openai-codex" | "grok-build" if !ids.is_empty() => Some(ids),
             "claude-code" => Some(ids),
             _ => None,
         }
     }
 
     fn model_efforts(&self, harness: &str, model: &str) -> Option<Vec<String>> {
-        if harness != "openai-codex" || model.is_empty() {
+        if model.is_empty() {
             return None;
         }
-        let known = self.codex_models.iter().find(|m| m.slug == model)?;
-        let efforts: Vec<_> = (known.levels.iter())
-            .filter(|level| !level.effort.is_empty())
-            .map(|level| level.effort.clone())
-            .collect();
+        let efforts = match harness {
+            "openai-codex" => {
+                let known = self.codex_models.iter().find(|m| m.slug == model)?;
+                known
+                    .levels
+                    .iter()
+                    .filter(|level| !level.effort.is_empty())
+                    .map(|level| level.effort.clone())
+                    .collect::<Vec<_>>()
+            }
+            "grok-build" => self
+                .grok_models
+                .iter()
+                .find(|m| m.id == model)?
+                .efforts
+                .clone(),
+            _ => return None,
+        };
         (!efforts.is_empty()).then_some(efforts)
     }
+}
+
+fn read_codex_cache(home: &Path) -> Option<Vec<CodexModel>> {
+    let raw = std::fs::read(home.join("models_cache.json")).ok()?;
+    serde_json::from_slice::<CodexCache>(&raw)
+        .ok()
+        .map(|cache| cache.models)
+}
+
+fn read_grok_cache(home: &Path) -> Option<Vec<GrokModel>> {
+    let raw = std::fs::read(home.join("models_cache.json")).ok()?;
+    serde_json::from_slice::<GrokCache>(&raw)
+        .ok()
+        .map(|cache| cache.models.0)
 }
 
 fn codex_home() -> Option<PathBuf> {
     match std::env::var_os("CODEX_HOME") {
         Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
         _ => Some(crate::store::home_dir()?.join(".codex")),
+    }
+}
+
+fn grok_home() -> Option<PathBuf> {
+    match std::env::var_os("GROK_HOME") {
+        Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
+        _ => Some(crate::store::home_dir()?.join(".grok")),
     }
 }
 
@@ -445,6 +604,74 @@ mod tests {
                 .message
                 .contains("needs an effort")
         );
+        assert_eq!(harness_id("grok"), "grok-build");
+        assert_eq!(harness_word("grok-build"), "Grok");
+    }
+
+    #[test]
+    fn a_known_grok_model_narrows_the_efforts() {
+        let home = std::env::temp_dir().join(format!("ahjo-7en-grok-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("models_cache.json"),
+            r#"{"models":{"grok-4.7":{"api_key":"secret","info":{"id":"grok-4.7","hidden":false,"reasoning_efforts":[{"id":"xhigh","value":"xhigh"},{"value":"high"},{"id":"none","value":"none"}]}},"secret-model":{"info":{"id":"","hidden":true,"reasoning_efforts":[{"value":"low"}]}},"grok-4.5":{"info":{"reasoning_efforts":[{"id":"high","value":"high"},{"id":"low","value":"low"}]}}}}"#,
+        )
+        .unwrap();
+        let harnesses = Harnesses::from_grok_home(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        let models = harnesses.models("grok-build");
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["grok-4.7", "grok-4.5"]
+        );
+        assert_eq!(
+            models[0]
+                .efforts
+                .iter()
+                .map(|effort| effort.to_string())
+                .collect::<Vec<_>>(),
+            ["xhigh", "high"]
+        );
+        assert_eq!(
+            harnesses.check("seat", "grok-build", "grok-4.5", "low"),
+            Ok(())
+        );
+        assert_eq!(
+            harnesses
+                .check("seat", "grok-build", "grok-4.5", "xhigh")
+                .unwrap_err()
+                .message,
+            r#"seat effort "xhigh" is not one grok-4.5 accepts; use high, low"#
+        );
+        assert_eq!(
+            harnesses.check("seat", "grok-build", "grok-9", "xhigh"),
+            Ok(())
+        );
+        assert_eq!(
+            harnesses
+                .check_offered("seat", "grok-build", "grok-9", "low")
+                .unwrap_err()
+                .message,
+            r#"seat model "grok-9" is not one Grok offers on this node; use grok-4.7, grok-4.5, or leave it empty for the harness's default"#
+        );
+        assert_eq!(
+            harnesses.check_offered("seat", "grok-build", "", "medium"),
+            Ok(())
+        );
+        assert_eq!(
+            Harnesses::default().check_offered("seat", "grok-build", "grok-9", "low"),
+            Ok(())
+        );
+        assert_eq!(
+            Harnesses::default()
+                .check("seat", "grok-build", "", "max")
+                .unwrap_err()
+                .message,
+            r#"seat effort "max" is not one grok-build accepts; use low, medium, high, xhigh"#
+        );
     }
 }
 
@@ -455,7 +682,7 @@ mod tokens;
 mod transcript;
 
 pub use adapter::{
-    Claude, Codex, HarnessAdapter, Keys, Launch, Pi, Pointer, SeatBinding, Shell, TokenUsage,
+    Claude, Codex, Grok, HarnessAdapter, Keys, Launch, Pi, Pointer, SeatBinding, Shell, TokenUsage,
     TranscriptRoots, Turn, TurnState,
 };
 

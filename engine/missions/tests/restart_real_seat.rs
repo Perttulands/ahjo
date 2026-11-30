@@ -100,6 +100,7 @@ fn coordinator(node: &Node, server: &Server, root: &Path) -> Coordinator {
                 claude: server.dir().join("claude-projects"),
                 codex: server.dir().join("codex-sessions"),
                 pi: server.dir().join("pi-sessions"),
+                grok: server.dir().join("grok-sessions"),
             },
         );
         Box::new(SeatExecutor::new(

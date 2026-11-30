@@ -146,6 +146,7 @@ mission_enum! {
         ClaudeCode => "claude-code",
         OpenAiCodex => "openai-codex",
         Pi => "pi",
+        GrokBuild => "grok-build",
     }
 }
 

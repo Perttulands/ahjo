@@ -88,6 +88,7 @@ fn kind_of(command: &str) -> Option<Harness> {
         p if p.contains("claude") => Some(Harness::Claude),
         p if p.contains("codex") => Some(Harness::Codex),
         "pi" => Some(Harness::Pi),
+        "grok" => Some(Harness::Grok),
         _ => None,
     }
 }
@@ -155,6 +156,7 @@ pub(crate) async fn session_state(ctx: &Ctx, info: &SessionInfo) -> (SessionHarn
         Some(Harness::Claude) => SessionHarness::ClaudeCode,
         Some(Harness::Codex) => SessionHarness::OpenaiCodex,
         Some(Harness::Pi) => SessionHarness::Pi,
+        Some(Harness::Grok) => SessionHarness::GrokBuild,
         None => SessionHarness::None,
     };
     (harness, state)
@@ -599,6 +601,8 @@ mod tests {
         assert_eq!(kind_of("C:\\tools\\codex.exe"), Some(Harness::Codex));
         assert_eq!(kind_of("bash"), None);
         assert_eq!(kind_of("pi"), Some(Harness::Pi));
+        assert_eq!(kind_of("/home/user/.local/bin/grok"), Some(Harness::Grok));
+        assert_eq!(kind_of("grok.exe"), Some(Harness::Grok));
     }
 
     #[test]

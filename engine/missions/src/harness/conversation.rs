@@ -125,7 +125,7 @@ pub(super) fn replaced(
                 Ok(None)
             }
         }
-        Harness::Pi => Ok(None),
+        Harness::Pi | Harness::Grok => Ok(None),
     }
 }
 

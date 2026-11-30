@@ -50,8 +50,8 @@ notes on how it has done.
 _Avoid_: role, character
 
 **Harness**:
-The program an agent runs in, such as Claude Code or Codex, and the files in
-a folder that shape it.
+The program an agent runs in, such as Claude Code, Codex or Grok Build, and
+the files in a folder that shape it.
 
 **Session**:
 A tmux session. During a run, a seat's agent works in one.

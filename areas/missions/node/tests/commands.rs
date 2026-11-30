@@ -295,7 +295,10 @@ async fn mission_command_schemas_and_cli_help_match_the_document_surface() {
         ("kind", &["", "text", "file", "folder"]),
         ("human_channel", &["", "notify", "session"]),
         ("when_spent", &["", "stop", "best", "fail"]),
-        ("harness", &["", "claude-code", "openai-codex", "pi"]),
+        (
+            "harness",
+            &["", "claude-code", "openai-codex", "pi", "grok-build"],
+        ),
         (
             "effort",
             &["", "low", "medium", "high", "xhigh", "max", "ultra"],

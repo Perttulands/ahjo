@@ -6,6 +6,7 @@ pub enum Harness {
     Claude,
     Codex,
     Pi,
+    Grok,
 }
 
 fn lines(screen: &Screen) -> Vec<String> {
@@ -34,7 +35,7 @@ fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
     let glyph = match harness {
         Harness::Claude => '❯',
         Harness::Codex => '›',
-        Harness::Pi => return None,
+        Harness::Pi | Harness::Grok => return None,
     };
     let start = rows
         .iter()
@@ -64,6 +65,11 @@ pub fn working(harness: Harness, screen: &Screen) -> bool {
     let rows = lines(screen);
     if harness == Harness::Pi {
         return pi_editor(&rows).unwrap_or(false);
+    }
+    // The opt-in banner sits between Grok's spinner and its composer, so the
+    // status is not the row above the editor.
+    if harness == Harness::Grok {
+        return rows.iter().any(|line| working_line(Harness::Grok, line));
     }
     let status = prompt_row(harness, &rows)
         .and_then(|row| status_above(&rows, row))
@@ -105,6 +111,7 @@ fn working_line(harness: Harness, line: &str) -> bool {
                 .iter()
                 .any(|s| line.contains(s))
         }
+        Harness::Grok => line.contains("Waiting for response") || line.contains("Ctrl+c:cancel"),
     }
 }
 fn plain_rule(line: &str) -> bool {
@@ -143,8 +150,64 @@ fn pi_editor(lines: &[String]) -> Option<bool> {
 /// Text in the active editor, with wrapping and placeholder whitespace
 /// removed. `None` means the cursor is not known to be in an editor.
 /// Callers must also check `ready` before pasting or submitting text.
+/// The composer is the last `❯` row. History uses the same glyph, and the
+/// composer draws it inside a box (`│ ❯`), not in the first cell.
+fn grok_editor_row(rows: &[String]) -> Option<usize> {
+    rows.iter().rposition(|line| {
+        let line = line.trim();
+        line.contains('❯') && (line.starts_with('│') || line.starts_with('❯'))
+    })
+}
+
+fn box_drawing(c: char) -> bool {
+    matches!(
+        c,
+        '│' | '┃'
+            | '╭'
+            | '╮'
+            | '╯'
+            | '╰'
+            | '─'
+            | '━'
+            | '┌'
+            | '┐'
+            | '└'
+            | '┘'
+            | '├'
+            | '┤'
+            | '┬'
+            | '┴'
+            | '┼'
+    )
+}
+
+fn grok_input(rows: &[String]) -> Option<String> {
+    let start = grok_editor_row(rows)?;
+    let line = &rows[start];
+    let at = line.rfind('❯')?;
+    let mut text: String = line[at + '❯'.len_utf8()..]
+        .chars()
+        .filter(|c| !box_drawing(*c))
+        .collect();
+    for line in rows.iter().skip(start + 1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('╰')
+            || trimmed.starts_with('└')
+            || trimmed.starts_with('─')
+        {
+            break;
+        }
+        text.extend(trimmed.chars().filter(|c| !box_drawing(*c)));
+    }
+    Some(rendered(&text))
+}
+
 pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let rows = lines(screen);
+    if harness == Harness::Grok {
+        return grok_input(&rows);
+    }
     if harness == Harness::Pi {
         let bottom = rows.iter().rposition(|line| plain_rule(line))?;
         let top = (0..bottom).rev().find(|&i| {
@@ -163,7 +226,7 @@ pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let glyph = match harness {
         Harness::Claude => "❯",
         Harness::Codex => "›",
-        Harness::Pi => unreachable!(),
+        Harness::Pi | Harness::Grok => unreachable!(),
     };
     for top in (0..=cursor).rev() {
         let row = &screen.rows[top];
@@ -198,13 +261,16 @@ pub fn input_clear(harness: Harness, screen: &Screen) -> bool {
     if !ready(harness, screen) || input(harness, screen).as_deref() != Some("") {
         return false;
     }
-    harness == Harness::Pi || screen.cursor.column == 2
+    harness == Harness::Pi || harness == Harness::Grok || screen.cursor.column == 2
 }
 /// Whether a ready input is visible, even when it contains operator text.
 pub fn ready(harness: Harness, screen: &Screen) -> bool {
     let rows = lines(screen);
     if harness == Harness::Pi {
         return pi_editor(&rows).is_some_and(|busy| !busy);
+    }
+    if harness == Harness::Grok {
+        return grok_editor_row(&rows).is_some() && !working(harness, screen);
     }
     let Some(prompt) = prompt_row(harness, &rows) else {
         return false;
@@ -230,7 +296,7 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
         Harness::Claude => !["Quick safety check", "Yes, I trust this folder"]
             .iter()
             .any(|s| area.contains(s)),
-        Harness::Pi => unreachable!(),
+        Harness::Pi | Harness::Grok => unreachable!(),
     }
 }
 /// Recognizes a first-use dialog. The caller must also ensure that no brief
@@ -261,6 +327,11 @@ pub fn trust_dialog(harness: Harness, screen: &Screen) -> bool {
             text.contains("Do you trust the contents of this directory?")
                 && text.contains("1. Yes, continue")
                 || text.contains("Trust this folder?") && text.contains("1. Trust and continue")
+        }
+        Harness::Grok => {
+            grok_editor_row(&rows).is_none()
+                && text.contains("Do you trust the contents of this directory?")
+                && text.contains("Yes, proceed")
         }
         Harness::Pi => false,
     }
@@ -418,5 +489,35 @@ mod tests {
         let pi = screen("The manual quotes escape to cancel.\n────────\n\n────────\n/work");
         assert!(!working(Harness::Pi, &pi));
         assert!(ready(Harness::Pi, &pi));
+    }
+
+    #[test]
+    fn grok_is_ready_at_its_boxed_composer_and_working_while_a_turn_runs() {
+        let idle = screen(
+            "❯ old prompt\n╭box\n│ ❯\n╰ Grok 4.7 (low) · always-approve\nShift+Tab:mode │ Ctrl+x:shortcuts",
+        );
+        assert_eq!(input(Harness::Grok, &idle).as_deref(), Some(""));
+        assert!(ready(Harness::Grok, &idle));
+        assert!(input_clear(Harness::Grok, &idle));
+        assert!(!working(Harness::Grok, &idle));
+        let typed = screen("│ ❯ pong │\n╰");
+        assert_eq!(input(Harness::Grok, &typed).as_deref(), Some("pong"));
+        let wrapped = screen("│ ❯ hello\n│ world\n╰");
+        assert_eq!(
+            input(Harness::Grok, &wrapped).as_deref(),
+            Some("helloworld")
+        );
+        let busy = screen("❯ old prompt\n⠧ Waiting for response… 0.9s\n│ ❯\nCtrl+c:cancel");
+        assert!(working(Harness::Grok, &busy));
+        assert!(!ready(Harness::Grok, &busy));
+        assert!(!input_clear(Harness::Grok, &busy));
+        let dialog = screen(
+            "Do you trust the contents of this directory?\n/tmp/work\nYes, proceed                 y\nNo, quit                     n",
+        );
+        assert!(trust_dialog(Harness::Grok, &dialog));
+        assert_eq!(input(Harness::Grok, &dialog), None);
+        assert!(!ready(Harness::Grok, &dialog));
+        let quoted = screen("Do you trust the contents of this directory?\nYes, proceed\n│ ❯\n");
+        assert!(!trust_dialog(Harness::Grok, &quoted));
     }
 }

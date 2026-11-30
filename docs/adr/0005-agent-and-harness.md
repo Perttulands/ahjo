@@ -10,9 +10,10 @@ that a misleading name makes agents misread the data.
 An **agent** is a named, reusable setup: instructions, harness, model, effort,
 and notes on how it has done. It is one file, `missions/agents/<id>.toml`, made
 and improved with `ahjo agent list|show|create|edit|delete`, and seats name an
-agent. A **harness** is the program an agent runs in (Claude Code, Codex) and
-what shapes it in a folder: instruction files, skills, hooks and settings. That
-is the harness area (`areas/harness`, `ahjo harness`, the Harness tab).
+agent. A **harness** is the program an agent runs in (Claude Code, Codex, Pi,
+Grok Build) and what shapes it in a folder: instruction files, skills, hooks
+and settings. That is the harness area (`areas/harness`, `ahjo harness`, the
+Harness tab).
 `GLOSSARY.md` holds both words.
 
 ## Why

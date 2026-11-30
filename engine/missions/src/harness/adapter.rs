@@ -31,6 +31,7 @@ pub struct TranscriptRoots {
     pub claude: PathBuf,
     pub codex: PathBuf,
     pub pi: PathBuf,
+    pub grok: PathBuf,
 }
 impl TranscriptRoots {
     /// Native transcript locations, respecting the harnesses' environment overrides.
@@ -48,10 +49,15 @@ impl TranscriptRoots {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".pi/agent"));
+        let grok = std::env::var_os("GROK_HOME")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".grok"));
         Self {
             claude: claude.join("projects"),
             codex: codex.join("sessions"),
             pi: pi.join("sessions"),
+            grok: grok.join("sessions"),
         }
     }
 }
@@ -148,6 +154,7 @@ pub trait HarnessAdapter: Send + Sync {
 pub struct Claude;
 pub struct Codex;
 pub struct Pi;
+pub struct Grok;
 macro_rules! adapter {
     ($name:ident, $kind:expr) => {
         impl HarnessAdapter for $name {
@@ -224,3 +231,4 @@ macro_rules! adapter {
 adapter!(Claude, Harness::Claude);
 adapter!(Codex, Harness::Codex);
 adapter!(Pi, Harness::Pi);
+adapter!(Grok, Harness::Grok);

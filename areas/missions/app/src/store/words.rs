@@ -52,6 +52,7 @@ pub fn harness_name(harness: &str) -> String {
         "claude-code" | "claude" => "Claude".into(),
         "openai-codex" | "codex" => "Codex".into(),
         "pi" => "Pi".into(),
+        "grok-build" | "grok" => "Grok".into(),
         "" => "no harness".into(),
         other => other.into(),
     }

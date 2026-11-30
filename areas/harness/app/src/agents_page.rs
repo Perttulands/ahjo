@@ -85,7 +85,8 @@ impl AgentsPage {
         let fields = Fields {
             name: cx.new(|cx| TextField::new(cx, "Name")),
             instructions: cx.new(|cx| TextField::new(cx, "Instructions").prose()),
-            harness: cx.new(|cx| TextField::new(cx, "claude-code, openai-codex, or pi")),
+            harness: cx
+                .new(|cx| TextField::new(cx, "claude-code, openai-codex, pi, or grok-build")),
             model: cx.new(|cx| TextField::new(cx, "Harness default")),
             effort: cx.new(|cx| TextField::new(cx, "low, medium, high, xhigh, max, or ultra")),
         };

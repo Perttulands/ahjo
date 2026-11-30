@@ -47,6 +47,14 @@ pub const TOOLS: &[Tool] = &[
         skills: Some("agents"),
     },
     Tool {
+        id: "grok",
+        name: "Grok Build",
+        command: "grok",
+        credentials: ".grok/auth.json",
+        settings: &[".grok/config.toml"],
+        skills: Some("agents"),
+    },
+    Tool {
         id: "gh",
         name: "GitHub CLI",
         command: "gh",
@@ -125,6 +133,7 @@ fn credentials_present(
             "PI_CODING_AGENT_DIR",
             "auth.json",
         ),
+        "grok" => (&["XAI_API_KEY"], "GROK_HOME", "auth.json"),
         _ => (&[], "", ""),
     };
     if tokens.iter().any(|name| env(name).is_some()) {
@@ -187,13 +196,38 @@ mod tests {
             dir: dir.clone(),
             path: vec![],
         };
-        let gh = &TOOLS[3];
+        let gh = TOOLS.iter().find(|tool| tool.id == "gh").unwrap();
         assert!(credentials_present(&home, gh, |key| (key == "GH_TOKEN")
             .then(|| "secret".into())));
         assert!(credentials_present(&home, gh, |key| (key
             == "GH_CONFIG_DIR")
             .then(|| config.clone().into_os_string())));
         assert!(!credentials_present(&home, gh, |_| None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn grok_checks_the_token_and_home_override_without_reading_the_file() {
+        let dir = std::env::temp_dir().join(format!("ahjo-7en-grok-auth-{}", std::process::id()));
+        let grok_home = dir.join("home");
+        std::fs::create_dir_all(&grok_home).unwrap();
+        std::fs::write(grok_home.join("auth.json"), "secret").unwrap();
+        let home = Home {
+            dir: dir.clone(),
+            path: vec![],
+        };
+        let grok = TOOLS.iter().find(|tool| tool.id == "grok").unwrap();
+        assert!(credentials_present(&home, grok, |key| (key
+            == "XAI_API_KEY")
+            .then(|| "secret".into())));
+        assert!(credentials_present(&home, grok, |key| (key == "GROK_HOME")
+            .then(|| grok_home.clone().into_os_string())));
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(!credentials_present(&home, grok, |key| (key
+            == "GROK_HOME")
+            .then(|| empty.clone().into_os_string())));
+        assert!(!credentials_present(&home, grok, |_| None));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

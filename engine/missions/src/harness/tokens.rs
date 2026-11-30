@@ -146,6 +146,34 @@ fn pi(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
     }
     Ok(total)
 }
+fn grok(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
+    let mut total = TokenUsage::default();
+    let mut counting = false;
+    for record in records(path)? {
+        let update = &record["params"]["update"];
+        let kind = s(update, "sessionUpdate");
+        if kind == "user_message_chunk" && pointer_matches(s(&update["content"], "text"), pointer) {
+            counting = true;
+            total = TokenUsage::default();
+            continue;
+        }
+        if !counting || kind != "turn_completed" {
+            continue;
+        }
+        // `inputTokens` already includes the cache. The uncached input is
+        // what remains after the cached read and the cache write.
+        let usage = &update["usage"];
+        let cache_read = num(usage, "cachedReadTokens");
+        let cache_write = num(usage, "cacheCreationTokens");
+        total.add(TokenUsage {
+            input: num(usage, "inputTokens") - cache_read - cache_write,
+            cache_write,
+            cache_read,
+            output: num(usage, "outputTokens"),
+        });
+    }
+    Ok(total)
+}
 pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
     let path = pointer.transcript.as_ref().ok_or_else(|| {
         io::Error::new(
@@ -157,5 +185,6 @@ pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
         Harness::Claude => claude(path, &pointer.text),
         Harness::Codex => codex(path, &pointer.text),
         Harness::Pi => pi(path, &pointer.text),
+        Harness::Grok => grok(path, &pointer.text),
     }
 }

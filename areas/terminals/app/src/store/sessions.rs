@@ -191,6 +191,7 @@ pub fn running(s: &Session) -> Running<'_> {
         Some(c) if is_shell(c) || c == "systemd-run" => Running::Nothing,
         Some("claude") => Running::Harness("claude-code"),
         Some("codex") => Running::Harness("codex"),
+        Some("grok") => Running::Harness("grok"),
         Some(c) => Running::Command(c),
     }
 }
@@ -636,6 +637,7 @@ mod tests {
         for (command, shown) in [
             ("claude", Running::Harness("claude-code")),
             ("codex", Running::Harness("codex")),
+            ("grok", Running::Harness("grok")),
             ("bash", Running::Nothing),
             ("systemd-run", Running::Nothing),
             ("/usr/bin/systemd-run", Running::Nothing),

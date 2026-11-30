@@ -1,6 +1,6 @@
 use ahjo_mission_engine::{
-    Claude, Codex, HarnessAdapter, Pi, Pointer, SeatBinding, Shell, TokenUsage, TranscriptRoots,
-    TurnState,
+    Claude, Codex, Grok, HarnessAdapter, Pi, Pointer, SeatBinding, Shell, TokenUsage,
+    TranscriptRoots, TurnState,
 };
 use std::{
     fs,
@@ -161,6 +161,215 @@ fn pi_native_stop_and_tokens() {
     }
     fs::remove_dir_all(temp).unwrap();
 }
+
+fn grok_session(dir: &Path, cwd: &str, effort: &str, model: &str, rows: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(
+        dir.join("summary.json"),
+        serde_json::json!({
+            "info": {"id": "sess", "cwd": cwd},
+            "reasoning_effort": effort,
+            "current_model_id": model
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(dir.join("updates.jsonl"), rows).unwrap();
+}
+
+fn grok_row(kind: &str, extra: &str) -> String {
+    let mut update: serde_json::Value = serde_json::from_str(&format!("{{{extra}}}"))
+        .unwrap_or_else(|error| {
+            panic!("row {kind} ({extra}): {error}");
+        });
+    update["sessionUpdate"] = kind.into();
+    serde_json::json!({
+        "method": "session/update",
+        "params": {"sessionId": "sess", "update": update}
+    })
+    .to_string()
+}
+
+#[test]
+fn grok_native_turn_waits_for_turn_completed_and_counts_usage() {
+    let root = std::env::temp_dir().join(format!("ahjo-7en-grok-turn-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let cwd = "/work";
+    let session = root.join("sessions").join("%2Fwork").join("sess");
+    let user = grok_row(
+        "user_message_chunk",
+        r#""content":{"type":"text","text":"pointer"},"_meta":{"modelId":"grok-4.7"}"#,
+    );
+    let answer = grok_row(
+        "agent_message_chunk",
+        r#""content":{"type":"text","text":"<<<AHJO-DONE run-id=run_1 status=ok>>>"}"#,
+    );
+    let done = grok_row(
+        "turn_completed",
+        r#""stop_reason":"end_turn","usage":{"inputTokens":100,"outputTokens":5,"cachedReadTokens":40,"cacheCreationTokens":10}"#,
+    );
+    grok_session(
+        &session,
+        cwd,
+        "low",
+        "grok-4.7",
+        &format!("{user}\n{answer}\n"),
+    );
+    let path = session.join("updates.jsonl");
+    let pointer = Pointer {
+        text: "pointer".into(),
+        cwd: cwd.into(),
+        transcript: Some(path.clone()),
+        binding: Some(SeatBinding {
+            model: "grok-4.7".into(),
+            effort: "low".into(),
+        }),
+        ..Pointer::default()
+    };
+    let pending = Grok
+        .turn(&TranscriptRoots::default(), &pointer, "run_1")
+        .unwrap();
+    assert!(pending.consumed);
+    assert_eq!(pending.state, TurnState::Pending);
+    fs::write(&path, format!("{user}\n{answer}\n{done}\n")).unwrap();
+    let result = Grok
+        .turn(&TranscriptRoots::default(), &pointer, "run_1")
+        .unwrap();
+    assert!(matches!(result.state, TurnState::Completed { .. }));
+    assert_eq!(
+        Grok.tokens_since(&pointer).unwrap(),
+        TokenUsage {
+            input: 50,
+            cache_write: 10,
+            cache_read: 40,
+            output: 5
+        }
+    );
+    let again = grok_row(
+        "turn_completed",
+        r#""stop_reason":"end_turn","usage":{"inputTokens":20,"outputTokens":3,"cachedReadTokens":0,"cacheCreationTokens":0}"#,
+    );
+    fs::write(&path, format!("{user}\n{answer}\n{done}\n{again}\n")).unwrap();
+    assert_eq!(
+        Grok.tokens_since(&pointer).unwrap(),
+        TokenUsage {
+            input: 70,
+            cache_write: 10,
+            cache_read: 40,
+            output: 8
+        }
+    );
+    for (stop, completed) in [
+        ("max_tokens", false),
+        ("cancelled", false),
+        ("end_turn", true),
+    ] {
+        let end = grok_row(
+            "turn_completed",
+            &format!(r#""stop_reason":"{stop}","usage":{{"inputTokens":1,"outputTokens":1}}"#),
+        );
+        fs::write(&path, format!("{user}\n{answer}\n{end}\n")).unwrap();
+        let turn = Grok
+            .turn(&TranscriptRoots::default(), &pointer, "run_1")
+            .unwrap();
+        assert_eq!(
+            matches!(turn.state, TurnState::Completed { .. }),
+            completed,
+            "{stop}"
+        );
+        if stop == "cancelled" {
+            assert!(turn.operator_turns >= 1, "{turn:?}");
+        }
+    }
+    let later = grok_row(
+        "user_message_chunk",
+        r#""content":{"type":"text","text":"operator"},"_meta":{"modelId":"grok-4.7"}"#,
+    );
+    let plain = grok_row(
+        "agent_message_chunk",
+        r#""content":{"type":"text","text":"working"}"#,
+    );
+    let quiet = grok_row(
+        "turn_completed",
+        r#""stop_reason":"end_turn","usage":{"inputTokens":1,"outputTokens":1}"#,
+    );
+    fs::write(
+        &path,
+        format!("{user}\n{plain}\n{quiet}\n{later}\n{answer}\n{done}\n"),
+    )
+    .unwrap();
+    let steered = Grok
+        .turn(&TranscriptRoots::default(), &pointer, "run_1")
+        .unwrap();
+    assert!(matches!(steered.state, TurnState::Completed { .. }));
+    assert!(steered.operator_turns >= 1);
+    let switched = grok_row(
+        "user_message_chunk",
+        r#""content":{"type":"text","text":"operator"},"_meta":{"modelId":"grok-4.5"}"#,
+    );
+    fs::write(&path, format!("{user}\n{switched}\n")).unwrap();
+    assert!(
+        Grok.turn(&TranscriptRoots::default(), &pointer, "run_1")
+            .is_err()
+    );
+    grok_session(
+        &session,
+        cwd,
+        "high",
+        "grok-4.7",
+        &format!("{user}\n{answer}\n{done}\n"),
+    );
+    assert!(
+        Grok.turn(&TranscriptRoots::default(), &pointer, "run_1")
+            .unwrap_err()
+            .message
+            .contains("does not match")
+    );
+    let found = Pointer {
+        text: "pointer".into(),
+        cwd: cwd.into(),
+        binding: Some(SeatBinding {
+            model: "grok-4.7".into(),
+            effort: "low".into(),
+        }),
+        ..Pointer::default()
+    };
+    grok_session(
+        &session,
+        cwd,
+        "low",
+        "grok-4.7",
+        &format!("{user}\n{answer}\n{done}\n"),
+    );
+    let roots = TranscriptRoots {
+        grok: root.join("sessions"),
+        ..TranscriptRoots::default()
+    };
+    assert!(matches!(
+        Grok.turn(&roots, &found, "run_1").unwrap().state,
+        TurnState::Completed { .. }
+    ));
+    let long = format!("/work/{}", "a".repeat(300));
+    let slug = root.join("sessions").join("slug");
+    grok_session(
+        &slug.join("sess"),
+        &long,
+        "low",
+        "grok-4.7",
+        &format!("{user}\n{answer}\n{done}\n"),
+    );
+    fs::write(slug.join(".cwd"), &long).unwrap();
+    let long_pointer = Pointer {
+        cwd: long.into(),
+        ..found.clone()
+    };
+    assert!(matches!(
+        Grok.turn(&roots, &long_pointer, "run_1").unwrap().state,
+        TurnState::Completed { .. }
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn launch_quotes_both_shells_and_trusts_only_this_launch() {
     let binding = SeatBinding {
@@ -172,7 +381,7 @@ fn launch_quotes_both_shells_and_trusts_only_this_launch() {
         ..TranscriptRoots::default()
     };
     for shell in [Shell::Posix, Shell::PowerShell] {
-        for adapter in [&Claude as &dyn HarnessAdapter, &Codex, &Pi] {
+        for adapter in [&Claude as &dyn HarnessAdapter, &Codex, &Pi, &Grok] {
             let cmd = adapter
                 .launch(&binding, Path::new("/work/a'b"), shell, &roots)
                 .unwrap()
@@ -198,6 +407,28 @@ fn launch_quotes_both_shells_and_trusts_only_this_launch() {
                 .command
                 .contains("--session-dir")
         );
+        let grok = Grok
+            .launch(&binding, Path::new("/work/a'b"), shell, &roots)
+            .unwrap()
+            .command;
+        assert!(grok.contains("--effort"));
+        assert!(grok.contains("--always-approve"));
+        assert!(!grok.contains("trust_level"));
+        assert!(!grok.contains("--session-dir"));
+        let bare = Grok
+            .launch(
+                &SeatBinding {
+                    effort: "low".into(),
+                    ..SeatBinding::default()
+                },
+                Path::new("/work"),
+                shell,
+                &roots,
+            )
+            .unwrap()
+            .command;
+        assert!(!bare.contains("--model"));
+        assert!(bare.contains("grok"));
     }
 }
 

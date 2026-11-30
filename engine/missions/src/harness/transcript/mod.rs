@@ -1,11 +1,13 @@
 mod claude;
 mod codex;
+mod grok;
 mod pi;
 
 use super::adapter::{Pointer, TranscriptRoots, Turn, TurnState};
 use ahjo_term::waiting::harness::Harness;
 use claude::read_claude;
 use codex::read_codex;
+use grok::read_grok;
 use pi::read_pi;
 use serde_json::Value;
 use std::{
@@ -101,6 +103,10 @@ fn native_pointer(h: Harness, v: &Value, pointer: &str) -> bool {
                 && s(&v["message"], "role") == "user"
                 && text(&v["message"]["content"]) == pointer
         }
+        Harness::Grok => {
+            s(&v["params"]["update"], "sessionUpdate") == "user_message_chunk"
+                && pointer_matches(s(&v["params"]["update"]["content"], "text"), pointer)
+        }
     }
 }
 fn changed(message: &str) -> io::Error {
@@ -144,7 +150,7 @@ fn verify_settings(h: Harness, pointer: &Pointer, turn: &Turn) -> io::Result<()>
                     || ["opus", "sonnet", "haiku"].contains(&expected.as_str())
                         && observed.starts_with(&format!("claude-{expected}-"))
             }
-            Harness::Codex => expected == observed,
+            Harness::Codex | Harness::Grok => expected == observed,
             Harness::Pi => {
                 if let Some((provider, model)) = expected.split_once('/') {
                     observed
@@ -178,14 +184,12 @@ pub(super) fn find(
     if let Some(path) = &pointer.transcript {
         paths.push(path.clone());
     } else {
-        walk(
-            match h {
-                Harness::Claude => &roots.claude,
-                Harness::Codex => &roots.codex,
-                Harness::Pi => &roots.pi,
-            },
-            &mut paths,
-        )?;
+        match h {
+            Harness::Grok => paths = grok::session_files(&roots.grok, &pointer.cwd)?,
+            Harness::Claude => walk(&roots.claude, &mut paths)?,
+            Harness::Codex => walk(&roots.codex, &mut paths)?,
+            Harness::Pi => walk(&roots.pi, &mut paths)?,
+        }
     }
     let mut selected: Option<Turn> = None;
     for path in paths {
@@ -218,6 +222,7 @@ pub(super) fn find(
             Harness::Claude => read_claude(&rows, pointer, sentinel),
             Harness::Codex => read_codex(&rows, pointer, sentinel),
             Harness::Pi => read_pi(&rows, pointer, sentinel),
+            Harness::Grok => read_grok(&path, &rows, pointer, sentinel),
         }?;
         if !result.consumed {
             continue;

@@ -26,6 +26,7 @@ pub(super) fn render(
         Harness::Claude => "claude",
         Harness::Codex => "codex",
         Harness::Pi => "pi",
+        Harness::Grok => "grok",
     };
     let mut argv = vec![bin.to_owned()];
     if !binding.model.is_empty() {
@@ -69,6 +70,7 @@ pub(super) fn render(
                 dir.into(),
             ]);
         }
+        Harness::Grok => argv.extend(["--effort".into(), effort.into(), "--always-approve".into()]),
     }
     let prefix = if shell == Shell::Posix { "exec " } else { "& " };
     let command = format!(
