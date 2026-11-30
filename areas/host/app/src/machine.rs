@@ -215,7 +215,8 @@ impl HostPage {
                     .text_color(t.error)
                     .child(div().flex_none().child(text))
                     .child(pane::meta(t, "Show it", Some(t.text2)))
-                    .on_click(cx.listener(move |page, _, _, cx| {
+                    .on_click(cx.listener(move |page, _, window, cx| {
+                        window.focus(&page.focus, cx);
                         page.reveal = true;
                         page.choose(chosen.clone(), cx)
                     })),
@@ -249,10 +250,10 @@ impl HostPage {
                 .gap_x(px(size::SECTION_GAP))
                 .gap_y(px(tokens::BAND_GAP))
         } else {
-            // As wide as its longest line (a card's whole name), so
-            // nothing is cut beside a chart that has the room.
+            // A stable width keeps the time axis under the pointer as
+            // readings replace the live values on hover.
             div()
-                .min_w(px(tokens::LEGEND_W))
+                .w(px(tokens::LEGEND_W))
                 .flex_none()
                 .flex()
                 .flex_col()

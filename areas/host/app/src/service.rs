@@ -3,7 +3,7 @@
 //! and its log, newest first. A running service's lines from its earlier
 //! runs wait folded under this run's.
 
-use crate::page::HostPage;
+use crate::page::{Chosen, HostPage};
 use crate::services_store::{self as services, Change, Group, Log, Service};
 use crate::tokens;
 use ahjo_app_kit::{
@@ -24,7 +24,17 @@ impl HostPage {
     ) -> Div {
         let n = self.services.nodes.get(node).expect("listed");
         let now = now_ms();
+        let machine = node.to_owned();
         let mut head = pane::head(t)
+            .child(
+                pane::act(t, "svc-back", "‹ Machine")
+                    .debug_selector(|| "svc-back".into())
+                    .tooltip(kit::tip("Back to machine"))
+                    .on_click(cx.listener(move |page, _, window, cx| {
+                        window.focus(&page.focus, cx);
+                        page.choose(Chosen::Machine(machine.clone()), cx);
+                    })),
+            )
             .child(pane::title(t, s.name.clone()))
             .child(pane::send(
                 t,
@@ -79,7 +89,7 @@ impl HostPage {
             }
         }
 
-        let group = Group::of(&s.state);
+        let group = Group::of(s);
         let why = services::unknown_why(s).filter(|_| !n.changing.contains_key(&s.id));
         let mut state = why.clone().unwrap_or_else(|| n.shown(s).to_string());
         if let Some(since) = s.since() {
@@ -102,7 +112,7 @@ impl HostPage {
                 .flex()
                 .items_center()
                 .gap(px(size::HEAD_GAP))
-                .child(crate::view::glyph(t, &s.state))
+                .child(crate::view::glyph(t, s))
                 .child(
                     div()
                         .when(group == Group::Failed, |d| d.text_color(t.error))

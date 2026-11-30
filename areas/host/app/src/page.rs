@@ -280,7 +280,7 @@ impl HostPage {
             .into_iter()
             .flatten()
             .collect();
-        list.sort_by_key(|s| (Group::of(&s.state), s.name.to_lowercase()));
+        list.sort_by_key(|s| (Group::of(s), s.name.to_lowercase()));
         list
     }
 
@@ -318,6 +318,11 @@ impl HostPage {
                 self.reveal = true;
                 self.choose(to, cx);
             }
+        } else if event.keystroke.key == "escape" {
+            let Some(Chosen::Service(node, _)) = self.chosen(cx) else {
+                return;
+            };
+            self.choose(Chosen::Machine(node), cx);
         } else if event.keystroke.key == "enter" {
             let Some(Chosen::Service(node, id)) = self.chosen(cx) else {
                 return;

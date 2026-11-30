@@ -149,11 +149,15 @@ pub enum Group {
     Failed,
     Running,
     Stopped,
+    Missing,
 }
 
 impl Group {
-    pub fn of(state: &str) -> Group {
-        match state {
+    pub fn of(service: &Service) -> Group {
+        if missing(service).is_some() {
+            return Group::Missing;
+        }
+        match service.state.as_str() {
             "running" | "starting" | "stopping" => Group::Running,
             "stopped" => Group::Stopped,
             _ => Group::Failed,
@@ -164,6 +168,7 @@ impl Group {
             Group::Failed => "Failed",
             Group::Running => "Running",
             Group::Stopped => "Stopped",
+            Group::Missing => "Not installed",
         }
     }
 }
@@ -196,7 +201,7 @@ impl Services {
 /// Whether a service's address is offered to open: it has one, and
 /// something may answer there (nothing does while it is stopped or failed).
 pub fn opens(s: &Service) -> bool {
-    !s.link.is_empty() && !matches!(s.state.as_str(), "stopped" | "failed")
+    !s.link.is_empty() && missing(s).is_none() && !matches!(s.state.as_str(), "stopped" | "failed")
 }
 
 /// An address as a row has room for: no scheme, no closing slash, and
@@ -217,7 +222,7 @@ pub fn looping(s: &Service) -> bool {
 /// Whether a service needs the operator: what the list puts under
 /// Failed. The verdict and the machine's row count the same.
 pub fn needs_you(s: &Service) -> bool {
-    Group::of(&s.state) == Group::Failed
+    Group::of(s) == Group::Failed
 }
 
 /// A service's state in the list's few words: a failed one that systemd
@@ -235,10 +240,10 @@ pub fn state_word(s: &Service) -> &str {
 
 /// The unit of a service that this machine does not have, if any.
 pub fn missing(s: &Service) -> Option<&str> {
-    (s.state == "unknown")
-        .then(|| s.components.iter().find(|c| c.sub == "not-found"))
-        .flatten()
-        .map(|c| c.unit.as_str())
+    (s.state == "unknown"
+        && !s.components.is_empty()
+        && s.components.iter().all(|c| c.sub == "not-found"))
+    .then(|| s.components[0].unit.as_str())
 }
 
 /// Why a service's state is not known, in a sentence: a unit this machine
@@ -251,7 +256,11 @@ pub fn unknown_why(s: &Service) -> Option<String> {
     if let Some(unit) = missing(s) {
         return Some(format!("No unit named {unit} on this machine"));
     }
-    let c = s.components.iter().find(|c| c.state == "unknown")?;
+    let c = s
+        .components
+        .iter()
+        .find(|c| c.state == "unknown" && c.sub != "not-found")
+        .or_else(|| s.components.iter().find(|c| c.state == "unknown"))?;
     Some(match c.sub.as_str() {
         "" => format!("systemd did not say how {} is", c.unit),
         "masked" => format!("{} is masked: systemd will not start it", c.unit),
@@ -712,12 +721,19 @@ mod tests {
         );
         assert_eq!(actions("starting", false), []);
         assert_eq!(actions("unknown", false), []);
-        assert_eq!(Group::of("stopped"), Group::Stopped, "stopped on purpose");
-        assert_eq!(Group::of("failed"), Group::Failed);
-        assert_eq!(Group::of("partial"), Group::Failed);
-        assert_eq!(Group::of("unknown"), Group::Failed);
+        let group = |state: &str| {
+            Group::of(&Service {
+                state: state.into(),
+                ..Service::default()
+            })
+        };
+        assert_eq!(group("stopped"), Group::Stopped, "stopped on purpose");
+        assert_eq!(group("failed"), Group::Failed);
+        assert_eq!(group("partial"), Group::Failed);
+        assert_eq!(group("unknown"), Group::Failed);
         let mut s = Service {
             state: "unknown".into(),
+            link: "https://example.invalid/".into(),
             components: vec![ahjo_host_contract::Component {
                 unit: "ledger.service".into(),
                 state: "unknown".into(),
@@ -726,12 +742,27 @@ mod tests {
             }],
             ..Service::default()
         };
-        assert!(needs_you(&s), "what the list puts under Failed needs you");
+        assert!(!needs_you(&s), "an absent unit does not count as a failure");
+        assert_eq!(Group::of(&s), Group::Missing);
+        assert!(!opens(&s), "an absent service cannot be opened");
         assert_eq!(state_word(&s), "no such unit");
         assert_eq!(
             unknown_why(&s).as_deref(),
             Some("No unit named ledger.service on this machine")
         );
+        s.components.push(ahjo_host_contract::Component {
+            unit: "other.service".into(),
+            state: "unknown".into(),
+            sub: "masked".into(),
+            ..Default::default()
+        });
+        assert!(needs_you(&s), "another unread unit still needs attention");
+        assert_eq!(Group::of(&s), Group::Failed);
+        assert_eq!(
+            unknown_why(&s).as_deref(),
+            Some("other.service is masked: systemd will not start it")
+        );
+        s.components.pop();
         s.components[0].sub.clear();
         assert_eq!(
             unknown_why(&s).as_deref(),
@@ -739,7 +770,7 @@ mod tests {
         );
         s.state = "stopped".into();
         assert!(!needs_you(&s) && unknown_why(&s).is_none());
-        assert_eq!(Group::of("stopping"), Group::Running);
+        assert_eq!(group("stopping"), Group::Running);
     }
 
     #[test]

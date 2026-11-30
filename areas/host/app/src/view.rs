@@ -184,10 +184,10 @@ impl HostPage {
         let sorted = self.sorted(id);
         let mut group = None;
         for service in &sorted {
-            let g = Group::of(&service.state);
+            let g = Group::of(service);
             if group != Some(g) {
                 group = Some(g);
-                let count = sorted.iter().filter(|s| Group::of(&s.state) == g).count();
+                let count = sorted.iter().filter(|s| Group::of(s) == g).count();
                 out.push(
                     pane::label(t, g.label())
                         .items_center()
@@ -294,7 +294,7 @@ impl HostPage {
         now: u64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let g = Group::of(&s.state);
+        let g = Group::of(s);
         let changing = n.changing.get(&s.id).map(|c| c.word());
         let (meta, colour) = match (changing, g) {
             (Some(w), _) => (w.to_string(), None),
@@ -307,6 +307,7 @@ impl HostPage {
                 _ => (String::new(), None),
             },
             (None, Group::Stopped) => (String::new(), None),
+            (None, Group::Missing) => (services::state_word(s).to_string(), None),
         };
         let shown = n.shown(s).to_string();
         let state_selector = format!("svc-state-{node}-{}-{shown}", s.id);
@@ -367,7 +368,7 @@ impl HostPage {
                             .flex()
                             .items_center()
                             .gap(px(size::HEAD_GAP))
-                            .child(glyph(t, &s.state))
+                            .child(glyph(t, s))
                             .child(pane::cell(s.name.clone()))
                             .child(
                                 div()
@@ -437,13 +438,16 @@ pub fn title(node: &Node) -> String {
 
 /// A service's state mark: running filled, starting half there, stopped
 /// an outline, failed filled in the failed colour.
-pub fn glyph(t: &Theme, state: &str) -> Div {
+pub fn glyph(t: &Theme, service: &Service) -> Div {
     let dot = div()
         .size(px(tokens::GLYPH))
         .flex_none()
         .rounded_full()
         .overflow_hidden();
-    match state {
+    if services::missing(service).is_some() {
+        return dot.border_1().border_dashed().border_color(t.dim);
+    }
+    match service.state.as_str() {
         "running" => dot.bg(t.running),
         "starting" => dot.bg(theme::alpha(t.running, tokens::FADED)),
         "partial" => dot

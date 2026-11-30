@@ -25,6 +25,7 @@ struct Control {
     on: AtomicBool,
     /// The catalog stops reading.
     unread: AtomicBool,
+    recovered: AtomicBool,
     forwards: AtomicUsize,
     restarts: AtomicUsize,
     // One app socket: the test owns the sender and its channel takes the receiver.
@@ -87,9 +88,28 @@ impl Area for FakeArea {
                                 ..Service::default()
                             },
                             Service {
+                                id: "missing".into(),
+                                name: "Missing unit".into(),
+                                state: "unknown".into(),
+                                controllable: true,
+                                link: "https://example.invalid/missing".into(),
+                                components: vec![Component {
+                                    unit: "missing.service".into(),
+                                    state: "unknown".into(),
+                                    sub: "not-found".into(),
+                                    ..Component::default()
+                                }],
+                                ..Service::default()
+                            },
+                            Service {
                                 id: "broken".into(),
                                 name: "Broken".into(),
-                                state: "failed".into(),
+                                state: if reading.recovered.load(Ordering::SeqCst) {
+                                    "stopped"
+                                } else {
+                                    "failed"
+                                }
+                                .into(),
                                 controllable: true,
                                 components: vec![unit("broken.service", "failed")],
                                 ..Service::default()
@@ -301,7 +321,7 @@ fn host_journeys(cx: &mut TestAppContext) {
     let mut gpu_sample = sample(31.0);
     gpu_sample.reading.gpu_reason = None;
     gpu_sample.reading.gpus.push(Gpu {
-        name: "GPU fixture".into(),
+        name: "NVIDIA GeForce RTX 4070 Ti SUPER fixture".into(),
         util: Some(35.),
         ..Gpu::default()
     });
@@ -349,10 +369,26 @@ fn host_journeys(cx: &mut TestAppContext) {
     });
 
     // The mouse over the figures reads one moment in all of them.
-    let chart = cx.debug_bounds("host-chart").expect("the figures").center();
-    cx.simulate_mouse_move(chart, None, Modifiers::none());
+    let chart = cx.debug_bounds("host-chart").expect("the figures");
+    let pointer = chart.center();
+    cx.simulate_mouse_move(pointer, None, Modifiers::none());
     until(cx, "the moment under the mouse", |cx| {
         shows(cx, "host-hover")
+    });
+    let hovered_chart = cx.debug_bounds("host-chart").expect("the figures");
+    assert_eq!(hovered_chart, chart, "hover does not move the time axis");
+    let label = cx.debug_bounds("host-hover").expect("the hovered time");
+    assert!(
+        (f32::from(label.center().x - pointer.x)).abs() < 2.0,
+        "the hovered time stays under the pointer"
+    );
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(10.), gpui::px(10.)),
+        None,
+        Modifiers::none(),
+    );
+    until(cx, "live figures return after leaving the chart", |cx| {
+        !shows(cx, "host-hover") && shows(cx, "host-legend-cpu-31%")
     });
 
     // A failed service is a click from its log; the machine's readings
@@ -362,6 +398,11 @@ fn host_journeys(cx: &mut TestAppContext) {
         shows(cx, "pane-title-Broken") && shows(cx, "svc-log-broken logged this")
     });
     assert!(running.control.on.load(Ordering::SeqCst));
+    cx.simulate_keystrokes("escape");
+    until(cx, "return from the machine's warning", |cx| {
+        shows(cx, "host-chart")
+    });
+    click(cx, "host-trouble-Service Broken failed");
 
     // One action per state: a failed or stopped service starts; a
     // running one restarts or stops.
@@ -392,12 +433,58 @@ fn host_journeys(cx: &mut TestAppContext) {
     until(cx, "Stop under More", |cx| shows(cx, "menu-label-Stop"));
     cx.simulate_keystrokes("escape");
     until(cx, "the menu closed", |cx| !shows(cx, "menu-label-Stop"));
+    assert!(
+        shows(cx, "pane-title-Fixture service"),
+        "Escape first closes the menu"
+    );
+    cx.simulate_keystrokes("escape");
+    until(cx, "Escape returns to the machine", |cx| {
+        shows(cx, "host-chart") && !shows(cx, "pane-title-Fixture service")
+    });
+    click(cx, at(format!("svc-row-{node}-fixture")));
+    until(cx, "the service reopened", |cx| shows(cx, "svc-back"));
+    click(cx, "svc-back");
+    until(cx, "the return action opens the machine", |cx| {
+        shows(cx, "host-chart") && !shows(cx, "pane-title-Fixture service")
+    });
+    click(cx, at(format!("svc-row-{node}-fixture")));
+    until(cx, "the service reopened for action", |cx| {
+        shows(cx, restart("fixture"))
+    });
     assert!(!shows(cx, "svc-address"), "it has none");
     click(cx, restart("fixture"));
     let failure = at(format!("svc-failure-{node}-fixture"));
     until(cx, "restart refusal displayed", |cx| shows(cx, failure));
     assert_eq!(running.control.restarts.load(Ordering::SeqCst), 1);
     assert_eq!(status(&shell, cx), "Restart refused by fake manager");
+
+    // An absent unit stays visible without adding a machine failure or
+    // offering its address. A real failure still needs attention.
+    let missing_row = at(format!("svc-row-{node}-missing"));
+    assert!(shows(cx, missing_row));
+    assert!(!shows(
+        cx,
+        "host-trouble-Missing unit: no unit named missing.service on this machine"
+    ));
+    click(cx, missing_row);
+    until(cx, "the missing unit explained", |cx| {
+        shows(
+            cx,
+            "svc-detail-state-No unit named missing.service on this machine",
+        )
+    });
+    assert!(!shows(cx, "svc-open"));
+
+    let mut healthy = sample(10.0);
+    healthy.reading.swap_activity_bps = Some(0.);
+    healthy.point = Point::of(&healthy.reading);
+    send(frame(wire::HOST_READING, &healthy));
+    running.control.recovered.store(true, Ordering::SeqCst);
+    click(cx, at(format!("host-row-{node}-machine")));
+    click(cx, "services-refresh");
+    until(cx, "the recovered machine has no service failures", |cx| {
+        shows(cx, "host-verdict-0") && shows(cx, missing_row)
+    });
 
     // Services that could not be read are not all right: the machine says
     // so, as one more thing to look at.
