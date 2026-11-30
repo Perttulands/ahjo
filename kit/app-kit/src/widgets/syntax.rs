@@ -62,14 +62,18 @@ pub struct Lang {
 }
 
 impl Lang {
+    /// Strict JSON has no tokens spanning physical lines.
+    pub(super) fn is_json(&self) -> bool {
+        std::ptr::eq(self, &JSON)
+    }
+
     /// What starts a line comment, when the language has one.
     pub fn comment(&self) -> Option<&'static str> {
         self.line.first().copied()
     }
 }
 
-/// Larger text is shown plain: a rescan per keystroke stays well under a
-/// frame up to here.
+/// Limit for rescanning a whole buffer for syntax.
 pub const MAX_BYTES: usize = 1 << 20;
 
 const C_BLOCK: &[(&str, &str, Token)] = &[("/*", "*/", Token::Comment)];
@@ -422,7 +426,7 @@ const MARKUP: Lang = Lang {
     caseless: false,
 };
 
-const JSON: Lang = Lang {
+static JSON: Lang = Lang {
     line: NONE,
     blocks: &[],
     quotes: "\"",
@@ -432,7 +436,7 @@ const JSON: Lang = Lang {
 };
 
 /// JSON with comments (`.jsonc`, `.json5`).
-const JSONC: Lang = Lang {
+static JSONC: Lang = Lang {
     line: &["//"],
     blocks: C_BLOCK,
     quotes: "\"'",
@@ -680,7 +684,14 @@ pub fn spans(lang: &Lang, line: &str, carry: Carry) -> (Vec<(Range<usize>, Token
         if lang.quotes.contains(c) {
             match string_end(line, at + c.len_utf8(), c) {
                 Some(end) => {
-                    out.push((at..end, Token::String));
+                    let property = (lang.is_json() || std::ptr::eq(lang, &JSONC))
+                        && line[end..].trim_start().starts_with(':');
+                    let token = if property {
+                        Token::Keyword
+                    } else {
+                        Token::String
+                    };
+                    out.push((at..end, token));
                     at = end;
                     continue;
                 }

@@ -598,7 +598,7 @@ impl Code {
         self.starts = starts_of(&self.text);
         self.rows_again();
         self.carries = match self.lang {
-            Some(lang) if self.text.len() <= syntax::MAX_BYTES => {
+            Some(lang) if !lang.is_json() && self.text.len() <= syntax::MAX_BYTES => {
                 syntax::carries(lang, self.text.split('\n'))
             }
             _ => vec![],
@@ -608,6 +608,9 @@ impl Code {
     /// Line `n`'s coloured stretches, in bytes of the line.
     fn tokens(&self, n: usize) -> Vec<(Range<usize>, Token)> {
         match (self.lang, self.carries.get(n)) {
+            (Some(lang), _) if lang.is_json() => {
+                syntax::spans(lang, &self.text[self.line_range(n)], Carry::Nothing).0
+            }
             (Some(lang), Some(carry)) => {
                 syntax::spans(lang, &self.text[self.line_range(n)], *carry).0
             }
@@ -1567,12 +1570,20 @@ impl Element for CodeElement {
             let line = &c.text[r.clone()];
             let shown = expand(line);
             let segs = c.segments(&shown);
+            // Token ranges are ordered. Account for expanded tabs in one pass.
+            let mut previous = 0;
+            let mut extra = 0;
+            let mut shown_offset = |at: usize| {
+                extra += line[previous..at].matches('\t').count() * (TAB_SHOWN - 1);
+                previous = at;
+                at + extra
+            };
             let coloured: Vec<_> = c
                 .tokens(n)
                 .into_iter()
                 .map(|(s, token)| {
                     (
-                        to_shown(line, s.start)..to_shown(line, s.end),
+                        shown_offset(s.start)..shown_offset(s.end),
                         syntax::colour(&t, token),
                     )
                 })
@@ -2084,6 +2095,35 @@ mod tests {
             *heard.borrow(),
             [CodeEvent::Changed, CodeEvent::Save, CodeEvent::Escape]
         );
+    }
+
+    #[gpui::test]
+    fn large_jsonl_colours_nested_fields_on_visible_lines(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let code = cx.new(Code::new);
+        code.update(cx, |c, cx| {
+            let record = r#"{"event":{"say\":what" : "read: this","ok":true,"n":2}}"#;
+            let body = format!("{record}\n").repeat(syntax::MAX_BYTES / record.len() + 1);
+            c.set_lang(syntax::lang("events.jsonl"), cx);
+            c.set(&body, cx);
+            let actual: Vec<_> = c
+                .tokens(c.starts.len() - 2)
+                .into_iter()
+                .map(|(range, token)| (&record[range], token))
+                .collect();
+            assert_eq!(
+                actual,
+                [
+                    (r#""event""#, Token::Keyword),
+                    (r#""say\":what""#, Token::Keyword),
+                    (r#""read: this""#, Token::String),
+                    (r#""ok""#, Token::Keyword),
+                    ("true", Token::Keyword),
+                    (r#""n""#, Token::Keyword),
+                    ("2", Token::Number),
+                ]
+            );
+        });
     }
 
     #[gpui::test]
