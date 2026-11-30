@@ -123,7 +123,7 @@ impl TurnWatch<'_> {
                 && !engine
                     .list()
                     .iter()
-                    .any(|session| session.panes.iter().any(|p| p.0 == pane))
+                    .any(|session| session.panes.iter().any(|p| p.id == pane))
             {
                 return Err("the agent's session ended before it finished".into());
             }

@@ -149,7 +149,7 @@ pub(super) async fn stage_guarded(
         } else if !engine
             .list()
             .iter()
-            .any(|session| session.panes.iter().any(|p| p.0 == pane))
+            .any(|session| session.panes.iter().any(|p| p.id == pane))
         {
             return Err("the agent's session ended before it took its brief".into());
         }
@@ -177,7 +177,7 @@ pub(super) async fn stage_guarded(
                     let listed = engine
                         .listed()
                         .await
-                        .is_ok_and(|all| all.iter().any(|s| s.panes.iter().any(|p| p.0 == pane)));
+                        .is_ok_and(|all| all.iter().any(|s| s.panes.iter().any(|p| p.id == pane)));
                     return Err(if listed {
                         "seat stream closed".into()
                     } else {
