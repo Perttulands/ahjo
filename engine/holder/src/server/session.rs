@@ -221,6 +221,30 @@ impl Session {
             "cursor_y" => cursor_y.to_string(),
             "cursor_flag" => u8::from(!screen.hide_cursor()).to_string(),
             "alternate_on" => u8::from(screen.alternate_screen()).to_string(),
+            "mouse_any_flag" => {
+                u8::from(screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None).to_string()
+            }
+            "mouse_standard_flag" => u8::from(matches!(
+                screen.mouse_protocol_mode(),
+                vt100::MouseProtocolMode::PressRelease
+            ))
+            .to_string(),
+            "mouse_button_flag" => {
+                u8::from(screen.mouse_protocol_mode() == vt100::MouseProtocolMode::ButtonMotion)
+                    .to_string()
+            }
+            "mouse_all_flag" => {
+                u8::from(screen.mouse_protocol_mode() == vt100::MouseProtocolMode::AnyMotion)
+                    .to_string()
+            }
+            "mouse_sgr_flag" => {
+                u8::from(screen.mouse_protocol_encoding() == vt100::MouseProtocolEncoding::Sgr)
+                    .to_string()
+            }
+            "mouse_utf8_flag" => {
+                u8::from(screen.mouse_protocol_encoding() == vt100::MouseProtocolEncoding::Utf8)
+                    .to_string()
+            }
             "client_name" => client?.name.clone(),
             "client_flags" => client?.flag_list(),
             "user" => std::env::var("USERNAME").ok()?,

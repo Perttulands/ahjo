@@ -10,6 +10,74 @@ use ahjo_term::engine::{Engine, PaneUpdate, Sent};
 use ahjo_term::search::Target;
 use ahjo_testkit::tmux::*;
 
+/// A pane can already be in a full-screen mouse application when the first
+/// viewer joins. The first frame and a later frame must retain its modes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_existing_alternate_screen_keeps_its_mouse_modes_on_attach() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    server.new_session("alpha", 80, 20);
+    server.run(&[
+        "send-keys",
+        "-t",
+        "alpha",
+        r"printf '\033[?1049h\033[?1002h\033[?1006hFULLSCREEN'",
+        "Enter",
+    ]);
+    eventually("tmux sees the alternate screen and mouse", || {
+        (server.display(
+            "alpha",
+            "#{alternate_on} #{mouse_button_flag} #{mouse_sgr_flag}",
+        ) == "1 1 1")
+            .then_some(())
+    })
+    .await;
+    let engine = Engine::start(server.socket());
+    let pane = seeded_pane(&engine).await;
+    let mut stream = engine.subscribe(pane).unwrap();
+    for update in [stream.screen.take(), engine.screen(pane)] {
+        let Some(PaneUpdate::Screen { cols, rows, bytes }) = update else {
+            panic!("expected a screen snapshot");
+        };
+        let mut restored =
+            vt100::Parser::new(rows.try_into().unwrap(), cols.try_into().unwrap(), 0);
+        restored.process(&bytes);
+        let screen = restored.screen();
+        assert!(screen.alternate_screen());
+        assert_eq!(
+            screen.mouse_protocol_mode(),
+            vt100::MouseProtocolMode::ButtonMotion
+        );
+        assert_eq!(
+            screen.mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+        assert!(screen.contents().contains("FULLSCREEN"));
+    }
+    server.run(&[
+        "send-keys",
+        "-t",
+        "alpha",
+        r"printf '\033[?1002l\033[?1006l\033[?1049lBACK'",
+        "Enter",
+    ]);
+    eventually("return to the normal screen", || {
+        let PaneUpdate::Screen { cols, rows, bytes } = engine.screen(pane)? else {
+            return None;
+        };
+        let mut restored = vt100::Parser::new(rows.try_into().ok()?, cols.try_into().ok()?, 0);
+        restored.process(&bytes);
+        let screen = restored.screen();
+        (!screen.alternate_screen()
+            && screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None
+            && screen.contents().contains("BACK"))
+        .then_some(())
+    })
+    .await;
+    engine.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn broken_utf8_before_clear_matches_tmux() {
     let Some(server) = Server::start() else {

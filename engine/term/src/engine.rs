@@ -932,10 +932,15 @@ impl Pane {
     fn screen_update(&self) -> PaneUpdate {
         let screen = self.screen.screen();
         let (rows, cols) = screen.size();
+        let mut bytes = Vec::new();
+        if screen.alternate_screen() {
+            bytes.extend_from_slice(b"\x1b[?1049h");
+        }
+        bytes.extend_from_slice(screen.state_formatted().as_bytes());
         PaneUpdate::Screen {
             cols: cols.get(),
             rows: rows.get(),
-            bytes: Arc::from(screen.state_formatted().into_bytes()),
+            bytes: Arc::from(bytes),
         }
     }
 
@@ -2096,7 +2101,7 @@ fn reseed(pane: &mut Pane, id: PaneId, out: &mut String, pending: &mut VecDeque<
         out,
         pending,
         format!(
-            "display-message -p -t %{id} '#{{cursor_x}} #{{cursor_y}} #{{alternate_on}} #{{cursor_flag}}'"
+            "display-message -p -t %{id} '#{{cursor_x}} #{{cursor_y}} #{{alternate_on}} #{{cursor_flag}} #{{mouse_any_flag}} #{{mouse_standard_flag}} #{{mouse_button_flag}} #{{mouse_all_flag}} #{{mouse_sgr_flag}} #{{mouse_utf8_flag}}'"
         ),
         Pending::Cursor(id),
     );
@@ -2265,6 +2270,12 @@ fn on_reply(
             let y: u16 = fields.next().and_then(|f| f.parse().ok()).unwrap_or(0);
             let alternate = fields.next() == Some("1");
             let visible = fields.next() != Some("0");
+            let any = fields.next() == Some("1");
+            let standard = fields.next() == Some("1");
+            let button = fields.next() == Some("1");
+            let all = fields.next() == Some("1");
+            let sgr = fields.next() == Some("1");
+            let utf8 = fields.next() == Some("1");
             let (rows, cols) = pane.screen.screen().size();
             // A capture holds no input modes. Bracketed paste is kept from
             // the screen this one replaces: a delivery waits for it (#242).
@@ -2274,6 +2285,21 @@ fn on_reply(
                 .process(&seed(&capture, x, y, alternate, visible));
             if bracketed {
                 pane.screen.process(b"\x1b[?2004h");
+            }
+            // Capture-pane contains cells, not the program's mouse modes.
+            if all {
+                pane.screen.process(b"\x1b[?1003h");
+            } else if button {
+                pane.screen.process(b"\x1b[?1002h");
+            } else if standard {
+                pane.screen.process(b"\x1b[?1000h");
+            } else if any {
+                pane.screen.process(b"\x1b[?9h");
+            }
+            if sgr {
+                pane.screen.process(b"\x1b[?1006h");
+            } else if utf8 {
+                pane.screen.process(b"\x1b[?1005h");
             }
             let rendition = crate::rendition::before_cursor(pane.screen.screen(), y, x);
             pane.screen.process(&rendition);
