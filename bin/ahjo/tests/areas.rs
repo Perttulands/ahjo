@@ -1,7 +1,8 @@
 //! The node's real list of areas holds together: no two share a name, a
 //! frame kind or a command, none takes a reserved kind or one of the
 //! binary's own verbs, `ahjo kinds` prints who owns which kinds, the
-//! shipped skill names every command, and no word the glossaries avoid is in
+//! shipped skill names every command and its examples only real verbs and
+//! flags, and no word the glossaries avoid is in
 //! what people and agents read (`words`). A scratch node supplies the
 //! schemas, the help and the tools' descriptions.
 
@@ -84,6 +85,170 @@ fn the_ahjo_skill_names_every_command() {
          SKILL.md what an agent should know about it",
         unnamed.join(", ")
     );
+}
+
+/// Every example in `skills/ahjo` names a noun, a verb and flags the node
+/// has: an `ahjo …` line in a code block, a code span that starts with
+/// `ahjo`, or one that starts with a noun and a verb, as in `run show
+/// --seats`. A command's flags are its input schema's fields; the binary's
+/// own verbs take what `ahjo help` gives them.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ahjo_skills_examples_name_real_commands_and_flags() {
+    let Some((tmux, node)) = fresh_node("ahjo-examples") else {
+        return;
+    };
+    let mut flags: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let listed = rpc(node.address, "/mcp", "tools/list").await;
+    for tool in listed["tools"].as_array().unwrap() {
+        let (noun, verb) = tool["name"].as_str().unwrap().split_once('_').unwrap();
+        let fields = tool["inputSchema"]["properties"].as_object();
+        flags.insert(
+            (noun.to_owned(), verb.replace('_', "-")),
+            fields
+                .into_iter()
+                .flat_map(|fields| fields.keys())
+                .map(|f| f.replace('_', "-"))
+                .collect(),
+        );
+    }
+    let help = Command::new(env!("CARGO_BIN_EXE_ahjo"))
+        .arg("help")
+        .arg("--node")
+        .arg(node.address.to_string())
+        .env("HOME", tmux.dir())
+        .env("XDG_CONFIG_HOME", tmux.dir().join("xdg"))
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    let mut own: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in help.lines() {
+        let mut words = line.split_whitespace();
+        if words.next() == Some("ahjo") {
+            let verb = words.next().unwrap().to_owned();
+            let taken = words
+                .flat_map(|w| w.split(['[', '|', ']']))
+                .filter_map(|w| w.strip_prefix("--"))
+                .map(str::to_owned);
+            own.entry(verb).or_default().extend(taken);
+        }
+    }
+    for verb in ahjo::VERBS {
+        assert!(
+            own.contains_key(*verb),
+            "ahjo help names no {verb}:\n{help}"
+        );
+    }
+
+    let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo");
+    let mut files = vec![skill.join("SKILL.md")];
+    for file in std::fs::read_dir(skill.join("references")).unwrap() {
+        files.push(file.unwrap().path());
+    }
+    let mut found = Vec::new();
+    let mut checked = 0;
+    for file in files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        for example in examples(&std::fs::read_to_string(&file).unwrap()) {
+            let words = shell_words(&example);
+            let words = words
+                .strip_prefix(&["ahjo".to_owned()][..])
+                .unwrap_or(&words);
+            let Some(first) = words.first().filter(|w| !w.starts_with(['<', '-'])) else {
+                continue;
+            };
+            let (taken, used) = if let Some(taken) = own.get(first) {
+                (taken.clone(), &words[1..])
+            } else if flags.keys().any(|(noun, _)| noun == first) {
+                let Some(verb) = words.get(1).filter(|w| !w.starts_with(['<', '-'])) else {
+                    continue;
+                };
+                match flags.get(&(first.clone(), verb.clone())) {
+                    Some(taken) => (taken.clone(), &words[2..]),
+                    None => {
+                        found.push(format!("{name}: `{example}`: {first} has no verb {verb}"));
+                        continue;
+                    }
+                }
+            } else {
+                if example.starts_with("ahjo ") {
+                    found.push(format!("{name}: `{example}`: no noun or verb {first}"));
+                }
+                continue;
+            };
+            checked += 1;
+            for word in used {
+                let Some(flag) = word.strip_prefix("--") else {
+                    continue;
+                };
+                let flag = flag.split('=').next().unwrap();
+                let known = |f: &str| {
+                    ["json", "node", "help", ""].contains(&f) || taken.iter().any(|t| t == f)
+                };
+                if !known(flag) && !flag.strip_prefix("no-").is_some_and(known) {
+                    found.push(format!("{name}: `{example}`: no flag --{flag}"));
+                }
+            }
+        }
+    }
+    assert!(checked > 50, "only {checked} examples read");
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The examples in Markdown: each line of a code block that starts with
+/// `ahjo`, and each code span.
+#[cfg(unix)]
+fn examples(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut block = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            block = !block;
+        } else if block {
+            if line.trim_start().starts_with("ahjo ") {
+                out.push(line.trim().to_owned());
+            }
+        } else {
+            out.extend(line.split('`').skip(1).step_by(2).map(str::to_owned));
+        }
+    }
+    out
+}
+
+/// An example's words as a shell reads them, up to a redirection, pipe or
+/// next command standing as a word of its own (a `<placeholder>` has one).
+#[cfg(unix)]
+fn shell_words(example: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut depth = 0;
+    let mut chars = example.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q && depth == 0 => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (_, '$') if chars.peek() == Some(&'(') => {
+                depth += 1;
+                word.push(c);
+            }
+            (_, ')') if depth > 0 => {
+                depth -= 1;
+                word.push(c);
+            }
+            (None, c) if c.is_whitespace() && depth == 0 => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            (None, '>' | '|' | ';' | '&') if depth == 0 && word.is_empty() => break,
+            (_, c) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 // Shared verbs and the domain actions exposed by `ahjo help --all`.
