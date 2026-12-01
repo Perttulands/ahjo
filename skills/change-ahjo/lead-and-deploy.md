@@ -199,9 +199,11 @@ and are where a change to them is tried.
 ## The Windows apps
 
 They are built with the node, as the upgrade above does, in the checkout
-`C:\Users\pertt\ahjo-build`, whose origin is GitHub. The apps are installed as any machine's are, by the node's install script, in
-`%LOCALAPPDATA%\Ahjo` with Start-menu entries, each started bare, so the Start
-menu and a taskbar pin start the same app the same way. `install.json` beside them names the local node
+`C:\Users\pertt\ahjo-build`, whose origin is GitHub. On this machine the
+apps live in `C:\Users\pertt\Ahjo` (the user's choice, AH29), where the
+Start-menu entries and the taskbar pin point, each started bare; the install
+script's default `%LOCALAPPDATA%\Ahjo` holds only Swarm's web view data
+(`files-web`) here. `install.json` beside them names the local node
 (`http://127.0.0.1:7310/`), so they update themselves like the laptop's: after
 an upgrade with `--windows-apps`, each app shows Update in its top bar when the
 node hands out another build, and the user presses it. Do not copy builds
