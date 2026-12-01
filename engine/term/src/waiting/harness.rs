@@ -147,15 +147,12 @@ fn pi_editor(lines: &[String]) -> Option<bool> {
     )
 }
 
-/// Text in the active editor, with wrapping and placeholder whitespace
-/// removed. `None` means the cursor is not known to be in an editor.
-/// Callers must also check `ready` before pasting or submitting text.
-/// The composer is the last `❯` row. History uses the same glyph, and the
-/// composer draws it inside a box (`│ ❯`), not in the first cell.
+/// Grok's composer is the last boxed `❯` row (`│ ❯`). History draws the
+/// same glyph in the first cell, so an unboxed `❯` is never the composer.
 fn grok_editor_row(rows: &[String]) -> Option<usize> {
     rows.iter().rposition(|line| {
         let line = line.trim();
-        line.contains('❯') && (line.starts_with('│') || line.starts_with('❯'))
+        line.starts_with('│') && line.contains('❯')
     })
 }
 
@@ -203,6 +200,9 @@ fn grok_input(rows: &[String]) -> Option<String> {
     Some(rendered(&text))
 }
 
+/// Text in the active editor, with wrapping and placeholder whitespace
+/// removed. `None` means the cursor is not known to be in an editor.
+/// Callers must also check `ready` before pasting or submitting text.
 pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let rows = lines(screen);
     if harness == Harness::Grok {
@@ -519,5 +519,10 @@ mod tests {
         assert!(!ready(Harness::Grok, &dialog));
         let quoted = screen("Do you trust the contents of this directory?\nYes, proceed\n│ ❯\n");
         assert!(!trust_dialog(Harness::Grok, &quoted));
+        // History draws `❯` in the first cell; it is not a composer to paste in.
+        let over_history = screen(
+            "❯ old prompt\nDo you trust the contents of this directory?\nYes, proceed\nNo, quit",
+        );
+        assert!(!ready(Harness::Grok, &over_history));
     }
 }

@@ -749,6 +749,9 @@ signals only the node, and a tmux server the node started keeps running.
   Tailscale serves that as tailnet port 7300.
 - the ChatGPT tunnel's unit and profile. They reach the node's `/mcp/chatgpt`
   tool set.
+- `ahjo-mcp-tunnel`'s unit and profile, publishing the `/mcp/assistant` tool
+  set for the Grok and Claude connectors behind Cloudflare Access. The node
+  must list that hostname in `[node] names`.
 
 The `change-ahjo` skill has the steps.
 

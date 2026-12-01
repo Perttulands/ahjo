@@ -2181,11 +2181,10 @@ impl Terminals {
         let held = e.pressed_button.is_some();
         let program = self.mouse_mode(i, e.modifiers.shift);
         // A link shows under the pointer, including while the program has
-        // the mouse: a click there opens it. Elsewhere the program hears
-        // the motion it asked for.
-        let at_link = self.link_at(i, e.position);
-        let link = (program.is_none() && !held || at_link.is_some())
-            .then_some(at_link)
+        // the mouse: a click there opens it. A drag shows none. Elsewhere the
+        // program hears the motion it asked for.
+        let link = (!held)
+            .then(|| self.link_at(i, e.position))
             .flatten()
             .map(|(col, row, _)| (i, col, row));
         self.hover_link(link, cx);
