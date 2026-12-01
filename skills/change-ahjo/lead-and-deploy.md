@@ -15,7 +15,17 @@ end. A lane's brief stands on its own and names:
   meeting one brings the decision back to the lead;
 - that the lane looks at its screens on a private display, lands on main
   when green, chases any red run to its cause, and does not deploy;
-- what to report: commits, screenshots, what it did not check.
+- what to report: commits, screenshots, what it did not check;
+- a screenshot folder of its own, named for its bead, so lanes never
+  overwrite each other's.
+
+When a lane lands a bead, the lead has the strongest model review it at
+medium effort with the `code-review` skill, before the next bead, then
+sends the findings it verified back to the same lane (the user's call,
+AH29: a review after every bead caught a real fault almost every time).
+The bead closes when its fixes land green on main. A check that can only
+happen after the deploy belongs to the epic, never to a bead that others
+depend on.
 
 Pick the model by the work: the strongest for design, hard bugs and review;
 a cheaper one for mechanical moves across many files. The lead reads each
