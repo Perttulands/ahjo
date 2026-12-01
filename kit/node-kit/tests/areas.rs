@@ -1368,8 +1368,8 @@ impl Area for Camera {
 const CAMERA_LISTED: Listing = listed("camera", &[], &["camera_snap"], |_| Built::now(Camera));
 
 /// MCP gives a command's image as image content after the text, called
-/// directly or through `swarm_read`, and its structured result goes without
-/// it, as its output schema says it may.
+/// directly or through `swarm_read`, and its structured result keeps it:
+/// ChatGPT reads only the structured result.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commands_image_is_image_content() {
     let node = start_with(&[CAMERA_LISTED], &[HOME_CAMERA], "")
@@ -1379,7 +1379,7 @@ async fn a_commands_image_is_image_content() {
     let (_, body) = rpc(&node, "/mcp/camera", list).await;
     let listed: Value = serde_json::from_str(&body).unwrap();
     let output = &listed["result"]["tools"][0]["outputSchema"];
-    assert_eq!(output["required"], json!(["width"]), "{output}");
+    assert_eq!(output["required"], json!(["width", "picture"]), "{output}");
     assert_eq!(output["properties"]["picture"]["x-ahjo-image"], true);
     for (path, tool, arguments) in [
         ("/mcp/camera", "camera_snap", json!({})),
@@ -1403,7 +1403,11 @@ async fn a_commands_image_is_image_content() {
             ]),
             "{tool}"
         );
-        assert_eq!(result["structuredContent"], json!({ "width": 1 }), "{tool}");
+        assert_eq!(
+            result["structuredContent"],
+            json!({ "width": 1, "picture": { "mime_type": "image/png", "data": "iVBORw0K" } }),
+            "{tool}"
+        );
     }
     node.stop().await.unwrap();
 }

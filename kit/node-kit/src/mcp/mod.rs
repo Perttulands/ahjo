@@ -246,14 +246,7 @@ impl Set {
 /// what it does ([`Effect`]) as MCP's annotations.
 fn tool(command: &Command) -> Value {
     let mut schema = (command.schema)();
-    // The image a command answers is image content, not structured content,
-    // so the structured result may go without it.
-    let mut output = command.output_schema.as_ref().clone();
-    if let Some(field) = image_field(&output).map(str::to_owned)
-        && let Some(required) = output.get_mut("required").and_then(Value::as_array_mut)
-    {
-        required.retain(|name| *name != field.as_str());
-    }
+    let output = command.output_schema.as_ref().clone();
     // An empty `required` says nothing.
     if let Some(fields) = schema.as_object_mut()
         && fields
@@ -288,8 +281,9 @@ fn tool(command: &Command) -> Value {
 
 /// The output field a command answers as MCP image content: the one its
 /// output schema marks `x-ahjo-image`, an object of `mime_type` and base64
-/// `data`. `tools/call` gives it as an image after the text, and leaves it
-/// out of the text and the structured result; the command line puts it back.
+/// `data`. `tools/call` gives it as an image after the text and in the
+/// structured result, and leaves it out of the text; the command line puts
+/// it back.
 pub fn image_field(output_schema: &Value) -> Option<&str> {
     output_schema["properties"]
         .as_object()?

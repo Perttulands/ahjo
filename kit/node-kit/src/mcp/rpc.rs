@@ -96,8 +96,9 @@ async fn call(mcp: &Mcp, reach: &Reach, caller: &Caller, params: &Value) -> Answ
 
 /// A tool's outcome as JSON text, plus the matching structured value when
 /// the call succeeded. The field `image` names ([`super::image_field`]) is
-/// given as image content after the text, and not in the text or the
-/// structured value.
+/// given as image content after the text, not in the text. The structured
+/// value keeps it: ChatGPT's tool wrapper reads only that, and drops image
+/// content.
 fn content(mut outcome: Result<Value, Error>, image: Option<&str>) -> Value {
     let picture = match (&mut outcome, image) {
         (Ok(Value::Object(fields)), Some(field)) => fields.shift_remove(field),
@@ -111,7 +112,7 @@ fn content(mut outcome: Result<Value, Error>, image: Option<&str>) -> Value {
         ),
     };
     let mut result = json!({ "content": [{ "type": "text", "text": text }], "isError": failed });
-    if let Some(picture) = picture {
+    if let Some(picture) = &picture {
         result["content"]
             .as_array_mut()
             .expect("content is a list")
@@ -121,7 +122,10 @@ fn content(mut outcome: Result<Value, Error>, image: Option<&str>) -> Value {
                 "mimeType": picture["mime_type"],
             }));
     }
-    if let Ok(value) = outcome {
+    if let Ok(mut value) = outcome {
+        if let (Some(field), Some(picture)) = (image, picture) {
+            value[field] = picture;
+        }
         result["structuredContent"] = value;
     }
     result

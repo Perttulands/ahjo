@@ -185,8 +185,9 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     leave this argument out while only this node can run the command.
   - A command that answers a picture marks that field `x-ahjo-image` (an
     object of `mime_type` and base64 `data`). MCP gives it as image content
-    after the text, and leaves it out of the text and the structured result;
-    the command line puts it back for `--json`. Files' `file_read_image`
+    after the text and in the structured result (ChatGPT's tool wrapper
+    reads only that, and drops image content), and leaves it out of the
+    text; the command line puts it back for `--json`. Files' `file_read_image`
     does this for an image in a folder under the roots.
   - Each command declares its effect: reads, writes, sets or destroys. Its MCP
     tool carries the effect as annotations. Mark every command that only reads

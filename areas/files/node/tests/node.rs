@@ -938,8 +938,13 @@ async fn images_in_a_folder_are_listed_and_given_as_image_content() {
         picture
     );
     let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(text, result["structuredContent"]);
-    assert_eq!(text["image"], Value::Null, "the bytes only as an image");
+    assert_eq!(text["image"], Value::Null, "the bytes not in the text");
+    // The structured result is the text with the image: ChatGPT reads only it.
+    let mut structured = result["structuredContent"].clone();
+    let image = structured.as_object_mut().unwrap().remove("image").unwrap();
+    assert_eq!(text, structured);
+    assert_eq!(image["data"], content[1]["data"]);
+    assert_eq!(image["mime_type"], "image/png");
     assert_eq!(
         (text["width"].clone(), text["height"].clone()),
         (json!(640), json!(480))
