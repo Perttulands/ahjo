@@ -2734,6 +2734,63 @@ fn picture_zoom_can_switch_between_fit_and_actual_size(cx: &mut TestAppContext) 
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A moving picture moves: while it is shown the window is asked for its
+/// next frame, which a still one never needs.
+#[gpui::test]
+fn a_moving_picture_asks_for_its_next_frame(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-moving");
+    std::fs::write(root.join("pixel.png"), include_bytes!("pixel.png")).unwrap();
+    std::fs::write(
+        root.join("two-frames.gif"),
+        include_bytes!("two-frames.gif"),
+    )
+    .unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[ahjo_files_app::build], Some(url), None, w, cx)
+    });
+    // The frames asked for on each of a few draws once the picture is
+    // shown, after one draw for what was asked before and with the page's
+    // own motion (a tab's mark drawing out) over: the test clock moves only
+    // when told.
+    let asked = |cx: &mut VisualTestContext| {
+        let mut draw = || {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let n = window.simulate_next_frame(cx);
+                window.refresh();
+                n
+            })
+        };
+        draw();
+        (0..3).map(|_| draw()).collect::<Vec<usize>>()
+    };
+    // A picture moves only in the window in use.
+    cx.update(|window, _| window.activate_window());
+    tree(cx, "file-row-pixel.png");
+    click(cx, "file-row-pixel.png");
+    until(cx, "the still picture", |cx| {
+        cx.debug_bounds("files-picture").is_some()
+    });
+    assert_eq!(asked(cx), [0, 0, 0], "a still picture asks for no frames");
+    click(cx, "file-row-two-frames.gif");
+    until(cx, "the moving picture", |cx| {
+        cx.debug_bounds("file-view-two-frames.gif").is_some()
+            && cx.debug_bounds("files-picture").is_some()
+    });
+    let moving = asked(cx);
+    assert!(
+        moving.iter().all(|&n| n > 0),
+        "a moving picture asks for each next frame: {moving:?}"
+    );
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[gpui::test]
 fn arrows_and_buttons_browse_media_in_folder_order(cx: &mut TestAppContext) {
     let root = ahjo_testkit::fresh_dir("files-media-step");

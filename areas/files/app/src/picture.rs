@@ -247,7 +247,10 @@ impl FilesPage {
     /// the room when a percentage makes it bigger.
     pub(super) fn picture(&self, image: &Arc<RenderImage>, natural: Px, cx: &App) -> AnyElement {
         let room = self.room.clone();
+        // An id keeps the picture's own state between draws, which is where
+        // a moving picture keeps its frame: without one a GIF shows its first.
         let mut picture = img(image.clone())
+            .id("files-picture")
             .flex_none()
             .debug_selector(|| "files-picture".into());
         // The stage is the room, or the picture where it is bigger, so a
