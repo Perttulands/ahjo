@@ -181,7 +181,7 @@ before it is sent.
 - **Saved agents**: each saved agent, where it is used, and its track record.
 - **Issues**: what work is open across projects, and how it moves over time.
 - **Relays**: a relay understood at a glance, with its steps, who does
-  them, its gates and its loops. The page also shows the relay's notes and
+  them, its gates and its loops. The page also shows the relay's comments and
   what has changed in it. A run shows on the same board, with a way to talk to
   the run's agents.
 - **Scheduled**: what is sent when, and how the last send went.

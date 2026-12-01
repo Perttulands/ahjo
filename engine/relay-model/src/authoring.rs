@@ -1,5 +1,5 @@
 //! Authoring requests and results: one edit of a relay, its layout or its
-//! notes, the precondition it is checked against, and what it answers.
+//! comments, the precondition it is checked against, and what it answers.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -647,27 +647,36 @@ pub enum CommentPatch {
         by: String,
         text: String,
     },
-    /// A reply to comment `to`; `resolves` says it resolves the comment.
+    /// A reply to a comment; `resolves` says it resolves the comment.
     Reply {
-        to: String,
+        comment_id: String,
         by: String,
         text: String,
         resolves: bool,
     },
-    /// Change one's own reply `id` on comment `comment`.
+    /// Change one's own reply.
     Edit {
-        comment: String,
+        comment_id: String,
+        reply_id: String,
         by: String,
-        id: String,
         text: String,
     },
-    /// Remove one's own reply `id` on comment `comment`; a comment left
-    /// with no replies goes too.
+    /// Remove one's own reply; a comment left with no replies goes too.
     Delete {
-        comment: String,
+        comment_id: String,
+        reply_id: String,
         by: String,
-        id: String,
     },
+}
+
+/// What a comment patch wrote, with the comments as they now are.
+#[derive(Clone, Debug)]
+pub struct CommentsWritten {
+    pub edit: CommentsEdit,
+    /// The comment written to, gone after a delete took its last reply.
+    pub comment_id: String,
+    /// The reply written or changed; none when one was removed.
+    pub reply_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]

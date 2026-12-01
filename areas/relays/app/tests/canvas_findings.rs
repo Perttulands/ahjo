@@ -70,12 +70,12 @@ fn canvas_shows_exact_findings_on_cards_and_edges_and_clears_them(cx: &mut TestA
             && cx.debug_bounds("validation-edge-edge_duplicate").is_some()
             && cx.debug_bounds("validation-edge-edge_dangling").is_some()
     });
-    until(cx, "gate note control", |cx| {
-        cx.debug_bounds("canvas-note-pin-gate_review").is_some()
+    until(cx, "gate reply control", |cx| {
+        cx.debug_bounds("canvas-comment-pin-gate_review").is_some()
     });
-    // The gate's finding mark and its note mark cover neither each other
+    // The gate's finding mark and its comment mark cover neither each other
     // nor the gate's ports.
-    let pin = cx.debug_bounds("canvas-note-pin-gate_review").unwrap();
+    let pin = cx.debug_bounds("canvas-comment-pin-gate_review").unwrap();
     let mark = cx.debug_bounds("validation-card-gate_review").unwrap();
     let apart = |a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
         a.origin.x + a.size.width <= b.origin.x

@@ -174,7 +174,8 @@ fn command_names_use_the_vocabulary_and_each_noun_has_one_owner() {
                 found.push(format!("{area}: {command} is not noun_verb"));
                 continue;
             };
-            if !snake_case(command) || retired_word(command) || noun == "formation" {
+            let relay = area == ahjo_relays::LISTING.name && retired_relay_word(command);
+            if !snake_case(command) || retired_word(command) || relay || noun == "formation" {
                 found.push(format!("{area}: {command} has an invalid command name"));
             }
             let area_verb =
@@ -232,9 +233,24 @@ fn retired_word(name: &str) -> bool {
         )
 }
 
+/// A relay's comments, annotations and replies were its notes, threads and
+/// entries. Elsewhere a note stays a note (a harness's, a run's landing),
+/// and a host has threads, so these are retired for the relay commands
+/// alone.
+fn retired_relay_word(name: &str) -> bool {
+    let retired = ["note", "notes", "thread", "threads", "entry", "entries"];
+    name.split('_').any(|word| retired.contains(&word))
+}
+
+/// A command of the relays area that is about relays themselves, not runs.
+#[cfg(unix)]
+fn relays_command(command: &str) -> bool {
+    ahjo_relays::LISTING.commands.contains(&command) && !command.starts_with("run_")
+}
+
 /// Check declared fields even inside arrays, alternatives, maps and definitions.
 #[cfg(unix)]
-fn schema_names(at: &str, schema: &Value, found: &mut Vec<String>) {
+fn schema_names(at: &str, schema: &Value, relay: bool, found: &mut Vec<String>) {
     if let Some(fields) = schema.as_object() {
         for (key, value) in fields {
             match key.as_str() {
@@ -242,10 +258,14 @@ fn schema_names(at: &str, schema: &Value, found: &mut Vec<String>) {
                 | "dependentSchemas" => {
                     for (name, property) in value.as_object().into_iter().flatten() {
                         let path = format!("{at}.{name}");
-                        if key == "properties" && (!snake_case(name) || retired_word(name)) {
+                        if key == "properties"
+                            && (!snake_case(name)
+                                || retired_word(name)
+                                || relay && retired_relay_word(name))
+                        {
                             found.push(format!("{path} is not an allowed property name"));
                         }
-                        schema_names(&path, property, found);
+                        schema_names(&path, property, relay, found);
                     }
                 }
                 "items"
@@ -258,10 +278,10 @@ fn schema_names(at: &str, schema: &Value, found: &mut Vec<String>) {
                 | "else"
                 | "propertyNames"
                 | "unevaluatedItems"
-                | "unevaluatedProperties" => schema_names(at, value, found),
+                | "unevaluatedProperties" => schema_names(at, value, relay, found),
                 "anyOf" | "oneOf" | "allOf" | "prefixItems" => {
                     for branch in value.as_array().into_iter().flatten() {
-                        schema_names(at, branch, found);
+                        schema_names(at, branch, relay, found);
                     }
                 }
                 _ => {}
@@ -392,12 +412,14 @@ async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {
         for tool in tools {
             let command = tool["name"].as_str().unwrap();
             let name = format!("{path} {command}");
-            if !snake_case(command) || retired_word(command) {
+            let relay = relays_command(command);
+            if !snake_case(command) || retired_word(command) || relay && retired_relay_word(command)
+            {
                 found.push(format!("{name} has an invalid command name"));
             }
             for key in ["inputSchema", "outputSchema"] {
                 if let Some(schema) = tool.get(key).filter(|schema| schema.is_object()) {
-                    schema_names(&format!("{name} {key}"), schema, &mut found);
+                    schema_names(&format!("{name} {key}"), schema, relay, &mut found);
                 } else {
                     found.push(format!("{name} has no {key}"));
                 }

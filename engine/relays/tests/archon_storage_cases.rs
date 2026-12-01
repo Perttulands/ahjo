@@ -216,10 +216,12 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
     };
     let one = store
         .patch_comments("notes", "*", add("human:one", "First"))
-        .unwrap();
+        .unwrap()
+        .edit;
     let two = store
         .patch_comments("notes", &one.etag, add("agent:two", "Second"))
-        .unwrap();
+        .unwrap()
+        .edit;
     let path = dir.0.join("comments/notes.comments.toml");
     let before = std::fs::read(&path).unwrap();
     assert_eq!(
@@ -377,7 +379,8 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
                 text: "Map first".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     let comment = first.comments.comments[0].id.clone();
     let human = first.comments.comments[0].replies[0].id.clone();
     let second = store
@@ -385,19 +388,20 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             "thread",
             &first.etag,
             CommentPatch::Reply {
-                to: comment.clone(),
+                comment_id: comment.clone(),
                 by: "agent:worker".into(),
                 text: "Agreed".into(),
                 resolves: false,
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     let agent = second.comments.comments[0].replies[1].id.clone();
     assert_ne!(human, agent);
     let unauthorized = CommentPatch::Edit {
-        comment: comment.clone(),
+        comment_id: comment.clone(),
         by: "agent:worker".into(),
-        id: human.clone(),
+        reply_id: human.clone(),
         text: "Overwrite".into(),
     };
     assert_eq!(
@@ -413,13 +417,14 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             "thread",
             &second.etag,
             CommentPatch::Edit {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "agent:worker".into(),
-                id: agent.clone(),
+                reply_id: agent.clone(),
                 text: "Agreed; add a planner".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     let replies = &updated.comments.comments[0].replies;
     assert_eq!(replies[0].text, "Map first");
     assert_eq!(replies[1].id, agent);
@@ -430,12 +435,13 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             "thread",
             &updated.etag,
             CommentPatch::Delete {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "agent:worker".into(),
-                id: agent,
+                reply_id: agent,
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert_eq!(deleted.comments.comments[0].replies.len(), 1);
     // The last reply gone, the comment goes with it.
     let cleared = store
@@ -443,12 +449,13 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             "thread",
             &deleted.etag,
             CommentPatch::Delete {
-                comment,
+                comment_id: comment,
                 by: "human:ui".into(),
-                id: human,
+                reply_id: human,
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert!(cleared.comments.comments.is_empty());
 }
 
@@ -647,7 +654,9 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
     let relay = store.create_relay("inline-notes", "Notes", "").unwrap();
     let comments_dir = dir.0.join("comments");
     std::fs::create_dir_all(&comments_dir).unwrap();
-    std::fs::write(comments_dir.join("inline-notes.comments.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '2026-01-01T00:00:00Z'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '2026-01-01T00:00:00Z', text = 'Before' }}, {{ id = 'nte_b', target = 'relay', author = 'human:ui', created_at = '2026-01-01T00:00:00Z', text = 'Later' }}]\n", relay.relay.id)).unwrap();
+    // Written as the relay was made, the first is what it is for.
+    let at = &relay.relay.updated_at;
+    std::fs::write(comments_dir.join("inline-notes.comments.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '{at}'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Before' }}, {{ id = 'nte_b', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Later' }}]\n", relay.relay.id)).unwrap();
     let comments = store.comments_edit("inline-notes").unwrap();
     let kinds: Vec<_> = (comments.comments.comments.iter())
         .map(|c| (c.id.as_str(), c.kind))
@@ -664,25 +673,27 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
             "inline-notes",
             &comments.etag,
             CommentPatch::Edit {
-                comment: "cmt_a".into(),
+                comment_id: "cmt_a".into(),
                 by: "human:ui".into(),
-                id: "nte_a".into(),
+                reply_id: "nte_a".into(),
                 text: "After".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert_eq!(comments.comments.comments[0].replies[0].text, "After");
     let comments = store
         .patch_comments(
             "inline-notes",
             &comments.etag,
             CommentPatch::Delete {
-                comment: "cmt_a".into(),
+                comment_id: "cmt_a".into(),
                 by: "human:ui".into(),
-                id: "nte_a".into(),
+                reply_id: "nte_a".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert_eq!(comments.comments.comments.len(), 1);
 }
 

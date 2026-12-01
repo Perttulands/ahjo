@@ -392,28 +392,43 @@ fn add(
 
 fn reply(m: &Relays, args: RelayReply) -> Result<RelayCommentReceipt, Error> {
     let id = required(&args.relay, "relay")?;
-    let comment = required(&args.comment, "comment")?.to_owned();
+    let comment_id = required(&args.comment_id, "comment_id")?.to_owned();
     let current = m.store.comments_edit(id)?;
-    let by = comment_author(args.author.as_deref());
     let text = args.text.unwrap_or_default();
-    let patch = match (args.edit, args.delete) {
-        (Some(_), Some(_)) => return Err(bad("--edit or --delete, not both")),
-        (Some(reply), None) => CommentPatch::Edit {
-            comment,
-            by,
-            id: reply,
-            text,
-        },
-        (None, Some(reply)) => CommentPatch::Delete {
-            comment,
-            by,
-            id: reply,
-        },
-        (None, None) => {
+    let patch = match (args.reply_id, args.delete) {
+        (None, true) => return Err(bad("--delete needs the --reply-id to remove")),
+        (Some(reply_id), delete) => {
+            // A reply is changed only by whoever wrote it, so they name
+            // themselves: no default author stands in for them.
+            let by = match args.author.as_deref().map(str::trim) {
+                Some(author) if !author.is_empty() => comment_author(Some(author)),
+                _ => {
+                    return Err(bad(
+                        "--author is needed to change or remove a reply: the name you wrote it under",
+                    ));
+                }
+            };
+            if delete {
+                CommentPatch::Delete {
+                    comment_id,
+                    reply_id,
+                    by,
+                }
+            } else {
+                required(&text, "text")?;
+                CommentPatch::Edit {
+                    comment_id,
+                    reply_id,
+                    by,
+                    text,
+                }
+            }
+        }
+        (None, false) => {
             required(&text, "text")?;
             CommentPatch::Reply {
-                to: comment,
-                by,
+                comment_id,
+                by: comment_author(args.author.as_deref()),
                 text,
                 resolves: false,
             }
@@ -424,11 +439,11 @@ fn reply(m: &Relays, args: RelayReply) -> Result<RelayCommentReceipt, Error> {
 
 fn resolve(m: &Relays, args: RelayResolve) -> Result<RelayCommentReceipt, Error> {
     let id = required(&args.relay, "relay")?;
-    required(&args.comment, "comment")?;
+    required(&args.comment_id, "comment_id")?;
     required(&args.text, "text")?;
     let current = m.store.comments_edit(id)?;
     let patch = CommentPatch::Reply {
-        to: args.comment,
+        comment_id: args.comment_id,
         by: comment_author(args.author.as_deref()),
         text: args.text,
         resolves: true,
@@ -443,41 +458,21 @@ fn write(
     current: wire::CommentsEdit,
     patch: CommentPatch,
 ) -> Result<RelayCommentReceipt, Error> {
-    let touched = match &patch {
-        CommentPatch::Add { .. } => None,
-        CommentPatch::Reply { to, .. } => Some(to.clone()),
-        CommentPatch::Edit { comment, .. } | CommentPatch::Delete { comment, .. } => {
-            Some(comment.clone())
-        }
-    };
-    let edited = m
+    let written = m
         .store
         .patch_comments(id, etag.as_deref().unwrap_or(&current.etag), patch)?;
-    m.changed();
-    let before = &current.comments;
-    // A new comment is the one that was not there before; a new or
-    // changed reply the one whose text was not.
-    let comment = match touched {
-        Some(id) => edited.comments.comment(&id).cloned(),
-        None => (edited.comments.comments.iter())
-            .find(|comment| before.comment(&comment.id).is_none())
-            .cloned(),
-    };
-    let reply = comment.as_ref().and_then(|comment| {
-        let old = before.comment(&comment.id);
-        (comment.replies.iter())
-            .find(|reply| {
-                !old.is_some_and(|old| {
-                    (old.replies.iter()).any(|r| r.id == reply.id && r.text == reply.text)
-                })
-            })
-            .map(|reply| reply.id.clone())
-    });
+    if written.edit.etag != current.etag {
+        m.changed();
+    }
+    let comments = written.edit.comments;
     Ok(RelayCommentReceipt {
         node: m.node.clone(),
-        comment: comment.map(Into::into),
-        reply,
-        document: CommentsDocument::from_comments(edited.comments, edited.etag),
+        comment: comments
+            .comment(&written.comment_id)
+            .cloned()
+            .map(Into::into),
+        reply_id: written.reply_id,
+        document: CommentsDocument::from_comments(comments, written.edit.etag),
     })
 }
 
@@ -567,8 +562,9 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::new("internal", e.to_string()))?
 }
 
-/// What a comment is on: the relay, a card by id or unique title, or a
-/// wire by id or as `From->To`.
+/// What a comment is on: the relay, a card by id or unique title, a step's
+/// seat or port as `Step:Seat` or `Step:Port` (each by id or unique label),
+/// or a wire by id or as `From->To`.
 fn comment_target(relay: &wire::Relay, target: &str) -> Result<String, Error> {
     let target = target.trim();
     if target.is_empty() || target == wire::ON_RELAY {
@@ -620,6 +616,42 @@ fn comment_target(relay: &wire::Relay, target: &str) -> Result<String, Error> {
                 "several wires {target}; name the gate's verdict, as Gate:pass->Step"
             ))),
         };
+    }
+    if let Some((name, part)) = target.split_once(':')
+        && card(target).is_err()
+    {
+        let step_id = card(name)?;
+        let step = relay.step(&step_id).ok_or_else(|| {
+            bad(format!(
+                "{name:?} is not a step; only a step's seats and ports take comments"
+            ))
+        })?;
+        let part = part.trim();
+        let parts = (step.seats.iter().map(|seat| (&seat.id, &seat.label)))
+            .chain(step.inputs.iter().map(|port| (&port.id, &port.label)))
+            .chain(step.outputs.iter().map(|port| (&port.id, &port.label)))
+            .collect::<Vec<_>>();
+        let named = parts.iter().filter(|(_, label)| label.as_str() == part);
+        let id = match parts.iter().find(|(id, _)| id.as_str() == part) {
+            Some((id, _)) => (*id).clone(),
+            None => match named.collect::<Vec<_>>().as_slice() {
+                [(id, _)] => (*id).clone(),
+                [] => {
+                    return Err(Error::new(
+                        "not_found",
+                        format!(
+                            "{name:?} has no seat or port {part:?}; relay show --full names them"
+                        ),
+                    ));
+                }
+                _ => {
+                    return Err(bad(format!(
+                        "{part:?} names several in {name:?}; use the id"
+                    )));
+                }
+            },
+        };
+        return Ok(format!("{step_id}:{id}"));
     }
     card(target)
 }

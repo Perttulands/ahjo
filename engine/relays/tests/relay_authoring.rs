@@ -266,7 +266,8 @@ fn delete_archives_relay_layout_and_its_own_notes() {
                 text: "preserved".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     let removed = store.delete_relay("work", pre(&edit)).unwrap();
     assert!(store.list_relays().unwrap().is_empty());
     assert!(
@@ -398,7 +399,8 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
                 text: "hello".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     let comment = created.comments.comments[0].id.clone();
     let id = created.comments.comments[0].replies[0].id.clone();
     let stale = store
@@ -406,9 +408,9 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             "work",
             "*",
             CommentPatch::Delete {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "human:ui".into(),
-                id: id.clone(),
+                reply_id: id.clone(),
             },
         )
         .unwrap_err();
@@ -418,9 +420,9 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             "work",
             &created.etag,
             CommentPatch::Delete {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "agent:other".into(),
-                id: id.clone(),
+                reply_id: id.clone(),
             },
         )
         .unwrap_err();
@@ -430,25 +432,27 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             "work",
             &created.etag,
             CommentPatch::Edit {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "human:ui".into(),
-                id: id.clone(),
+                reply_id: id.clone(),
                 text: "hello".into(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert_eq!(noop.etag, created.etag);
     let deleted = store
         .patch_comments(
             "work",
             &noop.etag,
             CommentPatch::Delete {
-                comment: comment.clone(),
+                comment_id: comment.clone(),
                 by: "human:ui".into(),
-                id,
+                reply_id: id,
             },
         )
-        .unwrap();
+        .unwrap()
+        .edit;
     assert!(deleted.comments.comments.is_empty());
     assert_eq!(deleted.comments.rev, 2);
 }
@@ -488,7 +492,7 @@ fn layout_changes_are_etag_checked_and_keep_other_layers() {
             "work",
             "*",
             LayoutPatch::Cards(vec![LayoutCard {
-                id: "note:relay".into(),
+                id: "fmn_work".into(),
                 x: 14,
                 y: 28,
             }]),
@@ -1663,7 +1667,8 @@ fn comments_refuse_missing_targets_large_replies_and_old_relay_ids() {
     );
     let old_notes = store
         .patch_comments("work", "*", patch("relay", "Old".into()))
-        .unwrap();
+        .unwrap()
+        .edit;
     store.delete_relay("work", pre(&original)).unwrap();
     store.create_relay("work", "Second", "").unwrap();
     assert!(
@@ -1684,7 +1689,8 @@ fn comments_refuse_missing_targets_large_replies_and_old_relay_ids() {
     );
     let new_notes = store
         .patch_comments("work", "*", patch("relay", "New".into()))
-        .unwrap();
+        .unwrap()
+        .edit;
     assert_eq!(new_notes.comments.comments[0].replies[0].text, "New");
     assert_ne!(new_notes.comments.relay_id, old_notes.comments.relay_id);
 }

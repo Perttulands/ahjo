@@ -1,6 +1,7 @@
 mod activity;
 mod canvas;
 mod card_panel;
+mod comments;
 mod editor_diff;
 mod edits;
 mod end_wire_panel;
@@ -8,7 +9,6 @@ mod flow_view;
 mod gate_panel;
 mod manage;
 mod navigator;
-mod notes;
 mod run;
 mod run_panel;
 mod run_step;
@@ -77,7 +77,7 @@ pub struct RelaysPage {
     flow_places: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// The step editor shows what few steps need.
     editor_more: bool,
-    note_paper: notes::NotesUi,
+    comments_ui: comments::CommentsUi,
     run: run::RunUi,
     generation: u64,
     editor: Option<Editor>,
@@ -104,8 +104,8 @@ pub struct RelaysPage {
     model: Entity<TextField>,
     effort: Entity<TextField>,
     seat: Option<String>,
-    note: Entity<TextField>,
-    notes: Option<ahjo_relays_contract::document::CommentsDocument>,
+    comment_draft: Entity<TextField>,
+    comments: Option<ahjo_relays_contract::document::CommentsDocument>,
     port_label: Entity<TextField>,
     port_kind: Entity<TextField>,
     port: Option<String>,
@@ -116,10 +116,10 @@ pub struct RelaysPage {
     limit_warn: Entity<TextField>,
     limit_tokens: Entity<TextField>,
     limit_spent: Entity<TextField>,
-    note_id: Option<String>,
-    note_base: String,
-    note_etag: Option<String>,
-    note_saving: bool,
+    reply_id: Option<String>,
+    comment_base: String,
+    comments_etag: Option<String>,
+    comment_saving: bool,
     wanted: Option<Wanted>,
     /// A run output on its way into the start form of the relay opening.
     carry: Option<(String, String)>,
@@ -215,7 +215,7 @@ impl RelaysPage {
             activity_marks: vec![],
             todo_open: false,
             editor_more: false,
-            note_paper: notes::NotesUi::default(),
+            comments_ui: comments::CommentsUi::default(),
             run: run::RunUi::new(cx),
             generation: 0,
             editor: None,
@@ -239,8 +239,8 @@ impl RelaysPage {
             model: cx.new(|cx| TextField::new(cx, "Model")),
             effort: cx.new(|cx| TextField::new(cx, "Effort")),
             seat: None,
-            note: cx.new(|cx| TextField::new(cx, "Add a note").prose()),
-            notes: None,
+            comment_draft: cx.new(|cx| TextField::new(cx, "Add a comment").prose()),
+            comments: None,
             port_label: cx.new(|cx| TextField::new(cx, "Port label")),
             port_kind: cx.new(|cx| TextField::new(cx, "text, file, or folder")),
             port: None,
@@ -251,10 +251,10 @@ impl RelaysPage {
             limit_warn: cx.new(|cx| TextField::new(cx, "Warn after seconds")),
             limit_tokens: cx.new(|cx| TextField::new(cx, "Tokens")),
             limit_spent: cx.new(|cx| TextField::new(cx, "stop, best, or fail")),
-            note_id: None,
-            note_base: String::new(),
-            note_etag: None,
-            note_saving: false,
+            reply_id: None,
+            comment_base: String::new(),
+            comments_etag: None,
+            comment_saving: false,
             wanted: None,
             carry: None,
             reveal_card: None,
@@ -289,23 +289,27 @@ impl RelaysPage {
             &page.limit_warn,
             &page.limit_tokens,
             &page.limit_spent,
-            &page.note,
+            &page.comment_draft,
         ] {
             Self::watch_editor_field(field, cx);
         }
-        cx.subscribe(&page.note, |page, field, event: &FieldEvent, cx| {
-            // Ctrl+Enter keeps the note, as it sends everywhere else.
-            if matches!(event, FieldEvent::SubmitAlt) {
-                page.add_note(false, cx);
-                return;
-            }
-            if matches!(event, FieldEvent::Changed)
-                && page.note_etag.is_none()
-                && field.read(cx).text != page.note_base
-            {
-                page.note_etag = page.notes.as_ref().map(|notes| notes.etag.clone());
-            }
-        })
+        cx.subscribe(
+            &page.comment_draft,
+            |page, field, event: &FieldEvent, cx| {
+                // Ctrl+Enter keeps the comment, as it sends everywhere else.
+                if matches!(event, FieldEvent::SubmitAlt) {
+                    page.send_comment_draft(false, cx);
+                    return;
+                }
+                if matches!(event, FieldEvent::Changed)
+                    && page.comments_etag.is_none()
+                    && field.read(cx).text != page.comment_base
+                {
+                    page.comments_etag =
+                        page.comments.as_ref().map(|comments| comments.etag.clone());
+                }
+            },
+        )
         .detach();
         page.host.channel(WATCH_RUNS, true, cx);
         host_guard(&page.host, cx);
@@ -416,7 +420,7 @@ impl RelaysPage {
             if matches!(event, FieldEvent::Changed) && page.wanted.is_some() {
                 page.resolve_wanted(cx);
             }
-            if matches!(event, FieldEvent::Changed) && field != page.note {
+            if matches!(event, FieldEvent::Changed) && field != page.comment_draft {
                 page.apply_soon(cx);
             }
         })
@@ -471,11 +475,11 @@ impl RelaysPage {
         {
             return Some(format!("Relay card {}", editor.id));
         }
-        if self.note_saving {
-            return Some("Saving relay note".into());
+        if self.comment_saving {
+            return Some("Saving a comment".into());
         }
-        if self.note.read(cx).text != self.note_base {
-            return Some("Relay note".into());
+        if self.comment_draft.read(cx).text != self.comment_base {
+            return Some("Comment draft".into());
         }
         self.run_unsaved(cx)
     }
@@ -614,16 +618,17 @@ impl RelaysPage {
         self.state.clear_layout();
         self.editor = None;
         self.history = undo::History::default();
-        self.notes = None;
-        self.note_id = None;
-        self.note_base.clear();
-        self.note_etag = None;
-        self.note_paper = notes::NotesUi::default();
+        self.comments = None;
+        self.reply_id = None;
+        self.comment_base.clear();
+        self.comments_etag = None;
+        self.comments_ui = comments::CommentsUi::default();
         self.activity = activity::ActivityUi::default();
         self.activity_marks.clear();
-        self.note.update(cx, |field, cx| field.set("", false, cx));
+        self.comment_draft
+            .update(cx, |field, cx| field.set("", false, cx));
         self.state.error = None;
-        self.load_canvas_notes(node.clone(), slug.clone(), cx);
+        self.load_comments(node.clone(), slug.clone(), cx);
         self.load_history(node.clone(), slug.clone(), cx);
         let relay = read_definition(&self.host, NodeId(node.clone()), slug.clone(), cx);
         let layout = self.host.call(NodeId(node), LayoutShow { relay: slug }, cx);
@@ -698,12 +703,13 @@ impl RelaysPage {
             return;
         }
         self.canvas.wire = None;
-        if self.note_paper.open.is_some() {
-            self.note_paper = notes::NotesUi::default();
-            self.note_id = None;
-            self.note_base.clear();
-            self.note_etag = None;
-            self.note.update(cx, |field, cx| field.set("", false, cx));
+        if self.comments_ui.open.is_some() {
+            self.comments_ui = comments::CommentsUi::default();
+            self.reply_id = None;
+            self.comment_base.clear();
+            self.comments_etag = None;
+            self.comment_draft
+                .update(cx, |field, cx| field.set("", false, cx));
         }
         let Some(m) = &self.state.relay else {
             return;
@@ -1018,68 +1024,77 @@ impl RelaysPage {
     fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         self.step_history(redo, cx);
     }
-    fn select_note(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
-        if self.note_saving || self.note.read(cx).text != self.note_base {
-            self.state.error = Some("Save or discard the current note draft first.".into());
+    fn select_reply(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        if self.comment_saving || self.comment_draft.read(cx).text != self.comment_base {
+            self.state.error = Some("Save or discard the current comment draft first.".into());
             cx.notify();
             return;
         }
-        self.note_id = Some(id.to_owned());
-        self.note_base = text.to_owned();
-        self.note_etag = self.notes.as_ref().map(|notes| notes.etag.clone());
-        self.note.update(cx, |f, cx| f.set(text, false, cx));
+        self.reply_id = Some(id.to_owned());
+        self.comment_base = text.to_owned();
+        self.comments_etag = self.comments.as_ref().map(|comments| comments.etag.clone());
+        self.comment_draft
+            .update(cx, |f, cx| f.set(text, false, cx));
         cx.notify();
     }
-    fn discard_note(&mut self, cx: &mut Context<Self>) {
-        if self.note_saving {
+    fn discard_comment_draft(&mut self, cx: &mut Context<Self>) {
+        if self.comment_saving {
             return;
         }
-        self.note_id = None;
-        self.note_base.clear();
-        self.note_etag = None;
-        self.note.update(cx, |f, cx| f.set("", false, cx));
+        self.reply_id = None;
+        self.comment_base.clear();
+        self.comments_etag = None;
+        self.comment_draft.update(cx, |f, cx| f.set("", false, cx));
         self.resolve_wanted(cx);
         cx.notify();
     }
-    fn add_note(&mut self, delete: bool, cx: &mut Context<Self>) {
-        if self.note_saving {
+    fn send_comment_draft(&mut self, delete: bool, cx: &mut Context<Self>) {
+        if self.comment_saving {
             return;
         }
-        let (Some((node, slug)), Some(notes)) = (self.state.selected.clone(), self.notes.as_ref())
+        let (Some((node, slug)), Some(comments)) =
+            (self.state.selected.clone(), self.comments.as_ref())
         else {
             return;
         };
-        let text = self.note.read(cx).text.clone();
+        let text = self.comment_draft.read(cx).text.clone();
         if text.trim().is_empty() && !delete {
             return;
         }
         let target = self
-            .note_paper
+            .comments_ui
             .open
             .as_deref()
             .or_else(|| self.editor.as_ref().map(|e| e.id.as_str()))
             .unwrap_or("relay");
         let sent_text = text.clone();
-        let sent_id = self.note_id.clone();
+        let sent_id = self.reply_id.clone();
         let author = Some("human:ui".to_owned());
-        let etag = Some(self.note_etag.clone().unwrap_or_else(|| notes.etag.clone()));
+        let etag = Some(
+            self.comments_etag
+                .clone()
+                .unwrap_or_else(|| comments.etag.clone()),
+        );
         // Until the board has its own look for comments, what is written on
         // a thing answers its latest comment while that is open, and begins
         // a new comment otherwise.
-        let answering = match &self.note_id {
-            Some(reply) => notes.comment_of(reply),
-            None => notes.on(target).last().filter(|comment| comment.open),
+        let answering = match &self.reply_id {
+            Some(reply) => comments.comment_of(reply),
+            None => comments
+                .on_card(target)
+                .last()
+                .filter(|comment| comment.open),
         };
         let node = NodeId(node);
-        self.note_saving = true;
+        self.comment_saving = true;
         let asked = match answering {
             Some(comment) => {
                 let request = RelayReply {
                     relay: slug,
-                    comment: comment.id.clone(),
+                    comment_id: comment.id.clone(),
                     text: (!delete).then_some(text),
-                    edit: (!delete).then(|| self.note_id.clone()).flatten(),
-                    delete: delete.then(|| self.note_id.clone()).flatten(),
+                    reply_id: self.reply_id.clone(),
+                    delete,
                     author,
                     etag,
                 };
@@ -1103,30 +1118,30 @@ impl RelaysPage {
                 if generation != page.generation {
                     return;
                 }
-                page.note_saving = false;
+                page.comment_saving = false;
                 match result {
                     Ok(n) => {
                         let next_etag = n.document.etag.clone();
-                        page.notes = Some(n.document);
-                        if page.note.read(cx).text == sent_text {
-                            page.note_id = None;
-                            page.note_base.clear();
-                            page.note_etag = None;
-                            page.note.update(cx, |f, cx| f.set("", false, cx));
-                            // In Flow a note kept is read in place;
+                        page.comments = Some(n.document);
+                        if page.comment_draft.read(cx).text == sent_text {
+                            page.reply_id = None;
+                            page.comment_base.clear();
+                            page.comments_etag = None;
+                            page.comment_draft.update(cx, |f, cx| f.set("", false, cx));
+                            // In Flow a reply kept is read in place;
                             // the field goes. The board keeps its
-                            // thread open.
-                            if page.note_paper.in_flow {
-                                page.note_paper.open = None;
+                            // comments open.
+                            if page.comments_ui.in_flow {
+                                page.comments_ui.open = None;
                             }
                         } else if sent_id.is_some() && !delete {
-                            page.note_id = sent_id;
-                            page.note_base = sent_text;
-                            page.note_etag = Some(next_etag.clone());
+                            page.reply_id = sent_id;
+                            page.comment_base = sent_text;
+                            page.comments_etag = Some(next_etag.clone());
                         } else {
-                            page.note_id = None;
-                            page.note_base.clear();
-                            page.note_etag = Some(next_etag);
+                            page.reply_id = None;
+                            page.comment_base.clear();
+                            page.comments_etag = Some(next_etag);
                         }
                         page.resolve_wanted(cx);
                     }
@@ -1352,7 +1367,7 @@ impl RelaysPage {
     }
     /// Arrange: the places go back to Arrange's own, so the board lays its
     /// cards out in reading rows for its room, in run order, each keeping
-    /// room for its notes, and keeps doing so as the relay grows, until a
+    /// room for its comments, and keeps doing so as the relay grows, until a
     /// card is placed by hand. Undone as a move is, and framed again.
     fn arrange(&mut self, cx: &mut Context<Self>) {
         if self.writing {
@@ -1952,67 +1967,72 @@ impl RelaysPage {
                 ))
             })
             .when_some(
-                self.notes
+                self.comments
                     .as_ref()
                     .filter(|_| self.editor_more || !matches!(ed.kind, EditKind::Step)),
-                |mut d, notes| {
-                    d = d.child(kit::label(&t, "Notes"));
+                |mut d, comments| {
+                    d = d.child(kit::label(&t, "Comments"));
                     {
-                        for note in &notes::thread(notes, &ed.id) {
-                            let id = note.id.clone();
+                        for reply in &comments::card_replies(comments, &ed.id) {
+                            let id = reply.id.clone();
                             let selected = id.clone();
-                            let text = note.text.clone();
-                            if note.author == "human:ui" {
+                            let text = reply.text.clone();
+                            if reply.author == "human:ui" {
                                 d = d.child(left(
                                     kit::button(
                                         &t,
-                                        gpui::SharedString::from(format!("note-{id}")),
-                                        note.text.clone(),
+                                        gpui::SharedString::from(format!("reply-{id}")),
+                                        reply.text.clone(),
                                         Kind::Quiet,
                                     )
                                     .on_click(cx.listener(
                                         move |p, _, _, cx| {
-                                            p.select_note(&selected, &text, cx);
+                                            p.select_reply(&selected, &text, cx);
                                         },
                                     )),
                                 ));
                             } else {
-                                d = d.child(div().child(note.text.clone()));
+                                d = d.child(div().child(reply.text.clone()));
                             }
                         }
                     }
-                    d.child(div().child(self.note.clone()))
+                    d.child(div().child(self.comment_draft.clone()))
                         .child(left(
                             kit::button(
                                 &t,
-                                "add-note",
-                                if self.note_id.is_some() {
-                                    "Save note"
+                                "add-comment",
+                                if self.reply_id.is_some() {
+                                    "Save reply"
                                 } else {
-                                    "Add note"
+                                    "Add comment"
                                 },
                                 Kind::Quiet,
                             )
-                            .on_click(cx.listener(|p, _, _, cx| p.add_note(false, cx))),
+                            .on_click(cx.listener(|p, _, _, cx| p.send_comment_draft(false, cx))),
                         ))
                         .when(
-                            self.note_id.is_some() || self.note.read(cx).text != self.note_base,
+                            self.reply_id.is_some()
+                                || self.comment_draft.read(cx).text != self.comment_base,
                             |d| {
                                 d.child(left(
                                     kit::button(
                                         &t,
-                                        "note-cancel",
-                                        "Discard note draft",
+                                        "comment-draft-discard",
+                                        "Discard draft",
                                         Kind::Quiet,
                                     )
-                                    .on_click(cx.listener(|p, _, _, cx| p.discard_note(cx))),
+                                    .on_click(
+                                        cx.listener(|p, _, _, cx| p.discard_comment_draft(cx)),
+                                    ),
                                 ))
                             },
                         )
-                        .when(self.note_id.is_some(), |d| {
+                        .when(self.reply_id.is_some(), |d| {
                             d.child(left(
-                                kit::button(&t, "delete-note", "Delete note", Kind::Quiet)
-                                    .on_click(cx.listener(|p, _, _, cx| p.add_note(true, cx))),
+                                kit::button(&t, "delete-reply", "Delete reply", Kind::Quiet)
+                                    .on_click(
+                                        cx.listener(|p, _, _, cx| p.send_comment_draft(true, cx)),
+                                    ),
                             ))
                         })
                 },
@@ -2448,8 +2468,8 @@ impl Render for RelaysPage {
                     // it is the shell's to close.
                     if page.is_renaming() {
                         page.cancel_rename(cx);
-                    } else if page.note_paper.open.is_some() {
-                        page.close_canvas_note(cx);
+                    } else if page.comments_ui.open.is_some() {
+                        page.close_comments(cx);
                     } else if page.is_card_panel_open() {
                         page.close_editor(window, cx);
                     }

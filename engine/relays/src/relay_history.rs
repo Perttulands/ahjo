@@ -1,7 +1,7 @@
 //! Every revision of a relay as it was saved, so a view can say what
 //! changed, when and by whom.
 //!
-//! <state-dir>/history/<slug>.<rev>.toml, beside `layout/` and `notes/`, and
+//! <state-dir>/history/<slug>.<rev>.toml, beside `layout/` and `comments/`, and
 //! archived with the relay when it is deleted.
 use crate::{Error, Store};
 use ahjo_relay_model::Relay;

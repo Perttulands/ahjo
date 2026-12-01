@@ -7,31 +7,31 @@ use ahjo_app_kit::theme::Theme;
 use ahjo_relays_contract::{ON_RELAY, Relay, Reply, document::CommentsDocument};
 use gpui::{AnyElement, FontWeight, Hsla, MouseButton, SharedString};
 
-/// An open thread, beside its card, with the field.
+/// A card's comments opened beside it, with the field.
 const OPEN_W: f32 = 320.;
 const GAP: f32 = 6.;
-/// The count on a card's note mark.
+/// The count on a card's comment mark.
 const STICKY_SMALL: f32 = 10.5;
 const PIN: f32 = 16.;
 const PIN_MIN: f32 = 16.;
 const AUTHOR: &str = "human:ui";
 
 #[derive(Default)]
-pub(super) struct NotesUi {
+pub(super) struct CommentsUi {
     pub(super) open: Option<String>,
-    /// The open thread is being written in Flow, not on the board: only
+    /// The open comments are being written in Flow, not on the board: only
     /// one place holds the field.
     pub(super) in_flow: bool,
     loading: bool,
     error: Option<String>,
 }
-/// How much of its author's colour an open note is tinted with: enough
+/// How much of its author's colour an open reply is tinted with: enough
 /// to tell it from the page, never enough to read as a bar.
 const TINT: f32 = 0.08;
 
-/// A note's look, an annotation rather than a banner: a rule at its left
+/// A reply's look, an annotation rather than a banner: a rule at its left
 /// in its author's colour (the agent's the accent, the operator's amber),
-/// a faint tint of it while the thread is open, and the plain page with a
+/// a faint tint of it while its comment is open, and the plain page with a
 /// grey rule once it is resolved.
 struct Paper {
     rule: Hsla,
@@ -54,9 +54,9 @@ fn paper(t: &Theme, agent: bool, done: bool) -> Paper {
         }
     }
 }
-/// The small line over a note: who, in their colour, and when.
-fn byline(t: &Theme, note: &Reply, done: bool) -> Div {
-    let (agent, name) = author(&note.author);
+/// The small line over a reply: who, in their colour, and when.
+fn byline(t: &Theme, reply: &Reply, done: bool) -> Div {
+    let (agent, name) = author(&reply.author);
     div()
         .flex()
         .gap(px(GAP))
@@ -69,7 +69,7 @@ fn byline(t: &Theme, note: &Reply, done: bool) -> Div {
                 .when(done, |d| d.text_color(t.text2))
                 .child(name),
         )
-        .child(when(note))
+        .child(when(reply))
 }
 fn author(value: &str) -> (bool, String) {
     let (prefix, name) = value.split_once(':').unwrap_or((value, ""));
@@ -87,81 +87,85 @@ fn author(value: &str) -> (bool, String) {
         )
     }
 }
-fn when(note: &Reply) -> String {
+fn when(reply: &Reply) -> String {
     let timestamp =
-        crate::store::words::short_time(&note.created_at, time::OffsetDateTime::now_utc());
-    let timestamp = if note.resolves {
+        crate::store::words::short_time(&reply.created_at, time::OffsetDateTime::now_utc());
+    let timestamp = if reply.resolves {
         format!("{timestamp} · resolved it")
     } else {
         timestamp
     };
-    if note.edited_at.is_some() {
+    if reply.edited_at.is_some() {
         format!("{timestamp} · edited")
     } else {
         timestamp
     }
 }
-/// Whether there is something on `target` and none of it is open.
-fn resolved(notes: Option<&CommentsDocument>, target: &str) -> bool {
-    notes.is_some_and(|notes| {
-        notes.on(target).next().is_some() && !notes.on(target).any(|comment| comment.open)
-    })
+/// Whether everything on `target` that asked for a change is resolved;
+/// annotations alone leave it as it is.
+fn resolved(comments: Option<&CommentsDocument>, target: &str) -> bool {
+    comments.is_some_and(|comments| comments.resolved_on(target))
 }
 fn selector_of(target: &str) -> String {
-    format!("canvas-note-{target}")
+    format!("canvas-comment-{target}")
 }
 /// Every reply on `target`, oldest comment first.
-pub(super) fn thread(notes: &CommentsDocument, target: &str) -> Vec<Reply> {
-    (notes.replies_on(target))
+pub(super) fn card_replies(comments: &CommentsDocument, target: &str) -> Vec<Reply> {
+    (comments.replies_on(target))
         .map(|(_, reply)| reply.clone())
         .collect()
 }
 /// What a reply is on.
-fn note_target(page: &RelaysPage, id: &str) -> String {
-    (page.notes.as_ref())
-        .and_then(|notes| notes.comment_of(id))
+fn reply_target(page: &RelaysPage, id: &str) -> String {
+    (page.comments.as_ref())
+        .and_then(|comments| comments.comment_of(id))
         .map(|comment| comment.on.clone())
         .unwrap_or_else(|| ON_RELAY.into())
 }
 impl RelaysPage {
-    /// Note: one word beside anything a note can go on, opening a field
+    /// Comment: one word beside anything a comment can go on, opening a field
     /// right there.
-    pub(super) fn note_act(&self, t: &Theme, target: &str, cx: &mut Context<Self>) -> AnyElement {
-        let selector = format!("flow-note-{target}");
+    pub(super) fn comment_act(
+        &self,
+        t: &Theme,
+        target: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selector = format!("flow-comment-{target}");
         let target = target.to_owned();
-        pane::act(t, SharedString::from(selector.clone()), "Note")
+        pane::act(t, SharedString::from(selector.clone()), "Comment")
             .debug_selector(move || selector.clone())
-            .tooltip(kit::tip("Write a note here"))
+            .tooltip(kit::tip("Comment here"))
             .on_click(cx.listener(move |page, _, window, cx| {
-                page.open_canvas_note(target.clone(), window, cx);
-                page.note_paper.in_flow = page.note_paper.open.as_deref() == Some(&target);
+                page.open_comments(target.clone(), window, cx);
+                page.comments_ui.in_flow = page.comments_ui.open.as_deref() == Some(&target);
             }))
             .into_any_element()
     }
     /// Whether the field for `target` is open here (in Flow or on the board).
     fn writing_in(&self, target: &str, flow: bool) -> bool {
-        self.note_paper.open.as_deref() == Some(target) && self.note_paper.in_flow == flow
+        self.comments_ui.open.as_deref() == Some(target) && self.comments_ui.in_flow == flow
     }
-    /// A thread as Flow shows it, under what it is on: each note as paper
-    /// in its author's colour, and the field when a note is being written
+    /// The replies on something as Flow shows them, under it: each as paper
+    /// in its author's colour, and the field when a comment is being written
     /// here. None when there is nothing to show.
-    pub(super) fn flow_thread(
+    pub(super) fn flow_comments(
         &self,
         t: &Theme,
         target: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let entries = (self.notes.as_ref())
-            .map(|n| thread(n, target))
+        let replies = (self.comments.as_ref())
+            .map(|n| card_replies(n, target))
             .unwrap_or_default();
         let open = self.writing_in(target, true);
-        if entries.is_empty() && !open {
+        if replies.is_empty() && !open {
             return None;
         }
-        let done = resolved(self.notes.as_ref(), target);
+        let done = resolved(self.comments.as_ref(), target);
         let mut list = div()
             .debug_selector({
-                let selector = format!("flow-thread-{target}");
+                let selector = format!("flow-comments-{target}");
                 move || selector.clone()
             })
             .flex()
@@ -169,28 +173,28 @@ impl RelaysPage {
             .gap(px(GAP))
             .pt(px(GAP))
             .max_w(px(size::READING));
-        for note in &entries {
-            let (agent, _) = author(&note.author);
+        for reply in &replies {
+            let (agent, _) = author(&reply.author);
             let look = paper(t, agent, done);
             let mut head = div()
                 .flex()
                 .items_center()
                 .gap(px(GAP))
-                .child(byline(t, note, done).flex_1());
-            if note.author == AUTHOR && !open {
-                let (id, text) = (note.id.clone(), note.text.clone());
-                let selector = format!("flow-note-edit-{}", note.id);
+                .child(byline(t, reply, done).flex_1());
+            if reply.author == AUTHOR && !open {
+                let (id, text) = (reply.id.clone(), reply.text.clone());
+                let selector = format!("flow-reply-edit-{}", reply.id);
                 head = head.child(
                     kit::button(t, SharedString::from(selector.clone()), "Edit", Kind::Quiet)
                         .debug_selector(move || selector.clone())
                         .on_click(cx.listener(move |page, _, window, cx| {
-                            page.open_canvas_note(note_target(page, &id), window, cx);
-                            page.select_note(&id, &text, cx);
-                            ahjo_app_kit::widgets::field::focus(&page.note, window, cx);
+                            page.open_comments(reply_target(page, &id), window, cx);
+                            page.select_reply(&id, &text, cx);
+                            ahjo_app_kit::widgets::field::focus(&page.comment_draft, window, cx);
                         })),
                 );
             }
-            let entry = div()
+            let row = div()
                 .flex()
                 .flex_col()
                 .gap(px(EDGE))
@@ -201,17 +205,17 @@ impl RelaysPage {
                 .bg(look.fill)
                 .text_color(look.text)
                 .child(head)
-                .child(note.text.clone());
-            list = list.child(entry);
+                .child(reply.text.clone());
+            list = list.child(row);
         }
         if open {
-            list = list.child(self.note_field(t, target, entries.is_empty(), cx));
+            list = list.child(self.comment_draft_field(t, target, replies.is_empty(), cx));
         }
         Some(list.into_any_element())
     }
-    /// The notes on the wires leaving `node`, each under a line saying
+    /// The comments on the wires leaving `node`, each under a line saying
     /// which wire, for Flow to put under the step's "then" line.
-    pub(super) fn flow_wire_threads(
+    pub(super) fn flow_wire_comments(
         &self,
         t: &Theme,
         relay: &Relay,
@@ -225,7 +229,7 @@ impl RelaysPage {
             .iter()
             .filter(|c| c.from.starts_with(&prefix) || c.from == node)
         {
-            let Some(thread) = self.flow_thread(t, &wire.id, cx) else {
+            let Some(replies) = self.flow_comments(t, &wire.id, cx) else {
                 continue;
             };
             let to = wire.to.split(':').next().unwrap_or_default();
@@ -241,25 +245,25 @@ impl RelaysPage {
                     .child(on)
                     .into_any_element(),
             );
-            out.push(thread);
+            out.push(replies);
         }
         out
     }
-    /// The field a note is written in, with its Save and Discard.
-    pub(super) fn note_field(
+    /// The field a comment or reply is written in, with its Save and Discard.
+    pub(super) fn comment_draft_field(
         &self,
         t: &Theme,
         target: &str,
         first: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let save = format!("flow-note-save-{target}");
-        let label = if self.note_saving {
+        let save = format!("flow-comment-save-{target}");
+        let label = if self.comment_saving {
             "Saving…"
-        } else if self.note_id.is_some() {
+        } else if self.reply_id.is_some() {
             "Save edit"
         } else if first {
-            "Add note"
+            "Add comment"
         } else {
             "Reply"
         };
@@ -269,8 +273,8 @@ impl RelaysPage {
             .gap(px(GAP))
             .child(
                 div()
-                    .debug_selector(|| "flow-note-field".into())
-                    .child(self.note.clone()),
+                    .debug_selector(|| "flow-comment-field".into())
+                    .child(self.comment_draft.clone()),
             )
             .child(
                 div()
@@ -281,30 +285,34 @@ impl RelaysPage {
                     // the narrowest panel.
                     .justify_end()
                     .child(
-                        kit::button(t, "flow-note-discard", "Discard", Kind::Quiet)
+                        kit::button(t, "flow-comment-discard", "Discard", Kind::Quiet)
                             .tooltip(kit::tip("Esc"))
                             .on_click(cx.listener(|page, _, _, cx| {
-                                page.discard_note(cx);
-                                page.close_canvas_note(cx);
+                                page.discard_comment_draft(cx);
+                                page.close_comments(cx);
                             })),
                     )
                     .child(
                         kit::button(t, SharedString::from(save.clone()), label, Kind::Primary)
                             .debug_selector(move || save.clone())
                             .tooltip(kit::tip("Ctrl+Enter"))
-                            .when(!self.note_saving, |d| {
-                                d.on_click(cx.listener(|page, _, _, cx| page.add_note(false, cx)))
+                            .when(!self.comment_saving, |d| {
+                                d.on_click(
+                                    cx.listener(|page, _, _, cx| {
+                                        page.send_comment_draft(false, cx)
+                                    }),
+                                )
                             }),
                     ),
             )
     }
-    /// Keep a failed notes read visible and let the operator retry it.
-    pub(super) fn load_canvas_notes(&mut self, node: String, slug: String, cx: &mut Context<Self>) {
-        if self.note_paper.loading {
+    /// Keep a failed read of the comments visible and let the operator retry it.
+    pub(super) fn load_comments(&mut self, node: String, slug: String, cx: &mut Context<Self>) {
+        if self.comments_ui.loading {
             return;
         }
-        self.note_paper.loading = true;
-        self.note_paper.error = None;
+        self.comments_ui.loading = true;
+        self.comments_ui.error = None;
         let generation = self.generation;
         let asked = self.host.call(
             NodeId(node.clone()),
@@ -321,14 +329,14 @@ impl RelaysPage {
                 {
                     return;
                 }
-                page.note_paper.loading = false;
+                page.comments_ui.loading = false;
                 match result {
                     Ok(listed) => {
-                        page.notes = Some(listed.comments);
-                        page.note_paper.error = None;
+                        page.comments = Some(listed.comments);
+                        page.comments_ui.error = None;
                     }
                     Err(error) => {
-                        page.note_paper.error = Some(format!("{}: {}", error.code, error.message))
+                        page.comments_ui.error = Some(format!("{}: {}", error.code, error.message))
                     }
                 }
                 cx.notify();
@@ -336,47 +344,49 @@ impl RelaysPage {
         })
         .detach();
     }
-    pub(super) fn open_canvas_note(
+    pub(super) fn open_comments(
         &mut self,
         target: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.note_saving
-            || self.note.read(cx).text != self.note_base
+        if self.comment_saving
+            || self.comment_draft.read(cx).text != self.comment_base
             || self.editor.is_some() && self.unsaved(cx).is_some()
         {
             self.state.error =
-                Some("Save or discard the current draft before opening another note.".into());
+                Some("Save or discard the current draft before opening another comment.".into());
             cx.notify();
             return;
         }
         self.editor = None;
-        self.note_id = None;
-        self.note_base.clear();
-        self.note.update(cx, |field, cx| field.set("", false, cx));
-        self.note_paper.open = Some(target);
-        self.note_paper.in_flow = false;
-        self.note_etag = self.notes.as_ref().map(|notes| notes.etag.clone());
-        ahjo_app_kit::widgets::field::focus(&self.note, window, cx);
+        self.reply_id = None;
+        self.comment_base.clear();
+        self.comment_draft
+            .update(cx, |field, cx| field.set("", false, cx));
+        self.comments_ui.open = Some(target);
+        self.comments_ui.in_flow = false;
+        self.comments_etag = self.comments.as_ref().map(|comments| comments.etag.clone());
+        ahjo_app_kit::widgets::field::focus(&self.comment_draft, window, cx);
         self.state.error = None;
         cx.notify();
     }
-    pub(super) fn close_canvas_note(&mut self, cx: &mut Context<Self>) {
-        if self.note_saving || self.note.read(cx).text != self.note_base {
+    pub(super) fn close_comments(&mut self, cx: &mut Context<Self>) {
+        if self.comment_saving || self.comment_draft.read(cx).text != self.comment_base {
             self.state.error =
-                Some("Save or discard the current note draft before closing it.".into());
+                Some("Save or discard the current comment draft before closing it.".into());
         } else {
-            self.note_paper.open = None;
-            self.note_etag = None;
-            self.note_id = None;
-            self.note_base.clear();
-            self.note.update(cx, |field, cx| field.set("", false, cx));
+            self.comments_ui.open = None;
+            self.comments_etag = None;
+            self.reply_id = None;
+            self.comment_base.clear();
+            self.comment_draft
+                .update(cx, |field, cx| field.set("", false, cx));
             self.state.error = None;
         }
         cx.notify();
     }
-    pub(super) fn canvas_notes(
+    pub(super) fn canvas_comments(
         &self,
         t: &Theme,
         relay: &Relay,
@@ -384,28 +394,28 @@ impl RelaysPage {
         view: &View,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(notes) = self.notes.as_ref() else {
-            let notice = if let Some(error) = &self.note_paper.error {
+        let Some(comments) = self.comments.as_ref() else {
+            let notice = if let Some(error) = &self.comments_ui.error {
                 div()
                     .flex()
                     .flex_col()
                     .child(
                         div()
-                            .debug_selector(|| "canvas-notes-error".into())
+                            .debug_selector(|| "canvas-comments-error".into())
                             .text_color(t.error)
-                            .child(format!("Reading notes failed: {error}")),
+                            .child(format!("Reading comments failed: {error}")),
                     )
                     .child(
-                        kit::button(t, "canvas-notes-retry", "Try again", Kind::Quiet)
-                            .debug_selector(|| "canvas-notes-retry".into())
+                        kit::button(t, "canvas-comments-retry", "Try again", Kind::Quiet)
+                            .debug_selector(|| "canvas-comments-retry".into())
                             .on_click(cx.listener(|page, _, _, cx| {
                                 if let Some((node, slug)) = page.state.selected.clone() {
-                                    page.load_canvas_notes(node, slug, cx);
+                                    page.load_comments(node, slug, cx);
                                 }
                             })),
                     )
             } else {
-                div().text_color(t.dim).child("Reading notes…")
+                div().text_color(t.dim).child("Reading comments…")
             };
             return vec![
                 div()
@@ -417,11 +427,11 @@ impl RelaysPage {
             ];
         };
         let mut out = Vec::new();
-        // An open thread lies over everything else on the board, other
+        // Comments opened lie over everything else on the board, other
         // cards' marks included, so it goes last.
         let mut opened = Vec::new();
         for card in &board.cards {
-            let entries = thread(notes, &card.id);
+            let replies = card_replies(comments, &card.id);
             // A gate carries its mark on the gate's own corner.
             let corner = relay
                 .gates
@@ -431,20 +441,20 @@ impl RelaysPage {
                 .map_or((card.x + card.w, card.y), |pin| {
                     (card.x + pin.0, card.y + pin.1)
                 });
-            out.push(self.canvas_note_pin(t, card, corner, &entries, view, cx));
+            out.push(self.comment_pin(t, card, corner, &replies, view, cx));
             if self.writing_in(&card.id, false) {
                 opened.push(self.canvas_sticky(
                     t,
                     &card.id,
                     relay.card_name(&card.id),
-                    &entries,
+                    &replies,
                     (card.x + card.w + GAP, card.y),
                     view,
                     cx,
                 ));
             }
         }
-        // A thread on a wire is read in Activity; it opens here only when
+        // A comment on a wire is read in Activity; it opens here only when
         // asked for.
         for wire in &board.wires {
             if self.writing_in(&wire.id, false) {
@@ -458,7 +468,7 @@ impl RelaysPage {
                     t,
                     &wire.id,
                     &name,
-                    &thread(notes, &wire.id),
+                    &card_replies(comments, &wire.id),
                     (middle.0, middle.1 + PIN),
                     view,
                     cx,
@@ -468,29 +478,29 @@ impl RelaysPage {
         out.extend(opened);
         out
     }
-    /// A card's note mark astride its top-right corner: how many notes
-    /// its thread holds, or, under the pointer, a plus to begin one.
-    fn canvas_note_pin(
+    /// A card's comment mark astride its top-right corner: how many replies
+    /// its comments hold, or, under the pointer, a plus to begin one.
+    fn comment_pin(
         &self,
         t: &Theme,
         card: &board::Card,
         corner: (f32, f32),
-        entries: &[Reply],
+        replies: &[Reply],
         view: &View,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let z = view.zoom();
         let side = (PIN * z).max(PIN_MIN);
         let (right, top) = view.position(corner.0, corner.1);
-        let has = !entries.is_empty();
-        let done = resolved(self.notes.as_ref(), &card.id);
+        let has = !replies.is_empty();
+        let done = resolved(self.comments.as_ref(), &card.id);
         let target = card.id.clone();
         let chosen = self.editor.as_ref().is_some_and(|ed| ed.id == card.id);
-        let selector = format!("canvas-note-pin-{target}");
-        let tip = entries
+        let selector = format!("canvas-comment-pin-{target}");
+        let tip = replies
             .last()
             .map(|n| format!("{}: {}", author(&n.author).1, n.text))
-            .unwrap_or_else(|| "Add a note".into());
+            .unwrap_or_else(|| "Add a comment".into());
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
@@ -514,13 +524,13 @@ impl RelaysPage {
             .hover(|d| d.opacity(1.))
             .tooltip(kit::tip(tip))
             .child(if has {
-                entries.len().to_string()
+                replies.len().to_string()
             } else {
                 "+".into()
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |page, _, window, cx| {
-                page.open_canvas_note(target.clone(), window, cx)
+                page.open_comments(target.clone(), window, cx)
             }))
             .into_any_element()
     }
@@ -530,16 +540,16 @@ impl RelaysPage {
         t: &Theme,
         target: &str,
         title: &str,
-        entries: &[Reply],
+        replies: &[Reply],
         at: (f32, f32),
         view: &View,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let z = view.zoom();
         let (x, y) = view.position(at.0, at.1);
-        let latest = entries.last();
-        let done = resolved(self.notes.as_ref(), target);
-        let look = paper(t, latest.is_some_and(|note| author(&note.author).0), done);
+        let latest = replies.last();
+        let done = resolved(self.comments.as_ref(), target);
+        let look = paper(t, latest.is_some_and(|reply| author(&reply.author).0), done);
         let selector = selector_of(target);
         let base = div()
             .id(SharedString::from(selector.clone()))
@@ -561,45 +571,45 @@ impl RelaysPage {
             .shadow_sm()
             .text_size(px(CARD_TEXT * z))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let mut list = pane::scroll(SharedString::from(format!("canvas-note-thread-{target}")))
+        let mut list = pane::scroll(SharedString::from(format!("canvas-comments-list-{target}")))
             .gap(px(GAP * z))
             .max_h(px(size::NOTICE * z));
-        for note in entries {
-            let (_, name) = author(&note.author);
-            let edit_id = note.id.clone();
-            let delete_id = note.id.clone();
-            let edit_text = note.text.clone();
-            let delete_text = note.text.clone();
-            let entry_selector = format!("canvas-note-entry-{}-{}", note.id, name);
-            let entry_edge = paper(t, author(&note.author).0, done).rule;
-            let mut entry = div()
-                .debug_selector(move || entry_selector.clone())
+        for reply in replies {
+            let (_, name) = author(&reply.author);
+            let edit_id = reply.id.clone();
+            let delete_id = reply.id.clone();
+            let edit_text = reply.text.clone();
+            let delete_text = reply.text.clone();
+            let row_selector = format!("canvas-reply-{}-{}", reply.id, name);
+            let row_edge = paper(t, author(&reply.author).0, done).rule;
+            let mut row = div()
+                .debug_selector(move || row_selector.clone())
                 .flex()
                 .flex_col()
                 .p(px(GAP * z))
                 .border_l(px(EDGE.max(EDGE * z)))
-                .border_color(entry_edge)
-                .child(byline(t, note, done).text_size(px(CARD_SMALL * z)))
-                .child(note.text.clone());
-            if note.author == AUTHOR {
-                let edit_selector = format!("canvas-note-edit-{}", note.id);
-                let delete_selector = format!("canvas-note-delete-{}", note.id);
-                entry = entry.child(div().flex()
-                    .child(kit::button(t, SharedString::from(edit_selector.clone()), "Edit", Kind::Quiet).debug_selector(move || edit_selector.clone()).on_click(cx.listener(move |page, _, window, cx| { page.select_note(&edit_id, &edit_text, cx); if page.note_id.as_deref() == Some(edit_id.as_str()) { ahjo_app_kit::widgets::field::focus(&page.note, window, cx); } })))
+                .border_color(row_edge)
+                .child(byline(t, reply, done).text_size(px(CARD_SMALL * z)))
+                .child(reply.text.clone());
+            if reply.author == AUTHOR {
+                let edit_selector = format!("canvas-reply-edit-{}", reply.id);
+                let delete_selector = format!("canvas-reply-delete-{}", reply.id);
+                row = row.child(div().flex()
+                    .child(kit::button(t, SharedString::from(edit_selector.clone()), "Edit", Kind::Quiet).debug_selector(move || edit_selector.clone()).on_click(cx.listener(move |page, _, window, cx| { page.select_reply(&edit_id, &edit_text, cx); if page.reply_id.as_deref() == Some(edit_id.as_str()) { ahjo_app_kit::widgets::field::focus(&page.comment_draft, window, cx); } })))
                     .child(kit::button(t, SharedString::from(delete_selector.clone()), "Delete", Kind::Quiet).debug_selector(move || delete_selector.clone()).on_click(cx.listener(move |page, _, _, cx| {
-                        if page.note_saving || page.note.read(cx).text != page.note_base { page.state.error = Some("Save or discard the current note draft before deleting an entry.".into()); cx.notify(); return; }
-                        page.select_note(&delete_id, &delete_text, cx);
-                        page.add_note(true, cx);
+                        if page.comment_saving || page.comment_draft.read(cx).text != page.comment_base { page.state.error = Some("Save or discard the current comment draft before deleting a reply.".into()); cx.notify(); return; }
+                        page.select_reply(&delete_id, &delete_text, cx);
+                        page.send_comment_draft(true, cx);
                     }))));
             }
-            list = list.child(entry);
+            list = list.child(row);
         }
-        let close_selector = format!("canvas-note-close-{target}");
-        let save_selector = format!("canvas-note-save-{target}");
-        let placeholder = if self.note_id.is_some() {
+        let close_selector = format!("canvas-comment-close-{target}");
+        let save_selector = format!("canvas-comment-save-{target}");
+        let placeholder = if self.reply_id.is_some() {
             "Save edit"
-        } else if entries.is_empty() {
-            "Add note"
+        } else if replies.is_empty() {
+            "Add comment"
         } else {
             "Reply"
         };
@@ -615,14 +625,14 @@ impl RelaysPage {
                 )
                 .child(
                     kit::close(t, close_selector, None)
-                        .on_click(cx.listener(|page, _, _, cx| page.close_canvas_note(cx))),
+                        .on_click(cx.listener(|page, _, _, cx| page.close_comments(cx))),
                 ),
         )
         .child(list)
         .child(
             div()
-                .debug_selector(|| "canvas-note-field".into())
-                .child(self.note.clone()),
+                .debug_selector(|| "canvas-comment-field".into())
+                .child(self.comment_draft.clone()),
         )
         .child(
             div()
@@ -630,12 +640,15 @@ impl RelaysPage {
                 .justify_end()
                 .gap(px(GAP * z))
                 .when(
-                    self.note_id.is_some() || self.note.read(cx).text != self.note_base,
+                    self.reply_id.is_some()
+                        || self.comment_draft.read(cx).text != self.comment_base,
                     |d| {
                         d.child(
-                            kit::button(t, "canvas-note-discard", "Discard", Kind::Quiet)
-                                .debug_selector(|| "canvas-note-discard".into())
-                                .on_click(cx.listener(|page, _, _, cx| page.discard_note(cx))),
+                            kit::button(t, "canvas-comment-discard", "Discard", Kind::Quiet)
+                                .debug_selector(|| "canvas-comment-discard".into())
+                                .on_click(
+                                    cx.listener(|page, _, _, cx| page.discard_comment_draft(cx)),
+                                ),
                         )
                     },
                 )
@@ -643,7 +656,7 @@ impl RelaysPage {
                     kit::button(
                         t,
                         SharedString::from(save_selector.clone()),
-                        if self.note_saving {
+                        if self.comment_saving {
                             "Saving…"
                         } else {
                             placeholder
@@ -651,15 +664,15 @@ impl RelaysPage {
                         Kind::Primary,
                     )
                     .debug_selector(move || save_selector.clone())
-                    .when(!self.note_saving, |d| {
-                        d.on_click(cx.listener(|page, _, _, cx| page.add_note(false, cx)))
+                    .when(!self.comment_saving, |d| {
+                        d.on_click(cx.listener(|page, _, _, cx| page.send_comment_draft(false, cx)))
                     }),
                 ),
         )
         .when_some(self.state.error.clone(), |d, error| {
             d.child(
                 div()
-                    .debug_selector(|| "canvas-note-error".into())
+                    .debug_selector(|| "canvas-comment-error".into())
                     .text_color(t.error)
                     .child(error),
             )

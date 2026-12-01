@@ -39,10 +39,10 @@ fn show_flow(cx: &mut VisualTestContext) {
     click(cx, "menu-label-Show Flow");
 }
 #[gpui::test]
-fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
+fn a_comment_mark_opens_its_comments_and_preserves_edits(cx: &mut TestAppContext) {
     let running = start();
     let settings = std::env::temp_dir()
-        .join(format!("ahjo-notes-{}", std::process::id()))
+        .join(format!("ahjo-comments-{}", std::process::id()))
         .join("app.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     cx.executor().allow_parking();
@@ -60,15 +60,17 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
     let relay = format!("relay-{}-hello", running.id);
     until(cx, "relay", |cx| has(cx, &relay));
     click(cx, &relay);
-    until(cx, "note pin", |cx| has(cx, "canvas-note-pin-fmn_work"));
-    // Each card's note mark sits astride its top-right corner, as a count
+    until(cx, "reply pin", |cx| has(cx, "canvas-comment-pin-fmn_work"));
+    // Each card's comment mark sits astride its top-right corner, as a count
     // on a corner does: on the card, over none of its words.
     for id in ["inp_hello", "fmn_work", "end_done"] {
         let card = cx
             .debug_bounds(Box::leak(format!("relay-card-{id}").into_boxed_str()))
             .unwrap();
         let pin = cx
-            .debug_bounds(Box::leak(format!("canvas-note-pin-{id}").into_boxed_str()))
+            .debug_bounds(Box::leak(
+                format!("canvas-comment-pin-{id}").into_boxed_str(),
+            ))
             .unwrap();
         let corner = (
             f32::from(card.origin.x + card.size.width),
@@ -80,11 +82,11 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
             "{id}: the mark {pin:?} is not on the corner of {card:?}"
         );
     }
-    click(cx, "canvas-note-pin-fmn_work");
-    until(cx, "open thread", |cx| has(cx, "canvas-note-field"));
-    click(cx, "canvas-note-field");
-    cx.simulate_input("First note");
-    click(cx, "canvas-note-save-fmn_work");
+    click(cx, "canvas-comment-pin-fmn_work");
+    until(cx, "open replies", |cx| has(cx, "canvas-comment-field"));
+    click(cx, "canvas-comment-field");
+    cx.simulate_input("First reply");
+    click(cx, "canvas-comment-save-fmn_work");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let read = || {
         runtime.block_on(async {
@@ -99,53 +101,58 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
         })
     };
     let mut id = String::new();
-    until(cx, "saved note", |_| {
+    until(cx, "saved reply", |_| {
         let doc = read();
-        if let Some(note) = replies_on(&doc, "fmn_work").first() {
-            id = note["id"].as_str().unwrap().into();
-            note["text"] == "First note"
+        if let Some(reply) = replies_on(&doc, "fmn_work").first() {
+            id = reply["id"].as_str().unwrap().into();
+            reply["text"] == "First reply"
         } else {
             false
         }
     });
-    let entry = format!("canvas-note-entry-{id}-operator");
+    let entry = format!("canvas-reply-{id}-operator");
     until(cx, "rendered author and entry", |cx| has(cx, &entry));
-    let edit = format!("canvas-note-edit-{id}");
+    let edit = format!("canvas-reply-edit-{id}");
     click(cx, &edit);
-    click(cx, "canvas-note-field");
+    click(cx, "canvas-comment-field");
     cx.simulate_keystrokes("ctrl-a");
-    cx.simulate_input("Changed note");
-    click(cx, "canvas-note-close-fmn_work");
+    cx.simulate_input("Changed reply");
+    click(cx, "canvas-comment-close-fmn_work");
     cx.run_until_parked();
-    assert!(has(cx, "canvas-note-field"), "dirty thread must stay open");
-    click(cx, "canvas-note-save-fmn_work");
-    until(cx, "edited note", |_| {
-        replies_on(&read(), "fmn_work")[0]["text"] == "Changed note"
+    assert!(
+        has(cx, "canvas-comment-field"),
+        "dirty replies must stay open"
+    );
+    click(cx, "canvas-comment-save-fmn_work");
+    until(cx, "edited reply", |_| {
+        replies_on(&read(), "fmn_work")[0]["text"] == "Changed reply"
     });
-    // The node has the note before the page has its answer, and until it
-    // does the draft is unsaved and the thread refuses to close.
+    // The node has the reply before the page has its answer, and until it
+    // does the draft is unsaved and the comments refuse to close.
     until(cx, "the page took the save", |cx| {
-        !has(cx, "canvas-note-discard")
+        !has(cx, "canvas-comment-discard")
     });
-    click(cx, "canvas-note-close-fmn_work");
-    until(cx, "closed thread", |cx| !has(cx, "canvas-note-field"));
-    // Closed, the thread is its count on the mark, which opens it again.
-    click(cx, "canvas-note-pin-fmn_work");
-    until(cx, "reopened thread", |cx| has(cx, &entry));
-    click(cx, &format!("canvas-note-delete-{id}"));
-    until(cx, "deleted note", |_| {
+    click(cx, "canvas-comment-close-fmn_work");
+    until(cx, "closed replies", |cx| !has(cx, "canvas-comment-field"));
+    // Closed, the comments are a count on the mark, which opens them again.
+    click(cx, "canvas-comment-pin-fmn_work");
+    until(cx, "reopened replies", |cx| has(cx, &entry));
+    click(cx, &format!("canvas-reply-delete-{id}"));
+    until(cx, "deleted reply", |_| {
         replies_on(&read(), "fmn_work").is_empty()
     });
     until(cx, "deleted entry removed", |cx| !has(cx, &entry));
-    click(cx, "canvas-note-field");
+    click(cx, "canvas-comment-field");
     cx.simulate_input("Preserve this draft");
     runtime.block_on(async {
         let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
-        common::call(&client, "relay_comment", serde_json::json!({"relay":"hello", "on":"fmn_work", "text":"Concurrent note", "author":"reviewer"})).await.unwrap();
+        common::call(&client, "relay_comment", serde_json::json!({"relay":"hello", "on":"fmn_work", "text":"Concurrent reply", "author":"reviewer"})).await.unwrap();
     });
-    click(cx, "canvas-note-save-fmn_work");
-    until(cx, "stale note rejected", |cx| has(cx, "canvas-note-error"));
-    click(cx, "canvas-note-field");
+    click(cx, "canvas-comment-save-fmn_work");
+    until(cx, "stale reply rejected", |cx| {
+        has(cx, "canvas-comment-error")
+    });
+    click(cx, "canvas-comment-field");
     cx.simulate_keystrokes("ctrl-a ctrl-c");
     assert_eq!(
         cx.read_from_clipboard()
@@ -156,17 +163,17 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
     let doc = read();
     let entries = replies_on(&doc, "fmn_work");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["text"], "Concurrent note");
+    assert_eq!(entries[0]["text"], "Concurrent reply");
 }
 
 /// Flow, the relay in words, shown from the relay's menu in place of
-/// Activity, is a place notes are written too: Note beside a step opens a
+/// Activity, is a place comments are written too: Comment beside a step opens a
 /// field in place, Ctrl+Enter keeps it, and it reads there.
 #[gpui::test]
-fn a_note_is_written_in_flow_beside_its_step(cx: &mut TestAppContext) {
+fn a_comment_is_written_in_flow_beside_its_step(cx: &mut TestAppContext) {
     let running = start();
     let settings = std::env::temp_dir()
-        .join(format!("ahjo-flow-notes-{}", std::process::id()))
+        .join(format!("ahjo-flow-comments-{}", std::process::id()))
         .join("app.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     cx.executor().allow_parking();
@@ -185,15 +192,15 @@ fn a_note_is_written_in_flow_beside_its_step(cx: &mut TestAppContext) {
     until(cx, "relay", |cx| has(cx, &relay));
     click(cx, &relay);
     show_flow(cx);
-    until(cx, "Note beside the step", |cx| {
-        has(cx, "flow-note-fmn_work")
+    until(cx, "Comment beside the step", |cx| {
+        has(cx, "flow-comment-fmn_work")
     });
-    click(cx, "flow-note-fmn_work");
-    until(cx, "field in place", |cx| has(cx, "flow-note-field"));
+    click(cx, "flow-comment-fmn_work");
+    until(cx, "field in place", |cx| has(cx, "flow-comment-field"));
     cx.simulate_input("Keep it short");
     cx.simulate_keystrokes("ctrl-enter");
-    until(cx, "the note read in place", |cx| {
-        has(cx, "flow-thread-fmn_work") && !has(cx, "flow-note-field")
+    until(cx, "the reply read in place", |cx| {
+        has(cx, "flow-comments-fmn_work") && !has(cx, "flow-comment-field")
     });
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let doc = runtime.block_on(async {
@@ -209,10 +216,10 @@ fn a_note_is_written_in_flow_beside_its_step(cx: &mut TestAppContext) {
     assert_eq!(replies_on(&doc, "fmn_work")[0]["text"], "Keep it short");
 }
 
-/// A note an agent left on a wire is read in Activity, named by the cards
+/// A comment an agent left on a wire is read in Activity, named by the cards
 /// the wire joins, and opens on the wire on the board when chosen there.
 #[gpui::test]
-fn a_note_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppContext) {
+fn a_comment_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppContext) {
     let running = start();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
@@ -226,7 +233,7 @@ fn a_note_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppCon
     ));
     assert!(wrote.is_ok(), "{wrote:?}");
     let settings = std::env::temp_dir()
-        .join(format!("ahjo-wire-notes-{}", std::process::id()))
+        .join(format!("ahjo-wire-comments-{}", std::process::id()))
         .join("app.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     cx.executor().allow_parking();
@@ -255,13 +262,13 @@ fn a_note_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppCon
         .as_str()
         .unwrap()
         .to_owned();
-    let entry = format!("activity-note-edge_done-{id}");
-    until(cx, "the wire's note in Activity", |cx| has(cx, &entry));
+    let entry = format!("activity-reply-edge_done-{id}");
+    until(cx, "the wire's reply in Activity", |cx| has(cx, &entry));
     // Kept off the board until asked for.
-    assert!(!has(cx, "canvas-note-edge_done"));
+    assert!(!has(cx, "canvas-comment-edge_done"));
     click(cx, &entry);
-    until(cx, "the wire's thread on the board", |cx| {
-        has(cx, "canvas-note-edge_done") && has(cx, "canvas-note-field")
+    until(cx, "the wire's replies on the board", |cx| {
+        has(cx, "canvas-comment-edge_done") && has(cx, "canvas-comment-field")
     });
 }
 

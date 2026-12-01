@@ -34,8 +34,8 @@ fn who(author: &str) -> String {
 
 enum Entry<'a> {
     /// A reply, and for one on a card or a wire, what it is on.
-    Note {
-        note: &'a Reply,
+    Reply {
+        reply: &'a Reply,
         on: Option<(String, String)>,
     },
     Change(history::Change),
@@ -44,7 +44,7 @@ enum Entry<'a> {
 impl Entry<'_> {
     fn at(&self) -> String {
         match self {
-            Entry::Note { note, .. } => note.created_at.clone(),
+            Entry::Reply { reply, .. } => reply.created_at.clone(),
             Entry::Change(c) => c.at.clone(),
         }
     }
@@ -125,25 +125,16 @@ impl RelaysPage {
         // changed it.
         body = body.children(self.relay_runs(t, cx));
         let mut entries: Vec<Entry> = vec![];
-        if let Some(notes) = self.notes.as_ref() {
+        if let Some(comments) = self.comments.as_ref() {
             entries.extend(
-                (notes.replies_on(ON_RELAY)).map(|(_, note)| Entry::Note { note, on: None }),
+                (comments.replies_on(ON_RELAY)).map(|(_, reply)| Entry::Reply { reply, on: None }),
             );
-            for comment in notes.comments.iter().filter(|c| c.on != ON_RELAY) {
-                let id = &comment.on;
-                // A wire is named by the cards it joins.
-                let on = match relay.wires.iter().find(|c| c.id == *id) {
-                    Some(c) => {
-                        let node = |end: &str| {
-                            let card = end.split_once(':').map_or(end, |(card, _)| card);
-                            relay.card_name(card).to_owned()
-                        };
-                        format!("{} → {}", node(&c.from), node(&c.to))
-                    }
-                    None => relay.card_name(id).to_owned(),
-                };
-                entries.extend(comment.replies.iter().map(|note| Entry::Note {
-                    note,
+            for comment in comments.comments.iter().filter(|c| c.on != ON_RELAY) {
+                // Named in words; a seat's or port's opens on its step.
+                let on = relay.anchor_name(&comment.on);
+                let id = ahjo_relays_contract::anchor_card(&comment.on).to_owned();
+                entries.extend(comment.replies.iter().map(|reply| Entry::Reply {
+                    reply,
                     on: Some((id.clone(), on.clone())),
                 }));
             }
@@ -167,11 +158,13 @@ impl RelaysPage {
         body.child(list)
     }
 
-    /// Write in the relay's own thread; the field opens in place.
+    /// Write a comment on the relay itself; the field opens in place.
     fn activity_field(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        if self.note_paper.open.as_deref() == Some(ON_RELAY) && self.note_paper.in_flow {
-            let first = (self.notes.as_ref()).is_none_or(|n| n.on(ON_RELAY).next().is_none());
-            return self.note_field(t, ON_RELAY, first, cx).into_any_element();
+        if self.comments_ui.open.as_deref() == Some(ON_RELAY) && self.comments_ui.in_flow {
+            let first = (self.comments.as_ref()).is_none_or(|n| n.on(ON_RELAY).next().is_none());
+            return self
+                .comment_draft_field(t, ON_RELAY, first, cx)
+                .into_any_element();
         }
         div()
             .id("activity-write")
@@ -186,17 +179,17 @@ impl RelaysPage {
             .text_color(t.dim)
             .cursor_text()
             .hover(|d| d.border_color(t.text2))
-            .child("Write a note…")
-            .on_click(cx.listener(|page, _, window, cx| page.write_relay_note(window, cx)))
+            .child("Write a comment…")
+            .on_click(cx.listener(|page, _, window, cx| page.write_relay_comment(window, cx)))
             .into_any_element()
     }
 
-    /// Open the field for a note on the whole relay, at the head of
+    /// Open the field for a comment on the whole relay, at the head of
     /// Activity, showing it if it was put away.
-    pub(super) fn write_relay_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_canvas_note(ON_RELAY.into(), window, cx);
-        if self.note_paper.open.as_deref() == Some(ON_RELAY) {
-            self.note_paper.in_flow = true;
+    pub(super) fn write_relay_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_comments(ON_RELAY.into(), window, cx);
+        if self.comments_ui.open.as_deref() == Some(ON_RELAY) {
+            self.comments_ui.in_flow = true;
             self.flow_words = false;
             self.flow_open = Some(true);
         }
@@ -210,7 +203,7 @@ impl RelaysPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (author, at) = match entry {
-            Entry::Note { note, .. } => (note.author.as_str(), note.created_at.as_str()),
+            Entry::Reply { reply, .. } => (reply.author.as_str(), reply.created_at.as_str()),
             Entry::Change(c) => (c.by.as_str(), c.at.as_str()),
         };
         let name = who(author);
@@ -228,7 +221,7 @@ impl RelaysPage {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                     .when_some(
                         match entry {
-                            Entry::Note {
+                            Entry::Reply {
                                 on: Some((_, on)), ..
                             } => Some(format!("on {on}")),
                             _ => None,
@@ -244,16 +237,16 @@ impl RelaysPage {
                     .child(crate::store::words::short_time(at, now)),
             );
         match entry {
-            Entry::Note { note, on } => {
+            Entry::Reply { reply, on } => {
                 let body = div().flex().flex_col().gap(px(EDGE)).child(head).child(
                     div()
-                        .when(note.resolves, |d| d.text_color(t.text2))
-                        .child(note.text.clone()),
+                        .when(reply.resolves, |d| d.text_color(t.text2))
+                        .child(reply.text.clone()),
                 );
-                // A note on a card or a wire opens its thread there.
+                // A reply on a card or a wire opens its comments there.
                 match on {
                     Some((target, _)) => {
-                        let selector = format!("activity-note-{target}-{}", note.id);
+                        let selector = format!("activity-reply-{target}-{}", reply.id);
                         let target = target.clone();
                         body.id(SharedString::from(selector.clone()))
                             .debug_selector(move || selector.clone())
@@ -263,7 +256,7 @@ impl RelaysPage {
                             .cursor_pointer()
                             .hover(|d| d.bg(t.raised))
                             .on_click(cx.listener(move |page, _, window, cx| {
-                                page.open_canvas_note(target.clone(), window, cx)
+                                page.open_comments(target.clone(), window, cx)
                             }))
                             .into_any_element()
                     }

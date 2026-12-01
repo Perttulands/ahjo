@@ -277,7 +277,7 @@ fn shown_extent(board: &board::Board) -> (f32, f32, f32, f32) {
 impl RelaysPage {
     /// The board as drawn: at its saved places, or until it has any, in
     /// reading rows shaped for the room it has, each card keeping room
-    /// under it for its notes.
+    /// under it for its comments.
     pub(super) fn shown_board(&self, relay: &Relay, running: bool) -> board::Board {
         let flow = flow::build(relay);
         // Places nobody chose by hand (Arrange's own, or none) give way to
@@ -576,7 +576,7 @@ impl RelaysPage {
             }
         }
         if !running && relay.input_cards.is_empty() && relay.steps.is_empty() {
-            // Top left, clear of the notes card that fitting centres.
+            // Top left, clear of the comments that fitting centres.
             layer = layer.child(
                 div()
                     .absolute()
@@ -586,8 +586,8 @@ impl RelaysPage {
                     .child(self.empty_relay(t, "canvas-empty", cx)),
             );
         }
-        for note in self.canvas_notes(t, relay, &board, &view, cx) {
-            layer = layer.child(note);
+        for reply in self.canvas_comments(t, relay, &board, &view, cx) {
+            layer = layer.child(reply);
         }
         if !running {
             for port in &ports {
@@ -779,7 +779,7 @@ impl RelaysPage {
                 .debug_selector(move || selector.clone())
                 .absolute()
                 // Above the card's near corner: clear of its ports, its
-                // header and the note marker on its far corner.
+                // header and the comment mark on its far corner.
                 .left(px(x))
                 .top(px(y - side - EDGE * z))
                 .size(px(side))

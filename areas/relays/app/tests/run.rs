@@ -583,29 +583,29 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
             )
             .unwrap();
     });
-    // A note on the whole relay is written from the relay's menu, at
+    // A comment on the whole relay is written from the relay's menu, at
     // the head of Activity.
     until(cx, "the relay's menu", |cx| {
         cx.debug_bounds("relay-more").is_some()
     });
     click(cx, "relay-more");
-    until(cx, "relay note", |cx| {
-        cx.debug_bounds("menu-label-Note on the relay").is_some()
+    until(cx, "relay comment", |cx| {
+        cx.debug_bounds("menu-label-Comment on the relay").is_some()
     });
-    click(cx, "menu-label-Note on the relay");
-    until(cx, "relay note field", |cx| {
-        cx.debug_bounds("flow-note-field").is_some()
+    click(cx, "menu-label-Comment on the relay");
+    until(cx, "relay comment field", |cx| {
+        cx.debug_bounds("flow-comment-field").is_some()
     });
-    click(cx, "flow-note-field");
-    cx.simulate_input("A note");
+    click(cx, "flow-comment-field");
+    cx.simulate_input("A comment");
     cx.run_until_parked();
     assert!(
         !shell
             .read_with(cx, |s, cx| s.hub().read(cx).unsaved(cx))
             .is_empty()
     );
-    click(cx, "flow-note-save-relay");
-    until(cx, "note saved", |cx| {
+    click(cx, "flow-comment-save-relay");
+    until(cx, "comment saved", |cx| {
         shell
             .read_with(cx, |s, cx| s.hub().read(cx).unsaved(cx))
             .is_empty()

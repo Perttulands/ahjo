@@ -133,9 +133,9 @@ impl RelaysPage {
             }
             lines = lines
                 .children(self.limits_on(t, relay, &card.id, cx))
-                .child(div().flex().child(self.note_act(t, &card.id, cx)))
-                .children(self.flow_thread(t, &card.id, cx))
-                .children(self.flow_wire_threads(t, relay, &card.id, cx));
+                .child(div().flex().child(self.comment_act(t, &card.id, cx)))
+                .children(self.flow_comments(t, &card.id, cx))
+                .children(self.flow_wire_comments(t, relay, &card.id, cx));
             about = about.child(lines);
         }
         body = body.child(about);
@@ -165,9 +165,9 @@ impl RelaysPage {
                                         format!("{name} ({})", end.outcome)
                                     }
                                 }))
-                                .child(self.note_act(t, &end.id, cx)),
+                                .child(self.comment_act(t, &end.id, cx)),
                         )
-                        .children(self.flow_thread(t, &end.id, cx)),
+                        .children(self.flow_comments(t, &end.id, cx)),
                 );
             }
             body = body.child(ends);
@@ -308,7 +308,9 @@ impl RelaysPage {
                     },
                 )
                 .debug_selector(|| "relay-flow".into())
-                .tooltip(kit::tip("What it is for, who changed what, and the notes"))
+                .tooltip(kit::tip(
+                    "What it is for, who changed what, and the comments",
+                ))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.flow_open = Some(!flow_shown);
                     p.canvas.room_changed();
@@ -320,12 +322,12 @@ impl RelaysPage {
                 })),
             )
             .child(
-                // Gates, limits, ends and the relay's note are rarer than
+                // Gates, limits, ends and comments on the relay are rarer than
                 // steps; renaming and deleting rarer still.
                 pane::act(t, "relay-more", "…")
                     .debug_selector(|| "relay-more".into())
                     .tooltip(kit::tip(
-                        "Add a gate, a limit or an end, note the relay, rename or delete it",
+                        "Add a gate, a limit or an end, comment on the relay, rename or delete it",
                     ))
                     .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
                         let page = cx.entity().downgrade();
@@ -364,9 +366,9 @@ impl RelaysPage {
                                 });
                             },
                         ));
-                        let note = page.clone();
-                        rows.push(MenuRow::new("Note on the relay", move |window, cx| {
-                            let _ = note.update(cx, |p, cx| p.write_relay_note(window, cx));
+                        let reply = page.clone();
+                        rows.push(MenuRow::new("Comment on the relay", move |window, cx| {
+                            let _ = reply.update(cx, |p, cx| p.write_relay_comment(window, cx));
                         }));
                         if failed {
                             let page = page.clone();
@@ -470,7 +472,7 @@ impl RelaysPage {
                             .debug_selector(move || edit_selector.clone())
                             .on_click(cx.listener(move |page, _, _, cx| page.edit_step(&id, cx))),
                     )
-                    .child(self.note_act(t, &step.id, cx)),
+                    .child(self.comment_act(t, &step.id, cx)),
             );
         // The lines under a step's title, at text size in the secondary
         // colour: who does it, where it leads, what decides. The brief is
@@ -520,7 +522,7 @@ impl RelaysPage {
                     }
                 }
                 block = block.child(sub(format!("then {}", run::target_words(next))));
-                block = block.children(self.flow_wire_threads(t, relay, &step.id, cx));
+                block = block.children(self.flow_wire_comments(t, relay, &step.id, cx));
             }
             flow::FlowStepKind::Gate {
                 deciders,
@@ -560,7 +562,7 @@ impl RelaysPage {
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         )));
-                        block = block.children(self.flow_thread(t, judge, cx));
+                        block = block.children(self.flow_comments(t, judge, cx));
                     }
                 }
                 block = block.child(sub(format!(
@@ -568,7 +570,7 @@ impl RelaysPage {
                     run::target_words(pass),
                     run::target_words(fail)
                 )));
-                block = block.children(self.flow_wire_threads(t, relay, &step.id, cx));
+                block = block.children(self.flow_wire_comments(t, relay, &step.id, cx));
             }
         }
         if step.parallel.len() > 1 {
@@ -582,7 +584,7 @@ impl RelaysPage {
                     .join(", ")
             )));
         }
-        block = block.children(self.flow_thread(t, &step.id, cx));
+        block = block.children(self.flow_comments(t, &step.id, cx));
         block.children(self.limits_on(t, relay, &step.id, cx))
     }
 
@@ -607,16 +609,16 @@ impl RelaysPage {
                             .text_color(t.needs)
                             .child(format!("Limit: {}", crate::store::words::limit_line(limit))),
                     )
-                    .child(self.note_act(t, &limit.id, cx))
+                    .child(self.comment_act(t, &limit.id, cx))
                     .into_any_element(),
             );
-            out.extend(self.flow_thread(t, &limit.id, cx));
+            out.extend(self.flow_comments(t, &limit.id, cx));
         }
         out
     }
 
     /// What the relay is for, in the operator's words, first: the
-    /// relay's own notes, with a field to write them in.
+    /// relay's own comments, with a field to write them in.
     fn intent(&self, t: &Theme, relay: &Relay, cx: &mut Context<Self>) -> Div {
         let mut section = pane::section(t, "What it is for");
         let changed = (!relay.updated_at.is_empty()).then(|| {
@@ -627,8 +629,8 @@ impl RelaysPage {
                 _ => format!("Changed {when}"),
             }
         });
-        match self.flow_thread(t, ON_RELAY, cx) {
-            Some(thread) => section = section.child(thread),
+        match self.flow_comments(t, ON_RELAY, cx) {
+            Some(replies) => section = section.child(replies),
             None => {
                 let button = "flow-intent";
                 section = section.child(
@@ -645,16 +647,16 @@ impl RelaysPage {
                                 .flex_none()
                                 .debug_selector(move || button.into())
                                 .on_click(cx.listener(|page, _, window, cx| {
-                                    page.open_canvas_note(ON_RELAY.into(), window, cx)
+                                    page.open_comments(ON_RELAY.into(), window, cx)
                                 })),
                         ),
                 );
             }
         }
-        if self.note_paper.open.as_deref() != Some(ON_RELAY)
-            && (self.notes.as_ref()).is_some_and(|n| n.on(ON_RELAY).next().is_some())
+        if self.comments_ui.open.as_deref() != Some(ON_RELAY)
+            && (self.comments.as_ref()).is_some_and(|n| n.on(ON_RELAY).next().is_some())
         {
-            section = section.child(div().flex().child(self.note_act(t, ON_RELAY, cx)));
+            section = section.child(div().flex().child(self.comment_act(t, ON_RELAY, cx)));
         }
         section.children(changed.map(|words| pane::meta(t, words, None)))
     }

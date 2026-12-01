@@ -1173,7 +1173,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     let asked = node
         .call(
             "relay_reply",
-            json!({"relay":"ship","comment":small,"text":"One per step?","author":"claude-7"}),
+            json!({"relay":"ship","comment_id":small,"text":"One per step?","author":"claude-7"}),
         )
         .await
         .unwrap();
@@ -1188,7 +1188,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     let resolved = node
         .call(
             "relay_resolve",
-            json!({"relay":"ship","comment":tests,"text":"Added a check step","author":"claude-7"}),
+            json!({"relay":"ship","comment_id":tests,"text":"Added a check step","author":"claude-7"}),
         )
         .await
         .unwrap();
@@ -1207,7 +1207,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     // A later reply opens it again.
     node.call(
         "relay_reply",
-        json!({"relay":"ship","comment":tests,"text":"One more thing","author":"human:ui"}),
+        json!({"relay":"ship","comment_id":tests,"text":"One more thing","author":"human:ui"}),
     )
     .await
     .unwrap();
@@ -1221,34 +1221,52 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     let refused = node
         .call(
             "relay_resolve",
-            json!({"relay":"ship","comment":annotation,"text":"Done","author":"claude-7"}),
+            json!({"relay":"ship","comment_id":annotation,"text":"Done","author":"claude-7"}),
         )
         .await
         .unwrap_err();
     assert_eq!(refused.code, "bad_request");
 
     // Only the author changes a reply; anyone may answer it.
-    let mine = asked["reply"].as_str().unwrap();
+    let mine = asked["reply_id"].as_str().unwrap();
     let theirs = read["steps"][1]["comments"][0]["replies"][0]["id"]
         .as_str()
         .unwrap();
-    node.call(
-        "relay_reply",
-        json!({"relay":"ship","comment":small,"edit":mine,"text":"One commit per step?","author":"claude-7"}),
-    )
-    .await
-    .unwrap();
+    let changed = |text: &str| {
+        node.call(
+            "relay_reply",
+            json!({"relay":"ship","comment_id":small,"reply_id":mine,"text":text,"author":"claude-7"}),
+        )
+    };
+    let edited = changed("One commit per step?").await.unwrap();
+    // Unchanged, the receipt still names the reply.
+    let again = changed("One commit per step?").await.unwrap();
+    assert_eq!(
+        (&edited["reply_id"], &again["reply_id"]),
+        (&json!(mine), &json!(mine))
+    );
+    assert_eq!(again["document"]["etag"], edited["document"]["etag"]);
+    // Changing a reply takes the name it was written under.
+    let nameless = node
+        .call(
+            "relay_reply",
+            json!({"relay":"ship","comment_id":small,"reply_id":mine,"delete":true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(nameless.code, "bad_request");
+    assert!(nameless.message.contains("--author"), "{nameless:?}");
     let refused = node
         .call(
             "relay_reply",
-            json!({"relay":"ship","comment":small,"edit":theirs,"text":"Mine now","author":"claude-7"}),
+            json!({"relay":"ship","comment_id":small,"reply_id":theirs,"text":"Mine now","author":"claude-7"}),
         )
         .await
         .unwrap_err();
     assert_eq!(refused.code, "comment_author_mismatch");
     node.call(
         "relay_reply",
-        json!({"relay":"ship","comment":small,"delete":mine,"author":"claude-7"}),
+        json!({"relay":"ship","comment_id":small,"reply_id":mine,"delete":true,"author":"claude-7"}),
     )
     .await
     .unwrap();

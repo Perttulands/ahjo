@@ -29,13 +29,21 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
         });
     match kind
         .map(|kind| {
-            crate::document_migrate::upgrade_text(&text, kind, |_, _, id| {
-                let relays = path.parent()?;
-                let root = relays.parent()?;
-                (relays.file_name()?.to_str()? == "relays")
-                    .then(|| crate::Store::new(root).saved_agents().read(id).ok())
-                    .flatten()
-            })
+            let created = matches!(kind, crate::document_migrate::DocumentKind::Comments)
+                .then(|| relay_created(path))
+                .flatten();
+            crate::document_migrate::upgrade_document(
+                &text,
+                kind,
+                |_, _, id| {
+                    let relays = path.parent()?;
+                    let root = relays.parent()?;
+                    (relays.file_name()?.to_str()? == "relays")
+                        .then(|| crate::Store::new(root).saved_agents().read(id).ok())
+                        .flatten()
+                },
+                created.as_deref(),
+            )
         })
         .transpose()?
     {
@@ -45,6 +53,38 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
             Ok(upgraded)
         }
         _ => Ok(text),
+    }
+}
+
+/// When the relay a `comments/<slug>.comments.toml` belongs to was first
+/// saved: its first kept revision, or the relay itself while it is at its
+/// first. Read as plain TOML, in whichever schema it was kept.
+fn relay_created(comments: &Path) -> Option<String> {
+    let slug = comments
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".comments.toml")?;
+    let root = comments.parent()?.parent()?;
+    let saved_at = |path: &Path, first_only: bool| -> Option<String> {
+        let relay: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+        if first_only && relay.get("rev")?.as_integer()? != 1 {
+            return None;
+        }
+        let at = relay.get("updated_at").or_else(|| relay.get("updatedAt"))?;
+        at.as_str()
+            .map(str::to_owned)
+            .or_else(|| at.as_datetime().map(ToString::to_string))
+    };
+    let first = crate::relay_history::files(root, slug)
+        .ok()?
+        .into_iter()
+        .next();
+    match first {
+        Some(first) => saved_at(&first, false),
+        None => saved_at(
+            &root.join("relays").join(format!("{slug}.relay.toml")),
+            true,
+        ),
     }
 }
 

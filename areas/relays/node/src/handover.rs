@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use ahjo_relays_contract::{
-    Comments, Finding, ON_RELAY, Relay, Seat, Step,
+    Comments, Finding, ON_RELAY, Relay, Seat, Step, anchor_card,
     commands::{
         HandoverComment, HandoverEnd, HandoverInput, HandoverJudge, HandoverLimit, HandoverReply,
         HandoverSeat, HandoverStep, HandoverStepDetail, HandoverWire, HandoverWorker,
@@ -27,6 +27,7 @@ pub fn handover(
     let changed = (!relay.updated_at.is_empty())
         .then(|| format!("{} by {}", minute(&relay.updated_at), relay.updated_by));
     let mut placed = BTreeSet::from([ON_RELAY]);
+    let anchors: BTreeSet<String> = relay.anchors().into_iter().collect();
 
     let input = relay
         .input_cards
@@ -74,7 +75,7 @@ pub fn handover(
                 },
                 gives: (!gives.is_empty()).then(|| gives.join("; ")),
                 goal: card.goal.trim().into(),
-                comments: on(comments, &card.id),
+                comments: on(comments, &anchors, &card.id),
             }
         })
         .collect();
@@ -127,7 +128,7 @@ pub fn handover(
                             Some(HandoverJudge {
                                 id: judge.clone(),
                                 worker: worker(step, agents, true),
-                                comments: on(comments, judge),
+                                comments: on(comments, &anchors, judge),
                             })
                         })
                         .collect();
@@ -152,7 +153,7 @@ pub fn handover(
                 id: step.id.clone(),
                 unreached: section.input.is_none(),
                 detail,
-                comments: on(comments, &step.id),
+                comments: on(comments, &anchors, &step.id),
             });
         }
     }
@@ -168,7 +169,7 @@ pub fn handover(
                     next: None,
                     alongside: None,
                 },
-                comments: on(comments, &step.id),
+                comments: on(comments, &anchors, &step.id),
             });
         }
     }
@@ -206,7 +207,7 @@ pub fn handover(
                     _ => "the run waits for the operator",
                 }
                 .into(),
-                comments: on(comments, &limit.id),
+                comments: on(comments, &anchors, &limit.id),
             }
         })
         .collect();
@@ -219,7 +220,7 @@ pub fn handover(
                 id: end.id.clone(),
                 end: end.title.clone(),
                 outcome: end.outcome.as_str().to_owned(),
-                comments: on(comments, &end.id),
+                comments: on(comments, &anchors, &end.id),
             }
         })
         .collect();
@@ -236,14 +237,16 @@ pub fn handover(
                     endpoint(relay, &wire.from),
                     endpoint(relay, &wire.to)
                 ),
-                comments: on(comments, &wire.id),
+                comments: on(comments, &anchors, &wire.id),
             }
         })
         .collect();
     // Comments left on something since removed, in the order they were
     // written.
     let removed = (comments.comments.iter())
-        .filter(|comment| !placed.contains(comment.on.as_str()))
+        .filter(|comment| {
+            !placed.contains(anchor_card(&comment.on)) || !anchors.contains(&comment.on)
+        })
         .map(|comment| RemovedComment {
             on: comment.on.clone(),
             comment: shown(comment),
@@ -256,7 +259,7 @@ pub fn handover(
         rev: relay.rev,
         changed,
         open_comments: comments.open(),
-        about: on(comments, ON_RELAY),
+        about: on(comments, &anchors, ON_RELAY),
         input,
         steps,
         limits,
@@ -285,14 +288,21 @@ pub fn handover(
     }
 }
 
-fn on(comments: &Comments, on: &str) -> Vec<HandoverComment> {
-    comments.on(on).map(shown).collect()
+/// The comments on a card, its seats and its ports, oldest first.
+fn on(comments: &Comments, anchors: &BTreeSet<String>, card: &str) -> Vec<HandoverComment> {
+    (comments.comments.iter())
+        .filter(|comment| anchor_card(&comment.on) == card && anchors.contains(&comment.on))
+        .map(shown)
+        .collect()
 }
 
 fn shown(comment: &ahjo_relays_contract::Comment) -> HandoverComment {
     HandoverComment {
         id: comment.id.clone(),
         kind: comment.kind,
+        part: (comment.on.split_once(':'))
+            .map(|(_, part)| part.to_owned())
+            .unwrap_or_default(),
         open: comment.open(),
         replies: (comment.replies.iter())
             .map(|reply| HandoverReply {

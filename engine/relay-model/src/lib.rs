@@ -29,8 +29,9 @@ pub use agent::{
     UnreadableSavedAgent,
 };
 pub use authoring::{
-    CommentPatch, CommentsEdit, DocumentChanges, Edit, EndUpdate, GateUpdate, InputCardUpdate,
-    LayoutEdit, LayoutPatch, LimitUpdate, Precondition, RelayChange, RelayDeletion, RestoredCard,
+    CommentPatch, CommentsEdit, CommentsWritten, DocumentChanges, Edit, EndUpdate, GateUpdate,
+    InputCardUpdate, LayoutEdit, LayoutPatch, LimitUpdate, Precondition, RelayChange,
+    RelayDeletion, RestoredCard,
 };
 pub use branches::{kept_branch, run_branch, run_tag};
 pub use cards::{
@@ -38,7 +39,9 @@ pub use cards::{
     GATE_JUDGE, GATE_PASS, Gate, HARNESS_DEFAULT_MODEL, INPUT_CARD_OUT, InputCard, Limit, Port,
     RelayInput, RelayOutput, Seat, SeatSettings, Step, Wire,
 };
-pub use comments::{COMMENTS_SCHEMA, Comment, Comments, ON_RELAY, Reply, valid_author};
+pub use comments::{
+    COMMENTS_SCHEMA, Comment, Comments, MAX_REPLY_BYTES, ON_RELAY, Reply, anchor_card, valid_author,
+};
 pub use examples::{EXAMPLES, Example, example};
 pub use finding::{Code, Finding, Report};
 pub use harness_choices::{EffortPolicy, HarnessChoices, HarnessModel};

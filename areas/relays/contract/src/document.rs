@@ -61,14 +61,30 @@ impl CommentsDocument {
         self.comments.iter().filter(move |comment| comment.on == on)
     }
 
-    /// Every reply on one thing with the comment it answers, oldest
-    /// comment first.
+    /// The comments and annotations on a card and on its seats and ports,
+    /// oldest first; for anything else, those on it.
+    pub fn on_card<'a>(&'a self, card: &'a str) -> impl Iterator<Item = &'a CommentShown> {
+        (self.comments.iter()).filter(move |comment| crate::anchor_card(&comment.on) == card)
+    }
+
+    /// Every reply on a card, its seats and its ports, with the comment it
+    /// answers, oldest comment first.
     pub fn replies_on<'a>(
         &'a self,
-        on: &'a str,
+        card: &'a str,
     ) -> impl Iterator<Item = (&'a CommentShown, &'a Reply)> {
-        self.on(on)
+        self.on_card(card)
             .flat_map(|comment| comment.replies.iter().map(move |reply| (comment, reply)))
+    }
+
+    /// Whether a card has comments asking for a change and every one of
+    /// them is resolved. Annotations alone never make it done.
+    pub fn resolved_on(&self, card: &str) -> bool {
+        let mut changes = self
+            .on_card(card)
+            .filter(|comment| comment.kind == CommentKind::Change)
+            .peekable();
+        changes.peek().is_some() && changes.all(|comment| !comment.open)
     }
 
     /// The comment a reply is in.

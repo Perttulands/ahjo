@@ -112,19 +112,16 @@ impl Store {
             .filter(|id| !card_ids(&after).any(|current| current == *id))
             .map(str::to_owned)
             .collect();
-        // A card or wire with an open comment stays until the comment is
-        // resolved.
-        let gone_wires = before
-            .iter()
-            .flat_map(|old| &old.wires)
-            .filter(|wire| !after.wires.iter().any(|current| current.id == wire.id));
-        let anchors: HashSet<&str> = (removed.iter().map(String::as_str))
-            .chain(gone_wires.map(|wire| wire.id.as_str()))
+        // A card, wire, seat or port with an open comment stays until the
+        // comment is resolved.
+        let kept = after.anchors();
+        let anchors: HashSet<String> = (before.iter().flat_map(Relay::anchors))
+            .filter(|anchor| !kept.contains(anchor))
             .collect();
         if !anchors.is_empty() {
             let comments = self.read_comments(slug)?;
             if let Some(comment) = (comments.comments.iter())
-                .find(|comment| comment.open() && anchors.contains(comment.on.as_str()))
+                .find(|comment| comment.open() && anchors.contains(&comment.on))
             {
                 return Err(Error::new(
                     "conflict",

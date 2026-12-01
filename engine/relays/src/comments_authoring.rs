@@ -2,7 +2,8 @@
 //! Each reply belongs to whoever wrote it.
 use crate::{Error, Store};
 use ahjo_relay_model::{
-    COMMENTS_SCHEMA, Comment, CommentKind, CommentPatch, Comments, CommentsEdit, Reply,
+    COMMENTS_SCHEMA, Comment, CommentKind, CommentPatch, Comments, CommentsEdit, CommentsWritten,
+    MAX_REPLY_BYTES, Reply,
 };
 
 impl Store {
@@ -46,7 +47,7 @@ impl Store {
         selector: &str,
         expected_etag: &str,
         patch: CommentPatch,
-    ) -> Result<CommentsEdit, Error> {
+    ) -> Result<CommentsWritten, Error> {
         let scope = crate::write::locks(self.root(), "scope");
         let _reference_guard = scope.references.read().unwrap_or_else(|e| e.into_inner());
         let slug = self.resolve(selector)?;
@@ -76,7 +77,7 @@ impl Store {
                 "invalid author or empty text",
             ));
         }
-        if text.is_some_and(|len| len > 64 * 1024) {
+        if text.is_some_and(|len| len > MAX_REPLY_BYTES) {
             return Err(Error::new("comment_too_large", "a reply exceeds 64 KiB"));
         }
         if expected_etag.is_empty() {
@@ -117,70 +118,84 @@ impl Store {
             }
             Ok(at)
         };
-        match patch {
+        let (comment_id, reply_id) = match patch {
             CommentPatch::Add { kind, on, text, .. } => {
                 let on = match on.trim() {
                     "" => ahjo_relay_model::ON_RELAY,
                     on => on,
                 };
-                // A comment goes on the relay, a card, or a wire.
-                if on != ahjo_relay_model::ON_RELAY
-                    && !relay.input_cards.iter().any(|n| n.id == on)
-                    && relay.step(on).is_none()
-                    && relay.gate(on).is_none()
-                    && relay.end(on).is_none()
-                    && !relay.limits.iter().any(|n| n.id == on)
-                    && !relay.wires.iter().any(|n| n.id == on)
-                {
+                if !relay.anchors().iter().any(|anchor| anchor == on) {
                     return Err(Error::new(
                         "not_found",
                         format!("nothing {on:?} to comment on"),
                     ));
                 }
+                let first = reply(by, &now, text, false)?;
+                let written = (crate::authoring::id("cmt")?, Some(first.id.clone()));
                 comments.comments.push(Comment {
-                    id: crate::authoring::id("cmt")?,
+                    id: written.0.clone(),
                     kind,
                     on: on.into(),
-                    replies: vec![reply(by, &now, text, false)?],
+                    replies: vec![first],
                 });
+                written
             }
             CommentPatch::Reply {
-                to, text, resolves, ..
+                comment_id,
+                text,
+                resolves,
+                ..
             } => {
-                let at = find(&mut comments, &to)?;
+                let at = find(&mut comments, &comment_id)?;
                 let comment = &mut comments.comments[at];
                 if resolves && comment.kind == CommentKind::Annotation {
                     return Err(Error::new(
                         "bad_request",
                         format!(
-                            "{to:?} is an annotation, which is never open; reply to it instead"
+                            "{comment_id:?} is an annotation, which is never open; reply to it instead"
                         ),
                     ));
                 }
-                comment.replies.push(reply(by, &now, text, resolves)?);
+                let reply = reply(by, &now, text, resolves)?;
+                let reply_id = reply.id.clone();
+                comment.replies.push(reply);
+                (comment_id, Some(reply_id))
             }
             CommentPatch::Edit {
-                comment, id, text, ..
+                comment_id,
+                reply_id,
+                text,
+                ..
             } => {
-                let at = find(&mut comments, &comment)?;
+                let at = find(&mut comments, &comment_id)?;
                 let comment = &mut comments.comments[at];
-                let reply = own(comment, &id, by)?;
+                let reply = own(comment, &reply_id, by)?;
                 let reply = &mut comment.replies[reply];
                 if reply.text == text {
-                    return Ok(current);
+                    return Ok(CommentsWritten {
+                        edit: current,
+                        comment_id,
+                        reply_id: Some(reply_id),
+                    });
                 }
                 reply.text = text;
                 reply.edited_at = Some(now.clone());
+                (comment_id, Some(reply_id))
             }
-            CommentPatch::Delete { comment, id, .. } => {
-                let at = find(&mut comments, &comment)?;
-                let reply = own(&comments.comments[at], &id, by)?;
+            CommentPatch::Delete {
+                comment_id,
+                reply_id,
+                ..
+            } => {
+                let at = find(&mut comments, &comment_id)?;
+                let reply = own(&comments.comments[at], &reply_id, by)?;
                 comments.comments[at].replies.remove(reply);
                 if comments.comments[at].replies.is_empty() {
                     comments.comments.remove(at);
                 }
+                (comment_id, None)
             }
-        }
+        };
         comments.schema = COMMENTS_SCHEMA;
         comments.relay_id = relay.id.clone();
         comments.rev = current.comments.rev + 1;
@@ -197,9 +212,13 @@ impl Store {
             std::fs::rename(&path, archive).map_err(crate::error::io)?;
         }
         crate::write::atomic(&path, raw.as_bytes()).map_err(crate::error::io)?;
-        Ok(CommentsEdit {
-            comments,
-            etag: crate::authoring::etag(&raw),
+        Ok(CommentsWritten {
+            edit: CommentsEdit {
+                comments,
+                etag: crate::authoring::etag(&raw),
+            },
+            comment_id,
+            reply_id,
         })
     }
 }

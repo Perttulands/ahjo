@@ -230,7 +230,7 @@ title = "Old card"
         assert!(layout.cards.iter().any(|n| n.id == "end_old"));
         node.call(
             "relay_resolve",
-            json!({"relay":"noted","comment":open,"author":"document-test","text":"Answered"}),
+            json!({"relay":"noted","comment_id":open,"author":"document-test","text":"Answered"}),
         )
         .await
         .unwrap();
@@ -248,6 +248,88 @@ title = "Old card"
             .iter()
             .any(|n| n.id == "end_old")
     );
+    node.stop().await;
+}
+
+/// A step's seat and port take comments of their own, named as
+/// `Step:Seat` or `Step:Port`; the step's show carries them, and apply keeps
+/// a seat while a comment on it is open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seat_or_port_takes_comments_and_stays_while_one_is_open() {
+    let node = Node::start(AREAS, "").await.unwrap();
+    let document = r#"schema = 7
+id = "relay_parts"
+slug = "parts"
+title = "Parts"
+[[step]]
+id = "fmn_plan"
+title = "Plan"
+formation = "solo"
+[[step.input]]
+id = "port_in"
+label = "Brief"
+[[step.output]]
+id = "port_out"
+label = "Plan"
+[[step.seat]]
+id = "seat_plan"
+label = "Planner"
+"#;
+    node.call("relay_apply", json!({"document":document}))
+        .await
+        .unwrap();
+    let comment = |on: &str| {
+        node.call(
+            "relay_comment",
+            json!({"relay":"parts","on":on,"author":"document-test","text":"Look here"}),
+        )
+    };
+    let seat = comment("Plan:Planner").await.unwrap();
+    assert_eq!(seat["comment"]["on"], "fmn_plan:seat_plan");
+    let port = comment("fmn_plan:port_out").await.unwrap();
+    assert_eq!(port["comment"]["on"], "fmn_plan:port_out");
+    for (on, code) in [
+        ("Plan:Nobody", "not_found"),
+        ("Nowhere:Planner", "not_found"),
+    ] {
+        assert_eq!(comment(on).await.unwrap_err().code, code, "{on}");
+    }
+    let shown = node
+        .call("relay_show", json!({"relay":"parts"}))
+        .await
+        .unwrap();
+    let parts: Vec<_> = (shown["steps"][0]["comments"].as_array().unwrap().iter())
+        .map(|c| c["part"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["seat_plan", "port_out"]);
+    assert_eq!(shown["open_comments"], 2);
+
+    // Without its seat, the step would lose the comment on it.
+    let without = document
+        .replace(
+            "[[step.seat]]\nid = \"seat_plan\"\nlabel = \"Planner\"\n",
+            "",
+        )
+        .replace("slug = \"parts\"\n", "slug = \"parts\"\nrev = 1\n");
+    let refused = node
+        .call("relay_apply", json!({"document":without}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "conflict");
+    assert!(
+        refused.message.contains("fmn_plan:seat_plan"),
+        "{refused:?}"
+    );
+    let seat_id = seat["comment"]["id"].as_str().unwrap();
+    node.call(
+        "relay_resolve",
+        json!({"relay":"parts","comment_id":seat_id,"author":"document-test","text":"Kept as is"}),
+    )
+    .await
+    .unwrap();
+    node.call("relay_apply", json!({"document":without}))
+        .await
+        .unwrap();
     node.stop().await;
 }
 

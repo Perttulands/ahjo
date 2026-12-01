@@ -3,7 +3,8 @@
 //!
 //! `<slug>.comments.toml` is schema 5: `relay_id`, `rev`, and one
 //! `[[comment]]` per comment or annotation, each with its `kind`, what it is
-//! `on` (`relay` for the relay itself, a card id or a wire id) and its
+//! `on` (`relay` for the relay itself, a card id, a wire id, or a step's
+//! seat or port as `<step id>:<seat or port id>`) and its
 //! `[[comment.reply]]`s, oldest first; the first reply is what was said.
 //! A comment (kind `change`) asks for a change and is open until a reply
 //! `resolves` it with what was done; a later reply opens it again. An
@@ -18,7 +19,8 @@ use crate::CommentKind;
 pub const COMMENTS_SCHEMA: i64 = 5;
 /// What a remark on the relay itself is on.
 pub const ON_RELAY: &str = "relay";
-const MAX_REPLY_BYTES: usize = 64 * 1024;
+/// The most one reply may say.
+pub const MAX_REPLY_BYTES: usize = 64 * 1024;
 const MAX_COMMENTS_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -41,7 +43,7 @@ pub struct Comments {
 pub struct Comment {
     pub id: String,
     pub kind: CommentKind,
-    /// `relay`, a card id or a wire id.
+    /// What it is on: see [`crate::Relay::anchors`].
     pub on: String,
     #[serde(rename = "reply")]
     pub replies: Vec<Reply>,
@@ -165,6 +167,54 @@ impl Comments {
     pub fn comment(&self, id: &str) -> Option<&Comment> {
         self.comments.iter().find(|comment| comment.id == id)
     }
+}
+
+impl crate::Relay {
+    /// Everything a comment can be on: `relay`, each card and wire by id,
+    /// and each step's seats and ports as `<step id>:<seat or port id>`.
+    pub fn anchors(&self) -> Vec<String> {
+        let mut anchors = vec![ON_RELAY.to_owned()];
+        anchors.extend(self.input_cards.iter().map(|card| card.id.clone()));
+        for step in &self.steps {
+            anchors.push(step.id.clone());
+            let parts = (step.seats.iter().map(|seat| &seat.id))
+                .chain(step.inputs.iter().map(|port| &port.id))
+                .chain(step.outputs.iter().map(|port| &port.id));
+            anchors.extend(parts.map(|part| format!("{}:{part}", step.id)));
+        }
+        anchors.extend(self.gates.iter().map(|card| card.id.clone()));
+        anchors.extend(self.ends.iter().map(|card| card.id.clone()));
+        anchors.extend(self.limits.iter().map(|card| card.id.clone()));
+        anchors.extend(self.wires.iter().map(|wire| wire.id.clone()));
+        anchors
+    }
+
+    /// What a comment is on, in words: a card's name, `Step · Seat` for a
+    /// seat or port, `From → To` for a wire.
+    pub fn anchor_name(&self, on: &str) -> String {
+        if let Some(wire) = self.wires.iter().find(|wire| wire.id == on) {
+            let card = |end: &str| self.card_name(anchor_card(end)).to_owned();
+            return format!("{} → {}", card(&wire.from), card(&wire.to));
+        }
+        let Some((card, part)) = on.split_once(':') else {
+            return self.card_name(on).to_owned();
+        };
+        let label = (self.step(card).into_iter())
+            .flat_map(|step| {
+                (step.seats.iter().map(|seat| (&seat.id, &seat.label)))
+                    .chain(step.inputs.iter().map(|port| (&port.id, &port.label)))
+                    .chain(step.outputs.iter().map(|port| (&port.id, &port.label)))
+            })
+            .find(|(id, label)| id.as_str() == part && !label.trim().is_empty())
+            .map_or(part, |(_, label)| label.as_str());
+        format!("{} · {label}", self.card_name(card))
+    }
+}
+
+/// The card a comment on `on` belongs to: the step of a seat or port, or
+/// `on` itself.
+pub fn anchor_card(on: &str) -> &str {
+    on.split_once(':').map_or(on, |(card, _)| card)
 }
 
 /// `human:` or `agent:`, then a letter or digit and letters, digits or `._@-`.

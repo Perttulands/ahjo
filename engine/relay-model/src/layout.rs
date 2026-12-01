@@ -1,4 +1,4 @@
-//! A relay's layout: where its cards and notes sit on the canvas and which
+//! A relay's layout: where its cards sit on the canvas and which
 //! lane each wire takes. It is a view of the relay, kept beside it as
 //! `<slug>.layout.toml`; a relay without one is arranged when shown.
 
@@ -23,7 +23,7 @@ pub struct Layout {
     pub edges: Vec<LayoutEdge>,
 }
 
-/// A card position: a card id, or `note:<target>` for a dragged sticky.
+/// A card position, by card id.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LayoutCard {

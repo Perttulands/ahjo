@@ -279,7 +279,7 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn opens_a_relay_layout_notes_and_run_written_before_the_wire_upgrade(cx: &mut TestAppContext) {
+fn opens_a_relay_layout_comments_and_run_written_before_the_wire_upgrade(cx: &mut TestAppContext) {
     const RELAY: &str = include_str!("fixtures/wire-v1/hello.mission.toml");
     let root = ahjo_testkit::fresh_dir("ahjo-legacy-relay-app");
     // Saved where Ahjo kept them before relays had their name.
@@ -355,7 +355,7 @@ fn opens_a_relay_layout_notes_and_run_written_before_the_wire_upgrade(cx: &mut T
     for (path, schema, field) in [
         ("relays/hello.relay.toml", 7, "input_card"),
         ("layout/hello.layout.toml", 4, "relay_id"),
-        ("comments/hello.comments.toml", 5, "kind = \"annotation\""),
+        ("comments/hello.comments.toml", 5, "kind = \"change\""),
         ("runs/run_legacy.snapshot.toml", 7, "input_card"),
         ("runs/run_legacy.bindings.toml", 7, "relay_id"),
     ] {

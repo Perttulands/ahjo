@@ -56,7 +56,7 @@ pub struct Rect {
 
 /// A gate's card: its size, where its words and who decides stand, where
 /// the line runs through it, where its fail drops out at its foot, the row
-/// beside that drop for the loop it starts, and where its note mark sits.
+/// beside that drop for the loop it starts, and where its comment mark sits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub w: f32,
@@ -71,7 +71,7 @@ pub struct Frame {
     pub fail_x: f32,
     /// The gate's centre across the card.
     pub gate_x: f32,
-    /// Where the note mark sits, on the gate's own corner.
+    /// Where the comment mark sits, on the gate's own corner.
     pub pin: (f32, f32),
 }
 

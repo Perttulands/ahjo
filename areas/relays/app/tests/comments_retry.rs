@@ -29,10 +29,10 @@ fn has(cx: &mut VisualTestContext, id: &str) -> bool {
         .is_some()
 }
 #[gpui::test]
-fn failed_note_read_can_be_retried(cx: &mut TestAppContext) {
+fn failed_comments_read_can_be_retried(cx: &mut TestAppContext) {
     let running = start();
     let settings = std::env::temp_dir()
-        .join(format!("ahjo-note-retry-{}", std::process::id()))
+        .join(format!("ahjo-reply-retry-{}", std::process::id()))
         .join("app.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     cx.executor().allow_parking();
@@ -50,12 +50,12 @@ fn failed_note_read_can_be_retried(cx: &mut TestAppContext) {
     let relay = format!("relay-{}-hello", running.id);
     until(cx, "relay", |cx| has(cx, &relay));
     click(cx, &relay);
-    until(cx, "notes read failure", |cx| {
-        has(cx, "canvas-notes-error") && has(cx, "canvas-notes-retry")
+    until(cx, "comments read failure", |cx| {
+        has(cx, "canvas-comments-error") && has(cx, "canvas-comments-retry")
     });
     std::fs::remove_file(&running.bad).unwrap();
-    click(cx, "canvas-notes-retry");
-    until(cx, "notes recovered", |cx| {
-        !has(cx, "canvas-notes-error") && has(cx, "canvas-note-pin-fmn_work")
+    click(cx, "canvas-comments-retry");
+    until(cx, "comments recovered", |cx| {
+        !has(cx, "canvas-comments-error") && has(cx, "canvas-comment-pin-fmn_work")
     });
 }

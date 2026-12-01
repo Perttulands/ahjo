@@ -844,7 +844,7 @@ fn clear_lane(cards: &[&Card], xl: f32, xr: f32, prefer: f32) -> f32 {
 /// where it can be, else turning once halfway, else along a lane round the
 /// cards in its way. One wrapped onto the next row runs through the gap
 /// between the rows, just over the row it goes to (`over`), clear of the
-/// notes hanging under the row it leaves.
+/// comments hanging under the row it leaves.
 fn route_wire(from: P, to: P, over: f32, cards: &[&Card]) -> Vec<P> {
     let s = (from.0 + STUB, from.1);
     let t = (to.0 - STUB, to.1);
@@ -1151,7 +1151,7 @@ pub fn new_size(kind: Kind) -> (f32, f32) {
 
 /// Where a new card of `size` goes: the first place inside `view` (x, y,
 /// width, height on the board) that keeps clear of every card and of the
-/// room `below` each Input card keeps for the relay's notes. It is tried
+/// room `below` each Input card keeps for the relay's comments. It is tried
 /// first to the right of the rightmost cards, so a relay grows in reading
 /// order; None when the view has no such place.
 pub fn free_spot(

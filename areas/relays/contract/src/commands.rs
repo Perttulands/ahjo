@@ -98,33 +98,36 @@ pub struct RelayHistory {
     pub relay: String,
 }
 
-/// Ask for a change on the relay, a card or a wire. The comment stays open
-/// until someone resolves it.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RelayComment {
-    pub relay: String,
-    /// What to change. It may span several lines.
-    pub text: String,
-    /// A card id or title, a wire as From->To, or the relay when omitted.
-    pub on: Option<String>,
-    /// Your name, e.g. claude-7 (agent:claude-7).
-    pub author: Option<String>,
-    pub etag: Option<String>,
+/// The two commands that begin something on a relay take the same fields.
+macro_rules! comment_write {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            pub relay: String,
+            /// What it says. It may span several lines.
+            pub text: String,
+            /// A card id or title; a step's seat or port as Step:Seat or
+            /// Step:Port; a wire as From->To; the relay when omitted.
+            pub on: Option<String>,
+            /// Your name, e.g. claude-7 (agent:claude-7).
+            pub author: Option<String>,
+            pub etag: Option<String>,
+        }
+    };
 }
 
-/// Explain the relay, a card or a wire. An annotation is never open.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RelayAnnotate {
-    pub relay: String,
-    /// What to explain. It may span several lines.
-    pub text: String,
-    /// A card id or title, a wire as From->To, or the relay when omitted.
-    pub on: Option<String>,
-    /// Your name, e.g. claude-7 (agent:claude-7).
-    pub author: Option<String>,
-    pub etag: Option<String>,
+comment_write! {
+    /// Ask for a change on the relay, a card, a seat, a port or a wire. The
+    /// comment stays open until someone resolves it.
+    RelayComment
+}
+
+comment_write! {
+    /// Explain the relay, a card, a seat, a port or a wire. An annotation
+    /// is never open.
+    RelayAnnotate
 }
 
 /// Answer a comment or annotation, or change or remove a reply of your own.
@@ -132,13 +135,14 @@ pub struct RelayAnnotate {
 #[serde(deny_unknown_fields)]
 pub struct RelayReply {
     pub relay: String,
-    /// The comment or annotation id, as relay show lists it.
-    pub comment: String,
+    /// The comment or annotation, as relay show lists it.
+    pub comment_id: String,
     pub text: Option<String>,
-    /// Change your reply with this id to --text.
-    pub edit: Option<String>,
-    /// Remove your reply with this id; a comment left with no replies goes.
-    pub delete: Option<String>,
+    /// A reply of your own: --text changes it, --delete removes it (a
+    /// comment left with no replies goes). Needs --author.
+    pub reply_id: Option<String>,
+    #[serde(default)]
+    pub delete: bool,
     /// Your name, e.g. claude-7 (agent:claude-7).
     pub author: Option<String>,
     pub etag: Option<String>,
@@ -150,8 +154,9 @@ pub struct RelayReply {
 #[serde(deny_unknown_fields)]
 pub struct RelayResolve {
     pub relay: String,
-    pub comment: String,
+    pub comment_id: String,
     pub text: String,
+    /// Your name, e.g. claude-7 (agent:claude-7).
     pub author: Option<String>,
     pub etag: Option<String>,
 }
@@ -323,6 +328,10 @@ pub struct RelayHandover {
 pub struct HandoverComment {
     pub id: String,
     pub kind: crate::CommentKind,
+    /// The seat or port of the step it is on, by id; blank when it is on
+    /// the card itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub part: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
     pub replies: Vec<HandoverReply>,
@@ -494,9 +503,9 @@ pub struct RelayCommentReceipt {
     /// The comment written to, as it now is; none when it was removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<CommentShown>,
-    /// The reply written; none when one was removed.
+    /// The reply written or changed; none when one was removed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reply: Option<String>,
+    pub reply_id: Option<String>,
     pub document: CommentsDocument,
 }
 

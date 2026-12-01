@@ -187,7 +187,7 @@ pub fn arrange(relay: &Relay, layout: &Layout) -> Layout {
         columns.entry(depths[&id]).or_default().push(id);
     }
     // Each column's cards top to bottom, a card's room under it for its
-    // notes, and the column's width and height.
+    // comments, and the column's width and height.
     let columns: Vec<(Vec<String>, i64, i64)> = columns
         .values()
         .map(|ids| {

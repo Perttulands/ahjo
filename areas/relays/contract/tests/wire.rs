@@ -21,7 +21,7 @@ fn requests_and_responses_round_trip() {
         json!({"relay":"demo","on":null,"author":null,"text":"why","etag":null}),
     );
     round::<RelayReply>(
-        json!({"relay":"demo","comment":"cmt_a","author":"human:test","text":"hi","edit":"rpl_a","delete":null,"etag":"e"}),
+        json!({"relay":"demo","comment_id":"cmt_a","author":"human:test","text":"hi","reply_id":"rpl_a","delete":false,"etag":"e"}),
     );
     round::<EditLayout>(json!({"cards":[{"id":"a","x":1,"y":2}]}));
     round::<RunAbort>(json!({"run":"r","actor":"human:test","reason":"stop"}));
@@ -203,6 +203,14 @@ fn comments_on_one_thing_keep_their_order_and_say_which_are_open() {
                 "f",
                 vec![reply("3", false), reply("4", true)],
             ),
+            comment(
+                "d",
+                CommentKind::Change,
+                "f:seat_a",
+                vec![reply("5", false), reply("6", true)],
+            ),
+            comment("e", CommentKind::Annotation, "g", vec![reply("7", false)]),
+            comment("h", CommentKind::Change, "k", vec![reply("8", true)]),
         ],
         ..Default::default()
     };
@@ -210,11 +218,18 @@ fn comments_on_one_thing_keep_their_order_and_say_which_are_open() {
     let on_f: Vec<_> = document.on("f").map(|c| (c.id.as_str(), c.open)).collect();
     assert_eq!(on_f, [("a", true), ("c", false)]);
     assert!(!document.on("relay").next().unwrap().open);
+    // A card's seats and ports are read with it.
     assert_eq!(
         (document.replies_on("f"))
             .map(|(_, r)| r.id.as_str())
             .collect::<Vec<_>>(),
-        ["1", "3", "4"]
+        ["1", "3", "4", "5", "6"]
+    );
+    // Done means every change asked for is resolved; an annotation alone
+    // asks for nothing.
+    assert_eq!(
+        ["f", "g", "k", "none"].map(|card| document.resolved_on(card)),
+        [false, false, true, false]
     );
     assert_eq!(document.comment_of("4").unwrap().id, "c");
     assert_eq!(document.updated_at, "0001-01-01T00:00:00Z");

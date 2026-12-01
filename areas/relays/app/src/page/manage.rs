@@ -15,7 +15,7 @@ struct Form {
     /// The node the relay is made on.
     node: String,
     name: Entity<TextField>,
-    /// What a new relay is for, kept as its note.
+    /// What a new relay is for, kept as an annotation on it.
     intent: Entity<TextField>,
     /// A new relay's rough steps, one per line.
     steps: Entity<TextField>,
@@ -263,7 +263,7 @@ impl RelaysPage {
                         page.state.relay = None;
                         page.state.relay_etag = None;
                         page.state.clear_layout();
-                        page.notes = None;
+                        page.comments = None;
                         page.editor = None;
                         page.history = undo::History::default();
                         page.run = run::RunUi::new(cx);
