@@ -279,8 +279,8 @@ const ALLOWED: &[Allowed] = &[
     },
     Allowed {
         source: "CODING_STANDARDS.md",
-        phrase: "`--role` was stored as `agentid` and shown as role",
-        why: "the rule's reason quotes the old name it replaced",
+        phrase: "`--role` was stored as `agent id` and shown as role, and `session stem`",
+        why: "the rule's reason quotes the old names it replaced",
     },
     Allowed {
         source: "CODING_STANDARDS.md",
@@ -303,24 +303,53 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every word under _Avoid_ in both glossaries, and the words they define.
-/// The shared glossary lives beside the repository on this host and is not
-/// in a CI checkout, where only Ahjo's own words are read.
-fn glossaries() -> (Vec<Avoided>, BTreeSet<String>, bool) {
-    let shared = Path::new("/srv/GLOSSARY.md");
-    let mut texts = vec![std::fs::read_to_string(root().join("GLOSSARY.md")).unwrap()];
-    let read = std::fs::read_to_string(shared);
-    match &read {
-        Ok(text) => texts.push(text.clone()),
-        Err(error) => assert!(
-            std::env::var_os("CI").is_some(),
-            "{} is read on every machine but CI's: {error}",
-            shared.display()
-        ),
+/// The shared glossary, `/srv/GLOSSARY.md`, lives beside the repository and
+/// not in it. The lines of it this test reads (entries, bold words, _Also_
+/// and _Avoid_) are kept here, so every checkout reads the same words; on a
+/// machine with `/srv` a test fails when they differ from the glossary's own.
+const SHARED: &str = "bin/ahjo/tests/words/srv-glossary.txt";
+
+/// The lines of a glossary this test reads: each entry's line, each _Also_
+/// and _Avoid_ line, and every other bold word on a line of its own.
+fn read_lines(glossary: &str) -> String {
+    let mut out = String::new();
+    for line in glossary.lines() {
+        let heading = line.starts_with("**") && line.trim_end().ends_with(':');
+        if heading || line.starts_with("_Also_: ") || line.starts_with("_Avoid_: ") {
+            out.push_str(line.trim_end());
+            out.push('\n');
+        } else {
+            for bold in line.split("**").skip(1).step_by(2) {
+                out.push_str(&format!("**{bold}**\n"));
+            }
+        }
     }
+    out
+}
+
+/// What `SHARED` keeps of the shared glossary, and what the glossary now
+/// says when this machine has it.
+fn shared_glossary() -> (String, Option<String>) {
+    let kept = std::fs::read_to_string(root().join(SHARED)).unwrap();
+    let live = std::fs::read_to_string("/srv/GLOSSARY.md")
+        .ok()
+        .map(|text| read_lines(&text));
+    (kept, live)
+}
+
+/// Every word under _Avoid_ in both glossaries, and the words they define.
+fn glossaries() -> (Vec<Avoided>, BTreeSet<String>) {
+    let texts = [
+        (
+            "GLOSSARY.md",
+            std::fs::read_to_string(root().join("GLOSSARY.md")).unwrap(),
+        ),
+        (SHARED, shared_glossary().0),
+    ];
     let mut avoided = Vec::new();
     let mut defined = BTreeSet::new();
-    for text in &texts {
+    for (name, text) in &texts {
+        let before = avoided.len();
         let mut instead = String::new();
         for line in text.lines() {
             // A word in bold is one the glossary defines, the first on a
@@ -337,6 +366,10 @@ fn glossaries() -> (Vec<Avoided>, BTreeSet<String>, bool) {
                         Some((word, _)) => (word, true),
                         None => (item, false),
                     };
+                    assert!(
+                        !instead.is_empty(),
+                        "{name}: _Avoid_ before any entry: {line}"
+                    );
                     avoided.push(Avoided {
                         word: word.trim().to_lowercase(),
                         instead: instead.clone(),
@@ -345,8 +378,15 @@ fn glossaries() -> (Vec<Avoided>, BTreeSet<String>, bool) {
                 }
             }
         }
+        // A glossary whose shape this reading no longer knows would leave
+        // nothing to look for, and every check would pass.
+        assert!(
+            avoided.len() - before >= 10,
+            "{name}: only {} words read under _Avoid_",
+            avoided.len() - before
+        );
     }
-    (avoided, defined, read.is_ok())
+    (avoided, defined)
 }
 
 fn split_outside_brackets(list: &str) -> Vec<&str> {
@@ -373,14 +413,12 @@ pub struct Check {
     /// it, and the glossary word to use.
     looks: Vec<(Vec<Vec<String>>, Vec<String>, String)>,
     allowed_used: Vec<bool>,
-    /// Whether the shared glossary was read, so every word was looked for.
-    shared: bool,
     found: Vec<String>,
 }
 
 impl Check {
     pub fn new() -> Check {
-        let (avoided, defined, shared) = glossaries();
+        let (avoided, defined) = glossaries();
         let mut looks = Vec::new();
         let mut problems = Vec::new();
         // A word avoided in several entries is avoided outright when one of
@@ -397,10 +435,6 @@ impl Check {
             let (phrases, except) = match rule.map(|rule| &rule.look) {
                 Some(Look::Except(except)) => (vec![avoided.word.as_str()], *except),
                 Some(Look::Only(phrases)) => (phrases.to_vec(), &[][..]),
-                // Without the shared glossary (CI), a word Ahjo's narrows
-                // may be one the shared glossary avoids outright, as human
-                // is; it is checked where both are read.
-                None if !shared && avoided.narrowed => continue,
                 None if avoided.narrowed || defined.contains(&avoided.word) => {
                     problems.push(format!(
                         "“{}” is avoided only in one sense (glossary: {}); give it a rule in RULES",
@@ -425,8 +459,8 @@ impl Check {
                 problems.push("every entry in RULES and ALLOWED says why".into());
             }
         }
-        // With both glossaries read, a rule for a word neither avoids is stale.
-        for rule in RULES.iter().filter(|_| shared) {
+        // A rule for a word neither glossary avoids is stale.
+        for rule in RULES {
             if !avoided.iter().any(|a| a.word == rule.word) {
                 problems.push(format!(
                     "RULES has “{}”, which no glossary avoids",
@@ -438,7 +472,6 @@ impl Check {
         Check {
             looks,
             allowed_used: vec![false; ALLOWED.len()],
-            shared,
             found: Vec::new(),
         }
     }
@@ -446,6 +479,7 @@ impl Check {
     /// Checks `text` from `source`, whose first line is line `first` there.
     /// A phrase may run across lines, as wrapped prose does.
     pub fn text(&mut self, source: &str, first: usize, text: &str) {
+        let text = &split_camel_case(text);
         let lower = text.to_lowercase();
         let tokens = tokens(&lower);
         for (phrases, except, instead) in &self.looks {
@@ -479,11 +513,11 @@ impl Check {
     }
 
     /// The findings, and an allowed place among `sources` that no longer
-    /// says its word, when every word was looked for.
+    /// says its word.
     pub fn finish(self, sources: &[&str]) -> Vec<String> {
         let mut found = self.found;
         for (allowed, used) in ALLOWED.iter().zip(self.allowed_used) {
-            if self.shared && !used && sources.iter().any(|s| allowed.source.starts_with(s)) {
+            if !used && sources.iter().any(|s| allowed.source.starts_with(s)) {
                 found.push(format!(
                     "ALLOWED has “{}” in {}, which no longer says it",
                     allowed.phrase, allowed.source
@@ -492,6 +526,21 @@ impl Check {
         }
         found
     }
+}
+
+/// `text` with a space where a name in camel case goes from a lower-case
+/// letter or digit to a capital, so `WorkflowRun` reads as `Workflow Run`.
+fn split_camel_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before: Option<char> = None;
+    for ch in text.chars() {
+        if ch.is_uppercase() && before.is_some_and(|b| b.is_lowercase() || b.is_ascii_digit()) {
+            out.push(' ');
+        }
+        out.push(ch);
+        before = Some(ch);
+    }
+    out
 }
 
 /// The words of `text` in lower case.
@@ -889,6 +938,32 @@ fn docs_skills_and_app_strings_say_the_glossary_words() {
         found.len(),
         found.join("\n")
     );
+}
+
+/// Where `/srv` is, the words kept from its glossary are the glossary's own;
+/// everywhere else (a CI checkout) the kept words are all there is to read.
+/// A machine that should have `/srv` and does not fails here.
+#[test]
+fn the_shared_glossary_words_kept_here_are_current() {
+    let (kept, live) = shared_glossary();
+    match live {
+        Some(live) => assert!(
+            live == kept,
+            "{SHARED} differs from /srv/GLOSSARY.md; it should read:\n{live}"
+        ),
+        None => assert!(
+            std::env::var_os("CI").is_some(),
+            "/srv/GLOSSARY.md is missing on a machine that is not CI"
+        ),
+    }
+}
+
+#[test]
+fn a_name_in_camel_case_is_read_as_its_words() {
+    let mut check = Check::new();
+    check.text("test", 1, "the GateResponse and a WorkflowRun");
+    let found = check.found.join("\n");
+    assert!(found.contains("“workflow”"), "{found}");
 }
 
 #[test]

@@ -173,3 +173,27 @@ fn oversized_events_are_rejected_without_damaging_the_ledger() {
     assert_eq!(ledger.read().unwrap().len(), 1);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn a_ledger_says_its_schema_and_one_a_later_build_wrote_is_refused() {
+    let path = scratch();
+    let ledger = Ledger::new(&path, "run_test");
+    ledger.create(event("run_started")).unwrap();
+    let written = std::fs::read_to_string(&path).unwrap();
+    let events = ledger.read().unwrap();
+    assert_eq!(events[0].schema, ahjo_relay_engine::LEDGER_SCHEMA);
+    let newer = written.replacen(
+        &format!("\"schema\":{}", ahjo_relay_engine::LEDGER_SCHEMA),
+        &format!("\"schema\":{}", ahjo_relay_engine::LEDGER_SCHEMA + 1),
+        1,
+    );
+    assert_ne!(newer, written);
+    std::fs::write(&path, newer).unwrap();
+    let error = ledger.read().unwrap_err();
+    assert!(
+        error.to_string().contains("newer than this build"),
+        "{error}"
+    );
+    assert!(ledger.append(event("card_started")).is_err());
+    std::fs::remove_file(path).unwrap();
+}

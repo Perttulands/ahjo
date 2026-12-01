@@ -143,7 +143,13 @@ fn old_node(node: &Path) -> (String, serde_json::Value) {
             .replace("\"relay_slug\"", "\"mission_slug\"")
             .replace("\nrelay_id = ", "\nmission_id = ")
             .replace("\nrelay_slug = ", "\nmission_slug = ")
-            .replace("\nrelay_rev = ", "\nmission_rev = ");
+            .replace("\nrelay_rev = ", "\nmission_rev = ")
+            // A ledger from before its schema was written says none.
+            .replacen(
+                &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+                "",
+                1,
+            );
         let aged = if path.to_string_lossy().ends_with(".bindings.toml") {
             aged.replace("schema = 7", "schema = 6")
         } else {

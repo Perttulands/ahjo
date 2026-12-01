@@ -98,7 +98,16 @@ fn a_legacy_dispatch_is_migrated_and_the_run_still_replays() {
         old.push('\n');
     }
     assert!(replaced);
-    std::fs::write(&path, old).unwrap();
+    // A ledger from before its schema was written says none.
+    std::fs::write(
+        &path,
+        old.replacen(
+            &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+            "",
+            1,
+        ),
+    )
+    .unwrap();
 
     state_lock.unlock().unwrap();
     let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -1422,7 +1431,16 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
         legacy.push('\n');
     }
     assert!(changed);
-    std::fs::write(&ledger_path, legacy).unwrap();
+    // A ledger from before its schema was written says none.
+    std::fs::write(
+        &ledger_path,
+        legacy.replacen(
+            &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+            "",
+            1,
+        ),
+    )
+    .unwrap();
 
     state_lock.unlock().unwrap();
     let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -1486,7 +1504,13 @@ fn a_run_recorded_with_human_words_is_upgraded_once_when_the_coordinator_opens()
     assert!(ledger.contains("\"user_input_requested\""), "{ledger}");
     std::fs::write(
         &ledger_path,
-        ledger.replace("\"user_input_requested\"", "\"human_input_requested\""),
+        ledger
+            .replace("\"user_input_requested\"", "\"human_input_requested\"")
+            .replacen(
+                &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+                "",
+                1,
+            ),
     )
     .unwrap();
     let snapshot = runs.join(format!("{id}.snapshot.toml"));

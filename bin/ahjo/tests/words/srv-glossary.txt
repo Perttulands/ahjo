@@ -1,0 +1,69 @@
+**User**:
+_Avoid_: operator, human
+**srv**:
+**Tavern**:
+**Inner ring**:
+**Project**:
+_Avoid_: workstream, initiative, thread, area (for a project)
+**Store**:
+**Core doc**:
+_Avoid_: current direction, now page
+**Epic**:
+**Issue**:
+_Also_: Bead
+_Avoid_: task, work item, ticket
+**Paused**, **retired**:
+**Agent**:
+_Avoid_: bot, persona, role
+**Saved agent**:
+_Avoid_: agent (for the setup), profile
+**Harness**:
+**Session**:
+**Conversation**:
+_Avoid_: session (for this), thread
+**Brief**:
+**Report**:
+**Handoff**:
+_Avoid_: handoff (for starting or following an agent; those are session commands)
+**Lead**:
+**Lane**:
+**Relay**:
+_Avoid_: mission, workflow, pipeline, flow
+**Run**:
+**Step**:
+**Seat**:
+**Gate**:
+**judge**
+**Attempt**:
+_Avoid_: round, lap, iteration
+**Comment**:
+_Avoid_: note, thread
+**Ask**:
+**ask-context**
+_Avoid_: Ask (for ask-context)
+**Round**:
+**Answer**:
+**Preference**:
+**Record**:
+**Derived**:
+**Maintained**:
+**Medallion**:
+**Bronze**
+**Silver**
+**Gold**
+**User's note**:
+_Avoid_: note (for this), capture, statement
+**Support**:
+**Freshness**:
+**Device**:
+**Environment**:
+_Avoid_: place, home
+**Node**:
+**Repository**:
+**area**
+**run**
+**evidence**
+**map**
+**note**
+**state**
+**swarm**

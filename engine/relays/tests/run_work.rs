@@ -318,6 +318,12 @@ fn an_old_ledgers_issue_survives_the_upgrade_and_a_resume() {
         })
         .collect();
     assert!(!old.contains(ISSUE));
+    // A ledger from before its schema was written says none.
+    let old = old.replacen(
+        &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+        "",
+        1,
+    );
     std::fs::write(&path, &old).unwrap();
 
     let c = open(&dir, executor.clone());
@@ -383,10 +389,17 @@ fn an_old_ledger_whose_issue_names_nothing_fails_alone() {
         .enumerate()
         .map(|(n, issue)| {
             let old_id = format!("run_old{n}");
-            let text = ledger.replace(&id, &old_id).replace(
-                &format!("\"issue\":\"{ISSUE}\""),
-                &format!("\"issue\":\"{issue}\""),
-            );
+            let text = ledger
+                .replace(&id, &old_id)
+                .replace(
+                    &format!("\"issue\":\"{ISSUE}\""),
+                    &format!("\"issue\":\"{issue}\""),
+                )
+                .replacen(
+                    &format!("\"schema\":{},", ahjo_relay_engine::LEDGER_SCHEMA),
+                    "",
+                    1,
+                );
             assert!(!text.contains(ISSUE));
             std::fs::write(runs.join(format!("{old_id}.ndjson")), &text).unwrap();
             (old_id, text)

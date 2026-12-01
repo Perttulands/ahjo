@@ -95,7 +95,9 @@ The words and what they mean are in `GLOSSARY.md`.
 - New code, schema fields and command names use only glossary words. A test
   (`bin/ahjo/tests/words`) keeps the words under _Avoid_ out of the docs,
   skills, help, tool descriptions and app strings; a word that keeps another
-  sense has a rule there saying where it is still wrong.
+  sense has a rule there saying where it is still wrong. The shared
+  glossary's words are kept beside it in `srv-glossary.txt`, so CI reads the
+  same words, and it fails where `/srv/GLOSSARY.md` says otherwise.
 - When you change code that uses an old word, rename that word everywhere.
 - A stored file's schema number changes when a field is renamed or a field's
   meaning changes, with an upgrade that moves older files on. An added

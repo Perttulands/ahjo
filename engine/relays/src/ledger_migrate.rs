@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::document_migrate::{self, DocumentKind};
+use crate::ledger::LEDGER_SCHEMA;
 
 use serde_json::{Map, Value};
 
@@ -186,12 +187,36 @@ fn upgrade_bindings(text: &str) -> Result<Option<String>, crate::Error> {
     Ok(Some(updated))
 }
 
+/// Upgrade a ledger written before `LEDGER_SCHEMA`, and say that it is now
+/// that schema. A ledger at the schema is left as it is; a newer one, which a
+/// later build wrote, is refused rather than rewritten.
 fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
+    let schema = text
+        .lines()
+        .next()
+        .map(serde_json::from_str::<Map<String, Value>>)
+        .transpose()
+        .map_err(|e| invalid(&e.to_string()))?
+        .and_then(|first| first.get("schema").and_then(Value::as_u64))
+        .unwrap_or(1);
+    if schema > LEDGER_SCHEMA {
+        return Err(invalid(&format!(
+            "run ledger schema {schema} is newer than this build reads ({LEDGER_SCHEMA})"
+        )));
+    }
+    if schema == LEDGER_SCHEMA {
+        return Ok(None);
+    }
     let mut changed = false;
     let mut out = String::with_capacity(text.len());
-    for line in text.lines() {
+    for (i, line) in text.lines().enumerate() {
         let mut event: Map<String, Value> =
             serde_json::from_str(line).map_err(|e| invalid(&e.to_string()))?;
+        if i == 0 {
+            // Said once it changes anything, so a ledger already in today's
+            // shape is not rewritten for its number alone.
+            event.insert("schema".into(), Value::from(LEDGER_SCHEMA));
+        }
         let legacy_wire = event.contains_key("runId");
         changed |= rename(&mut event)?;
         let started = event.get("type").and_then(Value::as_str) == Some("run_started");
@@ -839,7 +864,12 @@ mod tests {
         let text = fs::read_to_string(&ledger).unwrap();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(mode, 0o600);
-        assert_eq!(text, "{\"type\":\"run_started\",\"issue\":\"gh:o/r#1\"}\n");
+        assert_eq!(
+            text,
+            format!(
+                "{{\"type\":\"run_started\",\"schema\":{LEDGER_SCHEMA},\"issue\":\"gh:o/r#1\"}}\n"
+            )
+        );
         assert!(!stale.exists());
     }
     #[test]
@@ -1093,7 +1123,26 @@ mod tests {
         assert_eq!(events[0]["data"]["reason"], "fine");
         assert!(events[1]["data"]["inputs"]["response"].is_object());
         assert_eq!(events[2]["data"]["response"], "a harness said this");
+        assert_eq!(events[0]["schema"], LEDGER_SCHEMA);
         assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+        // A ledger at today's schema is not walked again, and a later
+        // build's ledger is refused, not rewritten.
+        let current = ledger.replacen(
+            "{\"seq\":5,",
+            &format!("{{\"schema\":{LEDGER_SCHEMA},\"seq\":5,"),
+            1,
+        );
+        assert!(upgrade_ledger(&current).unwrap().is_none());
+        let newer = ledger.replacen(
+            "{\"seq\":5,",
+            &format!("{{\"schema\":{},\"seq\":5,", LEDGER_SCHEMA + 1),
+            1,
+        );
+        let refused = upgrade_ledger(&newer).unwrap_err();
+        assert!(
+            refused.to_string().contains("newer than this build"),
+            "{refused}"
+        );
 
         let both = format!(
             r#"{{"type":"gate_verdict","data":{{"input_ref":{{"reason":{{}},"response":{approved}}}}}}}"#

@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 const RUN_EVENT_MAX_BYTES: usize = 1 << 20;
 
+/// The run ledger's format, written on its first event; a ledger without a
+/// number is 1. The node upgrades an older ledger when it opens its runs and
+/// refuses a newer one, which a later build wrote.
+/// 2: a routed input's gate reason is `reason`, was `response` (ahjo-biq.38.10).
+pub const LEDGER_SCHEMA: u64 = 2;
+
 /// One durable event. Event data is private until explicitly projected.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,6 +22,9 @@ pub struct RunEvent {
     pub timestamp: String,
     pub run_id: String,
     pub seq: u64,
+    /// The ledger's format (`LEDGER_SCHEMA`), on its first event only.
+    #[serde(default, skip_serializing_if = "is_unset")]
+    pub schema: u64,
     #[serde(rename = "type")]
     pub kind: String,
     pub actor: String,
@@ -43,6 +52,9 @@ pub struct RunEvent {
     pub data: Map<String, Value>,
 }
 fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+fn is_unset(n: &u64) -> bool {
     *n == 0
 }
 
@@ -73,6 +85,7 @@ impl Ledger {
             }
             event.run_id.clone_from(&self.run_id);
             event.seq = 1;
+            event.schema = LEDGER_SCHEMA;
             validate(std::slice::from_ref(&event), &self.run_id).map_err(crate::error::to_io)?;
             let mut options = OpenOptions::new();
             options.read(true).write(true).create_new(true);
@@ -196,6 +209,16 @@ impl Ledger {
 }
 
 pub fn validate(events: &[RunEvent], run_id: &str) -> Result<(), crate::Error> {
+    if let Some(schema) = events
+        .first()
+        .map(|first| first.schema)
+        .filter(|schema| *schema > LEDGER_SCHEMA)
+    {
+        return Err(crate::Error::new(
+            "unsupported_schema",
+            format!("run ledger schema {schema} is newer than this build reads ({LEDGER_SCHEMA})"),
+        ));
+    }
     (|| -> io::Result<()> {
         if events
             .first()
@@ -205,6 +228,9 @@ pub fn validate(events: &[RunEvent], run_id: &str) -> Result<(), crate::Error> {
         }
         for (i, event) in events.iter().enumerate() {
             validate_event(event, run_id, i as u64 + 1)?;
+            if i > 0 && event.schema != 0 {
+                return Err(invalid("only a ledger's first event carries its schema"));
+            }
         }
         Ok(())
     })()

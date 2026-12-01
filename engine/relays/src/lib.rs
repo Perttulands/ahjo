@@ -113,7 +113,7 @@ pub use harness::{
 };
 pub use kept_copy::{Budget, KeptCopy};
 pub use layout_placement::free_layout_position;
-pub use ledger::{Ledger, RunEvent, validate as validate_ledger};
+pub use ledger::{LEDGER_SCHEMA, Ledger, RunEvent, validate as validate_ledger};
 pub use limits::{LimitUse, LimitWarning};
 pub use notifications::{gate_commands, resume_commands, shell_word};
 pub use port_delivery::{GateEvidence, GateFeedback, GateReason, RoutedInput, merge_port_inputs};

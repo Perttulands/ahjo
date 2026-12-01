@@ -1530,7 +1530,7 @@ fn user_answer_is_delivered_with_its_original_input_like_archon() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/user-response.ndjson")
+    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/user-reason.ndjson")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -1538,6 +1538,6 @@ fn user_answer_is_delivered_with_its_original_input_like_archon() {
     run_support::assert_payload_parity(
         &root,
         &id,
-        include_str!("parity/runs/archon-ledgers/user-response.payload.ndjson"),
+        include_str!("parity/runs/archon-ledgers/user-reason.payload.ndjson"),
     );
 }
