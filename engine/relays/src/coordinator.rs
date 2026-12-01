@@ -670,31 +670,46 @@ impl Coordinator {
         reason: &str,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-            let admission = self.inner.admission.lock().unwrap();
+            let mut admission = Some(self.inner.admission.lock().unwrap());
             let control = self.inner.controls.lock().unwrap().get(id).cloned();
             if let Some(control) = control {
-                drop(admission);
+                admission = None;
                 let mut done = control.done.lock().unwrap();
-                if *done || control.canceled.load(Ordering::Acquire) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "run is final or aborting",
-                    ));
-                }
-                *control.actor.lock().unwrap() = if actor.is_empty() {
-                    crate::DEFAULT_ACTOR.into()
+                if *done {
+                    // The worker has recorded its outcome; a run it left
+                    // blocked, as a node stop does, is aborted as any blocked
+                    // run is.
+                    drop(done);
+                    admission = Some(self.inner.admission.lock().unwrap());
                 } else {
-                    actor.into()
-                };
-                *control.reason.lock().unwrap() = reason.to_owned();
-                control.canceled.store(true, Ordering::Release);
-                if let Some(wake) = control.wake.lock().unwrap().as_ref() {
-                    let _ = wake.send(());
+                    // A node stop past its grace cancels the run with no
+                    // actor; an abort then is still the person's, and the
+                    // worker names it on the shutdown block so the next node
+                    // leaves the run to them.
+                    if control.canceled.load(Ordering::Acquire)
+                        && !control.actor.lock().unwrap().is_empty()
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "run is final or aborting",
+                        ));
+                    }
+                    *control.actor.lock().unwrap() = if actor.is_empty() {
+                        crate::DEFAULT_ACTOR.into()
+                    } else {
+                        actor.into()
+                    };
+                    *control.reason.lock().unwrap() = reason.to_owned();
+                    control.canceled.store(true, Ordering::Release);
+                    if let Some(wake) = control.wake.lock().unwrap().as_ref() {
+                        let _ = wake.send(());
+                    }
+                    while !*done {
+                        done = control.finished.wait(done).unwrap();
+                    }
                 }
-                while !*done {
-                    done = control.finished.wait(done).unwrap();
-                }
-            } else {
+            }
+            if admission.is_some() {
                 let projection = self.run(id).map_err(crate::error::to_io)?;
                 if projection.r#final {
                     return Err(io::Error::new(io::ErrorKind::AlreadyExists, "run is final"));
