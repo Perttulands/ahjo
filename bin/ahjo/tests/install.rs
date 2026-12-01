@@ -20,6 +20,7 @@ const UNIT: &str = "ahjo-install-test";
 
 /// `systemctl --user` for one scratch folder: calls go to `calls`, a
 /// started unit's process id to `<unit>.pid`, its output to `<unit>.log`.
+/// With a file `show-fails` there, `show` fails as systemd's bus does.
 const FAKE_SYSTEMCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$FAKE_SYSTEMD/calls"
 [ "$1" = --user ] || { echo "fake systemctl: only --user" >&2; exit 2; }
@@ -52,7 +53,9 @@ case $command in
   restart) stop; start ;;
   stop) stop ;;
   is-active) if running; then echo active; else echo inactive; exit 3; fi ;;
-  show) if running; then cat "$pidfile"; else echo 0; fi ;;
+  show)
+    [ -e "$FAKE_SYSTEMD/show-fails" ] && { echo "Failed to connect to bus" >&2; exit 1; }
+    if running; then cat "$pidfile"; else echo 0; fi ;;
   *) echo "fake systemctl: no $command" >&2; exit 1 ;;
 esac
 "#;
@@ -469,6 +472,39 @@ async fn install_does_not_take_another_node_on_its_port_for_its_own() {
         message.contains(&format!("process {}", squatter.0.id())),
         "{message}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn install_says_when_systemd_cannot_name_the_units_process() {
+    let Some(tmux) = Server::start_in("ahjo-nobus") else {
+        return;
+    };
+    let machine = Machine::new(&tmux);
+    let first = machine.build("first");
+    std::fs::write(machine.dir.join("systemd/show-fails"), "").unwrap();
+    let root = machine.dir.join("root");
+    let config = machine.dir.join("config.toml");
+    let out = machine.ahjo(
+        &first,
+        "install",
+        &[
+            "--root",
+            root.to_str().unwrap(),
+            "--listen",
+            &machine.listen(),
+            "--config",
+            config.to_str().unwrap(),
+            "--timeout",
+            "2",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "install_unhealthy", "{error}");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(message.contains("main process failed"), "{message}");
+    assert!(message.contains("Failed to connect to bus"), "{message}");
+    assert!(!message.contains("another node"), "{message}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

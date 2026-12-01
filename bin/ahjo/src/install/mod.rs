@@ -349,24 +349,36 @@ fn health_url(listen: &str) -> String {
 }
 
 /// The unit's main process id as systemd says, 0 when it runs none.
-fn main_pid(service: &str) -> Option<u32> {
-    systemctl(&["show", "--property=MainPID", "--value", service])
-        .ok()?
-        .parse()
-        .ok()
+fn main_pid(service: &str) -> Result<u64, String> {
+    let said = systemctl(&["show", "--property=MainPID", "--value", service])
+        .map_err(|e| format!("reading {service}'s main process failed: {}", e.message))?;
+    said.parse()
+        .map_err(|_| format!("systemctl gave {service}'s main process as {said:?}"))
+}
+
+/// Whose answer a health check took.
+#[derive(Debug, PartialEq)]
+enum Answered {
+    /// The unit's own process.
+    Unit,
+    /// A build from before `/api/health` said its process: taken on its
+    /// version alone.
+    VersionAlone,
 }
 
 /// Waits until the node on `listen` answers `/api/health` as `version`
 /// (any version when `None`) from the unit's own process, so another node
-/// holding the port is not taken for it. A build from before `/api/health`
-/// said its pid is taken on its version alone. On timeout, says what it saw
-/// last and the unit's state.
+/// holding the port is not taken for it. Only a rollback to a build from
+/// before `/api/health` said its process takes it on its version alone
+/// (`version_alone`). On timeout, says what it saw last and the unit's
+/// state.
 async fn healthy(
     listen: &str,
     version: Option<&str>,
+    version_alone: bool,
     service: &str,
     timeout: Duration,
-) -> Result<(), String> {
+) -> Result<Answered, String> {
     let client = NodeClient::new(Some(&health_url(listen))).map_err(|e| format!("{e:#}"))?;
     let deadline = Instant::now() + timeout;
     loop {
@@ -375,13 +387,16 @@ async fn healthy(
             Ok(Ok((health, _))) => {
                 let answered = health["version"].as_str().unwrap_or("none");
                 if health["status"] == "ok" && version.is_none_or(|v| v == answered) {
-                    let unit = main_pid(service);
-                    match health["pid"].as_u64() {
-                        None => return Ok(()),
-                        Some(pid) if Some(pid) == unit.map(u64::from) => return Ok(()),
-                        Some(pid) => format!(
-                            "another node answers on it, process {pid}, not {service}'s ({})",
-                            unit.map_or("unknown".into(), |p| p.to_string())
+                    match (health["pid"].as_u64(), main_pid(service)) {
+                        (None, _) if version_alone => return Ok(Answered::VersionAlone),
+                        (None, _) => format!(
+                            "a node answers as version {answered} without its process, \
+                             so it cannot be told from another node"
+                        ),
+                        (Some(_), Err(why)) => why,
+                        (Some(pid), Ok(unit)) if pid == unit => return Ok(Answered::Unit),
+                        (Some(pid), Ok(unit)) => format!(
+                            "another node answers on it, process {pid}, not {service}'s ({unit})"
                         ),
                     }
                 } else {
@@ -509,7 +524,7 @@ async fn install(flags: &Flags) -> Result<Value, Error> {
         systemctl(&["restart", &service])?;
         did.push(format!("restarted {service} with the new unit"));
     }
-    healthy(&listen, Some(&version), &service, flags.timeout)
+    healthy(&listen, Some(&version), false, &service, flags.timeout)
         .await
         .map_err(|why| {
             Error::new(
@@ -620,7 +635,7 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
     }
     let restarted = systemctl(&["restart", &service]).map_err(|e| e.message);
     let failed = match restarted {
-        Ok(_) => healthy(&unit.listen, Some(&version), &service, flags.timeout)
+        Ok(_) => healthy(&unit.listen, Some(&version), false, &service, flags.timeout)
             .await
             .err(),
         Err(why) => Some(why),
@@ -669,6 +684,7 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
                 healthy(
                     &unit.listen,
                     old_version.as_deref(),
+                    true,
                     &service,
                     flags.timeout,
                 )
@@ -680,13 +696,18 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
     };
     let old = old_version.as_deref().unwrap_or("the previous build");
     Err(match back {
-        Ok(()) => Error::new(
+        Ok(answered) => Error::new(
             "upgrade_failed",
             format!(
                 "the new build {version} failed: {why}. Put {old} back at {}; it serves again \
-                 on {}. See journalctl --user -u {service}",
+                 on {}{}. See journalctl --user -u {service}",
                 binary.display(),
-                unit.listen
+                unit.listen,
+                if answered == Answered::VersionAlone {
+                    " (taken on its version alone: that build does not say its process)"
+                } else {
+                    ""
+                }
             ),
         ),
         Err(again) => Error::new(
