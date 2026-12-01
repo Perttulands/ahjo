@@ -31,20 +31,35 @@ fn lines(screen: &Screen) -> Vec<String> {
         .collect()
 }
 
-/// The active prompt is near the bottom; older prompt glyphs belong to history.
+/// A row of only `─` or `━`: the rules Claude draws around its editor.
+fn rule(line: &str) -> bool {
+    let line = line.trim();
+    !line.is_empty() && line.chars().all(|c| c == '─' || c == '━')
+}
+
+/// The active prompt. Claude draws its editor under a rule, and may draw
+/// any number of rows under its footer (its background agents, one a
+/// row), so a prompt under a rule is the editor wherever it is. Otherwise
+/// the active prompt is near the bottom; older prompt glyphs belong to
+/// history, which draws no rule over them.
 fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
     let glyph = match harness {
         Harness::Claude => '❯',
         Harness::Codex => '›',
         Harness::Pi | Harness::Grok | Harness::Antigravity => return None,
     };
+    let prompt = |i: usize| rows[i].trim_start().starts_with(glyph);
+    if let Some(row) = (1..rows.len())
+        .rev()
+        .find(|&i| prompt(i) && rule(&rows[i - 1]))
+    {
+        return Some(row);
+    }
     let start = rows
         .iter()
         .rposition(|line| !line.trim().is_empty())?
         .saturating_sub(7);
-    (start..rows.len())
-        .rev()
-        .find(|&i| rows[i].trim_start().starts_with(glyph))
+    (start..rows.len()).rev().find(|&i| prompt(i))
 }
 
 /// The active status is the nearest nonempty row within five rows above the
@@ -58,7 +73,23 @@ fn status_above(rows: &[String], editor: usize) -> Option<&str> {
         .map(|line| line.trim())
         .filter(|line| !line.starts_with("└ "))
         .take(5)
-        .find(|line| !line.is_empty() && !line.chars().all(|c| c == '─' || c == '━'))
+        .find(|line| !line.is_empty() && !rule(line))
+}
+
+/// Claude Code says a turn runs in its footer, the rows under the editor's
+/// closing rule up to the first blank one: `esc to interrupt` there, from
+/// the moment it takes a message, whatever its status row shows.
+fn footer_busy(harness: Harness, rows: &[String], editor: usize) -> bool {
+    if harness != Harness::Claude {
+        return false;
+    }
+    let Some(close) = rows[editor + 1..].iter().position(|line| rule(line)) else {
+        return false;
+    };
+    rows[editor + 2 + close..]
+        .iter()
+        .take_while(|line| !line.trim().is_empty())
+        .any(|line| line.contains("esc to interrupt"))
 }
 
 /// Whether the harness is currently running a turn.
@@ -83,15 +114,15 @@ pub fn working(harness: Harness, screen: &Screen) -> bool {
             .iter()
             .any(|line| working_line(Harness::Antigravity, line));
     }
-    let status = prompt_row(harness, &rows)
-        .and_then(|row| status_above(&rows, row))
-        .or_else(|| {
-            rows.iter()
-                .rev()
-                .find(|row| !row.trim().is_empty())
-                .map(String::as_str)
-        });
+    let editor = prompt_row(harness, &rows);
+    let status = editor.and_then(|row| status_above(&rows, row)).or_else(|| {
+        rows.iter()
+            .rev()
+            .find(|row| !row.trim().is_empty())
+            .map(String::as_str)
+    });
     status.is_some_and(|line| working_line(harness, line))
+        || editor.is_some_and(|row| footer_busy(harness, &rows, row))
 }
 fn working_line(harness: Harness, line: &str) -> bool {
     let line = line.trim_start();
@@ -102,7 +133,8 @@ fn working_line(harness: Harness, line: &str) -> bool {
             .split_once(" (")
             .is_some_and(|(_, detail)| detail.contains(" • esc to interrupt)")),
         Harness::Claude => {
-            let spinner = line.starts_with(['·', '✶', '✢', '✻', '✽', '✳', '✱', '✦', '✧', '⎿']);
+            // Off macOS the spinner's `✳` frame is a plain `*`.
+            let spinner = line.starts_with(['·', '✶', '✢', '✻', '✽', '✳', '*', '✱', '✦', '✧', '⎿']);
             spinner
                 && (line.contains("esc to interrupt")
                     || line.split('…').skip(1).any(|tail| {
@@ -332,7 +364,9 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
     let Some(prompt) = prompt_row(harness, &rows) else {
         return false;
     };
-    if status_above(&rows, prompt).is_some_and(|line| working_line(harness, line)) {
+    if status_above(&rows, prompt).is_some_and(|line| working_line(harness, line))
+        || footer_busy(harness, &rows, prompt)
+    {
         return false;
     }
     // The prompt and its immediate surroundings, not old conversation text,
@@ -475,6 +509,47 @@ mod tests {
         let codex = fixture("codex-working.txt");
         assert!(working(Harness::Codex, &codex));
         assert!(!ready(Harness::Codex, &codex));
+    }
+    /// `claude-agents.txt` with its rows changed.
+    fn claude_agents(change: impl Fn(&mut Vec<String>)) -> Screen {
+        let mut rows: Vec<String> = fixture_text("claude-agents.txt")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        change(&mut rows);
+        rendered_rows(&rows.join("\n"))
+    }
+    #[test]
+    fn claude_is_working_whatever_it_draws_under_its_footer() {
+        // Captured mid-turn with three background agents listed under the
+        // footer, eight rows below the editor (ahjo-xb6).
+        let captured = fixture("claude-agents.txt");
+        assert!(working(Harness::Claude, &captured));
+        assert!(!ready(Harness::Claude, &captured));
+        // Off macOS one spinner frame in six is a plain `*`.
+        let star = claude_agents(|rows| {
+            for row in rows.iter_mut() {
+                *row = row.replace("✶ Herding", "* Herding");
+            }
+        });
+        assert!(working(Harness::Claude, &star));
+        // The footer says so even before the status row shows a time.
+        let quiet = claude_agents(|rows| {
+            let status = rows.iter().position(|r| r.contains("Herding")).unwrap();
+            rows[status] = "✶ Herding…".into();
+        });
+        assert!(working(Harness::Claude, &quiet));
+        assert!(!ready(Harness::Claude, &quiet));
+        // The turn over: no status, the footer without `esc to interrupt`,
+        // the agents still listed. Idle and ready.
+        let over = claude_agents(|rows| {
+            rows.retain(|r| !r.contains("Herding"));
+            for row in rows.iter_mut() {
+                *row = row.replace(" · esc to interrupt · …", " · ↓ to manage");
+            }
+        });
+        assert!(!working(Harness::Claude, &over));
+        assert!(ready(Harness::Claude, &over));
     }
     /// `codex-background-wait.txt` with its rows changed, the cursor kept
     /// in the editor as Codex keeps it.

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ahjo_node_kit::{Built, Listing, Setup};
 use ahjo_testkit::node::Node;
-use ahjo_testkit::tmux::{Server, write_script};
+use ahjo_testkit::tmux::{Server, eventually, session_text, write_script};
 use serde_json::{Value, json};
 
 /// A stand-in coding agent. At its prompt it has bracketed paste on, as
@@ -64,7 +64,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
 struct Handoff {
     node: Node,
     projects: PathBuf,
-    _tmux: Server,
+    tmux: Server,
 }
 
 impl Handoff {
@@ -81,9 +81,10 @@ impl Handoff {
         std::fs::write(
             &launch,
             format!(
-                "harness stand-in {0}\nharness asker {0} --ask-first\nroot {1}\nsize 100x30\n",
+                "harness stand-in {0}\nharness asker {0} --ask-first\nharness claude {2}\nroot {1}\nsize 100x30\n",
                 stand_in.display(),
-                projects.display()
+                projects.display(),
+                dir.join("claude").display()
             ),
         )
         .unwrap();
@@ -96,7 +97,7 @@ impl Handoff {
         Some(Handoff {
             node,
             projects,
-            _tmux: tmux,
+            tmux,
         })
     }
 
@@ -328,5 +329,177 @@ async fn a_brief_waits_for_no_question_and_says_so() {
         .await
         .unwrap();
     assert!(screen(&done).contains("done: Tidy the island."), "{done}");
+    h.node.stop().await;
+}
+
+/// A stand-in Claude Code, laid out as a live pane was when `handoff show`
+/// read it as idle mid-turn (ahjo-xb6): its editor between rules, a footer
+/// saying `esc to interrupt` while a turn runs, and its background agents
+/// listed under the footer. Idle, it is quiet. A message starts a turn,
+/// its spinner cycling
+/// every frame Claude Code draws off macOS, `*` among them; it runs until
+/// `stop` comes.
+const CLAUDE: &str = r#"
+use std::io::{self, BufRead, Write};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn main() {
+    let (lines, read) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            lines.send(line.unwrap()).unwrap();
+        }
+    });
+    let frames = ['·', '✢', '*', '✶', '✻', '✽'];
+    let mut turn: Option<(String, usize)> = None;
+    let mut drawn = false;
+    loop {
+        match read.recv_timeout(Duration::from_millis(80)) {
+            Ok(line) if line.trim() == "stop" => (turn, drawn) = (None, false),
+            Ok(line) => turn = Some((line, 0)),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        // Idle, it draws once and is quiet.
+        if turn.is_none() && std::mem::replace(&mut drawn, true) {
+            continue;
+        }
+        let rule = "─".repeat(80);
+        let (said, status, footer) = match &mut turn {
+            Some((line, frame)) => {
+                *frame += 1;
+                let spinner = frames[*frame % frames.len()];
+                (
+                    format!("❯ {line}"),
+                    format!("{spinner} Boogieing… ({}s · ↓ 1.2k tokens)", *frame / 12),
+                    " · esc to interrupt",
+                )
+            }
+            None => ("Claude Code".to_owned(), "✻ Churned for 1m 49s".to_owned(), ""),
+        };
+        print!(
+            "\x1b[2J\x1b[H{said}\r\n\r\n{status}\r\n\r\n{rule}\r\n❯ \r\n{rule}\r\n  \
+             ⏵⏵ bypass permissions on (shift+tab to cycle){footer}\r\n\r\n  ● main\r\n  \
+             ◯ general-purpose  Lane: one … 33s · ↓ 57.9k tokens\r\n  \
+             ◯ general-purpose  Lane: two … 22s · ↓ 69.5k tokens\r\n  \
+             ◯ general-purpose  Lane: three … 13s · ↓ 49.2k tokens\x1b[6;3H"
+        );
+        io::stdout().flush().unwrap();
+    }
+}
+"#;
+
+/// A Claude Code session is working from a send until its turn ends, and
+/// `handoff show --wait` waits that long, whatever spinner frame or rows
+/// under the footer it shows when looked at (ahjo-xb6).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_turn_is_working_until_it_ends() {
+    let Some(h) = Handoff::start("handoff-claude").await else {
+        return;
+    };
+    // A real executable named claude, so tmux reports the harness; the
+    // launcher has it as `claude`.
+    let source = h.tmux.dir().join("claude.rs");
+    let claude = h.tmux.dir().canonicalize().unwrap().join("claude");
+    std::fs::write(&source, CLAUDE).unwrap();
+    let compiled =
+        std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .arg(&source)
+            .arg("-o")
+            .arg(&claude)
+            .output()
+            .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    h.call(
+        "session_launch",
+        json!({ "harness": "claude", "folder": h.project("games/kauri"), "name": "claude" }),
+    )
+    .await
+    .unwrap();
+    let sessions = h.node.sessions();
+    eventually("the stand-in is drawn", || {
+        session_text(sessions.as_ref(), "claude")?
+            .contains("Churned")
+            .then_some(())
+    })
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let listed = h.call("session_list", json!({})).await.unwrap();
+        let claude = listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "claude")
+            .cloned()
+            .unwrap_or_default();
+        if claude["harness"] == "claude-code" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the harness is known: {listed}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let idle = h
+        .call("handoff_show", json!({ "session": "claude" }))
+        .await
+        .unwrap();
+    assert_eq!(idle["state"], "idle", "{idle}");
+
+    h.call(
+        "session_send",
+        json!({ "session": "claude", "text": "Map the glossary." }),
+    )
+    .await
+    .unwrap();
+    eventually("the turn is drawn", || {
+        session_text(sessions.as_ref(), "claude")?
+            .contains("esc to interrupt")
+            .then_some(())
+    })
+    .await;
+    // Looked at many times over the spinner's frames, it is always working.
+    for _ in 0..12 {
+        let now = h
+            .call("handoff_show", json!({ "session": "claude" }))
+            .await
+            .unwrap();
+        assert_eq!(now["state"], "working", "{now}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // A wait lasts while the turn runs.
+    let begun = Instant::now();
+    let waited = h
+        .call("handoff_show", json!({ "session": "claude", "wait": 2 }))
+        .await
+        .unwrap();
+    assert_eq!(waited["state"], "working", "{waited}");
+    assert!(begun.elapsed() >= Duration::from_secs(2), "{waited}");
+
+    // The turn ends during a wait: the wait ends with it.
+    let show = h.call("handoff_show", json!({ "session": "claude", "wait": 20 }));
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        h.call(
+            "session_send",
+            json!({ "session": "claude", "text": "stop" }),
+        )
+        .await
+        .unwrap();
+    };
+    let begun = Instant::now();
+    let (done, ()) = tokio::join!(show, stop);
+    let done = done.unwrap();
+    assert_eq!(done["state"], "idle", "{done}");
+    assert!(screen(&done).contains("Churned"), "{done}");
+    let took = begun.elapsed();
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_secs(15),
+        "{took:?}: {done}"
+    );
     h.node.stop().await;
 }

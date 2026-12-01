@@ -1,0 +1,24 @@
+● 3 background agents launched (↓ to manage)
+   ├ Lane: ahjo-xb6 status bug
+   ├ Lane: ahjo-biq.38.1 relay rename
+   └ Lane: user-note in Ahjo Brain + brain
+
+● Three lanes are running. Meanwhile I'm writing the agy review runner
+  I'll use after each bead.
+
+  Making 1 scratchpad edit +21… (ctrl+o to expand)
+  ⎿  /tmp/scratchpad/agy-review.sh
+
+✶ Herding… (1m 42s · ↓ 7.8k tokens)
+
+────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────
+  Opus 5.5 · medium · ctx 11% · 5h 12%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · …
+
+  ● main
+  ◯ general-purpose  Checking tmux panes and ses… 33s · ↓ 57.9k tokens
+  ◯ general-purpose  Lane: ahjo-biq.38.1 relay r… 22s · ↓ 69.5k tokens
+  ◯ general-purpose  Lane: user-note in Ahjo Bra… 13s · ↓ 49.2k tokens
+
