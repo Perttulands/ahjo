@@ -1,4 +1,4 @@
-//! The Agents page reads and edits the real node's reusable agent library.
+//! The Saved agents page reads and edits the real node's saved agents.
 #![cfg(unix)]
 
 use ahjo_app_kit::link::client::LinkState;
@@ -45,7 +45,7 @@ fn start() -> Running {
             })).await.unwrap();
                 node.call(
                     "agent_edit",
-                    json!({"agent":"custom", "etag":created["etag"], "notes":[
+                    json!({"agent":"custom", "etag":created["etag"], "track_record":[
                         {"at":"2026-11-19T12:00:00Z", "by":"human:ui", "text":"Older note"},
                         {"at":"2026-11-20T12:00:00Z", "by":"human:ui", "text":"Newer note"}
                     ]}),
@@ -142,20 +142,20 @@ fn agents_can_be_selected_and_edited_without_losing_their_details(cx: &mut TestA
     until(cx, "custom agent details", |cx| {
         cx.debug_bounds("agents-name").is_some()
             && cx.debug_bounds("agents-instructions").is_some()
-            && cx.debug_bounds("agents-note-1").is_some()
+            && cx.debug_bounds("agents-record-1").is_some()
             && cx.debug_bounds("agents-usage-draft").is_some()
     });
     let newest = cx
-        .debug_bounds("agents-note-at-2026-11-20T12:00:00Z")
+        .debug_bounds("agents-record-at-2026-11-20T12:00:00Z")
         .unwrap();
     let oldest = cx
-        .debug_bounds("agents-note-at-2026-11-19T12:00:00Z")
+        .debug_bounds("agents-record-at-2026-11-19T12:00:00Z")
         .unwrap();
     assert!(
         newest.origin.y < oldest.origin.y,
-        "newest note is shown first"
+        "newest entry is shown first"
     );
-    let first = cx.debug_bounds("agents-note-0").unwrap();
+    let first = cx.debug_bounds("agents-record-0").unwrap();
     assert_eq!(first.origin.y, newest.origin.y);
     click(cx, "agents-edit");
     click(cx, "agents-name");
@@ -184,9 +184,9 @@ fn agents_can_be_selected_and_edited_without_losing_their_details(cx: &mut TestA
     assert_eq!(shown.agent.harness.to_string(), "openai-codex");
     assert_eq!(shown.agent.effort.to_string(), "ultra");
     assert_eq!(shown.agent.model, "gpt-6");
-    assert_eq!(shown.agent.notes.len(), 2);
-    assert_eq!(shown.agent.notes[0].text, "Older note");
-    assert_eq!(shown.agent.notes[1].text, "Newer note");
+    assert_eq!(shown.agent.track_record.len(), 2);
+    assert_eq!(shown.agent.track_record[0].text, "Older note");
+    assert_eq!(shown.agent.track_record[1].text, "Newer note");
     assert!(shown.usage.complete);
     assert_eq!(shown.usage.usage.len(), 1);
     assert_eq!(shown.usage.usage[0].relay_title, "Draft relay");

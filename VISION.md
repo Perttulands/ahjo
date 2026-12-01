@@ -71,9 +71,10 @@ Swarm must cover these areas:
   leader chords; sizes that stay readable; agent events.
 - **Files and Work.** What agents wrote and what work is open, shown beside
   the sessions.
-- **Agents.** What shapes an agent started in a folder: its instructions and
-  where they come from, skills, hooks, settings and tools. You edit each of
-  these where you see it.
+- **Harness and saved agents.** What shapes an agent started in a folder: its
+  instructions and where they come from, skills, hooks, settings and tools.
+  You edit each of these where you see it. A saved agent keeps a setup that
+  works, and its track record says how it has done.
 - **Scheduled and Host.** Scheduled prompts, services, health, settings, and
   install and upgrade. None of these ever stops a session.
 - **Relays.** A relay lets one operator get much more done. You define a

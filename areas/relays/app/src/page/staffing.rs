@@ -85,6 +85,7 @@ impl RelaysPage {
         let staff = self.draft_staffing(cx);
         let choices = staffing::choices(self.agents.as_ref(), &staff);
         let row = |label: &'static str,
+                   key: &'static str,
                    part: Part,
                    values: Vec<Choice>,
                    selected: &str,
@@ -93,8 +94,7 @@ impl RelaysPage {
             for choice in values {
                 let on = choice.id == selected;
                 let selector = format!(
-                    "staffing-{}-{}{}",
-                    label.to_lowercase(),
+                    "staffing-{key}-{}{}",
                     if choice.id.is_empty() {
                         "default"
                     } else if matches!(part, Part::Model)
@@ -127,17 +127,33 @@ impl RelaysPage {
             .flex()
             .flex_col()
             .gap(px(TAB_GAP))
-            .child(row("Agent", Part::Agent, choices.agents, &staff.agent, cx))
+            .child(row(
+                "Saved agent",
+                "agent",
+                Part::Agent,
+                choices.agents,
+                &staff.agent,
+                cx,
+            ))
             .child(row(
                 "Harness",
+                "harness",
                 Part::Harness,
                 choices.harnesses,
                 staff.harness.as_str(),
                 cx,
             ))
-            .child(row("Model", Part::Model, choices.models, &staff.model, cx))
+            .child(row(
+                "Model",
+                "model",
+                Part::Model,
+                choices.models,
+                &staff.model,
+                cx,
+            ))
             .child(row(
                 "Effort",
+                "effort",
                 Part::Effort,
                 choices.efforts,
                 staff.effort.as_str(),

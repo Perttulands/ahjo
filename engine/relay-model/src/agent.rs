@@ -1,10 +1,12 @@
-//! A reusable agent and its relay usage.
+//! A saved agent, its track record and where relays use it.
 use crate::{Effort, Harness};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const AGENT_SCHEMA: i64 = 1;
+/// Schema 2 renamed `notes` to `track_record`; the upgrade rewrites older files.
+pub const AGENT_SCHEMA: i64 = 2;
 
+/// A saved agent: an agent setup kept for reuse.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Agent {
@@ -15,12 +17,14 @@ pub struct Agent {
     pub harness: Harness,
     pub model: String,
     pub effort: Effort,
-    pub notes: Vec<AgentNote>,
+    /// How the saved agent has done, in plain words, newest last.
+    pub track_record: Vec<TrackRecordEntry>,
 }
 
+/// One entry in a saved agent's track record: when, who wrote it, and what.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct AgentNote {
+pub struct TrackRecordEntry {
     pub at: String,
     pub by: String,
     pub text: String,

@@ -1,8 +1,9 @@
-//! One-time conversion of saved roles and character setups.
+//! One-time conversions into saved agents: the roles and character setups,
+//! then schema 1 files, whose track record was called `notes`.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use ahjo_relay_model::{AGENT_SCHEMA, Agent, AgentNote, Effort, Harness};
+use ahjo_relay_model::{AGENT_SCHEMA, Agent, Effort, Harness, TrackRecordEntry};
 use serde::Deserialize;
 
 use crate::{Error, links};
@@ -106,10 +107,45 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
         .document
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    // The marker holds the last upgrade done: 1 for the roles, 2 for the track record.
     let marker = dir.join(".migrated");
-    if marker.is_file() {
-        return Ok(());
+    match std::fs::read_to_string(&marker) {
+        Ok(done) if done.trim() == "2" => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => from_roles(dir, &root)?,
+        Err(error) => return Err(crate::error::io(error)),
     }
+    for folder in [dir.to_path_buf(), dir.join("archive")] {
+        for id in links::list_names(&folder, ".toml")? {
+            let path = folder.join(format!("{id}.toml"));
+            // A file that cannot be read stays as it is; list reports it.
+            let Ok(source) = links::read_definition(&path) else {
+                continue;
+            };
+            if let Some(upgraded) = track_record_source(&source) {
+                crate::write::atomic(&path, upgraded.as_bytes()).map_err(crate::error::io)?;
+            }
+        }
+    }
+    crate::write::atomic(&marker, b"2\n").map_err(crate::error::io)
+}
+
+/// A schema 1 saved agent at schema 2, its `notes` renamed `track_record` and
+/// the rest kept as written; None when the source is not schema 1 TOML.
+/// Frozen run bindings hold schema 1 sources too, so reads go through this.
+pub(crate) fn track_record_source(source: &str) -> Option<String> {
+    let mut document: toml_edit::DocumentMut = source.parse().ok()?;
+    if document.get("schema")?.as_integer()? != 1 {
+        return None;
+    }
+    document["schema"] = toml_edit::value(AGENT_SCHEMA);
+    if let Some(notes) = document.remove("notes") {
+        document.insert("track_record", notes);
+    }
+    Some(document.to_string())
+}
+
+fn from_roles(dir: &Path, root: &Path) -> Result<(), Error> {
     let old_dir = root.join("roles");
     let mut roles = HashMap::new();
     let mut retired = HashSet::new();
@@ -125,7 +161,7 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
                 harness: Harness::ClaudeCode,
                 model: String::new(),
                 effort: crate::harness::starter_effort(id),
-                notes: Vec::new(),
+                track_record: Vec::new(),
             },
         );
     }
@@ -258,7 +294,7 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
             harness,
             model: setup.model,
             effort,
-            notes: Vec::new(),
+            track_record: Vec::new(),
         };
         let target = if unavailable {
             dir.join("archive").join(format!("{id}.toml"))
@@ -309,7 +345,6 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
             Err(error) => return Err(crate::error::io(error)),
         }
     }
-    crate::write::atomic(&marker, b"1\n").map_err(crate::error::io)?;
     Ok(())
 }
 
@@ -363,10 +398,10 @@ fn parse_role(id: &str, source: &str, effort: Effort) -> Result<(Agent, bool), E
             harness: Harness::ClaudeCode,
             model: String::new(),
             effort,
-            notes: file
+            track_record: file
                 .notes
                 .into_iter()
-                .map(|note| AgentNote {
+                .map(|note| TrackRecordEntry {
                     at: note.ts,
                     by: note.actor,
                     text: note.text,

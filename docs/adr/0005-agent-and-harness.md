@@ -1,20 +1,24 @@
 # Agent and harness
 
 Role, character and agent were three words for one idea, and "agents" also named
-the area that set up the agent programs. An agent is now a named, reusable
-setup, and a harness is the program it runs in. A measured naming test showed
-that a misleading name makes agents misread the data.
+the area that set up the agent programs. An agent is a model at work in a
+harness; the named setup kept for reuse is a saved agent, and how it has done
+is its track record. A harness is the program an agent runs in. A measured
+naming test showed that a misleading name makes agents misread the data.
 
 ## Decision
 
-An **agent** is a named, reusable setup: instructions, harness, model, effort,
-and notes on how it has done. It is one file, `missions/agents/<id>.toml`, made
-and improved with `ahjo agent list|show|create|edit|delete`, and seats name an
-agent. A **harness** is the program an agent runs in (Claude Code, Codex, Pi,
+An **agent** is a model at work in a harness. A **saved agent** is an agent
+setup kept for reuse: instructions, harness, model, effort and its **track
+record**, plain entries on how it has done. It is one file, `agents/<id>.toml`
+in the node's folder, made and improved with `ahjo agent
+list|show|create|edit|delete`, and seats name a saved agent. The command noun
+stays `agent`: it is the word an agent guesses, every verb under it works on
+saved agents, and its help says so. A **harness** is the program an agent runs in (Claude Code, Codex, Pi,
 Grok Build, Antigravity) and what shapes it in a folder: instruction files,
 skills, hooks and settings. That is the harness area (`areas/harness`,
 `ahjo harness`, the Harness tab).
-`GLOSSARY.md` holds both words.
+`GLOSSARY.md` holds these words.
 
 ## Why
 
@@ -46,3 +50,15 @@ parvi-pnu.5), holding the setup of the agent programs and the roles library.
 
 48cd8f1f (11-22, ahjo-biq.34) put the Words table and the naming rules on
 record. Retired: role and character, for an agent; agents, for the harness area.
+
+## Amended 2026-12-01: saved agent and track record
+
+The shared words settled on 2026-12-01 (desk AH24, `/srv/GLOSSARY.md`) took
+**agent** back for the one at work, a model in a harness, as every other
+project says it. Calling the setup an agent too made "the agent" mean both the
+running session and the file it was started from. The setup became a **saved
+agent**, and its notes became its **track record**, the design's word for how
+it has done (ahjo-biq, section 5); the shared glossary keeps note for the
+brain. The node's upgrade rewrites every saved agent file once, from
+schema 1 (`notes`) to schema 2 (`track_record`), and a run's frozen copy of a
+schema 1 file is read the same way (ahjo-biq.38.3).

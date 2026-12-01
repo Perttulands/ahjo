@@ -1,4 +1,4 @@
-//! Agent commands use the relay engine's shared agent store.
+//! Saved-agent commands use the relay engine's shared agent store.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -51,14 +51,14 @@ impl Service {
 
     fn create(&self, input: CreateAgent, node: String) -> Result<EditedAgent, Error> {
         let edit = self.store.create(Agent {
-            schema: 1,
+            schema: ahjo_relay_model::AGENT_SCHEMA,
             id: input.id,
             name: input.name,
             instructions: input.instructions,
             harness: input.harness,
             model: input.model,
             effort: input.effort,
-            notes: Vec::new(),
+            track_record: Vec::new(),
         })?;
         Ok(EditedAgent {
             node,
@@ -86,8 +86,8 @@ impl Service {
         if let Some(effort) = input.effort {
             agent.effort = effort;
         }
-        if let Some(notes) = input.notes {
-            agent.notes = notes;
+        if let Some(track_record) = input.track_record {
+            agent.track_record = track_record;
         }
         let edit = self.store.edit(&input.agent, etag, agent)?;
         Ok(EditedAgent {

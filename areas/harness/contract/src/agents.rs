@@ -1,13 +1,15 @@
-//! Commands shared by the CLI, MCP and app for the reusable agent library.
+//! Commands shared by the CLI, MCP and app for saved agents: agent setups
+//! kept for reuse, each with its track record.
 
 use ahjo_core::TypedCommand;
 use ahjo_relay_model::{
-    Agent, AgentNote, AgentUsage, Effort, EffortPolicy, Harness, HarnessChoices, UnreadableAgent,
+    Agent, AgentUsage, Effort, EffortPolicy, Harness, HarnessChoices, TrackRecordEntry,
+    UnreadableAgent,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// List reusable agents, the current reasoning effort policy, and supported efforts.
+/// List saved agents, the current reasoning effort policy, and supported efforts.
 ///
 /// Consult `effort_policy` before choosing an effort for a harness and model.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -23,11 +25,11 @@ pub struct ListedAgents {
     pub effort_policy: Vec<EffortPolicy>,
 }
 
-/// Show an agent and the relays where it is used.
+/// Show a saved agent, its track record and the relays where it is used.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowAgent {
-    /// The agent's id.
+    /// The saved agent's id.
     pub agent: String,
 }
 
@@ -39,11 +41,11 @@ pub struct ShownAgent {
     pub usage: AgentUsage,
 }
 
-/// Create an agent with its instructions and harness settings.
+/// Create a saved agent with its instructions and harness settings.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
-    /// The agent's id.
+    /// The saved agent's id.
     pub id: String,
     pub name: String,
     pub instructions: String,
@@ -54,11 +56,11 @@ pub struct CreateAgent {
     pub effort: Effort,
 }
 
-/// Change an agent's fields. Omitted fields keep their values.
+/// Change a saved agent's fields or track record. Omitted fields keep their values.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditAgent {
-    /// The agent's id.
+    /// The saved agent's id.
     pub agent: String,
     /// A version from agent show. Omit to use the current version.
     pub etag: Option<String>,
@@ -67,8 +69,9 @@ pub struct EditAgent {
     pub harness: Option<Harness>,
     pub model: Option<String>,
     pub effort: Option<Effort>,
-    /// Replace the agent's notes.
-    pub notes: Option<Vec<AgentNote>>,
+    /// Replaces the whole track record: each entry is {"at","by","text"}, one
+    /// `--track-record` per entry. Read it with agent show and pass it back with yours added.
+    pub track_record: Option<Vec<TrackRecordEntry>>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -78,11 +81,11 @@ pub struct EditedAgent {
     pub etag: String,
 }
 
-/// Archive an agent. Its file can be moved back to restore it.
+/// Archive a saved agent. Its file can be moved back to restore it.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteAgent {
-    /// The agent's id.
+    /// The saved agent's id.
     pub agent: String,
     /// A version from agent show. Omit to use the current version.
     pub etag: Option<String>,

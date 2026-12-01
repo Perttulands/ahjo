@@ -142,7 +142,7 @@ pub enum RelayChange {
         /// The seat’s id.
         #[serde(default, deserialize_with = "default_on_null")]
         seat_id: String,
-        /// The seat’s reusable agent id.
+        /// The id of the saved agent in the seat.
         #[serde(default, deserialize_with = "default_on_null")]
         agent: String,
         /// The harness the seat runs.

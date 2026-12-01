@@ -1,4 +1,4 @@
-//! Clamp seat choices to the catalog published by the node's agent library.
+//! Clamp seat choices to the catalog published with the node's saved agents.
 use ahjo_harness_contract::agents::ListedAgents;
 use ahjo_relays_contract::{Agent, Effort, Harness, HarnessChoices, RelayChange, Seat};
 
@@ -108,7 +108,7 @@ pub fn choices(catalog: Option<&ListedAgents>, staff: &Staffing) -> Choices {
     let effective = settings(staff, current_agent);
     let inherited_harness =
         current_agent.map_or("none".into(), |agent| harness_name(agent.harness.as_str()));
-    let mut harnesses = vec![choice("", &format!("Agent default ({inherited_harness})"))];
+    let mut harnesses = vec![choice("", &format!("Saved agent's ({inherited_harness})"))];
     harnesses.extend(
         c.harnesses
             .iter()
@@ -118,7 +118,7 @@ pub fn choices(catalog: Option<&ListedAgents>, staff: &Staffing) -> Choices {
         .filter(|agent| !agent.model.is_empty())
         .map_or("harness default", |agent| agent.model.as_str());
     let mut models_list = vec![
-        choice("", &format!("Agent default ({inherited_model})")),
+        choice("", &format!("Saved agent's ({inherited_model})")),
         choice(
             ahjo_relays_contract::HARNESS_DEFAULT_MODEL,
             "Harness default",
@@ -127,7 +127,7 @@ pub fn choices(catalog: Option<&ListedAgents>, staff: &Staffing) -> Choices {
     let mut efforts = vec![choice(
         "",
         &format!(
-            "Agent default ({})",
+            "Saved agent's ({})",
             current_agent.map_or("none", |agent| agent.effort.as_str())
         ),
     )];

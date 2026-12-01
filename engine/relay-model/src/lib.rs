@@ -24,7 +24,7 @@ mod run_projection;
 mod sessions;
 mod vocabulary;
 
-pub use agent::{AGENT_SCHEMA, Agent, AgentNote, AgentUsage, AgentUse, UnreadableAgent};
+pub use agent::{AGENT_SCHEMA, Agent, AgentUsage, AgentUse, TrackRecordEntry, UnreadableAgent};
 pub use authoring::{
     DocumentChanges, Edit, EndUpdate, GateUpdate, InputCardUpdate, LayoutEdit, LayoutPatch,
     LimitUpdate, NotePatch, NotesEdit, Precondition, RelayChange, RelayDeletion, RestoredCard,

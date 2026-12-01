@@ -1,4 +1,4 @@
-//! Agent files and their revision-checked edits.
+//! Saved-agent files and their revision-checked edits.
 use std::path::{Path, PathBuf};
 
 use ahjo_relay_model::{AGENT_SCHEMA, Agent, AgentUsage, AgentUse, UnreadableAgent};
@@ -178,7 +178,7 @@ impl AgentStore {
         if agent.schema != AGENT_SCHEMA || agent.name.trim().is_empty() {
             return Err(Error::new(
                 "invalid_agent",
-                "agent needs schema 1 and a name",
+                format!("a saved agent needs schema {AGENT_SCHEMA} and a name"),
             ));
         }
         crate::Harnesses::from_host()
@@ -255,7 +255,8 @@ fn check_etag(etag: &str, raw: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn parse_agent(id: &str, raw: &str) -> Result<Agent, Error> {
-    let agent: Agent = toml::from_str(raw).map_err(|error| {
+    let upgraded = crate::agents_migration::track_record_source(raw);
+    let agent: Agent = toml::from_str(upgraded.as_deref().unwrap_or(raw)).map_err(|error| {
         Error::new(
             "invalid_definition_source",
             format!("agent {id:?}: {error}"),

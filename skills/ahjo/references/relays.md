@@ -35,7 +35,7 @@ Read `ahjo relay show <relay> --full --json` for card and port ids. Sketch a dra
 
 ## Agents and sessions
 
-A seat's `agent` picks a reusable agent by id; omit it for a plain agent. Omit the seat's `harness`, `model`, or `effort` to use the reusable agent's setting. Set `model = "default"` to use the harness's default model even when the agent names one. For a plain agent, give the seat a harness and effort. Each run starts its own session for each seat and keeps it through retries. Sessions end with the run unless started with `--keep-sessions`. `run show --seats` reports each session and its backend `session_id`. Do not type into a relay's session while its step runs.
+A seat's `agent` picks a saved agent by id; omit it for a plain agent. Omit the seat's `harness`, `model`, or `effort` to use the saved agent's setting. Set `model = "default"` to use the harness's default model even when the saved agent names one. For a plain agent, give the seat a harness and effort. Each run starts its own session for each seat and keeps it through retries. Sessions end with the run unless started with `--keep-sessions`. `run show --seats` reports each session and its backend `session_id`. Do not type into a relay's session while its step runs.
 
 ## Inputs and outputs
 

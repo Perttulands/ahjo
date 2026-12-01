@@ -234,7 +234,7 @@ impl RelaysPage {
             agents: None,
             sessions: None,
             repositories: None,
-            agent: cx.new(|cx| TextField::new(cx, "Agent id")),
+            agent: cx.new(|cx| TextField::new(cx, "Saved agent id")),
             harness: cx.new(|cx| TextField::new(cx, "Harness")),
             model: cx.new(|cx| TextField::new(cx, "Model")),
             effort: cx.new(|cx| TextField::new(cx, "Effort")),

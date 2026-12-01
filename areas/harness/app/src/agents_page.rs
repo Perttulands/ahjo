@@ -1,4 +1,4 @@
-//! Reusable agents, their instructions and the relays that use them.
+//! Saved agents: their instructions, track record and the relays that use them.
 use std::collections::BTreeMap;
 
 use ahjo_app_kit::ask::Ask;
@@ -45,7 +45,7 @@ pub struct AgentsPage {
 
 impl Page for AgentsPage {
     const ID: &'static str = "agents";
-    const TITLE: &'static str = "Agents";
+    const TITLE: &'static str = "Saved agents";
     const AREA: Option<&'static str> = Some("harness");
     const ANSWERS: &'static [ahjo_app_kit::ask::Answers] =
         &[ahjo_app_kit::ask::Answers::Reveal("agent")];
@@ -290,7 +290,7 @@ impl AgentsPage {
             harness: Some(harness),
             model: Some(self.fields.model.read(cx).text.clone()),
             effort: Some(effort),
-            notes: None,
+            track_record: None,
         };
         self.saving = true;
         self.error = None;
@@ -358,7 +358,7 @@ impl Render for AgentsPage {
         }
         let head = pane::list_head(&t, None).child(
             pane::act(&t, "agents-refresh", "↻")
-                .tooltip(kit::tip("Refresh agents"))
+                .tooltip(kit::tip("Refresh saved agents"))
                 .on_click(cx.listener(|p, _, _, cx| {
                     p.read_all(cx);
                     if let Some((node, id)) = p.selected.clone() {
@@ -459,7 +459,7 @@ impl Render for AgentsPage {
             }
             body = body.child(pane::section(&t, "Used in"));
             if detail.usage.usage.is_empty() {
-                body = body.child(div().child("No relays use this agent."));
+                body = body.child(div().child("No relays use this saved agent."));
             }
             for usage in &detail.usage.usage {
                 let (node, relay, step) = (
@@ -502,24 +502,24 @@ impl Render for AgentsPage {
                         .child("Some relays could not be read; usage may be incomplete."),
                 );
             }
-            body = body.child(pane::section(&t, "Notes"));
-            let mut notes: Vec<_> = detail.agent.notes.iter().collect();
-            notes.sort_by(|a, b| b.at.cmp(&a.at));
-            for (i, note) in notes.into_iter().enumerate() {
-                let selector = format!("agents-note-{i}");
-                let timestamp_selector = format!("agents-note-at-{}", note.at);
+            body = body.child(pane::section(&t, "Track record"));
+            let mut entries: Vec<_> = detail.agent.track_record.iter().collect();
+            entries.sort_by(|a, b| b.at.cmp(&a.at));
+            for (i, entry) in entries.into_iter().enumerate() {
+                let selector = format!("agents-record-{i}");
+                let timestamp_selector = format!("agents-record-at-{}", entry.at);
                 body = body.child(
                     div().debug_selector(move || selector.clone()).child(
                         div()
                             .debug_selector(move || timestamp_selector.clone())
-                            .child(format!("{} · {}\n{}", note.at, note.by, note.text)),
+                            .child(format!("{} · {}\n{}", entry.at, entry.by, entry.text)),
                     ),
                 );
             }
         } else if self.loading {
-            body = body.child(pane::empty(&t, "Reading agent…", None));
+            body = body.child(pane::empty(&t, "Reading saved agent…", None));
         } else if self.error.is_none() {
-            body = body.child(pane::empty(&t, "Choose an agent.", None));
+            body = body.child(pane::empty(&t, "Choose a saved agent.", None));
         }
         pane::page(&t, list, pane::detail(&t, "agents-detail", head, body))
     }

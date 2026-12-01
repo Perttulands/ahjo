@@ -268,13 +268,13 @@ async fn agent_commands_keep_versions_and_usage_and_archive() {
             "agent_edit",
             json!({
                 "agent":"writer", "etag":etag, "instructions":"Revised",
-                "notes":[{"at":"2026-11-20T12:00:00Z","by":"human:ui","text":"Keep context"}]
+                "track_record":[{"at":"2026-11-20T12:00:00Z","by":"human:ui","text":"Keep context"}]
             }),
         )
         .await
         .unwrap();
     assert_eq!(changed["agent"]["instructions"], "Revised");
-    assert_eq!(changed["agent"]["notes"][0]["text"], "Keep context");
+    assert_eq!(changed["agent"]["track_record"][0]["text"], "Keep context");
     let conflict = node
         .call(
             "agent_edit",
@@ -479,7 +479,7 @@ status = "retired"
             .unwrap()
             .contains("Writes careful drafts")
     );
-    assert_eq!(writer["notes"][0]["text"], "Keep context");
+    assert_eq!(writer["track_record"][0]["text"], "Keep context");
     let night = agents
         .iter()
         .find(|agent| agent["id"] == "night-writer")

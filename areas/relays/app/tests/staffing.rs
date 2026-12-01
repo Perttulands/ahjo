@@ -20,8 +20,8 @@ impl Area for AgentCatalog {
                 let catalog: ListedAgents = serde_json::from_value(json!({
                 "node": "test",
                 "agents": [
-                    {"schema":1, "id":"reviewer", "name":"Zed", "instructions":"Review", "harness":"claude-code","model":"","effort":"low","notes":[]},
-                    {"schema":1, "id":"planner", "name":"Alpha", "instructions":"Plan", "harness":"openai-codex","model":"","effort":"medium","notes":[]}
+                    {"schema":2, "id":"reviewer", "name":"Zed", "instructions":"Review", "harness":"claude-code","model":"","effort":"low","track_record":[]},
+                    {"schema":2, "id":"planner", "name":"Alpha", "instructions":"Plan", "harness":"openai-codex","model":"","effort":"medium","track_record":[]}
                 ],
                 "unreadable": [],
                 "harnesses": [
@@ -73,7 +73,7 @@ fn start() -> Served<()> {
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(
             agents.join("planner.toml"),
-            "schema = 1\nid = \"planner\"\nname = \"Alpha\"\ninstructions = \"Plan\"\nharness = \"openai-codex\"\nmodel = \"\"\neffort = \"medium\"\n",
+            "schema = 2\nid = \"planner\"\nname = \"Alpha\"\ninstructions = \"Plan\"\nharness = \"openai-codex\"\nmodel = \"\"\neffort = \"medium\"\n",
         ).unwrap();
         let dir = node.dir().join("relays/relays");
         std::fs::create_dir_all(&dir).unwrap();

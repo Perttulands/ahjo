@@ -1,5 +1,5 @@
 use ahjo_relay_engine::{AgentStore, Store};
-use ahjo_relay_model::{AGENT_SCHEMA, Agent, AgentNote, Effort, Harness};
+use ahjo_relay_model::{AGENT_SCHEMA, Agent, Effort, Harness, TrackRecordEntry};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -190,11 +190,11 @@ fn retired_roles_archive_and_can_be_restored() {
     let restored = store.read("critic").unwrap();
     assert!(restored.instructions.contains("Keep the evidence"));
     assert!(restored.instructions.contains("Extra instructions"));
-    assert_eq!(restored.notes[0].text, "A note");
+    assert_eq!(restored.track_record[0].text, "A note");
 }
 
 #[test]
-fn retired_starter_is_not_recreated_and_its_notes_survive() {
+fn retired_starter_is_not_recreated_and_its_track_record_survives() {
     let scratch = Scratch::new();
     role(&scratch.0, "builder", "retired");
     let store = scratch.agents();
@@ -227,8 +227,8 @@ fn migration_preserves_extra_card_text() {
     let migrated = store.read("critic").unwrap();
     assert!(migrated.instructions.contains("Extra instructions"));
     assert_eq!(
-        migrated.notes[0],
-        AgentNote {
+        migrated.track_record[0],
+        TrackRecordEntry {
             at: "2026-01-01".into(),
             by: "agent:test".into(),
             text: "A note".into()
@@ -241,12 +241,12 @@ fn migration_preserves_extra_card_text() {
 }
 
 #[test]
-fn edits_require_fresh_etag_and_preserve_notes() {
+fn edits_require_fresh_etag_and_preserve_the_track_record() {
     let scratch = Scratch::new();
     let store = scratch.agents();
     let original = store.create(agent("writer")).unwrap();
     let mut changed = original.agent.clone();
-    changed.notes.push(AgentNote {
+    changed.track_record.push(TrackRecordEntry {
         at: "today".into(),
         by: "agent:test".into(),
         text: "Did well".into(),
@@ -534,4 +534,69 @@ fn a_broken_legacy_role_link_is_reported_without_hiding_other_agents() {
             .file_type()
             .is_symlink()
     );
+}
+
+/// A saved agent from before 2026-12-01: schema 1, its track record called notes.
+const SCHEMA_1: &str = r#"schema = 1
+id = "writer"
+name = "Writer" # kept as written
+instructions = "Write."
+harness = "claude-code"
+model = ""
+effort = "medium"
+
+[[notes]]
+at = "2026-11-20T12:00:00Z"
+by = "human:ui"
+text = "Keeps context"
+"#;
+
+#[test]
+fn schema_1_files_are_rewritten_once_with_their_track_record() {
+    let scratch = Scratch::new();
+    let dir = scratch.0.with_file_name("agents");
+    std::fs::create_dir_all(dir.join("archive")).unwrap();
+    std::fs::write(dir.join(".migrated"), "1\n").unwrap();
+    std::fs::write(dir.join("writer.toml"), SCHEMA_1).unwrap();
+    std::fs::write(
+        dir.join("archive/old.toml"),
+        SCHEMA_1.replace("\"writer\"", "\"old\""),
+    )
+    .unwrap();
+    let store = scratch.agents();
+
+    let writer = store.read("writer").unwrap();
+    assert_eq!(writer.schema, AGENT_SCHEMA);
+    assert_eq!(
+        writer.track_record,
+        [TrackRecordEntry {
+            at: "2026-11-20T12:00:00Z".into(),
+            by: "human:ui".into(),
+            text: "Keeps context".into()
+        }]
+    );
+    for path in [dir.join("writer.toml"), dir.join("archive/old.toml")] {
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.starts_with("schema = 2\n"), "{saved}");
+        assert!(saved.contains("[[track_record]]"), "{saved}");
+        assert!(!saved.contains("notes"), "{saved}");
+        assert!(
+            saved.contains("name = \"Writer\" # kept as written"),
+            "{saved}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".migrated")).unwrap(),
+        "2\n"
+    );
+
+    // Done once: a schema 1 file put back later is not touched by the store,
+    // yet still reads, as a run's frozen copy of one does.
+    std::fs::write(dir.join("writer.toml"), SCHEMA_1).unwrap();
+    store.upgrade().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("writer.toml")).unwrap(),
+        SCHEMA_1
+    );
+    assert_eq!(store.read("writer").unwrap(), writer);
 }

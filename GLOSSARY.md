@@ -19,7 +19,8 @@ One piece of a relay's work. Agents sitting in its seats do it.
 _Avoid_: formation (for the step itself), node
 
 **Seat**:
-A place in a step where one agent sits, with a harness, a model and an effort.
+A place in a step where one agent sits, with a harness, a model and an effort,
+or a saved agent that brings them.
 _Avoid_: slot
 
 **Lead seat**:
@@ -59,9 +60,19 @@ _Avoid_: response
 ## Agents and where they run
 
 **Agent**:
-A named setup you can reuse: its instructions, harness, model and effort, and
-notes on how it has done.
-_Avoid_: role, character
+A model at work in a harness.
+_Avoid_: bot, persona, role
+
+**Saved agent**:
+An agent setup kept for reuse: its instructions, harness, model, effort and
+its track record. One file, `agents/<id>.toml`; a seat names one. `ahjo agent`
+makes and changes them.
+_Avoid_: agent (for the setup), profile, role, character
+
+**Track record**:
+How a saved agent has done, in plain entries that agents and the user write:
+when, by whom and what.
+_Avoid_: notes (for this)
 
 **Harness**:
 The program an agent runs in, such as Claude Code, Codex, Grok Build or

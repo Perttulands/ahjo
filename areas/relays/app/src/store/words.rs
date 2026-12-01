@@ -60,7 +60,7 @@ pub fn harness_name(harness: &str) -> String {
 pub fn seat_line(s: &Seat, agent: Option<&ahjo_relays_contract::Agent>) -> String {
     let settings = s.settings(agent);
     if settings.harness.is_unset() && !s.agent.is_empty() {
-        return "agent defaults".into();
+        return "saved agent's settings".into();
     }
     let harness = harness_name(settings.harness.as_str());
     let mut parts = vec![if settings.model.is_empty() {

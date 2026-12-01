@@ -44,8 +44,9 @@ reads.
   - for each answer, where the work goes next.
 
   Only the chosen result goes on. The others are kept to look at.
-- An **agent** is a named setup you can reuse. It is made good and keeps
-  getting better. What the agent has learned is written down beside it.
+- An **agent** is a model at work in a harness. A **saved agent** is an agent
+  setup kept for reuse. It is made good and keeps getting better: its **track
+  record**, written beside it, says how it has done.
 - A **run** is one time a relay is carried out.
   - The run's agents work in ordinary sessions. The operator can talk to them
     while the run is going.
@@ -177,7 +178,7 @@ before it is sent.
   it. Editing works at least as well as in a good editor.
 - **Harness**: what shapes an agent started in a folder: its instructions and
   where they come from, skills, hooks, settings and tools.
-- **Agents**: each reusable agent, where it is used, and how it has done.
+- **Saved agents**: each saved agent, where it is used, and its track record.
 - **Issues**: what work is open across projects, and how it moves over time.
 - **Relays**: a relay understood at a glance, with its steps, who does
   them, its gates and its loops. The page also shows the relay's notes and

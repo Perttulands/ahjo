@@ -125,7 +125,7 @@ impl Port {
 pub struct Seat {
     pub id: String,
     pub label: String,
-    /// The reusable agent id. Blank means a plain agent.
+    /// The saved agent's id. Blank means a plain agent, set up by the seat alone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub agent: String,
     #[serde(skip_serializing_if = "Harness::is_unset")]
@@ -147,7 +147,7 @@ impl Seat {
             || !self.effort.is_unset()
     }
 
-    /// Resolve each optional override against the reusable agent.
+    /// Resolve each optional override against the saved agent.
     pub fn settings(&self, agent: Option<&Agent>) -> SeatSettings {
         let harness = if self.harness.is_unset() {
             agent.map_or(Harness::Unset, |agent| agent.harness)
