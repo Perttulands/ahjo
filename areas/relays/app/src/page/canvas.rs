@@ -1265,6 +1265,9 @@ impl RelaysPage {
                         p.state.error = Some(error.message);
                     }
                 }
+                // A staffing pick made while the places were writing goes
+                // on its seat now, whichever way the write went.
+                p.staff_picked_meanwhile(cx);
                 cx.notify();
             });
         })

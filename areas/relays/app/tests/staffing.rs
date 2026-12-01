@@ -285,4 +285,54 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
                 && cx.debug_bounds("relays-error").is_some()
         },
     );
+
+    // A pick made while a moved card's place is writing goes on the seat
+    // once that write answers, with no further edit (ahjo-obe).
+    let (before, _) = read();
+    in_one_turn(
+        cx,
+        &[
+            Drag("relay-card-fmn_work", 45., 25.),
+            Click("staffing-model-default"),
+        ],
+    );
+    until(cx, "pick during the move saved after it", |_| {
+        let (now, seat) = read();
+        now == before + 1 && seat.agent == "planner" && seat.model.is_empty()
+    });
+
+    // When the node refuses the places (another writer moved them), the pick
+    // is still saved on the same seat.
+    rt.block_on(common::call(
+        &client,
+        "layout_edit",
+        json!({"relay": "hello", "change": {"arrange": true}}),
+    ))
+    .unwrap();
+    let places = || {
+        rt.block_on(common::call(
+            &client,
+            "layout_show",
+            json!({"relay": "hello"}),
+        ))
+        .unwrap()["layout"]
+            .clone()
+    };
+    let moved_elsewhere = places();
+    let (before, _) = read();
+    in_one_turn(
+        cx,
+        &[
+            Drag("relay-card-fmn_work", -45., -25.),
+            Click("staffing-model-harness-default"),
+        ],
+    );
+    until(cx, "pick saved after the refused move", |cx| {
+        let (now, seat) = read();
+        now == before + 1
+            && seat.agent == "planner"
+            && seat.model == ahjo_relays_contract::HARNESS_DEFAULT_MODEL
+            && cx.debug_bounds("relays-error").is_some()
+    });
+    assert_eq!(places(), moved_elsewhere, "the node refused the move");
 }
