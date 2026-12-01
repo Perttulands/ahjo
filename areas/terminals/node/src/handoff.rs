@@ -550,15 +550,25 @@ pub async fn reply(ctx: Arc<Ctx>, args: HandoffReply) -> Result<HandoffReplied> 
         (State::Gone, _) => bail!("{} has ended", info.name),
         (State::NeedsInput, Some(question)) => {
             let key = text.trim();
-            if !(key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            // A menu that numbers no option takes arrows and Enter.
+            let keys = key
+                .parse::<usize>()
+                .ok()
+                .zip(before.screen.as_deref())
+                .and_then(|(n, screen)| ahjo_term::waiting::menu_keys(screen.lines(), n));
+            if let Some(keys) = keys {
+                ctx.hub.send_input(pane, keys).await?;
+                true
+            } else if !(key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric())) {
                 bail!(
                     "{} asks {question:?} and waits on its menu: reply with the number of an \
                      option, as handoff_show shows the screen",
                     info.name
                 );
+            } else {
+                ctx.hub.send_input(pane, key.as_bytes().to_vec()).await?;
+                true
             }
-            ctx.hub.send_input(pane, key.as_bytes().to_vec()).await?;
-            true
         }
         _ => {
             ctx.hub.deliver(pane, text, true).await?.await?;

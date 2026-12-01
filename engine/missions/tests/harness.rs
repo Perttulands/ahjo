@@ -566,6 +566,57 @@ fn antigravity_finds_an_older_conversation_of_the_folder_in_its_metadata() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn plain_screen(rows: &[&str]) -> ahjo_term::Screen {
+    use ahjo_term::{Cell, Color, Cursor, Screen};
+    Screen {
+        rows: rows
+            .iter()
+            .map(|row| {
+                row.chars()
+                    .map(|c| Cell {
+                        text: c.to_string(),
+                        width: 1,
+                        foreground: Color::Default,
+                        background: Color::Default,
+                        bold: false,
+                        dim: false,
+                        italic: false,
+                        inverse: false,
+                    })
+                    .collect()
+            })
+            .collect(),
+        cursor: Cursor {
+            row: 0,
+            column: 0,
+            visible: false,
+        },
+    }
+}
+
+#[test]
+fn antigravity_trusts_the_seat_folder_only_with_yes_chosen() {
+    let mut rows = vec![
+        "Do you trust the contents of this project?",
+        "",
+        "Antigravity CLI requires permission to read, edit, and execute files here.",
+        "",
+        "> Yes, I trust this folder",
+        "  No, exit",
+        "",
+        "  ↑/↓ Navigate · enter Confirm",
+    ];
+    let keys = |rows: &[&str]| Antigravity.trust_dialog(&plain_screen(rows)).map(|k| k.0);
+    assert_eq!(keys(&rows).as_deref(), Some("Enter"));
+    rows[4] = "  Yes, I trust this folder";
+    rows[5] = "> No, exit";
+    assert_eq!(keys(&rows).as_deref(), Some("Up"));
+    assert_eq!(
+        keys(&["─────", "> hello", "─────", "? for shortcuts"]),
+        None
+    );
+}
+
 #[test]
 fn launch_quotes_both_shells_and_trusts_only_this_launch() {
     let binding = SeatBinding {

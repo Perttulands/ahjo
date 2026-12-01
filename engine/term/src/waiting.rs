@@ -7,7 +7,10 @@
 //! with a footer that says Esc cancels (or names Enter and Esc, as Codex's
 //! "enter continue · esc skip" does), or options that answer yes or no. A
 //! screen counts as waiting only when it has both, so other programs stay
-//! active or idle, never wrongly waiting. Harness completion hooks (CHROTE
+//! active or idle, never wrongly waiting. Antigravity marks an unnumbered
+//! option with `>` over a footer naming the arrows and Enter
+//! (`↑/↓ Navigate · enter Confirm`); its composer is marked `>` too, so
+//! there the footer decides. Harness completion hooks (CHROTE
 //! 2's `needs-input` event) can become a second source later.
 
 pub mod harness;
@@ -44,9 +47,9 @@ pub fn waiting<'a>(rows: impl IntoIterator<Item = &'a str>) -> Option<String> {
         })
         .collect();
     let bottom = rows.len().saturating_sub(MARK_WITHIN);
-    let marked = (bottom..rows.len())
-        .rev()
-        .find(|&i| marked_option(rows[i]))?;
+    let Some(marked) = (bottom..rows.len()).rev().find(|&i| marked_option(rows[i])) else {
+        return arrow_menu(&rows);
+    };
     let near = &rows[marked.saturating_sub(QUESTION_WITHIN)..];
     let answers = near
         .iter()
@@ -73,6 +76,48 @@ pub fn waiting<'a>(rows: impl IntoIterator<Item = &'a str>) -> Option<String> {
     }
     let heading = (above..first).rev().find(|&i| heads[i]);
     Some(heading.map_or(asked, |i| clip(rows[i].to_owned())))
+}
+
+/// Antigravity's menu: the question above an option marked `>`, over a
+/// footer that names the arrows and Enter.
+fn arrow_menu(rows: &[&str]) -> Option<String> {
+    let bottom = rows.len().saturating_sub(MARK_WITHIN);
+    let footer = (bottom..rows.len()).rev().find(|&i| {
+        let row = rows[i].to_lowercase();
+        !row.starts_with('>') && row.contains("navigate") && row.contains("enter confirm")
+    })?;
+    let marked = (footer.saturating_sub(MARK_WITHIN)..footer)
+        .rev()
+        .find(|&i| rows[i].starts_with("> "))?;
+    Some(question(
+        &rows[marked.saturating_sub(QUESTION_WITHIN)..marked],
+    ))
+}
+
+/// The keys that choose option `n` (from 1) of a menu whose options are
+/// not numbered, Antigravity's: arrows from the marked option to it, then
+/// Enter. `None` when the screen shows no such menu, or it has no option
+/// `n`; a numbered menu's key is its number.
+pub fn menu_keys<'a>(rows: impl IntoIterator<Item = &'a str>, n: usize) -> Option<Vec<u8>> {
+    let rows: Vec<&str> = rows.into_iter().map(str::trim_end).collect();
+    let footer = rows.iter().rposition(|row| {
+        let row = row.trim_start().to_lowercase();
+        !row.starts_with('>') && row.contains("navigate") && row.contains("enter confirm")
+    })?;
+    let marked = rows[..footer]
+        .iter()
+        .rposition(|row| row.starts_with("> "))?;
+    let option = |row: &&&str| row.starts_with("  ") && !row.trim().is_empty();
+    let first = marked - rows[..marked].iter().rev().take_while(option).count();
+    let count = marked + 1 - first + rows[marked + 1..footer].iter().take_while(option).count();
+    let (at, to) = (marked - first, n.checked_sub(1)?);
+    if to >= count {
+        return None;
+    }
+    let arrow: &[u8] = if to > at { b"\x1b[B" } else { b"\x1b[A" };
+    let mut keys = arrow.repeat(to.abs_diff(at));
+    keys.push(b'\r');
+    Some(keys)
 }
 
 /// A row without a box's side borders, trimmed.
@@ -183,6 +228,67 @@ mod tests {
             fixture("codex-update-wide.txt").as_deref(),
             Some("Update available · 0.170.0 → 0.171.0")
         );
+    }
+
+    #[test]
+    fn antigravity_asks() {
+        // Its trust dialog (Antigravity CLI 1.5.21), with either option
+        // chosen.
+        let mut rows = vec![
+            "Accessing workspace:",
+            "",
+            "/tmp/work",
+            "",
+            "Do you trust the contents of this project?",
+            "",
+            "Antigravity CLI requires permission to read, edit, and execute files here.",
+            "",
+            "> Yes, I trust this folder",
+            "  No, exit",
+            "",
+            "  ↑/↓ Navigate · enter Confirm",
+        ];
+        let asked = Some("Do you trust the contents of this project?");
+        assert_eq!(waiting(rows.iter().copied()).as_deref(), asked);
+        rows[8] = "  Yes, I trust this folder";
+        rows[9] = "> No, exit";
+        assert_eq!(waiting(rows.iter().copied()).as_deref(), asked);
+        // Its options are chosen with the arrows and Enter.
+        let screen = [
+            "Do you trust the contents of this project?",
+            "",
+            "> Yes, I trust this folder",
+            "  No, exit",
+            "",
+            "  ↑/↓ Navigate · enter Confirm",
+        ];
+        assert_eq!(menu_keys(screen, 1).as_deref(), Some(&b"\r"[..]));
+        assert_eq!(menu_keys(screen, 2).as_deref(), Some(&b"\x1b[B\r"[..]));
+        assert_eq!(menu_keys(screen, 3), None);
+        assert_eq!(menu_keys(screen, 0), None);
+        let moved = [
+            screen[0],
+            "",
+            "  Yes, I trust this folder",
+            "> No, exit",
+            "",
+            screen[5],
+        ];
+        assert_eq!(menu_keys(moved, 1).as_deref(), Some(&b"\x1b[A\r"[..]));
+        // A numbered menu is answered by its number.
+        assert_eq!(
+            menu_keys(["Proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel"], 1),
+            None
+        );
+        // Its composer, with a draft that asks something, does not ask.
+        let composer = [
+            "> Yes, the earlier draft",
+            "─────────",
+            "> Shall we? Navigate the tree and press enter confirm",
+            "─────────",
+            "? for shortcuts",
+        ];
+        assert_eq!(waiting(composer), None);
     }
 
     #[test]

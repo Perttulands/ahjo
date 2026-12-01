@@ -202,12 +202,15 @@ macro_rules! adapter {
                     .any(|line| {
                         line.contains("❯ Yes, I trust this folder")
                             || line.contains("❯ 1. Yes, I trust this folder")
+                            || line.starts_with("> Yes, I trust this folder")
                     });
+                // Antigravity lists “Yes” first and selects it; Enter on its
+                // “No, exit” would end the seat.
                 Some(Keys(
-                    if $kind == Harness::Claude && !selected {
-                        "Down"
-                    } else {
-                        "Enter"
+                    match $kind {
+                        Harness::Claude if !selected => "Down",
+                        Harness::Antigravity if !selected => "Up",
+                        _ => "Enter",
                     }
                     .into(),
                 ))
