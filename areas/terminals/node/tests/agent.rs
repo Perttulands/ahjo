@@ -296,6 +296,56 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
         .unwrap_err();
     assert!(issue.contains("goes with a brief"), "{issue}");
 
+    // The old order, a harness where the folder goes, is refused, naming
+    // the order there is; nothing starts.
+    let url = h.node.url();
+    let mut refused = Vec::new();
+    let old = ["launch", "stand-in", "korpi", "--node", &url].map(str::to_owned);
+    let code = ahjo_node_kit::cli::run("session", &old, &mut refused)
+        .await
+        .unwrap();
+    assert_ne!(code, 0, "{}", String::from_utf8_lossy(&refused));
+    let listed = h.call("session_list", json!({})).await.unwrap();
+    assert_eq!(listed["sessions"], json!([]), "{listed}");
+    let old = h
+        .call(
+            "session_launch",
+            json!({ "folder": "stand-in", "brief": "korpi" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        old.contains("not a folder") && old.contains("--harness stand-in"),
+        "{old}"
+    );
+    // A fragment no project answers is refused, naming where it looked.
+    let nowhere = h
+        .call("session_launch", json!({ "folder": "nowhere" }))
+        .await
+        .unwrap_err();
+    assert!(
+        nowhere.contains(&h.projects.display().to_string()),
+        "{nowhere}"
+    );
+
+    // Without a brief, a fragment and no harness start the launcher's first
+    // agent in the project, and the answer says which, where and named what.
+    let plain = h
+        .call("session_launch", json!({ "folder": "kauri" }))
+        .await
+        .unwrap();
+    assert_eq!(plain["name"], "kauri", "{plain}");
+    assert_eq!(plain["folder"], h.project("games/kauri"), "{plain}");
+    assert_eq!(plain["harness"], "stand-in", "{plain}");
+    assert!(plain.get("brief_sent").is_none(), "{plain}");
+    assert_eq!(
+        h.tmux.display("kauri", "#{pane_current_path}"),
+        h.project("games/kauri")
+    );
+    h.call("session_delete", json!({ "session": "kauri" }))
+        .await
+        .unwrap();
+
     // The agent starts in the project, takes the brief and works on it.
     let started = h
         .call(

@@ -224,7 +224,7 @@ impl Node {
     }
 
     fn until(&self, id: &str, what: &str, done: impl Fn(&[RunEvent]) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
         while !done(&self.events(id)) {
             assert!(
                 Instant::now() < deadline,
@@ -236,7 +236,7 @@ impl Node {
     }
 
     fn settle(&self, c: &Coordinator, id: &str) -> ahjo_mission_model::RunProjection {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
         loop {
             let run = c.run(id).unwrap();
             if run.r#final || run.status == "blocked" {
@@ -303,7 +303,7 @@ fn a_seat_still_working_is_reattached_when_the_node_comes_back() {
     assert_eq!(c.run(&id).unwrap().status, "running");
     // The seat is reattached on the coordinator's own thread, after start
     // returns: wait for it to be asked before reading what it was asked.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
     let asked = loop {
         if let Some(asked) = *node.agent.may_ask_to_go_on.lock().unwrap() {
             break asked;

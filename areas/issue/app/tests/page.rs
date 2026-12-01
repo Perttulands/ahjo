@@ -1,4 +1,4 @@
-//! The Issue page's list, card and handoff against a node with a fixture store.
+//! The Issue page's list, card and Send against a node with a fixture store.
 #![cfg(unix)]
 
 use ahjo_app_kit::ask::Ask;
@@ -125,7 +125,7 @@ fn shown(cx: &mut VisualTestContext) -> String {
         .unwrap_or_default()
 }
 #[gpui::test]
-fn work_column_and_terminal_links_open_cards_and_hand_off(cx: &mut TestAppContext) {
+fn work_column_and_terminal_links_open_cards_and_send(cx: &mut TestAppContext) {
     let Some(running) = start() else {
         return;
     };

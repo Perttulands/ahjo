@@ -214,7 +214,7 @@ async fn copy(ctx: Arc<Ctx>, args: SessionCopy) -> Result<SessionLaunched> {
     let launch = Launch {
         harness: harness.id.clone(),
         folder: facts.path.clone(),
-        name,
+        name: name.clone(),
         flags: harness.flags.clone(),
         user: source.user.unwrap_or_default(),
         install_completion_hooks: args.install_completion_hooks.unwrap_or_default(),
@@ -224,6 +224,9 @@ async fn copy(ctx: Arc<Ctx>, args: SessionCopy) -> Result<SessionLaunched> {
     Ok(SessionLaunched {
         node: ctx.node.clone(),
         session,
+        name,
+        folder: launch.folder,
+        harness: launch.harness,
         warning,
         brief: None,
     })

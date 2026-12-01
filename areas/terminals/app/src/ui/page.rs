@@ -2035,7 +2035,7 @@ impl Page for Terminals {
                     named.as_ref(),
                     self.focused_key().as_ref(),
                 );
-                self.handoff(Some(reference), target, window, cx);
+                self.open_send_with(Some(reference), target, window, cx);
             }
             Ask::Reveal {
                 what,

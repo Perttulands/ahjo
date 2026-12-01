@@ -242,7 +242,7 @@ impl Terminals {
                 if let Some(source) = self.focused_key() {
                     self.open_send(source, window, cx);
                 } else {
-                    self.handoff(None, None, window, cx);
+                    self.open_send_with(None, None, window, cx);
                 }
                 return;
             }

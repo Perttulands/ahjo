@@ -220,7 +220,7 @@ pub struct PaneSummary {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SessionReport {
     #[serde(flatten)]
-    pub report: Report,
+    pub report: AgentReport,
     pub seen: bool,
 }
 
@@ -249,10 +249,15 @@ pub struct SessionSent {
 pub struct SessionLaunched {
     pub node: NodeId,
     pub session: String,
+    pub name: String,
+    /// The folder it started in, as the launcher was given it.
+    pub folder: String,
+    /// The launcher's id for the harness it runs.
+    pub harness: String,
     pub warning: Option<String>,
     /// What came of the brief, when the launch had one.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub brief: Option<BriefTaken>,
+    pub brief: Option<BriefOutcome>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -361,7 +366,7 @@ impl AgentState {
 
 /// What an agent said when it last stopped.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct Report {
+pub struct AgentReport {
     pub kind: ReportKind,
     pub summary: String,
     pub at: u64,
@@ -378,6 +383,8 @@ pub enum ReportKind {
 pub struct SessionShown {
     pub node: NodeId,
     pub session: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub state: AgentState,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub detail: Option<AgentDetail>,
@@ -389,22 +396,19 @@ pub struct SessionShown {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct AgentDetail {
-    pub name: String,
     pub question: Option<String>,
-    pub report: Option<Report>,
+    pub report: Option<AgentReport>,
     pub last_output_seconds_ago: Option<u64>,
     pub screen: Option<String>,
 }
 
-/// A launched agent and its brief: whether it went in, and where the agent
+/// What came of a launch's brief: whether it was sent, and where the agent
 /// is since.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct BriefTaken {
+pub struct BriefOutcome {
     pub state: AgentState,
     #[serde(flatten)]
     pub detail: AgentDetail,
-    pub folder: String,
-    pub harness: String,
     pub brief_sent: bool,
     pub say: String,
     pub follow: String,
@@ -414,6 +418,7 @@ pub struct BriefTaken {
 pub struct SessionReplied {
     pub node: NodeId,
     pub session: String,
+    pub name: String,
     pub state: AgentState,
     #[serde(flatten)]
     pub detail: AgentDetail,

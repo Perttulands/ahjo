@@ -226,8 +226,8 @@ fn tail(screen: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-pub(crate) fn report_summary(event: &Event) -> Report {
-    Report {
+pub(crate) fn report_summary(event: &Event) -> AgentReport {
+    AgentReport {
         kind: match event.kind {
             Kind::Finished => ReportKind::Finished,
             Kind::NeedsInput => ReportKind::NeedsInput,
@@ -238,9 +238,8 @@ pub(crate) fn report_summary(event: &Event) -> Report {
 }
 
 /// The details shared by each answer about a session's agent.
-fn detail(info: &SessionInfo, look: &Look, lines: usize) -> AgentDetail {
+fn detail(look: &Look, lines: usize) -> AgentDetail {
     AgentDetail {
-        name: info.name.clone(),
         question: look.question.clone(),
         report: look.report.as_ref().map(report_summary),
         last_output_seconds_ago: look.last_output,
@@ -278,17 +277,28 @@ pub async fn find_project(ctx: Arc<Ctx>, args: ProjectSearch) -> Result<Projects
     })
 }
 
-/// The folder `project` names: a path as it is, else the one project the
+/// The folder `folder` names: a path as it is, else the one project the
 /// walk ranks best for it. A retired project is named by its path.
-async fn folder(ctx: &Ctx, project: &str) -> Result<String> {
-    let project = project.trim();
+async fn folder(ctx: &Ctx, folder: &str) -> Result<String> {
+    let project = folder.trim();
     if project.starts_with('~') || Path::new(project).is_absolute() {
         return Ok(project.to_owned());
     }
     let projects = ctx.projects.list().await;
     let found = projects::matching(&projects, project, false);
     match found.as_slice() {
-        [] => bail!("no project matches {project:?}; project search lists them, or give its path"),
+        [] => {
+            let roots: Vec<_> = ctx
+                .projects
+                .roots()
+                .iter()
+                .map(|r| r.display().to_string())
+                .collect();
+            bail!(
+                "no project under {} matches {project:?}; give the folder's path",
+                roots.join(", ")
+            )
+        }
         [(best, p), rest @ ..] if rest.first().is_none_or(|(next, _)| next > best) => {
             Ok(p.path.clone())
         }
@@ -380,7 +390,18 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         (Some(_), Some(harness)) if harness.id != SHELL => Some(harness),
         (Some(_), _) => bail!("{}", harness_choice(named.unwrap_or_default(), &agents)),
     };
-    let folder = folder(&ctx, &args.folder).await?;
+    // `session launch <harness> <folder> <name>` was the old order: a
+    // harness where the folder goes is that mistake, not a project.
+    let given = args.folder.trim();
+    if let Some(mistaken) = launcher.harness(given) {
+        bail!(
+            "{given:?} is the harness {}, not a folder: the folder comes first, as in \
+             session launch <folder> [<brief>] --harness {}",
+            mistaken.id,
+            mistaken.id
+        );
+    }
+    let folder = folder(&ctx, given).await?;
     let user = args.user.unwrap_or_default();
     let name = match args.name {
         Some(name) => name,
@@ -392,7 +413,7 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         // error lists the harnesses it has.
         harness: harness.map_or_else(|| named.unwrap_or_default().to_owned(), |h| h.id.clone()),
         folder: folder.clone(),
-        name,
+        name: name.clone(),
         flags: args
             .flags
             .unwrap_or_else(|| harness.map(|h| h.flags.clone()).unwrap_or_default()),
@@ -405,6 +426,9 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         return Ok(SessionLaunched {
             node: ctx.node.clone(),
             session,
+            name,
+            folder,
+            harness: launch.harness,
             warning,
             brief: None,
         });
@@ -495,12 +519,13 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
     Ok(SessionLaunched {
         node: ctx.node.clone(),
         session: info.id.clone(),
+        name: info.name.clone(),
+        folder,
+        harness: harness.id.clone(),
         warning,
-        brief: Some(BriefTaken {
+        brief: Some(BriefOutcome {
             state: now.state,
-            detail: detail(&info, &now, TAIL),
-            folder,
-            harness: harness.id.clone(),
+            detail: detail(&now, TAIL),
             brief_sent: sent.is_ok(),
             say: said,
             follow,
@@ -530,6 +555,7 @@ pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
                 "no session {wanted} on this node: it has ended, or never was; session_list shows those there are"
             )),
             session: wanted,
+            name: None,
             state: State::Gone,
             detail: None,
             waited_seconds: None,
@@ -558,7 +584,8 @@ pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
     }
     Ok(SessionShown {
         node: ctx.node.clone(),
-        detail: Some(detail(&info, &now, lines)),
+        detail: Some(detail(&now, lines)),
+        name: Some(info.name.clone()),
         session: info.id,
         state: now.state,
         say: None,
@@ -626,7 +653,8 @@ pub async fn reply(ctx: Arc<Ctx>, args: SessionReply) -> Result<SessionReplied> 
     }
     Ok(SessionReplied {
         node: ctx.node.clone(),
-        detail: detail(&info, &now, TAIL),
+        detail: detail(&now, TAIL),
+        name: info.name.clone(),
         session: info.id,
         state: now.state,
         sent: if pressed {

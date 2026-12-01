@@ -1,4 +1,4 @@
-//! Send to Session, the one hand-off (CHROTE's `SendDrawer`, S22–S32): what
+//! Send to Session, the one way to send a reference (CHROTE's `SendDrawer`, S22–S32): what
 //! the drawer hands over, what the operator is told became of it, and how
 //! wide it stands. A surface opens the drawer with a reference, the one line
 //! naming the object it was looking at; the reference is shown, not edited,
