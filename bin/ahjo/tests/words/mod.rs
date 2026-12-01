@@ -397,6 +397,10 @@ impl Check {
             let (phrases, except) = match rule.map(|rule| &rule.look) {
                 Some(Look::Except(except)) => (vec![avoided.word.as_str()], *except),
                 Some(Look::Only(phrases)) => (phrases.to_vec(), &[][..]),
+                // Without the shared glossary (CI), a word Ahjo's narrows
+                // may be one the shared glossary avoids outright, as human
+                // is; it is checked where both are read.
+                None if !shared && avoided.narrowed => continue,
                 None if avoided.narrowed || defined.contains(&avoided.word) => {
                     problems.push(format!(
                         "“{}” is avoided only in one sense (glossary: {}); give it a rule in RULES",
