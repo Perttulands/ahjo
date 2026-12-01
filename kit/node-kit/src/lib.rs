@@ -23,7 +23,7 @@ pub use area::{Area, BoxFuture, Build, Built, Channel, Client, Command, Effect, 
 pub use client::{NodeClient, NodeError, Unreachable};
 pub use config::Config;
 pub use listing::Listing;
-pub use serve::{Failure, Options, Running, set_liveness, start, start_with};
+pub use serve::{Failure, Liveness, Options, Running, start, start_with};
 pub use setup::{Provided, Setup};
 
 /// This build: the package version and, built from Git, its commit

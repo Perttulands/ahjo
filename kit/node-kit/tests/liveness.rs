@@ -71,7 +71,6 @@ fn holding(_: &Setup) -> anyhow::Result<Built> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_silent_client_is_let_go_and_an_answering_one_kept() {
-    ahjo_node_kit::set_liveness(Duration::from_millis(100), Duration::from_millis(400));
     let temp_dir = tempfile::tempdir().unwrap();
     let dir = temp_dir.path().to_path_buf();
     let listing = Listing {
@@ -86,6 +85,10 @@ async fn a_silent_client_is_let_go_and_an_answering_one_kept() {
             home: Some(dir.join("home")),
             dir,
             listen: Some("127.0.0.1:0".into()),
+            liveness: ahjo_node_kit::Liveness {
+                ping_every: Duration::from_millis(100),
+                silent_for: Duration::from_millis(400),
+            },
         },
         &[listing],
     )

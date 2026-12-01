@@ -444,6 +444,7 @@ status = "retired"
             config,
             listen: Some("127.0.0.1:0".into()),
             home: Some(dir.join("home")),
+            liveness: Default::default(),
         },
         &[sessions::LISTING, ahjo_harness::LISTING],
     )

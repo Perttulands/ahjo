@@ -5,9 +5,8 @@
 //! channels are dropped, which gives back whatever it held. A client that
 //! stays silent through pings (a device asleep or off the network) has gone.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use ahjo_core::frame::{self, Kinds};
 use axum::extract::ws::{Message, WebSocket};
@@ -15,18 +14,6 @@ use futures_util::future::{self, Either};
 
 use super::{Shared, hello};
 use crate::{BoxFuture, Channel, Client};
-
-/// How often a connection is pinged, and how long its client may stay
-/// silent before it is taken for gone.
-static LIVENESS: Mutex<(Duration, Duration)> =
-    Mutex::new((Duration::from_secs(15), Duration::from_secs(45)));
-
-/// Sets how often connections are pinged and how long a silent client is
-/// kept, for a test that cannot wait the real ones out.
-#[doc(hidden)]
-pub fn set_liveness(ping_every: Duration, silent_for: Duration) {
-    *LIVENESS.lock().unwrap() = (ping_every, silent_for);
-}
 
 enum Event {
     /// From the client; `None` once it has gone.
@@ -54,7 +41,10 @@ pub(super) async fn connection(mut socket: WebSocket, shared: Arc<Shared>) {
         .filter_map(|(listed, area)| Some((listed.kinds, area.channel(client)?)))
         .chain([(frame::VIEW, shared.views.channel(client))])
         .collect();
-    let (ping_every, silent_for) = *LIVENESS.lock().unwrap();
+    let super::Liveness {
+        ping_every,
+        silent_for,
+    } = shared.liveness;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + ping_every, ping_every);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut heard = tokio::time::Instant::now();

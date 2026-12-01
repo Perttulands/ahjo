@@ -64,6 +64,7 @@ impl Node {
                 config,
                 listen: Some("127.0.0.1:0".into()),
                 home: Some(home),
+                liveness: Default::default(),
             };
             ahjo_node_kit::start(options, areas).await
         };

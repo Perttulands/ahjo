@@ -392,6 +392,7 @@ async fn serve(args: &[String]) -> Result<()> {
             config,
             listen,
             home: None,
+            liveness: Default::default(),
         },
         AREAS,
         TOOL_SETS,

@@ -18,6 +18,7 @@ use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ahjo_core::{Error, PROTOCOL};
 use anyhow::{Context, Result};
@@ -34,7 +35,6 @@ use tokio::task::JoinHandle;
 
 pub(crate) use addressed::elsewhere;
 pub use hello::hello;
-pub use socket::set_liveness;
 pub use trust::Trust;
 
 use crate::config::Config;
@@ -56,6 +56,26 @@ pub struct Options {
     /// on Windows `USERPROFILE`) if none. A test's node has one of the
     /// test's own.
     pub home: Option<PathBuf>,
+    /// How often a connection is pinged and how long a silent client is
+    /// kept.
+    pub liveness: Liveness,
+}
+
+/// How often a connection is pinged, and how long its client may stay
+/// silent before it is taken for gone.
+#[derive(Clone, Copy, Debug)]
+pub struct Liveness {
+    pub ping_every: Duration,
+    pub silent_for: Duration,
+}
+
+impl Default for Liveness {
+    fn default() -> Self {
+        Liveness {
+            ping_every: Duration::from_secs(15),
+            silent_for: Duration::from_secs(45),
+        }
+    }
 }
 
 /// What every connection and request shares.
@@ -66,6 +86,7 @@ struct Shared {
     areas: Vec<(Listing, Arc<dyn Area>)>,
     /// View control's side of every connection.
     views: Arc<Views>,
+    liveness: Liveness,
 }
 
 /// A node serving until stopped.
@@ -109,6 +130,7 @@ pub async fn start_with_config_commit(
         config,
         listen,
         home,
+        liveness,
     } = options;
     listing::check(areas)?;
     mcp::check(sets, areas)?;
@@ -186,6 +208,7 @@ pub async fn start_with_config_commit(
         off,
         areas: built,
         views: own.views.clone(),
+        liveness,
     });
     let apps_dir = match &section.apps {
         Some(dir) => Some(setup.config.path(dir)),
@@ -251,7 +274,7 @@ impl Running {
         let _ = self.stop.send(());
         // Open sockets keep a graceful shutdown waiting; they are dropped
         // with the task.
-        let served = tokio::time::timeout(std::time::Duration::from_secs(2), self.serving).await;
+        let served = tokio::time::timeout(Duration::from_secs(2), self.serving).await;
         if let Ok(served) = served {
             served.context("serving")?.context("serving")?;
         }
