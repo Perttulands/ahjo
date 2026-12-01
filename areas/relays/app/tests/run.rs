@@ -475,7 +475,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     until(cx, "gate read failure", |cx| {
         cx.debug_bounds("gate-retry").is_some()
     });
-    click(cx, "gate-response");
+    click(cx, "gate-reason");
     cx.simulate_input("Approved after review");
     FAIL_GATE_READ.store(false, std::sync::atomic::Ordering::SeqCst);
     click(cx, "gate-retry");

@@ -170,7 +170,7 @@ impl RelaysPage {
             }
             part = part
                 .child(div().text_color(t.needs).child("Waiting for you"))
-                .children(self.run.responses.get(gate).map(|f| div().child(f.clone())))
+                .children(self.run.reasons.get(gate).map(|f| div().child(f.clone())))
                 .child(actions);
         }
         Some(part.pb(px(TAB_GAP)).border_b_1().border_color(t.divider))

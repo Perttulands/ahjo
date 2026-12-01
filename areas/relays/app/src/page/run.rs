@@ -59,7 +59,7 @@ pub(super) struct RunUi {
     /// of the steps table.
     pub(super) graph: bool,
     pub(super) fields: BTreeMap<String, Entity<TextField>>,
-    pub(super) responses: BTreeMap<String, Entity<TextField>>,
+    pub(super) reasons: BTreeMap<String, Entity<TextField>>,
     pub(super) error: Option<String>,
     pub(super) findings: Vec<String>,
     pub(super) attempts: Option<RunAttempts>,
@@ -117,7 +117,7 @@ impl RunUi {
             ticking: false,
             graph: false,
             fields: BTreeMap::new(),
-            responses: BTreeMap::new(),
+            reasons: BTreeMap::new(),
             error: None,
             findings: vec![],
             attempts: None,
@@ -159,11 +159,11 @@ impl RelaysPage {
         }
         if self
             .run
-            .responses
+            .reasons
             .values()
             .any(|f| !f.read(cx).text.is_empty())
         {
-            return Some("Gate response".into());
+            return Some("Gate reason".into());
         }
         None
     }
@@ -208,7 +208,7 @@ impl RelaysPage {
         self.run.pending_attempt = None;
         self.run.evidence = Default::default();
         self.run.gates.clear();
-        self.run.responses.clear();
+        self.run.reasons.clear();
         self.run.error = None;
         let asked = self.host.call(
             NodeId(node),
@@ -247,7 +247,7 @@ impl RelaysPage {
             return;
         };
         self.run
-            .responses
+            .reasons
             .retain(|id, _| run.waiting_gates.iter().any(|g| g.gate_id == *id));
         for gate in &run.waiting_gates {
             if self
@@ -256,9 +256,9 @@ impl RelaysPage {
                 .get(&gate.gate_id)
                 .is_none_or(|(seq, _)| *seq != gate.requested_seq)
             {
-                self.run.responses.insert(
+                self.run.reasons.insert(
                     gate.gate_id.clone(),
-                    cx.new(|cx| TextField::new(cx, "Your response").prose()),
+                    cx.new(|cx| TextField::new(cx, "Your reason").prose()),
                 );
             }
         }
@@ -942,11 +942,7 @@ impl RelaysPage {
         cx.notify();
     }
     pub(super) fn verdict(&mut self, gate: &str, seq: u64, verdict: &str, cx: &mut Context<Self>) {
-        let reason = self
-            .run
-            .responses
-            .get(gate)
-            .map(|f| f.read(cx).text.clone());
+        let reason = self.run.reasons.get(gate).map(|f| f.read(cx).text.clone());
         if verdict == "pass" {
             self.run_command(
                 |run| RunApprove {
@@ -982,11 +978,7 @@ impl RelaysPage {
         (step, attempt): (Option<String>, i64),
         cx: &mut Context<Self>,
     ) {
-        let reason = self
-            .run
-            .responses
-            .get(gate)
-            .map(|f| f.read(cx).text.clone());
+        let reason = self.run.reasons.get(gate).map(|f| f.read(cx).text.clone());
         self.pick_with_reason(gate, seq, (step, attempt), reason, cx);
     }
     fn pick_with_reason(

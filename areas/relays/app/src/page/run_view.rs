@@ -1138,11 +1138,11 @@ impl RelaysPage {
                             .debug_selector(|| "gate-retry".into())
                             .on_click(cx.listener(
                                 move |page, _, _, cx| {
-                                    let response = page.run.responses.get(&retry_gate).cloned();
+                                    let reason = page.run.reasons.get(&retry_gate).cloned();
                                     page.run.gates.remove(&retry_gate);
                                     page.sync_gate(cx);
-                                    if let Some(response) = response {
-                                        page.run.responses.insert(retry_gate.clone(), response);
+                                    if let Some(reason) = reason {
+                                        page.run.reasons.insert(retry_gate.clone(), reason);
                                     }
                                 },
                             )),
@@ -1151,11 +1151,11 @@ impl RelaysPage {
             } else {
                 row = row.child(pane::meta(t, "Reading what it was handed…", None));
             }
-            if let Some(response) = self.run.responses.get(&gate_id) {
+            if let Some(reason) = self.run.reasons.get(&gate_id) {
                 row = row.child(
                     div()
-                        .debug_selector(|| "gate-response".into())
-                        .child(response.clone()),
+                        .debug_selector(|| "gate-reason".into())
+                        .child(reason.clone()),
                 );
             }
             let mut approve_label = "Approve".to_owned();

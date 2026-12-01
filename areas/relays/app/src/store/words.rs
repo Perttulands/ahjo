@@ -101,7 +101,7 @@ pub fn agent_name(agent: &str) -> String {
 pub fn limit_line(l: &ahjo_relays_contract::Limit) -> String {
     let mut caps = vec![];
     if let Some(r) = l.attempts {
-        caps.push(format!("{r} round{}", if r == 1 { "" } else { "s" }));
+        caps.push(format!("{r} attempt{}", if r == 1 { "" } else { "s" }));
     }
     if let Some(s) = l.seconds {
         caps.push(span(s));

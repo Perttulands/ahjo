@@ -430,7 +430,7 @@ fn evidence_text(evidence: &Evidence, picture: &Result<String, String>) -> Strin
         None => "Panel: closed".into(),
     });
     lines.push(format!(
-        "Side panel: {}",
+        "Left column: {}",
         if state.side_is_open {
             "open"
         } else {

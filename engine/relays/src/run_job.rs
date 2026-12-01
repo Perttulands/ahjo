@@ -471,7 +471,7 @@ pub(crate) fn cut_off(
 }
 
 /// The text a step is given for the inputs routed to it, and the reason
-/// its attempt starts: a gate's response continues the seat's work.
+/// its attempt starts: a user's reason at a gate continues the seat's work.
 pub(crate) fn routed_input(refs: &[serde_json::Value]) -> io::Result<(String, &'static str)> {
     let routed: Vec<crate::RoutedInput> = refs
         .iter()
@@ -479,14 +479,14 @@ pub(crate) fn routed_input(refs: &[serde_json::Value]) -> io::Result<(String, &'
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
         .map_err(io::Error::other)?;
-    let reason = if routed.iter().any(|input| input.response.is_some()) {
+    let reason = if routed.iter().any(|input| input.reason.is_some()) {
         "continue"
     } else {
         "initial"
     };
     let mut text = if routed
         .iter()
-        .any(|input| input.feedback.is_some() || input.response.is_some())
+        .any(|input| input.feedback.is_some() || input.reason.is_some())
     {
         crate::port_delivery::render_inputs(&routed)
     } else {

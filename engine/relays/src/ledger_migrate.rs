@@ -215,6 +215,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         changed |= rename_card_event(&mut event, "type")?;
         changed |= rename_relay_words(&mut event, "type")?;
         changed |= rename_codes(&mut event);
+        changed |= rename_fields(&mut event)?;
         changed |= rename_user_words(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
@@ -471,6 +472,31 @@ fn rename_codes(event: &mut Value) -> bool {
             .get_mut("code")
             .is_some_and(|code| swap(code, &CODES))
     })
+}
+
+/// Renamed fields, wherever a recorded object holds one whose value has a
+/// field that says it is the one meant: (old, new, that field). A routed
+/// input's gate response is its reason since ahjo-biq.38.10.
+const FIELDS: [(&str, &str, &str); 1] = [("response", "reason", "decided_by")];
+
+fn rename_fields(event: &mut Value) -> io::Result<bool> {
+    let mut refused = None;
+    let changed = each_recorded_object(event, &mut |fields| {
+        let mut changed = false;
+        for (old, new, holds) in FIELDS {
+            if fields
+                .get(old)
+                .is_some_and(|value| value.get(holds).is_some())
+            {
+                match rename_json_field(fields, old, new) {
+                    Ok(renamed) => changed |= renamed,
+                    Err(error) => refused = Some(error),
+                }
+            }
+        }
+        changed
+    });
+    refused.map_or(Ok(changed), Err)
 }
 
 /// Fields that name who acted.
@@ -1031,6 +1057,48 @@ mod tests {
         assert_eq!(events[2]["type"], "user_verdict_recorded");
         assert_eq!(events[2]["data"]["reason"], "human_verdict_recorded");
         assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_routed_inputs_gate_response_becomes_its_reason_once() {
+        let approved = r#"{"gate_id":"gate_review","gate_attempt":2,"requested_seq":4,"decided_by":"user","text":"ship it","original_text":"v2","earlier":{"gate_id":"gate_review","gate_attempt":1,"requested_seq":2,"decided_by":"user","text":"close","original_text":"v1"}}"#;
+        let ledger = [
+            format!(
+                r#"{{"seq":5,"type":"gate_verdict","gate_id":"gate_review","data":{{"route_port":"pass","reason":"fine","input_ref":{{"text":"v2","to_port_id":"in","response":{approved}}}}}}}"#
+            ),
+            format!(
+                r#"{{"seq":6,"type":"card_started","card_id":"step_ship","data":{{"input_refs":[{{"text":"v2","response":{approved}}}],"inputs":{{"response":{approved}}}}}}}"#
+            ),
+            r#"{"seq":7,"type":"error","data":{"response":"a harness said this"}}"#.to_owned(),
+        ]
+        .join("\n");
+        let upgraded = upgrade_ledger(&ledger).unwrap().unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for input in [
+            &events[0]["data"]["input_ref"],
+            &events[1]["data"]["input_refs"][0],
+        ] {
+            assert!(input.get("response").is_none(), "{input}");
+            let input: crate::RoutedInput = serde_json::from_value(input.clone()).unwrap();
+            let reason = input.reason.unwrap();
+            assert_eq!(
+                (reason.decided_by.as_str(), reason.text.as_str()),
+                ("user", "ship it")
+            );
+            assert_eq!(reason.earlier.unwrap().text, "close");
+        }
+        assert_eq!(events[0]["data"]["reason"], "fine");
+        assert!(events[1]["data"]["inputs"]["response"].is_object());
+        assert_eq!(events[2]["data"]["response"], "a harness said this");
+        assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+
+        let both = format!(
+            r#"{{"type":"gate_verdict","data":{{"input_ref":{{"reason":{{}},"response":{approved}}}}}}}"#
+        );
+        assert!(upgrade_ledger(&both).is_err());
     }
 
     #[test]

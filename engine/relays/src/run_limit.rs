@@ -200,11 +200,11 @@ pub(crate) fn resume_refusal(policy: &str, grant: bool, pick_best: bool) -> Opti
         )
     } else if !grant && policy == "grant_or_pick" {
         Some(
-            "this run stopped at a spent limit: resume it with --grant to give one more round or the card's time or tokens again, or with --pick-best to take the best attempt its gate judged and go on",
+            "this run stopped at a spent limit: resume it with --grant to give one more attempt or the card's time or tokens again, or with --pick-best to take the best attempt its gate judged and go on",
         )
     } else if !grant && needs_grant {
         Some(
-            "this run stopped at a spent limit: resume it with --grant to give one more round or the card's time or tokens again",
+            "this run stopped at a spent limit: resume it with --grant to give one more attempt or the card's time or tokens again",
         )
     } else {
         None

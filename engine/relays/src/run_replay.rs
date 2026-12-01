@@ -1,6 +1,6 @@
 //! Rebuild pending deliveries and open work in ledger order.
 use crate::graph::{endpoint_card, endpoint_port, judge_chain, outgoing, outgoing_from_port};
-use crate::{GateFeedback, GateResponse, RoutedInput, RunEvent, merge_port_inputs};
+use crate::{GateFeedback, GateReason, RoutedInput, RunEvent, merge_port_inputs};
 use ahjo_relay_model::{PublicOrigin, Relay};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -213,7 +213,7 @@ impl Replay {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
                             if !text.is_empty() {
-                                next.response = Some(Box::new(GateResponse {
+                                next.reason = Some(Box::new(GateReason {
                                     gate_id: event.gate_id.clone(),
                                     gate_attempt: event.attempt,
                                     requested_seq: seq,
@@ -228,7 +228,7 @@ impl Replay {
                                     original_ref: input.r#ref.clone(),
                                     original_text: input.text.clone(),
                                     original_kind: input.kind.clone(),
-                                    earlier: input.response.clone(),
+                                    earlier: input.reason.clone(),
                                 }));
                             }
                         }
@@ -528,9 +528,9 @@ mod tests {
         );
         verdict.gate_id = "gate".into();
         let replay = Replay::read(&relay, &[decision, verdict]);
-        let response = replay.ports["work"]["in"].0.response.as_ref().unwrap();
-        assert_eq!(response.decided_by, "agent:alice");
-        assert_eq!(response.text, "approved");
+        let reason = replay.ports["work"]["in"].0.reason.as_ref().unwrap();
+        assert_eq!(reason.decided_by, "agent:alice");
+        assert_eq!(reason.text, "approved");
     }
     #[test]
     fn routing_an_old_user_verdict_keeps_a_newer_evaluation_open() {

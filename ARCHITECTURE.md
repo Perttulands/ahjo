@@ -92,7 +92,10 @@ The words and what they mean are in `GLOSSARY.md`.
 
 - A word keeps the same name in the CLI, in the stored file and on the screen.
   Only the casing changes, as in `issue_id` and `--issue-id`.
-- New code, schema fields and command names use only glossary words.
+- New code, schema fields and command names use only glossary words. A test
+  (`bin/ahjo/tests/words`) keeps the words under _Avoid_ out of the docs,
+  skills, help, tool descriptions and app strings; a word that keeps another
+  sense has a rule there saying where it is still wrong.
 - When you change code that uses an old word, rename that word everywhere.
 - A stored file's schema number changes when a field is renamed or a field's
   meaning changes, with an upgrade that moves older files on. An added

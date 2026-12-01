@@ -392,7 +392,7 @@ pub enum RelayChange {
         /// The id of the step or Input card the limit covers.
         #[serde(default, deserialize_with = "default_on_null")]
         scope: String,
-        /// The round cap.
+        /// The attempt cap.
         #[serde(skip_serializing_if = "Option::is_none")]
         attempts: Option<i64>,
         /// The time cap in seconds.
@@ -506,7 +506,7 @@ pub struct LimitUpdate {
     /// The id of the step or Input card the limit covers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    /// The round cap.
+    /// The attempt cap.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attempts: Option<i64>,
     /// The time cap in seconds.

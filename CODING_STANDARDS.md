@@ -20,10 +20,12 @@ Skip the mechanical rules in a review. Automatic checks already cover them:
 
 - `cargo fmt`, and Clippy with `-D warnings`.
 - The tests in `bin/ahjo/tests`. `layout.rs` checks dependency direction,
-  hand-built scroll areas, popups, overlays and outside presses, and type
+  hand-built scroll areas, popups, layers and outside presses, and type
   sizes, corners and colours written as literal numbers. `areas.rs` checks
-  command registration, verbs, retired words in command and schema names, and
-  that a skill names every command.
+  command registration, verbs, retired words in command and schema names,
+  that a skill names every command, and (`tests/words`) that no word under
+  _Avoid_ in either glossary is in the docs, skills, help, tool descriptions
+  or app strings.
 - A handler's failure is typed as `kit/core`'s error.
 
 ## Names

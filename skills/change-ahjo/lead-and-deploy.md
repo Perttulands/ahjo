@@ -219,7 +219,7 @@ place and backtrace; the `.pdb` files in `C:\Users\pertt\ahjo-build\target\relea
 Windows programs are not on this host's `PATH`; `W=/mnt/c/Windows/System32`.
 
 WSL runs in Windows session 0, where a started window never shows. To start
-an app on the user's desktop (only when they ask), use a one-off scheduled task, then delete it:
+an app on the user's desktop (only when they ask), use a one-off job in Windows Task Scheduler, then delete it:
 
 ```sh
 $W/schtasks.exe /Create /F /TN ahjo-swarm-start /SC ONCE /ST 23:59 /IT /TR "C:\Users\pertt\AppData\Local\Ahjo\ahjo-swarm.exe"

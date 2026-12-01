@@ -49,8 +49,8 @@ pub struct RunStart {
 pub struct ResumeRequest {
     pub mode: ResumeMode,
     pub take_fail: bool,
-    /// Give the Limit card a spent limit stopped one more allowance: a
-    /// round, or the card's time or tokens again.
+    /// Give the Limit card a spent limit stopped one more allowance: an
+    /// attempt, or the card's time or tokens again.
     pub grant: bool,
     /// Pick the best attempt the spent step's gate judged, and go on.
     pub pick_best: bool,

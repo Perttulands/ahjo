@@ -12,7 +12,7 @@
 //! and marked in the shared finder ([`ahjo_app_kit::widgets::finder`]):
 //! Enter takes the lit one, Tab marks another. Enter in the message sends
 //! (paste and submit), Shift+Enter breaks the line, Ctrl+Enter or Paste
-//! only pastes. Files dropped on the drawer (from the computer, or from
+//! only pastes. Files dropped on the panel (from the computer, or from
 //! Files) or attached land on each target's node and their paths follow
 //! the message; a file already on that node goes as its own path. "New
 //! agent…" launches one and pastes the message into it without
@@ -22,12 +22,12 @@
 //! every key, Escape included, while Send stays open with its draft, and a
 //! click back in it goes on with it.
 //!
-//! A send that arrived everywhere closes the drawer; where one failed the
-//! drawer stays, keeps only the sessions it did not reach and says why for
+//! A send that arrived everywhere closes the panel; where one failed the
+//! panel stays, keeps only the sessions it did not reach and says why for
 //! each. Where the reason is a rule rather than a failure (a shell would
 //! run the line naming a session; an outcome unknown might have arrived),
 //! the user can send anyway, by the button beside the line or Alt+Enter
-//! from anywhere in the drawer. The rules are `store::send`'s.
+//! from anywhere in the panel. The rules are `store::send`'s.
 
 use super::launcher::SEND;
 use super::page::Terminals;
@@ -57,7 +57,7 @@ const AGENTS: &str = "agents";
 const SHELLS: &str = "shells";
 const WAITING: &str = "waiting";
 
-/// The drawer's state besides its fields: what it hands over and how the
+/// The panel's state besides its fields: what it hands over and how the
 /// last send went.
 #[derive(Default)]
 pub struct Draft {
@@ -86,16 +86,16 @@ pub struct Draft {
     pub new_agent: bool,
     /// Explicitly chosen pane; absent means the target tile's pane.
     pub pane: Option<u32>,
-    /// The drawer's launch, by node and request, awaiting its session.
+    /// The panel's launch, by node and request, awaiting its session.
     pub launch: Option<(String, u32)>,
-    /// The drawer's launched session (node, id), awaiting its first pane.
+    /// The panel's launched session (node, id), awaiting its first pane.
     pub waiting: Option<(String, String)>,
     /// The sends in flight, by request, each with its session, whether it
     /// was a launch's paste, and whether it presses Enter.
     pub sending: Vec<(u32, Key, bool, bool)>,
     /// Files being written on the target's node.
     pub uploading: bool,
-    /// The focused window's grid as the drawer opened, for its launch.
+    /// The focused window's grid as the panel opened, for its launch.
     pub launch_grid: Option<super::page::Grid>,
 }
 
@@ -245,7 +245,7 @@ impl Terminals {
         self.show_in_panel(surface::SEND, window, cx);
     }
 
-    /// The user came back to the drawer: the keyboard goes to the
+    /// The user came back to the panel: the keyboard goes to the
     /// message, or to the sessions while none is picked.
     pub(super) fn send_resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.in_panel(surface::SEND, cx) {
@@ -466,7 +466,7 @@ impl Terminals {
     }
 
     /// Nothing is in flight any more: everywhere reached closes the
-    /// drawer; otherwise it stays with the sessions not reached and why.
+    /// panel; otherwise it stays with the sessions not reached and why.
     fn settle(&mut self, enter: bool, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -550,12 +550,12 @@ impl Terminals {
         cx.notify();
     }
 
-    /// The drawer's launcher asked `node` for a session (request `id`).
+    /// The panel's launcher asked `node` for a session (request `id`).
     pub fn send_launching(&mut self, node: &str, id: u32) {
         self.send.launch = Some((node.to_string(), id));
     }
 
-    /// A launch answered: the drawer's own pastes its message, unsubmitted.
+    /// A launch answered: the panel's own pastes its message, unsubmitted.
     pub(super) fn send_launched(
         &mut self,
         node: &str,
@@ -593,7 +593,7 @@ impl Terminals {
         self.deliver(vec![key], enter, true, cx);
     }
 
-    /// Files from this computer, dropped on the drawer or picked.
+    /// Files from this computer, dropped on the panel or picked.
     fn send_attach(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         for p in paths {
             if p.is_dir() {
@@ -739,7 +739,7 @@ impl Terminals {
                 .child(
                     kit::button(&t, "send-attach", "Attach…", Kind::Quiet)
                         .flex_none()
-                        .tooltip(kit::tip("Or drop or paste files on the drawer"))
+                        .tooltip(kit::tip("Or drop or paste files on the panel"))
                         .on_click(
                             cx.listener(|s, _: &ClickEvent, window, cx| s.pick_files(window, cx)),
                         ),
@@ -933,7 +933,7 @@ impl Terminals {
         cx.notify();
     }
 
-    /// Alt+Enter anywhere in the drawer is the button beside the
+    /// Alt+Enter anywhere in the panel is the button beside the
     /// reference: Send anyway, or Leave it out.
     fn anyway_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &e.keystroke;
@@ -986,7 +986,7 @@ impl Terminals {
         out
     }
 
-    /// Whom it goes to, named where the drawer starts: what Enter sends
+    /// Whom it goes to, named where the panel starts: what Enter sends
     /// to, each with a way to take it off.
     fn render_send_aimed(&self, t: &crate::theme::Theme, cx: &mut Context<Self>) -> gpui::Div {
         let line = div()

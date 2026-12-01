@@ -26,7 +26,7 @@ pub struct GateFeedback {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "snake_case")]
-pub struct GateResponse {
+pub struct GateReason {
     pub gate_id: String,
     pub gate_attempt: i64,
     pub requested_seq: u64,
@@ -37,7 +37,7 @@ pub struct GateResponse {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub original_kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub earlier: Option<Box<GateResponse>>,
+    pub earlier: Option<Box<GateReason>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ pub struct RoutedInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feedback: Option<Box<GateFeedback>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub response: Option<Box<GateResponse>>,
+    pub reason: Option<Box<GateReason>>,
     pub edge_id: String,
     pub from_card_id: String,
     pub from_port_id: String,
@@ -72,14 +72,14 @@ fn chain_feedback(
         }
     }
 }
-fn chain_response(
-    newest: Option<Box<GateResponse>>,
-    earlier: Option<Box<GateResponse>>,
-) -> Option<Box<GateResponse>> {
+fn chain_reason(
+    newest: Option<Box<GateReason>>,
+    earlier: Option<Box<GateReason>>,
+) -> Option<Box<GateReason>> {
     match newest {
         None => earlier,
         Some(mut value) => {
-            value.earlier = chain_response(value.earlier.take(), earlier);
+            value.earlier = chain_reason(value.earlier.take(), earlier);
             Some(value)
         }
     }
@@ -90,10 +90,10 @@ fn chain_response(
 pub fn merge_port_inputs(mut older: RoutedInput, mut newer: RoutedInput) -> RoutedInput {
     let keep_older_work = newer.feedback.is_some() && older.feedback.is_none();
     let feedback = chain_feedback(newer.feedback.take(), older.feedback.take());
-    let response = chain_response(newer.response.take(), older.response.take());
+    let reason = chain_reason(newer.reason.take(), older.reason.take());
     let mut result = if keep_older_work { older } else { newer };
     result.feedback = feedback;
-    result.response = response;
+    result.reason = reason;
     result
 }
 
@@ -126,8 +126,8 @@ pub(crate) fn render_inputs(inputs: &[RoutedInput]) -> String {
             );
             feedback = item.earlier.as_deref();
         }
-        let mut response = input.response.as_deref();
-        while let Some(item) = response {
+        let mut reason = input.reason.as_deref();
+        while let Some(item) = reason {
             let _ = write!(
                 text,
                 "\nuser verdict from {}, attempt {}:\nverdict: pass\ndecided by: {}\nreason:\n{}\napproved input ref: {}\napproved input: {}\n\n",
@@ -138,7 +138,7 @@ pub(crate) fn render_inputs(inputs: &[RoutedInput]) -> String {
                 item.original_ref,
                 item.original_text
             );
-            response = item.earlier.as_deref();
+            reason = item.earlier.as_deref();
         }
     }
     text
@@ -151,7 +151,7 @@ mod tests {
     fn send_back_keeps_unread_work_and_chains_annotations() {
         let old = RoutedInput {
             text: "new work".into(),
-            response: Some(Box::new(GateResponse {
+            reason: Some(Box::new(GateReason {
                 text: "first".into(),
                 ..Default::default()
             })),
@@ -163,7 +163,7 @@ mod tests {
                 reason: "fix".into(),
                 ..Default::default()
             })),
-            response: Some(Box::new(GateResponse {
+            reason: Some(Box::new(GateReason {
                 text: "second".into(),
                 ..Default::default()
             })),
@@ -172,15 +172,15 @@ mod tests {
         let result = merge_port_inputs(old, sent_back);
         assert_eq!(result.text, "new work");
         assert_eq!(result.feedback.unwrap().reason, "fix");
-        let response = result.response.unwrap();
-        assert_eq!(response.text, "second");
-        assert_eq!(response.earlier.unwrap().text, "first");
+        let reason = result.reason.unwrap();
+        assert_eq!(reason.text, "second");
+        assert_eq!(reason.earlier.unwrap().text, "first");
     }
     #[test]
-    fn newer_work_keeps_each_response_bound_to_what_was_approved() {
+    fn newer_work_keeps_each_reason_bound_to_what_was_approved() {
         let older = RoutedInput {
             text: "old work".into(),
-            response: Some(Box::new(GateResponse {
+            reason: Some(Box::new(GateReason {
                 text: "first answer".into(),
                 original_text: "old work".into(),
                 ..Default::default()
@@ -189,7 +189,7 @@ mod tests {
         };
         let newer = RoutedInput {
             text: "new work".into(),
-            response: Some(Box::new(GateResponse {
+            reason: Some(Box::new(GateReason {
                 text: "second answer".into(),
                 original_text: "new work".into(),
                 ..Default::default()
@@ -198,8 +198,8 @@ mod tests {
         };
         let merged = merge_port_inputs(older, newer);
         assert_eq!(merged.text, "new work");
-        let response = merged.response.unwrap();
-        assert_eq!(response.original_text, "new work");
-        assert_eq!(response.earlier.unwrap().original_text, "old work");
+        let reason = merged.reason.unwrap();
+        assert_eq!(reason.original_text, "new work");
+        assert_eq!(reason.earlier.unwrap().original_text, "old work");
     }
 }

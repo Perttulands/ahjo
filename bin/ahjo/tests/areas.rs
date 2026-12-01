@@ -1,7 +1,9 @@
 //! The node's real list of areas holds together: no two share a name, a
 //! frame kind or a command, none takes a reserved kind or one of the
-//! binary's own verbs, `ahjo kinds` prints who owns which kinds, and the
-//! shipped skill names every command. A scratch node supplies the schemas.
+//! binary's own verbs, `ahjo kinds` prints who owns which kinds, the
+//! shipped skill names every command, and no word the glossaries avoid is in
+//! what people and agents read (`words`). A scratch node supplies the
+//! schemas, the help and the tools' descriptions.
 
 use std::collections::BTreeMap;
 #[cfg(unix)]
@@ -16,6 +18,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use ahjo_node_kit::listing;
+
+mod words;
 
 #[test]
 fn the_listed_areas_do_not_conflict() {
@@ -373,15 +377,11 @@ fn unsatisfiable(at: &str, schema: &Value, found: &mut Vec<String>) {
     }
 }
 
-/// Every tool the whole node serves, on `/mcp` and in each tool set, takes
-/// arguments a client can give and says whether it changes anything. A
-/// fresh node is the hard case: no other users, no folders, no relays.
+/// A node of the test's own with its own tmux server, no other users, no
+/// folders and no relays; `None` where there is no tmux.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {
-    let Some(tmux) = Server::start_in("ahjo-schemas") else {
-        return;
-    };
+fn fresh_node(label: &str) -> Option<(Server, Node)> {
+    let tmux = Server::start_in(label)?;
     let config = tmux.dir().join("config.toml");
     std::fs::write(
         &config,
@@ -401,6 +401,100 @@ async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {
         .env("XDG_DATA_HOME", tmux.dir().join("data"))
         .env("XDG_STATE_HOME", tmux.dir().join("state"));
     let node = Node::start(&mut command, "127.0.0.1:0".parse().unwrap());
+    Some((tmux, node))
+}
+
+/// What the CLI's help and every MCP tool say, their arguments' and answers'
+/// descriptions and each tool set's instructions included, uses the
+/// glossary's words (`words`).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn help_and_tool_descriptions_say_the_glossary_words() {
+    let Some((tmux, node)) = fresh_node("ahjo-words") else {
+        return;
+    };
+    let mut check = words::Check::new();
+    for args in [&["help"][..], &["help", "--all"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ahjo"))
+            .args(args)
+            .arg("--node")
+            .arg(node.address.to_string())
+            .env("HOME", tmux.dir())
+            .env("XDG_CONFIG_HOME", tmux.dir().join("xdg"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let help = String::from_utf8(out.stdout).unwrap();
+        check.text(&format!("ahjo {}", args.join(" ")), 1, &help);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let paths = std::iter::once("/mcp".to_owned()).chain(
+        ahjo::TOOL_SETS
+            .iter()
+            .map(|set| format!("/mcp/{}", set.name)),
+    );
+    for path in paths {
+        let listed = rpc(node.address, &path, "tools/list").await;
+        for tool in listed["tools"].as_array().unwrap() {
+            let name = format!("{path} {}", tool["name"].as_str().unwrap());
+            descriptions(&name, tool, &mut seen, &mut check);
+        }
+        let said = rpc(node.address, &path, "initialize").await;
+        check.text(&path, 1, said["instructions"].as_str().unwrap_or_default());
+    }
+    assert!(
+        seen.len() > 100,
+        "too few descriptions read: {}",
+        seen.len()
+    );
+    let found = check.finish(&["ahjo", "/mcp"]);
+    assert!(
+        found.is_empty(),
+        "{} found:\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
+
+/// Checks each title and description in `value` once, wherever it stands.
+#[cfg(unix)]
+fn descriptions(
+    at: &str,
+    value: &Value,
+    seen: &mut std::collections::BTreeSet<String>,
+    check: &mut words::Check,
+) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                match value.as_str() {
+                    Some(text) if matches!(key.as_str(), "title" | "description") => {
+                        if seen.insert(text.to_owned()) {
+                            check.text(at, 1, text);
+                        }
+                    }
+                    _ => descriptions(at, value, seen, check),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                descriptions(at, item, seen, check);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every tool the whole node serves, on `/mcp` and in each tool set, takes
+/// arguments a client can give and says whether it changes anything. A
+/// fresh node is the hard case: no other users, no folders, no relays.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {
+    let Some((_tmux, node)) = fresh_node("ahjo-schemas") else {
+        return;
+    };
     let mut found = Vec::new();
     let paths = std::iter::once("/mcp".to_owned()).chain(
         ahjo::TOOL_SETS

@@ -93,7 +93,7 @@ fn requests_read_back_whole() {
     assert_eq!(start.known_machines, None);
     let resume = reads_back::<ResumeRequest>(json!({
         "mode": "redispatch", "take_fail": false, "grant": true, "pick_best": false,
-        "reason": "one more round", "actor": "user"
+        "reason": "one more attempt", "actor": "user"
     }));
     assert_eq!(resume.mode, ResumeMode::Redispatch);
     let verdict = reads_back::<UserVerdict>(json!({
