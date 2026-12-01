@@ -163,12 +163,15 @@ pub(super) enum Nudge {
 pub(super) struct Reminders {
     quiet_since: Option<Instant>,
     pub sent: usize,
+    /// The grace when the harness recorded the turn's end.
+    ended_grace: Duration,
 }
 impl Reminders {
-    pub fn new(sent: usize) -> Self {
+    pub fn new(sent: usize, ended_grace: Duration) -> Self {
         Self {
             quiet_since: None,
             sent,
+            ended_grace,
         }
     }
     pub fn observe(
@@ -183,7 +186,7 @@ impl Reminders {
             return None;
         }
         let since = *self.quiet_since.get_or_insert(now);
-        let grace = if ended { ENDED_GRACE } else { QUIET_GRACE };
+        let grace = if ended { self.ended_grace } else { QUIET_GRACE };
         if now.saturating_duration_since(since) < grace {
             return None;
         }
@@ -256,7 +259,7 @@ mod tests {
     fn a_seat_that_stops_without_its_done_line_is_reminded_twice_then_given_up() {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        let mut nudge = Reminders::new(0);
+        let mut nudge = Reminders::new(0, ENDED_GRACE);
         // Its harness recorded the end of the turn: the grace is short.
         assert_eq!(nudge.observe(true, true, false, at(0)), None);
         assert_eq!(nudge.observe(true, true, false, at(19)), None);
@@ -355,19 +358,19 @@ mod tests {
     fn a_quiet_screen_alone_waits_longer_and_a_working_seat_is_never_nudged() {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        let mut nudge = Reminders::new(0);
+        let mut nudge = Reminders::new(0, ENDED_GRACE);
         assert_eq!(nudge.observe(true, false, false, at(0)), None);
         assert_eq!(nudge.observe(true, false, false, at(119)), None);
         assert_eq!(
             nudge.observe(true, false, false, at(120)),
             Some(Nudge::Remind)
         );
-        let mut working = Reminders::new(0);
+        let mut working = Reminders::new(0, ENDED_GRACE);
         for s in 0..1000 {
             assert_eq!(working.observe(s % 2 == 0, false, s % 2 == 1, at(s)), None);
         }
         // After a restart the reminders already sent still count.
-        let mut resumed = Reminders::new(REMINDERS);
+        let mut resumed = Reminders::new(REMINDERS, ENDED_GRACE);
         assert_eq!(resumed.observe(true, true, false, at(0)), None);
         assert_eq!(
             resumed.observe(true, true, false, at(20)),

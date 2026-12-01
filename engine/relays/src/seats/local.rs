@@ -22,6 +22,9 @@ pub struct LocalSeats {
     pub(super) running:
         Arc<std::sync::Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>>,
     pub(super) runtime: tokio::runtime::Handle,
+    /// How long an agent whose harness recorded the end of its turn may sit
+    /// without its done line before each reminder.
+    pub(super) reminder_grace: std::time::Duration,
 }
 impl LocalSeats {
     pub fn new(
@@ -41,7 +44,14 @@ impl LocalSeats {
             kept: Default::default(),
             running: Default::default(),
             runtime: tokio::runtime::Handle::current(),
+            reminder_grace: super::state::ENDED_GRACE,
         }
+    }
+    /// A shorter wait before each reminder, for tests that follow a seat to
+    /// where it is given up.
+    pub fn with_reminder_grace(mut self, grace: std::time::Duration) -> Self {
+        self.reminder_grace = grace;
+        self
     }
     /// The checkouts this node makes turn worktrees from, for steps other
     /// coordinators place here.

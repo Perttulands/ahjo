@@ -118,6 +118,46 @@ fn a_turn_that_ended_without_the_done_line_keeps_the_agent_s_last_reply() {
         assert_eq!(turn.last_reply, "hello", "{id}");
     }
 
+    // A turn background work ended keeps the reply that ended the turn, not
+    // what was said as the work started.
+    let temp = std::env::temp_dir().join(format!("ahjo-qgx-claude-{}", std::process::id()));
+    fs::create_dir_all(&temp).unwrap();
+    let path = temp.join("session.jsonl");
+    let row = |body: serde_json::Value| {
+        let mut row = serde_json::json!({"cwd":"/work","sessionId":"claude-qgx","timestamp":"2026-12-01T10:00:00Z"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        row.to_string()
+    };
+    let p = pointer("background", path.clone());
+    let rows = [
+        row(
+            serde_json::json!({"type":"user","origin":{"kind":"human"},"promptSource":"typed","message":{"role":"user","content":p.text}}),
+        ),
+        row(
+            serde_json::json!({"type":"assistant","message":{"role":"assistant","model":"claude-opus-5","stop_reason":"tool_use","content":[
+            {"type":"text","text":"Starting the build in the background."},
+            {"type":"tool_use","id":"toolu_qgx","name":"Bash","input":{"command":"make","run_in_background":true}}]}}),
+        ),
+        row(
+            serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_qgx","content":"started"}]}}),
+        ),
+        row(
+            serde_json::json!({"type":"assistant","message":{"role":"assistant","model":"claude-opus-5","stop_reason":"end_turn","content":[{"type":"text","text":"Should I wait for the build, or go on?"}]}}),
+        ),
+        row(
+            serde_json::json!({"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>qgx</task-id>\n<tool-use-id>toolu_qgx</tool-use-id>\n<status>completed</status>\n</task-notification>"}),
+        ),
+    ];
+    fs::write(&path, rows.join("\n") + "\n").unwrap();
+    let turn = Claude
+        .turn(&TranscriptRoots::default(), &p, "run_fixture")
+        .unwrap();
+    assert_eq!(turn.state, TurnState::EndedWithoutSentinel, "{turn:?}");
+    assert_eq!(turn.last_reply, "Should I wait for the build, or go on?");
+    fs::remove_dir_all(temp).unwrap();
+
     let question = "Should I free host memory, or will you?";
     let temp = std::env::temp_dir().join(format!("ahjo-qgx-pi-{}", std::process::id()));
     fs::create_dir_all(&temp).unwrap();

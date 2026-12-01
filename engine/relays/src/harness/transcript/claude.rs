@@ -134,7 +134,6 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
         if body.is_empty() {
             continue;
         }
-        turn.last_reply.clone_from(&body);
         turn.state = TurnState::Pending;
         let stop = s(msg, "stop_reason");
         if matches_sentinel(&body, sentinel) && (stop.is_empty() || stop == "end_turn") {
@@ -142,6 +141,9 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
             return Ok(turn);
         }
         if stop == "end_turn" {
+            // What ended the turn, kept when background work that finishes
+            // later is what ends it.
+            turn.last_reply = body;
             turn.state = if pending.is_empty() {
                 TurnState::EndedWithoutSentinel
             } else {

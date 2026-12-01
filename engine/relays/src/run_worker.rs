@@ -112,7 +112,7 @@ pub fn execute(
             };
             let mut data = json!({"code":"coordinator_shutdown","reason":reason,"resume_allowed":true,"resume_policy":policy,"open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone();
             if !aborted_by.is_empty() {
-                data.insert("aborted_by".into(), aborted_by.into());
+                data.insert("aborted_by".into(), aborted_by.clone().into());
             }
             if let Some(step) = command {
                 data.insert("blocked_card_id".into(), step.into());
@@ -127,7 +127,14 @@ pub fn execute(
                 },
             ) {
                 eprintln!("ahjo: cannot record shutdown of run {id}: {e}");
-                *control.unrecorded.lock().unwrap() = Some(e.to_string());
+                *control.unrecorded.lock().unwrap() = Some(format!(
+                    "Ahjo stopped the run as it shut down but could not record where it stopped{}: {e}",
+                    if aborted_by.is_empty() {
+                        ""
+                    } else {
+                        ", or that it is being aborted"
+                    }
+                ));
             }
         }
         *done = true;
@@ -262,7 +269,9 @@ pub fn execute(
     };
     if let Err(e) = written {
         eprintln!("ahjo: cannot record run {id} outcome: {e}");
-        *control.unrecorded.lock().unwrap() = Some(e.to_string());
+        *control.unrecorded.lock().unwrap() = Some(format!(
+            "the run stopped, but Ahjo could not record how it ended: {e}"
+        ));
     }
     *done = true;
     control.finished.notify_all();

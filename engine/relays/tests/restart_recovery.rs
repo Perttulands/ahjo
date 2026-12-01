@@ -536,7 +536,7 @@ fn an_abort_after_the_node_stop_s_grace_is_kept() {
                 std::thread::spawn(move || c.abort(&id, "user", "not needed"))
             };
             let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
-            while !given.is_finished() && c.abort_recorded_by(&id).is_none() {
+            while !given.is_finished() && c.abort_requested_by(&id).is_none() {
                 assert!(Instant::now() < deadline, "the abort never answered");
                 std::thread::sleep(Duration::from_millis(5));
             }

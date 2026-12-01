@@ -24,6 +24,9 @@ pub struct TurnWatch<'a> {
     pub canceled: &'a AtomicBool,
     /// Reminders already sent to this dispatch, from its record.
     pub reminded: usize,
+    /// How long an ended turn may sit without its done line before each
+    /// reminder.
+    pub reminder_grace: Duration,
 }
 impl TurnWatch<'_> {
     /// The turn as it completed, with the model, effort and session its
@@ -46,6 +49,7 @@ impl TurnWatch<'_> {
             run_id,
             canceled,
             reminded,
+            reminder_grace,
         } = self;
         let pane = *pane;
         let kind = *kind;
@@ -55,7 +59,7 @@ impl TurnWatch<'_> {
             .updates;
         let mut acknowledged = false;
         let mut transcript_stamp: Option<(u64, Option<SystemTime>)> = None;
-        let mut nudges = super::state::Reminders::new(*reminded);
+        let mut nudges = super::state::Reminders::new(*reminded, *reminder_grace);
         let mut waits = super::state::WaitTracker::new(Instant::now());
         let mut unseen = super::state::Unseen::default();
         loop {

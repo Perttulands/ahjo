@@ -79,8 +79,8 @@ pub(crate) struct Control {
     /// Where a limit cut off a dispatch reattached before the worker began,
     /// the stop the worker ends the run with.
     pub limit: Mutex<Option<crate::run_limit::LimitStop>>,
-    /// Why the worker could not record how the run ended, for an abort
-    /// waiting on it to answer with.
+    /// What the worker could not record of how the run ended, and why, for
+    /// an abort waiting on it to answer with.
     pub unrecorded: Mutex<Option<String>>,
 }
 pub(crate) struct Inner {
@@ -711,9 +711,7 @@ impl Coordinator {
                         done = control.finished.wait(done).unwrap();
                     }
                     if let Some(error) = control.unrecorded.lock().unwrap().take() {
-                        return Err(io::Error::other(format!(
-                            "the abort could not be recorded: {error}"
-                        )));
+                        return Err(io::Error::other(error));
                     }
                 }
             }
@@ -754,10 +752,11 @@ impl Coordinator {
         })()
         .map_err(crate::error::io)
     }
-    /// Who aborted a run whose worker is still ending, once the abort is
-    /// recorded for it; for tests that need the moment between the two.
+    /// Who asked to abort a run whose worker is still ending, once the
+    /// worker holds the request in memory (before the ledger has it); for
+    /// tests that need that moment.
     #[doc(hidden)]
-    pub fn abort_recorded_by(&self, id: &str) -> Option<String> {
+    pub fn abort_requested_by(&self, id: &str) -> Option<String> {
         let control = self.inner.controls.lock().unwrap().get(id).cloned()?;
         let actor = control.actor.lock().unwrap().clone();
         (!actor.is_empty()).then_some(actor)

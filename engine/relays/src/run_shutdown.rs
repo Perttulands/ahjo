@@ -185,13 +185,12 @@ mod tests {
     fn an_abort_the_stopping_node_cannot_record_says_so() {
         let (root, c, id) = waiting_on_a_gate("shutdown-abort-unrecorded");
         stop_begins(&c, &id);
-        // The ledger cannot take another event.
-        let ledger = root.join("runs").join(format!("{id}.ndjson"));
-        std::fs::rename(&ledger, ledger.with_extension("aside")).unwrap();
-        std::fs::create_dir(&ledger).unwrap();
+        unwritable(&root, &id);
         let error = c.abort(&id, "user", "not needed").unwrap_err();
         assert!(
-            error.message.contains("the abort could not be recorded"),
+            error.message.starts_with(
+                "Ahjo stopped the run as it shut down but could not record where it stopped, or that it is being aborted: "
+            ),
             "{}",
             error.message
         );
@@ -199,6 +198,32 @@ mod tests {
             .unwrap();
         drop(c);
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+    /// Outside a shutdown too: the run's worker ends it for the abort, and
+    /// what it could not write comes back to whoever aborted.
+    #[test]
+    fn an_abort_whose_run_end_cannot_be_recorded_says_so() {
+        let (root, c, id) = waiting_on_a_gate("abort-unrecorded");
+        unwritable(&root, &id);
+        let error = c.abort(&id, "user", "not needed").unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("the run stopped, but Ahjo could not record how it ended: "),
+            "{}",
+            error.message
+        );
+        c.shutdown(Instant::now() + Duration::from_secs(10))
+            .unwrap();
+        drop(c);
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+    /// The run's ledger cannot take another event: a folder stands where it
+    /// was, which even root cannot append to.
+    fn unwritable(root: &std::path::Path, id: &str) {
+        let ledger = root.join("runs").join(format!("{id}.ndjson"));
+        std::fs::rename(&ledger, ledger.with_extension("aside")).unwrap();
+        std::fs::create_dir(&ledger).unwrap();
     }
     #[test]
     fn lock_acquisition_obeys_the_deadline() {

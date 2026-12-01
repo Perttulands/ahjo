@@ -168,6 +168,7 @@ impl LocalSeats {
                 .iter()
                 .filter(|event| event.kind == "seat_idle_recovery")
                 .count(),
+            reminder_grace: self.reminder_grace,
         };
         let report = std::sync::Mutex::new(&mut report);
         let turn = watch.wait(&mut pointer, |selected, turn| {
