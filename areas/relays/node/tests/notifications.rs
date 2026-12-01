@@ -63,10 +63,10 @@ async fn node_restart_does_not_resend_and_old_final_runs_are_ignored() {
     let base =
         include_str!("../../../../engine/relays/tests/parity/runs/relays/solo-lab.relay.toml");
     std::fs::write(folder.join("hello.relay.toml"), base).unwrap();
-    let human = base.replace("msn_hello", "msn_review").replace("slug = \"hello\"", "slug = \"review\"")
+    let review = base.replace("msn_hello", "msn_review").replace("slug = \"hello\"", "slug = \"review\"")
         .replace("[[end]]", "[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\ncriterion = \"Ready?\"\n\n[[end]]")
         .replace("to = \"end_done:in\"", "to = \"gate_review:in\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"");
-    std::fs::write(folder.join("review.relay.toml"), human).unwrap();
+    std::fs::write(folder.join("review.relay.toml"), review).unwrap();
     let first = start(&root, "").await;
     let old = cli(
         &first,

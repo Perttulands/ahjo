@@ -42,7 +42,7 @@ fn requests_and_responses_round_trip() {
 fn relay_layout_and_edit_responses_carry_the_stored_shapes() {
     let relay = Relay::parse(
         r#"
-schema = 8
+schema = 9
 id = "m"
 slug = "demo"
 rev = 2

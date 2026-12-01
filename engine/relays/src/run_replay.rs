@@ -120,7 +120,7 @@ impl Replay {
                         state.gathered.remove(&event.gate_id);
                     }
                 }
-                "human_input_requested" if crate::run_pick::is_pick(event) => {}
+                "user_input_requested" if crate::run_pick::is_pick(event) => {}
                 "gate_evaluating" => {
                     if let Some(queue) = state.queue.get_mut(&event.gate_id) {
                         queue.pop_front();
@@ -129,7 +129,7 @@ impl Replay {
                         .evaluating
                         .insert(event.gate_id.clone(), event.clone());
                 }
-                "human_input_requested" => {
+                "user_input_requested" => {
                     state.evaluating.remove(&event.gate_id);
                 }
                 "gate_verdict" => {
@@ -201,7 +201,7 @@ impl Replay {
                                 .and_then(|v| v.as_u64())
                                 .filter(|n| *n > 0)
                             && let Some(decision) = events.iter().find(|e| {
-                                e.kind == "human_verdict_recorded"
+                                e.kind == "user_verdict_recorded"
                                     && e.gate_id == event.gate_id
                                     && e.data.get("requested_seq").and_then(|v| v.as_u64())
                                         == Some(seq)
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(replay.ended[0].reason, "");
     }
     #[test]
-    fn routed_human_response_keeps_the_recorded_actor() {
+    fn routed_user_answer_keeps_the_recorded_actor() {
         let relay = Relay {
             gates: vec![Gate {
                 id: "gate".into(),
@@ -514,7 +514,7 @@ mod tests {
         };
         let mut decision = ev(
             2,
-            "human_verdict_recorded",
+            "user_verdict_recorded",
             "gate",
             json!({"requested_seq":1,"reason":"approved","decided_by":"agent:alice"}),
         );
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(response.text, "approved");
     }
     #[test]
-    fn routing_an_old_human_verdict_keeps_a_newer_evaluation_open() {
+    fn routing_an_old_user_verdict_keeps_a_newer_evaluation_open() {
         let relay = Relay {
             gates: vec![Gate {
                 id: "gate".into(),
@@ -550,12 +550,12 @@ mod tests {
             gate_event(1, "gate_evaluating", json!({"input_ref":{"text":"first"}})),
             gate_event(
                 2,
-                "human_input_requested",
+                "user_input_requested",
                 json!({"input_ref":{"text":"first"}}),
             ),
             gate_event(
                 3,
-                "human_verdict_recorded",
+                "user_verdict_recorded",
                 json!({"requested_seq":2,"verdict":"pass","reason":"ok"}),
             ),
             gate_event(4, "gate_evaluating", json!({"input_ref":{"text":"new"}})),

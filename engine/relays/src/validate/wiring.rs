@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::possessive;
 use crate::code_check::{code_check, code_check_names};
 use crate::graph::{self, Direction};
-use ahjo_relay_model::{Code, Finding, GATE_FAIL, GATE_PASS, Gate, GateKind, HumanChannel, Relay};
+use ahjo_relay_model::{Code, Finding, GATE_FAIL, GATE_PASS, Gate, GateKind, Relay, UserChannel};
 
 pub fn wire_findings(relay: &Relay) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -249,15 +249,15 @@ pub fn input_card_findings(relay: &Relay) -> Vec<Finding> {
 }
 
 /// User gates reached from a session-channel Input card cannot be served.
-pub fn unsupported_human_channels(relay: &Relay) -> Vec<Finding> {
+pub fn unsupported_user_channels(relay: &Relay) -> Vec<Finding> {
     let reached: std::collections::HashSet<String> = relay
         .input_cards
         .iter()
-        .filter(|card| card.human_channel == HumanChannel::Session)
+        .filter(|card| card.user_channel == UserChannel::Session)
         .flat_map(|card| graph::reachable(relay, &card.id))
         .collect();
     relay.gates.iter().filter(|gate| reached.contains(&gate.id) && gate.kinds.contains(&GateKind::User))
-        .map(|gate| Finding::new(Code::UnsupportedHumanChannel, &gate.id, format!("user gate {:?} uses a session channel, which is not supported; set the Input card channel to notify", gate.id)))
+        .map(|gate| Finding::new(Code::UnsupportedUserChannel, &gate.id, format!("user gate {:?} uses a session channel, which is not supported; set the Input card channel to notify", gate.id)))
         .collect()
 }
 
@@ -347,9 +347,9 @@ mod tests {
     #[test]
     fn several_steps_may_feed_a_gate_that_a_judge_or_you_decide() {
         let gathered = [("a:out", "gate:in"), ("b:out", "gate:in")];
-        let human = relay(vec![GateKind::User], &gathered);
-        assert!(wire_findings(&human).is_empty());
-        assert!(route_gaps(&human, &human.gates[0]).is_empty());
+        let user = relay(vec![GateKind::User], &gathered);
+        assert!(wire_findings(&user).is_empty());
+        assert!(route_gaps(&user, &user.gates[0]).is_empty());
         let code = relay(vec![GateKind::Code], &gathered);
         assert!(route_gaps(&code, &code.gates[0])[0].contains("a check cannot pick"));
         for mixed in [

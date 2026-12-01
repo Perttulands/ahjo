@@ -22,7 +22,7 @@ impl Coordinator {
                 let waiting = run.waiting_gates.iter().find(|g| g.gate_id == gate.id);
                 let answer = events.iter().rev().find(|e| {
                     e.gate_id == gate.id
-                        && (e.kind == "human_verdict_recorded" || e.kind == "gate_verdict")
+                        && (e.kind == "user_verdict_recorded" || e.kind == "gate_verdict")
                 });
                 let state = if let Some(waiting) = waiting {
                     GateState::Waiting {
@@ -35,7 +35,7 @@ impl Coordinator {
                         .and_then(Value::as_u64)
                         .and_then(|seq| {
                             events.iter().rev().find(|e| {
-                                e.kind == "human_verdict_recorded"
+                                e.kind == "user_verdict_recorded"
                                     && e.gate_id == gate.id
                                     && e.data.get("requested_seq").and_then(Value::as_u64)
                                         == Some(seq)

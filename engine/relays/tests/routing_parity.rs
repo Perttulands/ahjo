@@ -301,7 +301,7 @@ fn reattach_keeps_other_completed_dispatches_when_one_fails() {
 }
 
 #[test]
-fn restart_cuts_preserve_branch_and_human_gate_outcomes() {
+fn restart_cuts_preserve_branch_and_user_gate_outcomes() {
     use sha2::{Digest, Sha256};
     struct JudgeLab;
     impl ahjo_relay_engine::Executor for JudgeLab {
@@ -349,11 +349,11 @@ fn restart_cuts_preserve_branch_and_human_gate_outcomes() {
                 match c.record_verdict(
                     id,
                     &gate.gate_id,
-                    ahjo_relay_model::HumanVerdict {
+                    ahjo_relay_model::UserVerdict {
                         requested_seq: gate.requested_seq,
                         verdict: if retry
                             && !p.events.iter().any(|event| {
-                                event.kind == "human_verdict_recorded"
+                                event.kind == "user_verdict_recorded"
                                     && event.gate_id == gate.gate_id
                             }) {
                             "fail"
@@ -611,8 +611,8 @@ fn fan_out_runs_concurrently_and_join_waits_for_both() {
 }
 
 #[test]
-fn human_gate_records_and_routes_the_exact_request() {
-    use ahjo_relay_model::HumanVerdict;
+fn user_gate_records_and_routes_the_exact_request() {
+    use ahjo_relay_model::UserVerdict;
     let root = Scratch::new();
     let solo = include_str!("parity/runs/relays/solo-lab.relay.toml");
     let relay = solo.replace("to = \"end_done:in\"", "to = \"gate_review:in\"");
@@ -639,7 +639,7 @@ fn human_gate_records_and_routes_the_exact_request() {
         assert!(p.status != "blocked" && Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     };
-    let verdict = HumanVerdict {
+    let verdict = UserVerdict {
         requested_seq: request,
         verdict: "pass".into(),
         reason: " yes\n".into(),
@@ -663,7 +663,7 @@ fn human_gate_records_and_routes_the_exact_request() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let actual = normalized_ledger(&root, &id);
-    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/human-approve.ndjson")
+    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/user-approve.ndjson")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -671,13 +671,13 @@ fn human_gate_records_and_routes_the_exact_request() {
     run_support::assert_payload_parity(
         &root,
         &id,
-        include_str!("parity/runs/archon-ledgers/human-approve.payload.ndjson"),
+        include_str!("parity/runs/archon-ledgers/user-approve.payload.ndjson"),
     );
 }
 
 #[test]
-fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
-    use ahjo_relay_model::HumanVerdict;
+fn user_answer_routes_while_another_branch_runs_and_rejection_waits() {
+    use ahjo_relay_model::UserVerdict;
     for verdict in ["fail", "pass"] {
         for dispatch_before in [false, true] {
             let root = Scratch::new();
@@ -715,7 +715,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
                 .unwrap();
             let deadline = Instant::now() + Duration::from_secs(20);
             wait_for(&c, &id, "card_started", "fmn_other", deadline);
-            let requested = wait_for(&c, &id, "human_input_requested", "gate_review", deadline);
+            let requested = wait_for(&c, &id, "user_input_requested", "gate_review", deadline);
             if dispatch_before {
                 control.release("fmn_other", true, false);
                 wait_for(&c, &id, "seat_dispatch", "fmn_other", deadline);
@@ -723,7 +723,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
             c.record_verdict(
                 &id,
                 "gate_review",
-                HumanVerdict {
+                UserVerdict {
                     requested_seq: requested,
                     verdict: verdict.into(),
                     reason: if verdict == "fail" {
@@ -792,10 +792,10 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
             } else {
                 (
                     include_str!(
-                        "parity/runs/archon-ledgers/human-approve-while-other-step-works.ndjson"
+                        "parity/runs/archon-ledgers/user-approve-while-other-step-works.ndjson"
                     ),
                     include_str!(
-                        "parity/runs/archon-ledgers/human-approve-while-other-step-works.payload.ndjson"
+                        "parity/runs/archon-ledgers/user-approve-while-other-step-works.payload.ndjson"
                     ),
                 )
             };
@@ -810,7 +810,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
 }
 
 #[test]
-fn a_newer_human_request_makes_the_old_sequence_stale() {
+fn a_newer_user_request_makes_the_old_sequence_stale() {
     let root = Scratch::new();
     let solo = include_str!("parity/runs/relays/solo-lab.relay.toml");
     let other = solo
@@ -867,7 +867,7 @@ fn a_newer_human_request_makes_the_old_sequence_stale() {
         .record_verdict(
             &id,
             "gate_review",
-            ahjo_relay_model::HumanVerdict {
+            ahjo_relay_model::UserVerdict {
                 requested_seq: first,
                 verdict: "pass".into(),
                 ..Default::default()
@@ -878,7 +878,7 @@ fn a_newer_human_request_makes_the_old_sequence_stale() {
     c.record_verdict(
         &id,
         "gate_review",
-        ahjo_relay_model::HumanVerdict {
+        ahjo_relay_model::UserVerdict {
             requested_seq: second,
             verdict: "pass".into(),
             ..Default::default()
@@ -894,7 +894,7 @@ fn a_newer_human_request_makes_the_old_sequence_stale() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/human-stale-409.ndjson")
+    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/user-stale-409.ndjson")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -902,12 +902,12 @@ fn a_newer_human_request_makes_the_old_sequence_stale() {
     run_support::assert_payload_parity(
         &root,
         &id,
-        include_str!("parity/runs/archon-ledgers/human-stale-409.payload.ndjson"),
+        include_str!("parity/runs/archon-ledgers/user-stale-409.payload.ndjson"),
     );
 }
 
 #[test]
-fn separate_human_gates_can_be_answered_in_either_order() {
+fn separate_user_gates_can_be_answered_in_either_order() {
     let root = Scratch::new();
     let solo = include_str!("parity/runs/relays/solo-lab.relay.toml");
     let other = solo
@@ -947,7 +947,7 @@ fn separate_human_gates_can_be_answered_in_either_order() {
         c.record_verdict(
             &id,
             &gate.gate_id,
-            ahjo_relay_model::HumanVerdict {
+            ahjo_relay_model::UserVerdict {
                 requested_seq: gate.requested_seq,
                 verdict: "pass".into(),
                 ..Default::default()
@@ -993,9 +993,9 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             "archon-lab-issue:400ms Return a short result",
         );
     let relay = format!(
-        "{}\n[[step]]{judge}\n[[step]]{other}\n[[gate]]\nid = \"gate_human\"\ntitle = \"Human\"\nkinds = [\"user\"]\n",
+        "{}\n[[step]]{judge}\n[[step]]{other}\n[[gate]]\nid = \"gate_user\"\ntitle = \"User\"\nkinds = [\"user\"]\n",
         gated_relay("kinds = [\"judge\"]")
-    ) + "\n[[wire]]\nid = \"edge_judge\"\nfrom = \"gate_review:judge\"\nto = \"fmn_judge:port_in\"\n[[wire]]\nid = \"edge_return\"\nfrom = \"fmn_judge:port_out\"\nto = \"gate_review:judge\"\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_human\"\nfrom = \"fmn_other:port_out\"\nto = \"gate_human:in\"\n[[wire]]\nid = \"edge_human_pass\"\nfrom = \"gate_human:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_human_fail\"\nfrom = \"gate_human:fail\"\nto = \"end_rejected:in\"\n";
+    ) + "\n[[wire]]\nid = \"edge_judge\"\nfrom = \"gate_review:judge\"\nto = \"fmn_judge:port_in\"\n[[wire]]\nid = \"edge_return\"\nfrom = \"fmn_judge:port_out\"\nto = \"gate_review:judge\"\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_user\"\nfrom = \"fmn_other:port_out\"\nto = \"gate_user:in\"\n[[wire]]\nid = \"edge_user_pass\"\nfrom = \"gate_user:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_user_fail\"\nfrom = \"gate_user:fail\"\nto = \"end_rejected:in\"\n";
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
     let c = Coordinator::open(&root.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
     let id = c
@@ -1015,7 +1015,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             break p
                 .waiting_gates
                 .iter()
-                .find(|gate| gate.gate_id == "gate_human")
+                .find(|gate| gate.gate_id == "gate_user")
                 .unwrap()
                 .requested_seq;
         }
@@ -1025,8 +1025,8 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
     let view = c
         .record_verdict(
             &id,
-            "gate_human",
-            ahjo_relay_model::HumanVerdict {
+            "gate_user",
+            ahjo_relay_model::UserVerdict {
                 requested_seq: requested,
                 verdict: "pass".into(),
                 reason: "approved while blocked".into(),
@@ -1057,7 +1057,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
         if p.r#final || p.status == "blocked" {
             assert_eq!(p.status, "sent_back");
             assert!(p.events.iter().any(|event| event.kind == "gate_verdict"
-                && event.gate_id == "gate_human"
+                && event.gate_id == "gate_user"
                 && event.verdict == "pass"));
             break;
         }
@@ -1079,7 +1079,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             break p
                 .waiting_gates
                 .iter()
-                .find(|gate| gate.gate_id == "gate_human")
+                .find(|gate| gate.gate_id == "gate_user")
                 .unwrap()
                 .requested_seq;
         }
@@ -1105,7 +1105,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
     }
     loop {
         let p = c.run(&id).unwrap();
-        if p.status == "waiting_human" {
+        if p.status == "waiting_user" {
             assert!(!p.r#final);
             assert_eq!(p.waiting_gates[0].requested_seq, requested);
             break;
@@ -1115,8 +1115,8 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
     }
     c.record_verdict(
         &id,
-        "gate_human",
-        ahjo_relay_model::HumanVerdict {
+        "gate_user",
+        ahjo_relay_model::UserVerdict {
             requested_seq: requested,
             verdict: "pass".into(),
             ..Default::default()
@@ -1472,7 +1472,7 @@ fn recovery_drains_started_work_without_retrying_a_recorded_error() {
 }
 
 #[test]
-fn human_response_is_delivered_with_its_original_input_like_archon() {
+fn user_answer_is_delivered_with_its_original_input_like_archon() {
     let root = Scratch::new();
     let solo = include_str!("parity/runs/relays/solo-lab.relay.toml");
     let after = solo
@@ -1512,7 +1512,7 @@ fn human_response_is_delivered_with_its_original_input_like_archon() {
     c.record_verdict(
         &id,
         "gate_review",
-        ahjo_relay_model::HumanVerdict {
+        ahjo_relay_model::UserVerdict {
             requested_seq: seq,
             verdict: "pass".into(),
             reason: "yes".into(),
@@ -1530,7 +1530,7 @@ fn human_response_is_delivered_with_its_original_input_like_archon() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/human-response.ndjson")
+    let expected: Vec<Value> = include_str!("parity/runs/archon-ledgers/user-response.ndjson")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -1538,6 +1538,6 @@ fn human_response_is_delivered_with_its_original_input_like_archon() {
     run_support::assert_payload_parity(
         &root,
         &id,
-        include_str!("parity/runs/archon-ledgers/human-response.payload.ndjson"),
+        include_str!("parity/runs/archon-ledgers/user-response.payload.ndjson"),
     );
 }

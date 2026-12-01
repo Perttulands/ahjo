@@ -268,7 +268,7 @@ pub(crate) fn only_waiting(
 ) -> bool {
     let replay = crate::run_replay::Replay::read(relay, events);
     let unrouted_verdict = events.iter().any(|decision| {
-        decision.kind == "human_verdict_recorded"
+        decision.kind == "user_verdict_recorded"
             && !events.iter().any(|routed| {
                 routed.kind == "gate_verdict"
                     && routed.gate_id == decision.gate_id

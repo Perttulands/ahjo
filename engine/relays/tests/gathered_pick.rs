@@ -6,7 +6,7 @@ mod run_support;
 use ahjo_relay_engine::{
     Coordinator, ExecutionSink, Executor, LabExecutor, RunSettings, StepExecution, StepResult,
 };
-use ahjo_relay_model::{HumanPick, RunProjection, RunStart};
+use ahjo_relay_model::{RunProjection, RunStart, UserPick};
 use run_support::Scratch;
 use std::{
     collections::BTreeMap,
@@ -262,7 +262,7 @@ fn you_pick_one_of_two_sibling_drafts_and_only_it_reaches_the_run_branch() {
         .record_pick(
             &race.id,
             "gate_pick",
-            HumanPick {
+            UserPick {
                 requested_seq: gate.requested_seq,
                 attempt: 1,
                 ..Default::default()
@@ -278,7 +278,7 @@ fn you_pick_one_of_two_sibling_drafts_and_only_it_reaches_the_run_branch() {
         .record_pick(
             &race.id,
             "gate_pick",
-            HumanPick {
+            UserPick {
                 requested_seq: gate.requested_seq,
                 step: "fmn_b".into(),
                 attempt: 1,
@@ -321,7 +321,7 @@ fn a_folder_run_publishes_only_the_picked_siblings_files() {
         .record_pick(
             &race.id,
             "gate_pick",
-            HumanPick {
+            UserPick {
                 requested_seq: gate.requested_seq,
                 step: "fmn_a".into(),
                 attempt: 1,

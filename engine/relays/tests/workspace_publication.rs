@@ -283,7 +283,7 @@ fn failed_publication_does_not_request_a_user_verdict() {
     let p = wait(&c, &id);
     assert_eq!(p.status, "blocked");
     assert!(p.waiting_gates.is_empty());
-    assert!(!p.events.iter().any(|e| e.kind == "human_input_requested"));
+    assert!(!p.events.iter().any(|e| e.kind == "user_input_requested"));
     let primary = root.0.join("worktrees").join(&id);
     let lock = git(&primary, &["rev-parse", "--git-path", "index.lock"]);
     std::fs::remove_file(lock).unwrap();

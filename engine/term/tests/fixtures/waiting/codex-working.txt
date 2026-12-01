@@ -20,7 +20,7 @@ text:
     + Show details                                                                                                                                                                                      
  
 • Ran rg -n 'call|fetch|/api|::Output' areas/scheduled/app/src/{page,state}.rs | head -75 …
-  └ areas/missions/node/tests/journey.rs:296:    assert_eq!(timed["status"], "waiting_human");
+  └ areas/missions/node/tests/journey.rs:296:    assert_eq!(timed["status"], "waiting_user");
     areas/missions/node/tests/journey.rs:384:    assert_eq!(finished["status"], "succeeded", "{finished}");
     areas/missions/node/tests/journey.rs:422:    assert_eq!(block["status"], "blocked");
     + 181 lines (^t to expand)                                                                                                                                                                          

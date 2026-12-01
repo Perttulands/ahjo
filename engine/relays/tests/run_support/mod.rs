@@ -117,7 +117,7 @@ fn payload_parity(root: &Scratch, id: &str, expected: &str, concurrent: bool) {
         let event = text
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|event| event["type"] == "human_input_requested");
+            .find(|event| event["type"] == "user_input_requested");
         event.map(|event| event["seq"].as_u64().unwrap())
     } else {
         None
@@ -131,7 +131,7 @@ fn payload_parity(root: &Scratch, id: &str, expected: &str, concurrent: bool) {
                 "card_started",
                 "gate_evaluating",
                 "gate_kind_result",
-                "human_verdict_recorded",
+                "user_verdict_recorded",
                 "gate_verdict",
                 "run_failed",
             ]

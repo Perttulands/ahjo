@@ -38,7 +38,6 @@ mod gate_request;
 mod gate_views;
 mod graph;
 mod harness;
-mod human_replay;
 mod kept_copy;
 mod layout_authoring;
 mod layout_placement;
@@ -87,6 +86,7 @@ mod seats;
 mod state_upgrade;
 mod store;
 mod turn_worktrees;
+mod user_replay;
 mod validate;
 
 mod verdict;

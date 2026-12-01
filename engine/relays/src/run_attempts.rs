@@ -526,13 +526,13 @@ pub fn project_attempts(
                 "card_started" => walk.started(event),
                 "card_output" => walk.output(event),
                 "gate_evaluating" => walk.evaluating(event, status.r#final),
-                "human_input_requested" => {
+                "user_input_requested" => {
                     if let Some((at, asked)) = walk.open.get_mut(&event.gate_id) {
                         *asked = true;
                         walk.asked.insert(event.seq, at.clone());
                     }
                 }
-                "human_verdict_recorded" => walk.user_answer(event),
+                "user_verdict_recorded" => walk.user_answer(event),
                 "pick_started" => walk.pick_started(event),
                 "gate_verdict" => walk.gate_verdict(event),
                 "run_blocked" | "run_failed" | "run_canceled" => walk.stopped(event),

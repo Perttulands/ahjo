@@ -140,7 +140,7 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
                         .waiting_gates
                         .retain(|gate| gate.gate_id != event.gate_id);
                 }
-                "human_input_requested" => {
+                "user_input_requested" => {
                     result
                         .waiting_gates
                         .retain(|gate| gate.gate_id != event.gate_id);
@@ -151,7 +151,7 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
                         pick: event.data.get("pick").cloned(),
                     });
                 }
-                "human_verdict_recorded" => {
+                "user_verdict_recorded" => {
                     let requested = event
                         .data
                         .get("requested_seq")
@@ -196,7 +196,7 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
                 detail: if sent_back
                     || matches!(
                         event.kind.as_str(),
-                        "human_verdict_recorded" | "run_canceled"
+                        "user_verdict_recorded" | "run_canceled"
                     ) {
                     string(event, "reason")
                 } else if event.kind == "run_blocked" && string(event, "detail").is_empty() {
@@ -226,7 +226,7 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
         if result.r#final {
             result.waiting_gates.clear();
         } else if result.status != "blocked" && !result.waiting_gates.is_empty() {
-            result.status = "waiting_human".into();
+            result.status = "waiting_user".into();
         }
         Ok(result)
     })()

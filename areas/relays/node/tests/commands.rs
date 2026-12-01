@@ -293,7 +293,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
         ("kinds", &["code", "judge", "user"]),
         ("outcome", &["", "done", "rejected"]),
         ("kind", &["", "text", "file", "folder"]),
-        ("human_channel", &["", "notify", "session"]),
+        ("user_channel", &["", "notify", "session"]),
         ("when_spent", &["", "stop", "best", "fail"]),
         (
             "harness",
@@ -745,7 +745,7 @@ async fn gate_and_abort_commands_act_on_pending_runs() {
         let mut evaluating = event("gate_evaluating");
         evaluating.gate_id = "review".into();
         ledger.append(evaluating).unwrap();
-        let mut request = event("human_input_requested");
+        let mut request = event("user_input_requested");
         request.gate_id = "review".into();
         if pick {
             request.data = json!({"pick":{"candidates":[1,2]}})
@@ -780,7 +780,7 @@ async fn gate_and_abort_commands_act_on_pending_runs() {
         let events = ledger.read().unwrap();
         let decision = events
             .iter()
-            .find(|e| e.kind == "human_verdict_recorded")
+            .find(|e| e.kind == "user_verdict_recorded")
             .unwrap();
         assert_eq!(decision.actor, expected, "{verb}");
         assert_eq!(decision.data["decided_by"], expected, "{verb}");

@@ -27,7 +27,7 @@ impl Coordinator {
         let ledger = self.ledger(id)?;
         let events = ledger.read().map_err(crate::error::to_io)?;
         crate::gate_replay::validate(&events)?;
-        crate::human_replay::validate(&events)?;
+        crate::user_replay::validate(&events)?;
         crate::code_binding::validate_run(self, id, &events)?;
         let projection = crate::project_run(&events, id).map_err(crate::error::to_io)?;
         if projection.status != "blocked" || !projection.resume_allowed {

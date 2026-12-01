@@ -148,7 +148,7 @@ impl Ledger {
                         | "run_canceled"
                         | "run_failed"
                         | "seat_cleanup"
-                        | "human_verdict_recorded"
+                        | "user_verdict_recorded"
                 ) {
                     return Err(invalid("run epoch is blocked"));
                 }

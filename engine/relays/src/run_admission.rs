@@ -29,7 +29,7 @@ pub fn run_admission(
         .collect();
     let in_scope = |finding: &Finding| match finding.code {
         Code::UnsupportedStep
-        | Code::UnsupportedHumanChannel
+        | Code::UnsupportedUserChannel
         | Code::InvalidStepFormation
         | Code::InvalidStepShape
         | Code::StepWithoutSeats

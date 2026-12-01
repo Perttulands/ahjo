@@ -336,7 +336,7 @@ impl Coordinator {
                     continue;
                 }
                 if needs_you
-                    && (p.r#final || !["blocked", "waiting_human"].contains(&p.status.as_str()))
+                    && (p.r#final || !["blocked", "waiting_user"].contains(&p.status.as_str()))
                 {
                     continue;
                 }

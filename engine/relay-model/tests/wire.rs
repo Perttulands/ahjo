@@ -3,8 +3,8 @@
 //! are written whole.
 
 use ahjo_relay_model::{
-    Code, Escalation, GateRequest, HumanPick, HumanVerdict, RelayListing, Report, ResumeMode,
-    ResumeRequest, RunAttempts, RunProjection, RunStart, RunSummary,
+    Code, Escalation, GateRequest, RelayListing, Report, ResumeMode, ResumeRequest, RunAttempts,
+    RunProjection, RunStart, RunSummary, UserPick, UserVerdict,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ fn reads_back<T: Serialize + DeserializeOwned>(written: Value) -> T {
 #[test]
 fn responses_read_back_with_their_empty_fields_left_out() {
     let run = reads_back::<RunProjection>(json!({
-        "run_id": "run_a", "status": "waiting_human", "final": false,
+        "run_id": "run_a", "status": "waiting_user", "final": false,
         "resume_allowed": false, "epoch": 1, "relay_slug": "hello",
         "relay_id": "msn_a", "relay_rev": 2, "input_card_id": "inp_a",
         "issue": "", "cwd": "/work", "repository": "", "base": "",
@@ -31,7 +31,7 @@ fn responses_read_back_with_their_empty_fields_left_out() {
                           "requested_at": "2026-11-11T00:00:01Z"}],
         "events": [
             {"seq": 1, "type": "run_started"},
-            {"seq": 2, "type": "human_input_requested", "gate_id": "gte_a", "attempt": 1,
+            {"seq": 2, "type": "user_input_requested", "gate_id": "gte_a", "attempt": 1,
              "input_refs": [{"edge_id": "edg_a", "from_card_id": "fmn_a", "from_port_id": "out",
                             "to_port_id": "in", "origin": null}]}
         ]
@@ -96,12 +96,12 @@ fn requests_read_back_whole() {
         "reason": "one more round", "actor": "user"
     }));
     assert_eq!(resume.mode, ResumeMode::Redispatch);
-    let verdict = reads_back::<HumanVerdict>(json!({
+    let verdict = reads_back::<UserVerdict>(json!({
         "requested_seq": 2, "verdict": "pass", "reason": "fine", "relayed_by": "",
         "actor": "user"
     }));
     assert_eq!(verdict.reason, "fine");
-    reads_back::<HumanPick>(json!({
+    reads_back::<UserPick>(json!({
         "requested_seq": 2, "attempt": 1, "reason": "best", "relayed_by": "w1",
         "actor": "user"
     }));

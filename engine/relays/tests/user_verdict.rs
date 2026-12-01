@@ -1,5 +1,5 @@
 use ahjo_relay_engine::{Coordinator, LabExecutor, Ledger, RunEvent, RunSettings};
-use ahjo_relay_model::HumanVerdict;
+use ahjo_relay_model::UserVerdict;
 use std::sync::{Arc, Barrier};
 
 #[test]
@@ -21,7 +21,7 @@ fn verdicts_are_atomic_and_preserve_response() {
     let mut evaluating = event("gate_evaluating");
     evaluating.gate_id = "review".into();
     ledger.append(evaluating).unwrap();
-    let mut pending = event("human_input_requested");
+    let mut pending = event("user_input_requested");
     pending.gate_id = "review".into();
     ledger.append(pending).unwrap();
     let barrier = Arc::new(Barrier::new(2));
@@ -34,7 +34,7 @@ fn verdicts_are_atomic_and_preserve_response() {
                 c.record_verdict(
                     "run_test",
                     "review",
-                    HumanVerdict {
+                    UserVerdict {
                         requested_seq: 3,
                         verdict: "pass".into(),
                         reason: "  yes\n".into(),
@@ -61,7 +61,7 @@ fn verdicts_are_atomic_and_preserve_response() {
         .record_verdict(
             "run_test",
             "review",
-            HumanVerdict {
+            UserVerdict {
                 requested_seq: 3,
                 verdict: "pass".into(),
                 relayed_by: "-bad".into(),

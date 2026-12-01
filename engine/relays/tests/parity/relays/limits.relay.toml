@@ -1,5 +1,5 @@
 # Parity fixture: End nodes, node ids and Limit cards.
-schema = 8
+schema = 9
 id = "msn_limits"
 slug = "limits"
 title = "Limits"
@@ -49,7 +49,7 @@ harness = "claude-code"
 effort = "low"
 
 [[gate]]
-id = "gate_human"
+id = "gate_user"
 title = "Review"
 kinds = ["user"]
 
@@ -85,7 +85,7 @@ title = "Done"
 outcome = "done"
 
 [[limit]]
-id = "gate_human"
+id = "gate_user"
 title = "Limit"
 scope = "fmn_a"
 attempts = 3
@@ -145,16 +145,16 @@ to = "fmn_a:in"
 [[wire]]
 id = "e2"
 from = "fmn_a:out"
-to = "gate_human:in"
+to = "gate_user:in"
 
 [[wire]]
 id = "e3"
-from = "gate_human:fail"
+from = "gate_user:fail"
 to = "fmn_a:in"
 
 [[wire]]
 id = "e4"
-from = "gate_human:pass"
+from = "gate_user:pass"
 to = "fmn_b:in"
 
 [[wire]]

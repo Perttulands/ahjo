@@ -52,7 +52,7 @@ impl Coordinator {
                         &run,
                         event,
                         &relay.title,
-                        "human_gate",
+                        "user_gate",
                         criterion,
                         severity,
                         true,

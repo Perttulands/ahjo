@@ -245,7 +245,7 @@ pub fn inverse_change(
                 goal: previous(&update.goal, &input.goal),
                 files: previous(&update.files, &input.files),
                 input_hint: previous(&update.input_hint, &input.input_hint),
-                human_channel: previous(&update.human_channel, &input.human_channel),
+                user_channel: previous(&update.user_channel, &input.user_channel),
                 inputs: previous(&update.inputs, &input.inputs),
                 outputs: previous(&update.outputs, &input.outputs),
             })

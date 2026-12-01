@@ -1354,7 +1354,7 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
     let snapshot = runs.join(format!("{id}.snapshot.toml"));
     let canonical = std::fs::read_to_string(&snapshot).unwrap();
     let old = canonical
-        .replace("schema = 8", "schema = 2")
+        .replace("schema = 9", "schema = 2")
         .replace("[[step.seat]]", "[[step.slot]]")
         .replace("\nagent = ", "\nagent_id = ")
         .replace("[[step", "[[formation")
@@ -1447,7 +1447,7 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
     assert!(
         std::fs::read_to_string(&snapshot)
             .unwrap()
-            .contains("schema = 8")
+            .contains("schema = 9")
     );
     let ledger = ahjo_relay_engine::Ledger::new(&ledger_path, &id)
         .read()
@@ -2009,7 +2009,7 @@ fn shutdown_block_taken_up_by_restart(root: &std::path::Path, id: &str) -> bool 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn wait_reports_a_human_gate_once_and_wakes_concurrent_drivers() {
+async fn wait_reports_a_user_gate_once_and_wakes_concurrent_drivers() {
     use ahjo_relay_engine::WaitUntil;
     use std::sync::Condvar;
     struct HeldLab(Arc<(std::sync::Mutex<bool>, Condvar)>);
@@ -2077,7 +2077,7 @@ async fn wait_reports_a_human_gate_once_and_wakes_concurrent_drivers() {
         .await
         .unwrap();
     assert_eq!(timeout.outcome, "timeout");
-    assert_eq!(timeout.run.status, "waiting_human");
+    assert_eq!(timeout.run.status, "waiting_user");
     let seq = timeout.run.waiting_gates[0].requested_seq;
     let c2 = c.clone();
     let id2 = id.clone();
@@ -2094,7 +2094,7 @@ async fn wait_reports_a_human_gate_once_and_wakes_concurrent_drivers() {
     c.record_verdict(
         &id,
         "gate_review",
-        ahjo_relay_model::HumanVerdict {
+        ahjo_relay_model::UserVerdict {
             requested_seq: seq,
             verdict: "pass".into(),
             ..Default::default()

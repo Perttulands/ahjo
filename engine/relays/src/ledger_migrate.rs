@@ -467,7 +467,7 @@ fn names_an_actor(key: &str) -> bool {
 /// `payload`) stays as it was.
 fn rename_user_words(event: &mut Value) -> bool {
     let canceled = event.get("type").and_then(Value::as_str) == Some("run_canceled");
-    let mut changed = name_the_user(event);
+    let mut changed = name_the_user(event) | rename_user_events(event);
     if canceled
         && let Some(reason) = event.pointer_mut("/data/reason")
         && matches!(reason.as_str(), Some("operator abort" | "user abort"))
@@ -476,6 +476,49 @@ fn rename_user_words(event: &mut Value) -> bool {
         changed = true;
     }
     changed
+}
+
+/// The user's gate events and the input card's channel codes said human
+/// until ahjo-biq.38.9: an event's `type`, and a finding's `code` wherever an
+/// event carries one. What a run was given or made stays as it was.
+fn rename_user_events(event: &mut Value) -> bool {
+    const TYPES: [(&str, &str); 2] = [
+        ("human_input_requested", "user_input_requested"),
+        ("human_verdict_recorded", "user_verdict_recorded"),
+    ];
+    const CODES: [(&str, &str); 2] = [
+        ("invalid_human_channel", "invalid_user_channel"),
+        ("unsupported_human_channel", "unsupported_user_channel"),
+    ];
+    fn swap(value: &mut Value, renames: &[(&str, &str)]) -> bool {
+        let Some((_, new)) = value
+            .as_str()
+            .and_then(|old| renames.iter().find(|(from, _)| *from == old))
+        else {
+            return false;
+        };
+        *value = Value::String((*new).to_owned());
+        true
+    }
+    fn codes(value: &mut Value) -> bool {
+        match value {
+            Value::Object(fields) => fields.iter_mut().fold(false, |changed, (key, value)| {
+                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
+                    changed
+                } else if key == "code" {
+                    swap(value, &CODES) | changed
+                } else {
+                    codes(value) | changed
+                }
+            }),
+            Value::Array(items) => items
+                .iter_mut()
+                .fold(false, |changed, item| codes(item) | changed),
+            _ => false,
+        }
+    }
+    let typed = event.get_mut("type").is_some_and(|kind| swap(kind, &TYPES));
+    codes(event) | typed
 }
 
 fn name_the_user(value: &mut Value) -> bool {
@@ -990,6 +1033,33 @@ mod tests {
         assert_eq!(events[3]["data"]["reason"], "");
         assert_eq!(events[4]["data"]["reason"], "");
         assert_eq!(events[5]["data"]["reason"], "stop it");
+        assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_users_gate_events_and_channel_codes_say_user_once() {
+        let ledger = [
+            r#"{"seq":1,"type":"run_blocked","data":{"code":"admission_failed","findings":[{"code":"unsupported_human_channel","card_id":"gate_review"},{"code":"invalid_human_channel"}],"inputs":{"code":"invalid_human_channel"}}}"#,
+            r#"{"seq":2,"type":"human_input_requested","gate_id":"gate_review","data":{"payload":{"code":"unsupported_human_channel"}}}"#,
+            r#"{"seq":3,"type":"human_verdict_recorded","gate_id":"gate_review","actor":"user","data":{"requested_seq":2,"verdict":"pass","reason":"human_verdict_recorded"}}"#,
+        ]
+        .join("\n");
+        let upgraded = upgrade_ledger(&ledger).unwrap().unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let findings = &events[0]["data"]["findings"];
+        assert_eq!(findings[0]["code"], "unsupported_user_channel");
+        assert_eq!(findings[1]["code"], "invalid_user_channel");
+        assert_eq!(events[0]["data"]["inputs"]["code"], "invalid_human_channel");
+        assert_eq!(events[1]["type"], "user_input_requested");
+        assert_eq!(
+            events[1]["data"]["payload"]["code"],
+            "unsupported_human_channel"
+        );
+        assert_eq!(events[2]["type"], "user_verdict_recorded");
+        assert_eq!(events[2]["data"]["reason"], "human_verdict_recorded");
         assert!(upgrade_ledger(&upgraded).unwrap().is_none());
     }
 

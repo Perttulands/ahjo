@@ -5,7 +5,7 @@ use crate::store::run_state::CardState;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::boundary;
 use ahjo_relays_contract::{
-    Effort, EndOutcome, Formation, GateKind, HumanChannel, LayoutCard, Relay, SeatSettings,
+    Effort, EndOutcome, Formation, GateKind, LayoutCard, Relay, SeatSettings, UserChannel,
     WhenSpent,
 };
 use gpui::{
@@ -2493,7 +2493,7 @@ fn new_input(x: i64, y: i64) -> RelayChange {
         title: "Input".into(),
         goal: String::new(),
         files: vec![],
-        human_channel: HumanChannel::Unset,
+        user_channel: UserChannel::Unset,
         x,
         y,
     }

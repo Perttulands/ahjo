@@ -13,7 +13,7 @@ use crate::cards::{End, Gate, InputCard, Limit, Step, Wire};
 use ahjo_core::Error;
 
 /// The only relay file schema Ahjo reads.
-pub const RELAY_SCHEMA: i64 = 8;
+pub const RELAY_SCHEMA: i64 = 9;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]

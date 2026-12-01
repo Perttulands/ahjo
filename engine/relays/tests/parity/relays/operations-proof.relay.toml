@@ -1,6 +1,6 @@
 # Historical archon-2fb proving relay from 2026-09-06. Its briefs target that task.
 # For current Archon operation use docs/CONTRACT.md; adapt before running.
-schema = 8
+schema = 9
 id = "brd_operations_proof"
 slug = "operations-proof"
 title = "Standalone operations proof"
@@ -16,7 +16,7 @@ id = "fmn_producer"
 formation = "solo"
 title = "Producer"
 [step.brief]
-goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Produce docs/standalone-operations.md, a concise user guide for this standalone coordinator. Read docs/adr/0015-standalone-trusted-coordinator.md, docs/openapi/archon.yaml, src/cmd/archond/main.go, src/cmd/archon/remote.go and examples/operations-proof.relay.toml. Explain build, private state vs source workspace, import of this example, launch using configured host paths, relay start, status/follow, exact human approval/rejection, session ownership and current recovery limitations. Use shell variables as placeholders. Do not start a service or a relay. The guide must let a user locate and enter the actual pending gate verdict. State any uncertainty in your routed output."
+goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Produce docs/standalone-operations.md, a concise user guide for this standalone coordinator. Read docs/adr/0015-standalone-trusted-coordinator.md, docs/openapi/archon.yaml, src/cmd/archond/main.go, src/cmd/archon/remote.go and examples/operations-proof.relay.toml. Explain build, private state vs source workspace, import of this example, launch using configured host paths, relay start, status/follow, exact user approval/rejection, session ownership and current recovery limitations. Use shell variables as placeholders. Do not start a service or a relay. The guide must let a user locate and enter the actual pending gate verdict. State any uncertainty in your routed output."
 issue = "archon-2fb"
 [[step.input]]
 id = "port_producer_in"

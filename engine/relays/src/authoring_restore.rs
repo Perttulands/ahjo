@@ -70,7 +70,7 @@ pub(crate) fn apply(
                 &current,
                 ahjo_relay_model::InputCardUpdate {
                     id: n.id.clone(),
-                    human_channel: Some(n.human_channel),
+                    user_channel: Some(n.user_channel),
                     inputs: Some(n.inputs.clone()),
                     outputs: Some(n.outputs.clone()),
                     ..Default::default()

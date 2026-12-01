@@ -225,6 +225,8 @@ fn retired_word(name: &str) -> bool {
         "responses",
         "persona",
         "personas",
+        "human",
+        "humans",
     ];
     name.split('_').any(|word| retired.contains(&word))
         || matches!(

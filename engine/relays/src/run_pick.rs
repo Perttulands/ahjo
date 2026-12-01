@@ -10,7 +10,7 @@
 //! the step's pending send-back, as the step's output would. The pick ends in
 //! a `gate_verdict` pass whose `pick` names the attempt, the candidates, why
 //! and who picked. Between the two a judge chain runs, anchored at
-//! `pick_started`, or a `human_input_requested` with a `pick` waits for the
+//! `pick_started`, or a `user_input_requested` with a `pick` waits for the
 //! user. Replay finishes a pick the ledger started and did not end.
 //!
 //! A gate fed by several steps picks the same way among their outputs, once
@@ -23,7 +23,7 @@ use crate::limits::LimitUse;
 use crate::run_limit::LimitStop;
 use crate::run_worker::event;
 use crate::{Coordinator, RoutedInput, RunEvent};
-use ahjo_relay_model::{Gate, HumanPick, Relay, RunProjection, RunStart};
+use ahjo_relay_model::{Gate, Relay, RunProjection, RunStart, UserPick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io};
@@ -92,7 +92,7 @@ fn data(event: &RunEvent) -> &serde_json::Map<String, Value> {
     &event.data
 }
 
-/// Whether an event belongs to a pick: a pick's gate verdict, its human
+/// Whether an event belongs to a pick: a pick's gate verdict, its user
 /// request, or the user's pick.
 pub(crate) fn is_pick(event: &RunEvent) -> bool {
     event.data.contains_key("pick")
@@ -325,7 +325,7 @@ pub(crate) fn unsettled(events: &[RunEvent]) -> Vec<&RunEvent> {
         .filter(|started| started.kind == PICK_STARTED)
         .filter(|started| {
             !events.iter().any(|e| {
-                (e.kind == "gate_verdict" || e.kind == "human_input_requested")
+                (e.kind == "gate_verdict" || e.kind == "user_input_requested")
                     && pick_seq(e) == started.seq
             })
         })
@@ -736,7 +736,7 @@ fn ask(
             .collect()
     };
     let mut request = event(
-        "human_input_requested",
+        "user_input_requested",
         &gate.id,
         0,
         json!({"gate_id":gate.id,"card_id":gate.id,"prompt":gate.criterion,"choices":choices,"requested_by":gate.id,"input_ref":input,"pick":pick}),
@@ -1087,7 +1087,7 @@ impl Coordinator {
         &self,
         run: &str,
         gate: &str,
-        pick: HumanPick,
+        pick: UserPick,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
         let relay = pick.relayed_by.as_bytes();
@@ -1128,7 +1128,7 @@ impl Coordinator {
             data["relayed_by"] = pick.relayed_by.clone().into();
         }
         let event = RunEvent {
-            kind: "human_verdict_recorded".into(),
+            kind: "user_verdict_recorded".into(),
             gate_id: gate.into(),
             card_id: gate.into(),
             timestamp: crate::run_storage::now(),

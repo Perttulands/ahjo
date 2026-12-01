@@ -40,6 +40,12 @@ Who decides a gate: the user (`user`), a judge (`judge`) or a code check
 (`code`). Only the user or a judge can pick.
 _Avoid_: step, human (as a gate kind)
 
+**User channel**:
+How a run asks the user at a gate the user decides: a notification
+(`notify`, the default) or the agent's session (`session`). Its input card
+sets it.
+_Avoid_: human channel
+
 **Limit**:
 A card that caps a step's or a whole run's attempts, seconds or tokens.
 

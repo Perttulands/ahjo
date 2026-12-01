@@ -133,6 +133,50 @@ kinds = ["code", "human"] # both
 }
 
 #[test]
+fn an_input_cards_channel_is_the_user_channel_from_schema_9_once() {
+    let (root, store) = fixture();
+    let path = root.join("relays/old.relay.toml");
+    let saved = r#"schema = 8
+id = "msn_old"
+slug = "old"
+title = "Old"
+rev = 3
+
+[[input_card]]
+id = "inp_start"
+title = "Start"
+human_channel = "session" # ask in its session
+"#;
+    std::fs::write(&path, saved).unwrap();
+    let relay = store.read_relay("old").unwrap();
+    assert_eq!(relay.schema, 9);
+    assert_eq!(
+        relay.input_cards[0].user_channel,
+        ahjo_relay_model::UserChannel::Session
+    );
+    let upgraded = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        upgraded.contains("user_channel = \"session\" # ask in its session"),
+        "{upgraded}"
+    );
+    assert!(!upgraded.contains("human"), "{upgraded}");
+    store.read_relay("old").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), upgraded);
+
+    let both = saved.replace(
+        "human_channel = \"session\"",
+        "human_channel = \"session\"\nuser_channel = \"notify\"",
+    );
+    std::fs::write(&path, &both).unwrap();
+    assert_eq!(
+        store.read_relay("old").unwrap_err().code,
+        "invalid_definition_source"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn removes_obsolete_fresh_setting_from_saved_relays() {
     let (root, store) = fixture();
     let path = root.join("relays/old.relay.toml");
@@ -168,10 +212,14 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
     let relay = store.relay_edit("old").unwrap();
     let layout = store.layout_edit("old").unwrap();
     let notes = store.comments_edit("old").unwrap();
-    assert_eq!(relay.relay.schema, 8);
+    assert_eq!(relay.relay.schema, 9);
     assert_eq!(
         relay.relay.input_cards[0].input_hint,
         "The inputCard text is a value"
+    );
+    assert_eq!(
+        relay.relay.input_cards[0].user_channel,
+        ahjo_relay_model::UserChannel::Notify
     );
     assert_eq!(relay.relay.steps[0].seats[0].agent, "writer");
     assert_eq!(relay.relay.gates[0].check_value, "hello");
@@ -292,7 +340,7 @@ connection = [{ id = "edge", from = "fmn_work:out", to = "end_done:in" }]
     std::fs::write(&marker, hex::encode(Sha256::digest(RELAY.as_bytes()))).unwrap();
 
     let relay = store.relay_edit("old").unwrap();
-    assert_eq!(relay.relay.schema, 8);
+    assert_eq!(relay.relay.schema, 9);
     assert_eq!(relay.relay.steps[0].id, "fmn_work");
     assert_eq!(
         relay.relay.steps[0].formation,
@@ -349,7 +397,7 @@ fn concurrent_readers_upgrade_once_and_keep_the_original_backup() {
         }
         for worker in workers {
             let relay = worker.join().unwrap();
-            assert_eq!(relay.schema, 8);
+            assert_eq!(relay.schema, 9);
             assert_eq!(relay.id, "msn_old");
         }
     });
@@ -357,7 +405,7 @@ fn concurrent_readers_upgrade_once_and_keep_the_original_backup() {
     assert!(
         std::fs::read_to_string(path)
             .unwrap()
-            .contains("schema = 8")
+            .contains("schema = 9")
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -589,7 +637,7 @@ rounds = 3
     std::fs::write(&path, old).unwrap();
 
     let relay = store.read_relay("old").unwrap();
-    assert_eq!(relay.schema, 8);
+    assert_eq!(relay.schema, 9);
     assert_eq!(relay.steps[0].node, "builder/linux");
     assert_eq!(relay.limits[0].attempts, Some(3));
     assert_eq!(relay.limits[0].scope, "fmn_work");

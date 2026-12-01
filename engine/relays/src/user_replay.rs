@@ -13,10 +13,10 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
             "gate_evaluating" => {
                 pending.remove(event.gate_id.as_str());
             }
-            "human_input_requested" => {
+            "user_input_requested" => {
                 pending.insert(&event.gate_id, event.seq);
             }
-            "human_verdict_recorded" => {
+            "user_verdict_recorded" => {
                 let seq = event
                     .data
                     .get("requested_seq")
@@ -55,7 +55,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                     .iter()
                     .find(|entry| {
                         entry.seq == seq
-                            && entry.kind == "human_input_requested"
+                            && entry.kind == "user_input_requested"
                             && entry.gate_id == event.gate_id
                     })
                     .ok_or_else(|| {
@@ -69,7 +69,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                     .find(|entry| {
                         entry.seq > seq
                             && entry.seq < event.seq
-                            && entry.kind == "human_verdict_recorded"
+                            && entry.kind == "user_verdict_recorded"
                             && entry.gate_id == event.gate_id
                             && entry
                                 .data
@@ -110,7 +110,7 @@ pub(crate) fn route(
 ) -> io::Result<bool> {
     use crate::run_worker::event;
     use serde_json::json;
-    for answer in events.iter().filter(|e| e.kind == "human_verdict_recorded") {
+    for answer in events.iter().filter(|e| e.kind == "user_verdict_recorded") {
         let seq = answer
             .data
             .get("requested_seq")
@@ -124,7 +124,7 @@ pub(crate) fn route(
             continue;
         }
         let Some(request) = events.iter().find(|e| {
-            e.seq == seq && e.kind == "human_input_requested" && e.gate_id == answer.gate_id
+            e.seq == seq && e.kind == "user_input_requested" && e.gate_id == answer.gate_id
         }) else {
             continue;
         };
@@ -213,12 +213,12 @@ mod tests {
     fn a_route_must_match_the_exact_request_and_recorded_response() {
         let request = event(
             1,
-            "human_input_requested",
+            "user_input_requested",
             json!({"input_ref":{"text":"approved"}}),
         );
         let answer = event(
             2,
-            "human_verdict_recorded",
+            "user_verdict_recorded",
             json!({"requested_seq":1,"verdict":"pass","reason":"  yes\n"}),
         );
         let route = event(
@@ -233,7 +233,7 @@ mod tests {
         let newer = event(2, "gate_evaluating", json!({}));
         let stale = event(
             3,
-            "human_verdict_recorded",
+            "user_verdict_recorded",
             json!({"requested_seq":1,"verdict":"pass"}),
         );
         assert!(validate(&[request, newer, stale]).is_err());

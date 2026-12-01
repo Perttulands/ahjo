@@ -1,5 +1,5 @@
 # Parity fixture: step shapes, seat ids and staffing.
-schema = 8
+schema = 9
 id = "msn_steps"
 slug = "steps"
 title = "Steps"

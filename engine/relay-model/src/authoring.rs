@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
-    Comments, Effort, End, EndOutcome, Formation, Gate, GateKind, Harness, HumanChannel, InputCard,
-    Layout, LayoutCard, LayoutEdge, Limit, PortKind, Relay, RelayInput, RelayOutput, Step,
+    Comments, Effort, End, EndOutcome, Formation, Gate, GateKind, Harness, InputCard, Layout,
+    LayoutCard, LayoutEdge, Limit, PortKind, Relay, RelayInput, RelayOutput, Step, UserChannel,
     WhenSpent,
 };
 
@@ -54,7 +54,7 @@ pub enum RelayChange {
         files: Vec<String>,
         /// How to reach the user. Blank uses notifications.
         #[serde(default, deserialize_with = "default_on_null")]
-        human_channel: HumanChannel,
+        user_channel: UserChannel,
         /// Horizontal board position.
         #[serde(default, deserialize_with = "default_on_null")]
         x: i64,
@@ -572,7 +572,7 @@ pub struct InputCardUpdate {
     pub input_hint: Option<String>,
     /// How to reach the user. Blank uses notifications.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub human_channel: Option<HumanChannel>,
+    pub user_channel: Option<UserChannel>,
     /// Inputs declared by the card.
     #[serde(deserialize_with = "some", skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<RelayInput>>,

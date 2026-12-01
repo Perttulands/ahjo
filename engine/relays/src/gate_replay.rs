@@ -31,8 +31,8 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                 }
             }
             // A pick judges no open evaluation: it answers its pick_started.
-            "human_input_requested" | "gate_verdict" if crate::run_pick::is_pick(event) => {}
-            "human_input_requested" if active.remove(event.gate_id.as_str()).is_none() => {
+            "user_input_requested" | "gate_verdict" if crate::run_pick::is_pick(event) => {}
+            "user_input_requested" if active.remove(event.gate_id.as_str()).is_none() => {
                 return Err(invalid("a user request has no open evaluation"));
             }
             "gate_verdict"

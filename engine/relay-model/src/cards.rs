@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind, SavedAgent, WhenSpent,
+    Effort, EndOutcome, Formation, GateKind, Harness, PortKind, SavedAgent, UserChannel, WhenSpent,
 };
 
 /// The relay's entry card (`[[input_card]]`), with its `out` port.
@@ -24,8 +24,8 @@ pub struct InputCard {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<RelayOutput>,
     /// How to reach the user. Blank uses notifications.
-    #[serde(skip_serializing_if = "HumanChannel::is_unset")]
-    pub human_channel: HumanChannel,
+    #[serde(skip_serializing_if = "UserChannel::is_unset")]
+    pub user_channel: UserChannel,
 }
 
 /// A named value each run supplies. Briefs reference it as `{name}`.

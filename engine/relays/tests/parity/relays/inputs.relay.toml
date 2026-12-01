@@ -1,5 +1,5 @@
 # Parity fixture: relay inputs, outputs and port kinds.
-schema = 8
+schema = 9
 id = "msn_inputs"
 slug = "inputs"
 title = "Inputs"

@@ -6,8 +6,7 @@ use ahjo_core::Error;
 use ahjo_node_kit::{Command, Effect};
 use ahjo_relay_engine::{WaitUntil, gate_commands, resume_commands};
 use ahjo_relays_contract::{
-    HumanPick, HumanVerdict, ResumeRequest, RunProjection, RunSendBack, plain_reason,
-    run_commands::*,
+    ResumeRequest, RunProjection, RunSendBack, UserPick, UserVerdict, plain_reason, run_commands::*,
 };
 
 use crate::{
@@ -34,7 +33,7 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                 m,
                 &args.run,
                 &args.gate,
-                HumanVerdict {
+                UserVerdict {
                     requested_seq: args.seq,
                     verdict: "pass".into(),
                     reason: args.reason.unwrap_or_default(),
@@ -48,7 +47,7 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                 m,
                 &args.run,
                 &args.gate,
-                HumanVerdict {
+                UserVerdict {
                     requested_seq: args.seq,
                     verdict: "fail".into(),
                     reason: args.reason.unwrap_or_default(),
@@ -332,7 +331,7 @@ fn verdict(
     m: &Relays,
     id: &str,
     gate: &str,
-    verdict: HumanVerdict,
+    verdict: UserVerdict,
 ) -> Result<DecisionRecorded, Error> {
     if verdict.requested_seq == 0 {
         return Err(bad("seq must be positive"));
@@ -357,7 +356,7 @@ fn pick(m: &Relays, args: RunPick) -> Result<DecisionRecorded, Error> {
     m.coordinator.record_pick(
         id,
         gate,
-        HumanPick {
+        UserPick {
             requested_seq: args.seq,
             step: args.step.unwrap_or_default(),
             attempt: args.attempt,

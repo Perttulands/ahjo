@@ -93,7 +93,7 @@ async fn derives_named_slug_and_rejects_duplicate_without_clobbering() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn default_gate_is_human_and_a_code_check_requires_code_kind() {
+async fn default_gate_is_the_users_and_a_code_check_requires_code_kind() {
     let node = start().await;
     let made = create(&node, json!({"slug":"gate","title":"Gate"})).await;
     let tag = made["etag"].as_str().unwrap();

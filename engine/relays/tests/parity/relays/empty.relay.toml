@@ -1,5 +1,5 @@
 # Parity fixture: a relay with no Input card.
-schema = 8
+schema = 9
 id = "msn_empty"
 slug = "empty"
 title = "Empty"

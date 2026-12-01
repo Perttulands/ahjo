@@ -164,7 +164,7 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
         )
         .await
     }
-    let (input, steps, judge, human, end) = rt.block_on(async {
+    let (input, steps, judge, user_gate, end) = rt.block_on(async {
         let u = &running.url;
         cli(u, "relay", &["create", "cli-board", "--title", "CLI Board"]).await;
         let input =
@@ -194,7 +194,7 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
             json!({"set_gate_judge":{"gate_id":judge,"chain":[steps[2].0]}}),
         )
         .await;
-        let human = edit(u, json!({"create_gate":{"title":"User gate"}})).await["gate"]["id"]
+        let user_gate = edit(u, json!({"create_gate":{"title":"User gate"}})).await["gate"]["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -206,15 +206,15 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
             (format!("{input}:out"), steps[0].1.clone()),
             (steps[0].2.clone(), format!("{judge}:in")),
             (format!("{judge}:pass"), steps[1].1.clone()),
-            (steps[1].2.clone(), format!("{human}:in")),
-            (format!("{human}:pass"), format!("{end}:in")),
+            (steps[1].2.clone(), format!("{user_gate}:in")),
+            (format!("{user_gate}:pass"), format!("{end}:in")),
         ] {
             edit(u, json!({"create_wire":{"from":from,"to":to}})).await;
         }
         cli(u, "relay", &["arrange", "cli-board"]).await;
         let change = json!({"cards":[{"id":steps[0].0,"x":123,"y":456}]});
         cli(u, "layout", &["edit", "cli-board", &change.to_string()]).await;
-        (input, steps, judge, human, end)
+        (input, steps, judge, user_gate, end)
     });
     let settings = std::env::temp_dir()
         .join(format!("ahjo-cli-canvas-{}", std::process::id()))
@@ -242,7 +242,7 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
     // its seat on the gate it answers, which opens it.
     for id in std::iter::once(&input)
         .chain(steps[..2].iter().map(|s| &s.0))
-        .chain([&judge, &human, &end])
+        .chain([&judge, &user_gate, &end])
     {
         let selector = Box::leak(format!("relay-card-{id}").into_boxed_str());
         until(cx, "CLI-authored canvas card", |cx| {
@@ -353,10 +353,10 @@ fn opens_a_relay_layout_comments_and_run_written_before_the_wire_upgrade(cx: &mu
     });
 
     for (path, schema, field) in [
-        ("relays/hello.relay.toml", 8, "input_card"),
+        ("relays/hello.relay.toml", 9, "input_card"),
         ("layout/hello.layout.toml", 4, "relay_id"),
         ("comments/hello.comments.toml", 6, "kind = \"change\""),
-        ("runs/run_legacy.snapshot.toml", 8, "input_card"),
+        ("runs/run_legacy.snapshot.toml", 9, "input_card"),
         ("runs/run_legacy.bindings.toml", 7, "relay_id"),
     ] {
         // The layout and comments are upgraded as the app reads them, which

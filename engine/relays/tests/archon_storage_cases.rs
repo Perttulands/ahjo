@@ -258,7 +258,7 @@ fn invalid_layout_blocks_every_paired_node_create_and_delete() {
                 title: "Input".into(),
                 goal: "".into(),
                 files: vec![],
-                human_channel: ahjo_relay_model::HumanChannel::Unset,
+                user_channel: ahjo_relay_model::UserChannel::Unset,
                 x: 0,
                 y: 0,
             },
@@ -309,7 +309,7 @@ fn invalid_layout_blocks_every_paired_node_create_and_delete() {
             title: "New".into(),
             goal: "".into(),
             files: vec![],
-            human_channel: ahjo_relay_model::HumanChannel::Unset,
+            user_channel: ahjo_relay_model::UserChannel::Unset,
             x: 0,
             y: 0,
         },
@@ -382,7 +382,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
         .unwrap()
         .edit;
     let comment = first.comments.comments[0].id.clone();
-    let human = first.comments.comments[0].replies[0].id.clone();
+    let users = first.comments.comments[0].replies[0].id.clone();
     let second = store
         .patch_comments(
             "remarks",
@@ -397,11 +397,11 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
         .unwrap()
         .edit;
     let agent = second.comments.comments[0].replies[1].id.clone();
-    assert_ne!(human, agent);
+    assert_ne!(users, agent);
     let unauthorized = CommentPatch::Edit {
         comment_id: comment.clone(),
         by: "agent:worker".into(),
-        reply_id: human.clone(),
+        reply_id: users.clone(),
         text: "Overwrite".into(),
     };
     assert_eq!(
@@ -451,7 +451,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             CommentPatch::Delete {
                 comment_id: comment,
                 by: "user".into(),
-                reply_id: human,
+                reply_id: users,
             },
         )
         .unwrap()

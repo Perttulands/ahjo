@@ -121,7 +121,7 @@ impl Dispatch {
             if kind == "final" && self.old_final.contains(id) {
                 continue;
             }
-            if (kind == "human_gate" || kind == "escalation") && self.logged.insert(key.clone()) {
+            if (kind == "user_gate" || kind == "escalation") && self.logged.insert(key.clone()) {
                 self.log.record(
                     "relay",
                     false,
@@ -224,7 +224,7 @@ mod tests {
         let mut evaluating = event("gate_evaluating");
         evaluating.gate_id = "review".into();
         ledger.append(evaluating).unwrap();
-        let mut request = event("human_input_requested");
+        let mut request = event("user_input_requested");
         request.gate_id = "review".into();
         request.card_id = "review".into();
         request.data = serde_json::json!({"input_ref":{"text":"work","from_card_id":"draft"}})
@@ -235,7 +235,7 @@ mod tests {
         if final_run {
             ledger.append(event("run_canceled")).unwrap();
         }
-        std::fs::write(root.join("runs").join(format!("{id}.snapshot.toml")), "schema = 8\nid = 'msn_hello'\nslug = 'hello'\ntitle = 'Hello'\nrev = 1\n[[gate]]\nid = 'review'\ntitle = 'Review'\nkinds = ['user']\ncriterion = 'Approve this?'\n").unwrap();
+        std::fs::write(root.join("runs").join(format!("{id}.snapshot.toml")), "schema = 9\nid = 'msn_hello'\nslug = 'hello'\ntitle = 'Hello'\nrev = 1\n[[gate]]\nid = 'review'\ntitle = 'Review'\nkinds = ['user']\ncriterion = 'Approve this?'\n").unwrap();
     }
     fn dispatcher(
         root: &Path,
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(payload["relay_slug"], "hello");
         assert_eq!(payload["gate_id"], "review");
         assert_eq!(payload["ask"], "Approve this?");
-        assert_eq!(payload["kind"], "human_gate");
+        assert_eq!(payload["kind"], "user_gate");
         assert!(
             payload["body"]
                 .as_str()

@@ -28,7 +28,7 @@ pub fn pending_request(
 ) -> Result<GateRequest, crate::Error> {
     let status = crate::project_run(events, run)?;
     let request = (events.iter().rev())
-        .find(|e| e.kind == "human_input_requested" && e.gate_id == gate)
+        .find(|e| e.kind == "user_input_requested" && e.gate_id == gate)
         .ok_or_else(|| crate::Error::new("not_found", "user gate request not found"))?;
     let pending =
         (status.waiting_gates.iter()).any(|g| g.gate_id == gate && g.requested_seq == request.seq);

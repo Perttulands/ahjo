@@ -879,7 +879,7 @@ fn claude_reports_background_work_until_native_notice() {
 }
 
 #[test]
-fn claude_only_consumes_a_human_pointer_in_the_dispatch_cwd() {
+fn claude_only_consumes_a_users_pointer_in_the_dispatch_cwd() {
     let scratch = std::env::temp_dir().join(format!("ahjo-104-pointer-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
     let path = scratch.join("turn.jsonl");

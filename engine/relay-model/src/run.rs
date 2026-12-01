@@ -102,7 +102,7 @@ pub struct RunSessionSummary {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
-pub struct HumanVerdict {
+pub struct UserVerdict {
     pub requested_seq: u64,
     pub verdict: String,
     pub reason: String,
@@ -113,7 +113,7 @@ pub struct HumanVerdict {
 /// The user's pick on a gate's pending pick.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
-pub struct HumanPick {
+pub struct UserPick {
     /// The exact pending request picked on.
     pub requested_seq: u64,
     /// The picked attempt's step, needed where several steps feed the gate.

@@ -1,6 +1,6 @@
 //! Atomic decisions on pending user gate requests.
 use crate::{Coordinator, RunEvent, run_storage::now};
-use ahjo_relay_model::{HumanVerdict, RunProjection};
+use ahjo_relay_model::{RunProjection, UserVerdict};
 use serde_json::json;
 use std::io;
 
@@ -9,7 +9,7 @@ impl Coordinator {
         &self,
         run: &str,
         gate: &str,
-        request: HumanVerdict,
+        request: UserVerdict,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
         let relay = request.relayed_by.as_bytes();
@@ -40,7 +40,7 @@ impl Coordinator {
         }
         let actor = if request.actor.is_empty() { crate::DEFAULT_ACTOR } else { &request.actor };
         let event = RunEvent {
-            kind: "human_verdict_recorded".into(),
+            kind: "user_verdict_recorded".into(),
             gate_id: gate.into(),
             card_id: gate.into(),
             timestamp: now(),
@@ -50,7 +50,7 @@ impl Coordinator {
         };
         let appended = self.ledger(run)?.append_checked(event, |events| {
             crate::gate_replay::validate(events)?;
-            crate::human_replay::validate(events)?;
+            crate::user_replay::validate(events)?;
             crate::code_binding::validate_run(self, run, events)?;
             let projection = crate::project_run(events, run).map_err(crate::error::to_io)?;
             if projection.r#final

@@ -1,6 +1,6 @@
 //! Partial Input card edits and declaration normalization.
 use crate::Error;
-use ahjo_relay_model::{HumanChannel, InputCardUpdate, PortKind, Relay};
+use ahjo_relay_model::{InputCardUpdate, PortKind, Relay, UserChannel};
 use serde::Serialize;
 use std::collections::HashSet;
 use toml_edit::{DocumentMut, Item, value};
@@ -51,9 +51,9 @@ pub(crate) fn apply(
     if let Some(hint) = update.input_hint {
         next.input_hint = hint;
     }
-    if let Some(channel) = update.human_channel {
-        next.human_channel = match channel {
-            HumanChannel::Notify => HumanChannel::Unset,
+    if let Some(channel) = update.user_channel {
+        next.user_channel = match channel {
+            UserChannel::Notify => UserChannel::Unset,
             channel => channel,
         };
     }
@@ -110,9 +110,9 @@ pub(crate) fn apply(
             true,
         ),
         (
-            "human_channel",
-            old.human_channel.as_str(),
-            next.human_channel.as_str(),
+            "user_channel",
+            old.user_channel.as_str(),
+            next.user_channel.as_str(),
             true,
         ),
     ] {

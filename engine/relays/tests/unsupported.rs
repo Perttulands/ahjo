@@ -14,16 +14,18 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
     let store = Store::new(&root);
     let mut relay = gated();
     let solo = validate(&relay, &store.saved_agents(), &Harnesses::default());
-    assert!(!solo.errors.iter().any(|f| matches!(
-        f.code,
-        Code::UnsupportedStep | Code::UnsupportedHumanChannel
-    )));
+    assert!(
+        !solo
+            .errors
+            .iter()
+            .any(|f| matches!(f.code, Code::UnsupportedStep | Code::UnsupportedUserChannel))
+    );
     let step = &mut relay.steps[0];
     step.formation = ahjo_relay_model::Formation::Peer;
     let mut seat = step.seats[0].clone();
     seat.id = "second".into();
     step.seats.push(seat);
-    relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Session;
+    relay.input_cards[0].user_channel = ahjo_relay_model::UserChannel::Session;
     let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(report.errors.iter().any(|f| f.code == Code::UnsupportedStep
         && f.card_id == relay.steps[0].id
@@ -32,7 +34,7 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
         report
             .errors
             .iter()
-            .any(|f| f.code == Code::UnsupportedHumanChannel
+            .any(|f| f.code == Code::UnsupportedUserChannel
                 && f.card_id == relay.gates[0].id
                 && f.message.contains("not supported"))
     );
@@ -54,24 +56,24 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
         admitted
             .errors
             .iter()
-            .any(|f| f.code == Code::UnsupportedHumanChannel)
+            .any(|f| f.code == Code::UnsupportedUserChannel)
     );
-    relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Unset;
+    relay.input_cards[0].user_channel = ahjo_relay_model::UserChannel::Unset;
     relay.steps[0].formation = ahjo_relay_model::Formation::Orchestrated;
     relay.steps[0].seats[0].lead = true;
     let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(!report.errors.iter().any(|f| matches!(
         f.code,
-        Code::UnsupportedStep | Code::UnsupportedHumanChannel | Code::OrchestratedLead
+        Code::UnsupportedStep | Code::UnsupportedUserChannel | Code::OrchestratedLead
     )));
-    relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Session;
+    relay.input_cards[0].user_channel = ahjo_relay_model::UserChannel::Session;
     relay.wires.clear();
     let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(
         !report
             .errors
             .iter()
-            .any(|f| f.code == Code::UnsupportedHumanChannel),
+            .any(|f| f.code == Code::UnsupportedUserChannel),
         "an unreachable user gate does not use this channel"
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
@@ -87,7 +89,7 @@ fn legacy_relays_can_be_repaired_without_allowing_unrelated_saves() {
         .replace("formation = \"solo\"", "formation = \"peer\"")
         .replace(
             "id = \"inp_start\"",
-            "id = \"inp_start\"\nhuman_channel = \"session\"",
+            "id = \"inp_start\"\nuser_channel = \"session\"",
         );
     std::fs::write(folder.join("gated.relay.toml"), source).unwrap();
     let store = Store::new(&root);
@@ -103,7 +105,7 @@ fn legacy_relays_can_be_repaired_without_allowing_unrelated_saves() {
         findings
             .errors
             .iter()
-            .any(|f| f.code == Code::UnsupportedHumanChannel)
+            .any(|f| f.code == Code::UnsupportedUserChannel)
     );
     let pre = |edit: &ahjo_relay_model::Edit| Precondition {
         rev: edit.relay.rev,
@@ -127,7 +129,7 @@ fn legacy_relays_can_be_repaired_without_allowing_unrelated_saves() {
             pre(&current),
             RelayChange::UpdateInputCard(InputCardUpdate {
                 id: card,
-                human_channel: Some(ahjo_relay_model::HumanChannel::Notify),
+                user_channel: Some(ahjo_relay_model::UserChannel::Notify),
                 ..Default::default()
             }),
             "",
@@ -189,8 +191,8 @@ async fn cli_refuses_to_save_unsupported_step_and_channel() {
             "unsupported_step",
         ),
         (
-            json!({"update_input_card":{"id":"inp_start","human_channel":"session"}}),
-            "unsupported_human_channel",
+            json!({"update_input_card":{"id":"inp_start","user_channel":"session"}}),
+            "unsupported_user_channel",
         ),
     ] {
         let mut output = Vec::new();

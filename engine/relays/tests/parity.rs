@@ -75,11 +75,7 @@ fn findings_match_archons_on_every_parity_relay() {
             std::fs::read_to_string(parity.join("relays").join(format!("{slug}.relay.toml")))
                 .unwrap();
         let replacements: &[(&str, &str, &str)] = match slug.as_str() {
-            "cards" => &[(
-                "human_channel = \"pager\"",
-                "human_channel = \"\"",
-                "notify",
-            )],
+            "cards" => &[("user_channel = \"pager\"", "user_channel = \"\"", "notify")],
             "steps" => &[
                 ("formation = \"swarm\"", "formation = \"\"", "solo"),
                 ("harness = \"hermes\"", "harness = \"\"", "claude-code"),
@@ -151,7 +147,7 @@ fn findings_match_archons_on_every_parity_relay() {
         let mut sorted = archon.errors.clone();
         // Those findings now fail decoding, which is checked above.
         let decoded = match slug.as_str() {
-            "cards" => vec![("invalid_human_channel", "inp_one")],
+            "cards" => vec![("invalid_user_channel", "inp_one")],
             "inputs" => vec![
                 ("invalid_relay_input", "inp"),
                 ("invalid_relay_output", "inp"),

@@ -299,7 +299,7 @@ async fn run_changes_arrive_on_the_socket_through_completion() {
     assert!(
         events
             .iter()
-            .any(|event| event.kind == "human_verdict_recorded"
+            .any(|event| event.kind == "user_verdict_recorded"
                 && event.data["reason"] == "  accepted\n"
                 && event.actor == "agent:http"
                 && event.data["decided_by"] == "agent:http")

@@ -107,14 +107,14 @@ impl PortKind {
 
 relay_enum! {
     #[derive(Default)]
-    pub enum HumanChannel {
+    pub enum UserChannel {
         #[default] Unset => "",
         Notify => "notify",
         Session => "session",
     }
 }
 
-impl HumanChannel {
+impl UserChannel {
     pub const fn is_unset(&self) -> bool {
         matches!(self, Self::Unset)
     }

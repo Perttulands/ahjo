@@ -23,7 +23,7 @@ pub struct Group {
 }
 fn attention(status: &str) -> u8 {
     match status {
-        "waiting_human" => 0,
+        "waiting_user" => 0,
         "running" => 1,
         "blocked" => 2,
         _ => 3,
@@ -124,7 +124,7 @@ mod tests {
         let runs = [
             run("run_a", "2026-01-01T00:00:00Z", "succeeded", true),
             run("run_b", "2026-01-02T00:00:00Z", "blocked", false),
-            run("run_c", "2026-01-03T00:00:00Z", "waiting_human", false),
+            run("run_c", "2026-01-03T00:00:00Z", "waiting_user", false),
         ];
         store.nodes.insert(
             "node".into(),

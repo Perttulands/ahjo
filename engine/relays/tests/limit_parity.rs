@@ -6,7 +6,7 @@ use ahjo_relay_engine::{
     Coordinator, ExecutionEvent, ExecutionSink, Executor, LabExecutor, OpenDispatch, RunSettings,
     StepExecution, StepResult,
 };
-use ahjo_relay_model::{HumanPick, HumanVerdict, ResumeRequest, RunProjection, RunStart};
+use ahjo_relay_model::{ResumeRequest, RunProjection, RunStart, UserPick, UserVerdict};
 use run_support::Scratch;
 use serde_json::{Value, json};
 use std::{
@@ -945,7 +945,7 @@ fn a_best_card_picks_the_best_judged_attempt_and_goes_on() {
 /// A waiting user gate quotes the output that feeds it, and the attempts
 /// show each verdict the user gave (#219).
 #[test]
-fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
+fn a_user_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
     let lab = Scripted::new(three_failed_drafts(""));
     let run = Run::start(
         &pick_relay(
@@ -992,7 +992,7 @@ fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
             .record_verdict(
                 &run.id,
                 "gate_review",
-                HumanVerdict {
+                UserVerdict {
                     requested_seq: seq,
                     verdict: "fail".into(),
                     reason: format!("not yet {n}"),
@@ -1012,7 +1012,7 @@ fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
         .record_pick(
             &run.id,
             "gate_review",
-            HumanPick {
+            UserPick {
                 requested_seq: p.waiting_gates[0].requested_seq,
                 attempt: 1,
                 reason: "the first reads better".into(),
@@ -1184,7 +1184,7 @@ fn a_user_picks_at_a_user_gate() {
             .record_verdict(
                 &run.id,
                 "gate_review",
-                HumanVerdict {
+                UserVerdict {
                     requested_seq: gate.requested_seq,
                     verdict: "fail".into(),
                     reason: "not yet".into(),
@@ -1194,7 +1194,7 @@ fn a_user_picks_at_a_user_gate() {
             .unwrap();
     }
     let p = run.settle();
-    let request = run.of_type("human_input_requested").pop().unwrap();
+    let request = run.of_type("user_input_requested").pop().unwrap();
     assert_eq!(request["data"]["pick"]["candidates"], json!([1, 2]));
     let seq = p.waiting_gates[0].requested_seq;
     assert_eq!(
@@ -1209,7 +1209,7 @@ fn a_user_picks_at_a_user_gate() {
         run.c.record_verdict(
             &run.id,
             "gate_review",
-            HumanVerdict {
+            UserVerdict {
                 requested_seq: seq,
                 verdict: "pass".into(),
                 ..Default::default()
@@ -1221,7 +1221,7 @@ fn a_user_picks_at_a_user_gate() {
         run.c.record_pick(
             &run.id,
             "gate_review",
-            HumanPick {
+            UserPick {
                 requested_seq: seq,
                 attempt: 3,
                 ..Default::default()
@@ -1233,7 +1233,7 @@ fn a_user_picks_at_a_user_gate() {
         .record_pick(
             &run.id,
             "gate_review",
-            HumanPick {
+            UserPick {
                 requested_seq: seq,
                 attempt: 1,
                 reason: "the first reads better".into(),

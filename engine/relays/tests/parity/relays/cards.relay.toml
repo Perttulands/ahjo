@@ -1,5 +1,5 @@
-# Parity fixture: several Input cards, human channels and reference files.
-schema = 8
+# Parity fixture: several Input cards, user channels and reference files.
+schema = 9
 id = "msn_cards"
 slug = "cards"
 title = "Cards"
@@ -9,12 +9,12 @@ rev = 1
 id = "inp_one"
 title = "One"
 files = ["/", "notes.md", "/nonexistent/ahjo-64/rubric.md"]
-human_channel = "pager"
+user_channel = "pager"
 
 [[input_card]]
 id = "inp_two"
 title = "Two"
-human_channel = "session"
+user_channel = "session"
 
 [[step]]
 id = "fmn_a"

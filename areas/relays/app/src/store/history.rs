@@ -360,7 +360,7 @@ mod tests {
     }
 
     const BEFORE: &str = r#"
-schema = 8
+schema = 9
 id = "msn_x"
 slug = "x"
 title = "X"

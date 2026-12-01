@@ -311,7 +311,7 @@ pub(crate) fn settle_gate(
     } = settlement;
     let kind = if result.verdict == "pass" && gate.kinds.contains(&ahjo_relay_model::GateKind::User)
     {
-        "human_input_requested"
+        "user_input_requested"
     } else {
         "gate_verdict"
     };
@@ -373,7 +373,7 @@ pub(crate) fn settle_gate(
     if !sequences.is_empty() {
         data["kind_result_seqs"] = sequences.into();
     }
-    if kind == "human_input_requested" {
+    if kind == "user_input_requested" {
         data["choices"] = json!(["pass", "fail"]);
         data["card_id"] = gate.id.clone().into();
         data["gate_id"] = gate.id.clone().into();

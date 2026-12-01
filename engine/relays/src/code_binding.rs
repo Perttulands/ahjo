@@ -153,7 +153,7 @@ pub(crate) fn validate_results(
     }
     for aggregate in events
         .iter()
-        .filter(|event| event.kind == "human_input_requested" || event.kind == "gate_verdict")
+        .filter(|event| event.kind == "user_input_requested" || event.kind == "gate_verdict")
     {
         let Some(gate) = relay.gate(&aggregate.gate_id) else {
             continue;
@@ -261,7 +261,7 @@ pub(crate) fn validate_run(
     let snapshot = root.join(format!("{run}.snapshot.toml"));
     let has_aggregate = events
         .iter()
-        .any(|event| event.kind == "gate_verdict" || event.kind == "human_input_requested");
+        .any(|event| event.kind == "gate_verdict" || event.kind == "user_input_requested");
     if !has_code && (!has_aggregate || !snapshot.exists()) {
         return Ok(());
     }

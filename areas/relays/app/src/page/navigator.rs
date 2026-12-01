@@ -117,7 +117,7 @@ impl RelaysPage {
         );
         let selector = format!("run-row-{id}");
         let (meta, colour) = match row.run.status.as_str() {
-            "waiting_human" => ("your answer".to_owned(), Some(t.needs)),
+            "waiting_user" => ("your answer".to_owned(), Some(t.needs)),
             "blocked" => ("blocked".to_owned(), Some(t.needs)),
             "failed" => ("failed".to_owned(), Some(t.error)),
             "sent_back" => ("sent back".to_owned(), Some(t.text2)),

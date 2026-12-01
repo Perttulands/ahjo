@@ -279,7 +279,7 @@ pub(crate) fn schedule(
         }
         let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
         if let Err(error) = crate::gate_replay::validate(&events)
-            .and_then(|()| crate::human_replay::validate(&events))
+            .and_then(|()| crate::user_replay::validate(&events))
             .and_then(|()| crate::code_binding::validate_run(c, id, &events))
         {
             if running.is_empty() {
@@ -335,7 +335,7 @@ pub(crate) fn schedule(
         {
             continue;
         }
-        if crate::human_replay::route(c, id, control, relay, &events)? {
+        if crate::user_replay::route(c, id, control, relay, &events)? {
             continue;
         }
         if !control.canceled.load(Ordering::Acquire) {

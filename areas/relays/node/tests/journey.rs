@@ -187,13 +187,13 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     assert_eq!(waiting["outcome"], "needs-you", "{waiting}");
     assert_eq!(waiting["asks"][0]["gate"], gate);
     let shown = cli(&node, "run", &["show", run]).await;
-    let human_gate = shown["gates"]
+    let user_gate = shown["gates"]
         .as_array()
         .unwrap()
         .iter()
         .find(|g| g["gate"] == gate)
         .unwrap();
-    assert_eq!(human_gate["state"], "waiting");
+    assert_eq!(user_gate["state"], "waiting");
     assert!(
         shown["gates"]
             .as_array()
@@ -293,7 +293,7 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     )
     .await;
     assert_eq!(timed["outcome"], "timeout");
-    assert_eq!(timed["status"], "waiting_human");
+    assert_eq!(timed["status"], "waiting_user");
     let mut help = Vec::new();
     let address = format!("{}/", node.url());
     let args = ["approve", "--help", "--node", &address].map(str::to_owned);
@@ -342,24 +342,24 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     )
     .await;
     let shown = cli(&node, "run", &["show", run]).await;
-    let human_gate = shown["gates"]
+    let user_gate = shown["gates"]
         .as_array()
         .unwrap()
         .iter()
         .find(|g| g["gate"] == gate)
         .unwrap();
-    assert_eq!(human_gate["state"], "answered");
-    assert_eq!(human_gate["verdict"], "pass");
+    assert_eq!(user_gate["state"], "answered");
+    assert_eq!(user_gate["verdict"], "pass");
     let ledger = ahjo_relay_engine::Store::root_in(node.dir())
         .join("runs")
         .join(format!("{run}.ndjson"));
     let events = ahjo_relay_engine::Ledger::new(ledger, run).read().unwrap();
     let verdict = events
         .iter()
-        .find(|event| event.kind == "human_verdict_recorded" && event.gate_id == gate)
+        .find(|event| event.kind == "user_verdict_recorded" && event.gate_id == gate)
         .unwrap();
     assert_eq!(verdict.data["reason"], "approved");
-    assert_eq!(human_gate["by"], "agent:journey");
+    assert_eq!(user_gate["by"], "agent:journey");
     assert!(
         shown["asks"]
             .as_array()

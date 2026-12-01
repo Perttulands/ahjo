@@ -349,9 +349,9 @@ async fn file_diff_command_matches_cli_and_prints_unified_lines() {
         node.url(),
     ];
     assert_eq!(cli::run("file", &args, &mut out).await.unwrap(), 0);
-    let human = String::from_utf8(out).unwrap();
-    assert!(human.lines().any(|line| line == "-before"), "{human}");
-    assert!(human.lines().any(|line| line == "+after"), "{human}");
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.lines().any(|line| line == "-before"), "{text}");
+    assert!(text.lines().any(|line| line == "+after"), "{text}");
     let mut args_json = args.clone();
     args_json.push("--json".into());
     let mut out = Vec::new();

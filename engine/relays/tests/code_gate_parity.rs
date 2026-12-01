@@ -99,7 +99,7 @@ fn a_tampered_code_result_cannot_accept_a_user_verdict() {
         c.record_verdict(
             &id,
             "gate_review",
-            ahjo_relay_model::HumanVerdict {
+            ahjo_relay_model::UserVerdict {
                 requested_seq: seq,
                 verdict: "pass".into(),
                 ..Default::default()
@@ -110,7 +110,7 @@ fn a_tampered_code_result_cannot_accept_a_user_verdict() {
     assert!(
         !std::fs::read_to_string(&path)
             .unwrap()
-            .contains("human_verdict_recorded")
+            .contains("user_verdict_recorded")
     );
     // The same verdict on the ledger as the run wrote it is taken: the
     // tampering, not the stop, refused it.
@@ -119,7 +119,7 @@ fn a_tampered_code_result_cannot_accept_a_user_verdict() {
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
-            .contains("human_verdict_recorded")
+            .contains("user_verdict_recorded")
     );
 }
 
@@ -152,7 +152,7 @@ fn mixed_code_and_user_gate_preserves_its_durable_code_result() {
     c.record_verdict(
         &id,
         "gate_review",
-        ahjo_relay_model::HumanVerdict {
+        ahjo_relay_model::UserVerdict {
             requested_seq: requested,
             verdict: "pass".into(),
             reason: "approved".into(),

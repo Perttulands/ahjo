@@ -7,7 +7,7 @@
   },
   "cards": {
     "errors": [
-      ["invalid_human_channel", "inp_one"],
+      ["invalid_user_channel", "inp_one"],
       ["several_input_cards", ""]
     ],
     "warnings": [
@@ -91,7 +91,7 @@
   "limits": {
     "errors": [
       ["duplicate_card_id", "fmn_a"],
-      ["duplicate_card_id", "gate_human"],
+      ["duplicate_card_id", "gate_user"],
       ["invalid_end", "end_blank"],
       ["invalid_end", "end_maybe"],
       ["invalid_limit", "lim_best_nogate"],

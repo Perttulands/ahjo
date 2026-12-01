@@ -251,7 +251,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].gates[0].kinds, [GateKind::User, GateKind::Judge]);
     let relay = store.read_relay("old").unwrap();
-    assert_eq!(relay.schema, 8);
+    assert_eq!(relay.schema, 9);
     assert_eq!(relay.steps[0].node, "builder/linux");
     assert!(relay.steps[0].seats[0].lead);
     assert!(!relay.steps[0].seats[1].lead);

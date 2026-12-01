@@ -50,8 +50,8 @@ pub use harness_choices::{EffortPolicy, HarnessChoices, HarnessModel};
 pub use layout::{LAYOUT_SCHEMA, Layout, LayoutCard, LayoutEdge};
 pub use relay::{RELAY_SCHEMA, Relay, RelayArchive, RelayListing};
 pub use run::{
-    HumanPick, HumanVerdict, ResumeMode, ResumeRequest, RunInput, RunOutput, RunSessionSummary,
-    RunStart, RunSummary,
+    ResumeMode, ResumeRequest, RunInput, RunOutput, RunSessionSummary, RunStart, RunSummary,
+    UserPick, UserVerdict,
 };
 pub use run_attempts::{
     AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
@@ -68,6 +68,5 @@ pub use run_projection::{
 };
 pub use sessions::valid_prefix;
 pub use vocabulary::{
-    CommentKind, Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind,
-    WhenSpent,
+    CommentKind, Effort, EndOutcome, Formation, GateKind, Harness, PortKind, UserChannel, WhenSpent,
 };

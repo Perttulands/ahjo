@@ -601,7 +601,7 @@ impl RelaysPage {
             // A gate's answer, and the words given with it.
             if let Some(event) = run.events.iter().rfind(|e| {
                 e.gate_id == step.id
-                    && matches!(e.kind.as_str(), "human_verdict_recorded" | "gate_verdict")
+                    && matches!(e.kind.as_str(), "user_verdict_recorded" | "gate_verdict")
                     && !e.verdict.is_empty()
             }) {
                 let word = match event.verdict.as_str() {
@@ -615,7 +615,7 @@ impl RelaysPage {
                     run.events
                         .iter()
                         .rfind(|e| {
-                            e.kind == "human_verdict_recorded"
+                            e.kind == "user_verdict_recorded"
                                 && e.gate_id == step.id
                                 && e.seq <= event.seq
                         })
@@ -881,7 +881,7 @@ fn standing(
             };
             (words, colour)
         }
-        "blocked" | "waiting_human" => (
+        "blocked" | "waiting_user" => (
             format!(
                 "{} · {span}",
                 sentence(&phrases.join("; ")).trim_end_matches('.')

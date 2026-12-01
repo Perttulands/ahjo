@@ -97,11 +97,11 @@ async fn pane_modes_and_disabled_input_leave_the_existing_draft_alone() {
     cat_session(&server, &file);
     let engine = Engine::start(server.socket());
     let pane = seeded_pane(&engine).await;
-    server.run(&["send-keys", "-t", "agent", "-l", "human draft"]);
+    server.run(&["send-keys", "-t", "agent", "-l", "draft the user typed"]);
     eventually("the draft on the pane", || {
         server
             .run(&["capture-pane", "-p", "-t", "agent"])
-            .contains("human draft")
+            .contains("draft the user typed")
             .then_some(())
     })
     .await;
@@ -144,7 +144,7 @@ async fn pane_modes_and_disabled_input_leave_the_existing_draft_alone() {
     server.run(&["select-pane", "-t", "agent", "-e"]);
     assert_eq!(
         read_back(&server, &engine, pane, &file).await,
-        "human draft"
+        "draft the user typed"
     );
     engine.stop().await;
 }

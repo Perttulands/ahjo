@@ -65,12 +65,12 @@ fn projection_sanitizes_private_data_and_tracks_user_requests() {
     start.data.insert("cwd".into(), "/work".into());
     start.data.insert("prompt".into(), "secret prompt".into());
     ledger.create(start).unwrap();
-    let mut request = event("human_input_requested");
+    let mut request = event("user_input_requested");
     request.gate_id = "gate_review".into();
     request.data.insert("brief_path".into(), "/private".into());
     ledger.append(request).unwrap();
     let projected = ahjo_relay_engine::project_run(&ledger.read().unwrap(), "run_test").unwrap();
-    assert_eq!(projected.status, "waiting_human");
+    assert_eq!(projected.status, "waiting_user");
     assert_eq!(projected.waiting_gates[0].requested_seq, 2);
     let json = serde_json::to_string(&projected).unwrap();
     assert!(!json.contains("secret prompt"));
@@ -130,26 +130,26 @@ fn a_verdict_for_an_old_request_does_not_close_the_new_one() {
     let path = scratch();
     let ledger = Ledger::new(&path, "run_test");
     ledger.create(event("run_started")).unwrap();
-    let mut request = event("human_input_requested");
+    let mut request = event("user_input_requested");
     request.gate_id = "review".into();
     ledger.append(request.clone()).unwrap();
     let latest = ledger.append(request).unwrap();
-    let mut stale = event("human_verdict_recorded");
+    let mut stale = event("user_verdict_recorded");
     stale.gate_id = "review".into();
     stale.data.insert("requested_seq".into(), 2.into());
     ledger.append(stale).unwrap();
     let projection = ahjo_relay_engine::project_run(&ledger.read().unwrap(), "run_test").unwrap();
     assert_eq!(projection.waiting_gates[0].requested_seq, latest.seq);
-    assert_eq!(projection.status, "waiting_human");
+    assert_eq!(projection.status, "waiting_user");
     std::fs::remove_file(path).unwrap();
 }
 
 #[test]
-fn a_new_evaluation_supersedes_an_older_human_request_immediately() {
+fn a_new_evaluation_supersedes_an_older_user_request_immediately() {
     let path = scratch();
     let ledger = Ledger::new(&path, "run_test");
     ledger.create(event("run_started")).unwrap();
-    let mut request = event("human_input_requested");
+    let mut request = event("user_input_requested");
     request.gate_id = "review".into();
     ledger.append(request).unwrap();
     let mut evaluation = event("gate_evaluating");

@@ -2,7 +2,7 @@
 //! ends; a wire says the two cards it joins, each one click away, and can
 //! be taken off the board.
 use super::*;
-use ahjo_relays_contract::{EndOutcome, EndUpdate, HumanChannel, InputCardUpdate};
+use ahjo_relays_contract::{EndOutcome, EndUpdate, InputCardUpdate, UserChannel};
 use gpui::SharedString;
 
 /// How a run that reaches an end ends, as the panel offers it.
@@ -12,14 +12,14 @@ const OUTCOMES: [(EndOutcome, &str); 2] = [
 ];
 
 /// How a run asks the user, as an input's panel offers it.
-const CHANNELS: [(HumanChannel, &str); 2] = [
-    (HumanChannel::Notify, "A notification"),
-    (HumanChannel::Session, "Its session"),
+const CHANNELS: [(UserChannel, &str); 2] = [
+    (UserChannel::Notify, "A notification"),
+    (UserChannel::Session, "Its session"),
 ];
 
 impl RelaysPage {
     /// How a run started here asks the user. A notification is the
-    /// only way that serves a gate he decides, and the default, so the
+    /// only way that serves a gate they decide, and the default, so the
     /// choice shows only on a card set to its session, to set it back.
     pub(super) fn input_channel_part(
         &self,
@@ -28,8 +28,8 @@ impl RelaysPage {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let card = (self.state.relay.as_ref()?.input_cards.iter()).find(|c| c.id == input)?;
-        let chosen = card.human_channel;
-        if chosen != HumanChannel::Session {
+        let chosen = card.user_channel;
+        if chosen != UserChannel::Session {
             return None;
         }
         let mut chips = div().flex().gap(px(TAB_GAP));
@@ -50,7 +50,7 @@ impl RelaysPage {
                 .on_click(cx.listener(move |p, _, _, cx| {
                     let patch = RelayChange::UpdateInputCard(InputCardUpdate {
                         id: id.clone(),
-                        human_channel: Some(channel),
+                        user_channel: Some(channel),
                         ..Default::default()
                     });
                     p.write_board(patch, WriteMode::Edit, cx);
