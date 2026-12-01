@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::skills::{self, FOLDERS, Link};
 use super::{Home, sync};
 
-/// Links the skills of the checkout the operator knows as `shown` into the
+/// Links the skills of the checkout the user knows as `shown` into the
 /// folders missing them. Returns what it linked, nothing when all were.
 pub fn link(home: &Home, shown: &str) -> Result<Vec<Linked>> {
     let checkout = sync::checkout(home, shown)?;

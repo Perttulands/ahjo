@@ -9,14 +9,14 @@ rev = 1
 [[input_card]]
 id = "mis_operations"
 title = "Prove a useful operations handoff"
-goal = "Produce, independently review and integrate a usable standalone operations guide. End at a real operator gate. This is archon-2fb work."
+goal = "Produce, independently review and integrate a usable standalone operations guide. End at a real user gate. This is archon-2fb work."
 
 [[step]]
 id = "fmn_producer"
 formation = "solo"
 title = "Producer"
 [step.brief]
-goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Produce docs/standalone-operations.md, a concise operator guide for this standalone coordinator. Read docs/adr/0015-standalone-trusted-coordinator.md, docs/openapi/archon.yaml, src/cmd/archond/main.go, src/cmd/archon/remote.go and examples/operations-proof.relay.toml. Explain build, private state vs source workspace, import of this example, launch using configured host paths, relay start, status/follow, exact human approval/rejection, session ownership and current recovery limitations. Use shell variables as placeholders. Do not start a service or a relay. The guide must let an operator locate and enter the actual pending gate verdict. State any uncertainty in your routed output."
+goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Produce docs/standalone-operations.md, a concise user guide for this standalone coordinator. Read docs/adr/0015-standalone-trusted-coordinator.md, docs/openapi/archon.yaml, src/cmd/archond/main.go, src/cmd/archon/remote.go and examples/operations-proof.relay.toml. Explain build, private state vs source workspace, import of this example, launch using configured host paths, relay start, status/follow, exact human approval/rejection, session ownership and current recovery limitations. Use shell variables as placeholders. Do not start a service or a relay. The guide must let a user locate and enter the actual pending gate verdict. State any uncertainty in your routed output."
 issue = "archon-2fb"
 [[step.input]]
 id = "port_producer_in"
@@ -37,7 +37,7 @@ id = "fmn_reviewer"
 formation = "solo"
 title = "Reviewer"
 [step.brief]
-goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Independently review docs/standalone-operations.md against the actual source and ADR/OpenAPI. This seat is read-only in the repository. Identify concrete errors that would prevent an operator from using it, incomplete lifecycle claims, unclear gate steps, or invented commands. Return a ranked list of corrections in your routed output. If it passes, say why with precise source evidence. Do not demand broader schema-2 work or implement changes. Judge whether a separate reviewer added useful information in this small relay."
+goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Independently review docs/standalone-operations.md against the actual source and ADR/OpenAPI. This seat is read-only in the repository. Identify concrete errors that would prevent a user from using it, incomplete lifecycle claims, unclear gate steps, or invented commands. Return a ranked list of corrections in your routed output. If it passes, say why with precise source evidence. Do not demand broader schema-2 work or implement changes. Judge whether a separate reviewer added useful information in this small relay."
 issue = "archon-2fb"
 [[step.input]]
 id = "port_reviewer_in"
@@ -75,10 +75,10 @@ lead = true
 effort = "medium"
 
 [[gate]]
-id = "gate_operator"
-title = "Operator verdict"
+id = "gate_user"
+title = "User verdict"
 kinds = ["human"]
-criterion = "The operations guide is usable and this producer-reviewer-integrator handoff is worth keeping. The operator must enter pass or fail after inspecting the guide and relay evidence."
+criterion = "The operations guide is usable and this producer-reviewer-integrator handoff is worth keeping. The user must enter pass or fail after inspecting the guide and relay evidence."
 
 [[end]]
 id = "end_kept"
@@ -108,14 +108,14 @@ to = "fmn_integrator:port_integrator_in"
 [[wire]]
 id = "edge_3"
 from = "fmn_integrator:port_integrator_out"
-to = "gate_operator:in"
+to = "gate_user:in"
 
 [[wire]]
 id = "edge_4"
-from = "gate_operator:pass"
+from = "gate_user:pass"
 to = "end_kept:in"
 
 [[wire]]
 id = "edge_5"
-from = "gate_operator:fail"
+from = "gate_user:fail"
 to = "end_rejected:in"

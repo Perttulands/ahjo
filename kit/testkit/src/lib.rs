@@ -55,7 +55,7 @@ pub fn fresh_dir(label: &str) -> PathBuf {
 
 /// Makes `home` the process's home: `HOME` (and `USERPROFILE`) and the XDG
 /// folders under it, made if missing, so whatever the test runs, in this
-/// process or a child, reads and writes there and never in the operator's
+/// process or a child, reads and writes there and never in the user's
 /// home. The toolchain's own folders stay where they were found, so a test
 /// may still compile. Each node a test starts calls it with its own home;
 /// the latest one started is the process's.

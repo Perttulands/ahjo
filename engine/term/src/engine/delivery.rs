@@ -17,7 +17,7 @@
 //! started finishes, and its waiter can tell which it was ([`Delivering`]).
 //!
 //! A text that went in without its Enter is neither delivered nor refused:
-//! the operator must look before sending it again, so it is
+//! the user must look before sending it again, so it is
 //! [`NotSubmitted`], which a waiter can tell from a refusal.
 //!
 //! A pane that was just launched may not be ready for a paste (#242): a
@@ -25,7 +25,7 @@
 //! lines, so each line break submits part of the text. A delivery asked to
 //! wait first waits, up to its limit, until the pane's program has turned
 //! bracketed paste on, its screen has been quiet for [`READY_QUIET`], and
-//! nothing on it asks the operator a question (a paste would answer it). A
+//! nothing on it asks the user a question (a paste would answer it). A
 //! pane that never gets there gets nothing, and its waiter hears
 //! [`NotReady`]. Bracketed paste is the signal because it is what makes a
 //! multi-line paste one paste: shells (bash, zsh, fish) and agent TUIs
@@ -148,7 +148,7 @@ fn guarded_input(pane: PaneId, pid: Option<&str>, command: &str) -> String {
 }
 
 /// The error of a delivery that waited for its pane to get ready for a
-/// paste, which did not in time or asks the operator something. Nothing
+/// paste, which did not in time or asks the user something. Nothing
 /// was pasted, but the pane is not as the sender expected: look at it
 /// before sending again.
 #[derive(Debug)]
@@ -167,7 +167,7 @@ impl std::error::Error for NotReady {}
 pub(super) enum Readiness {
     /// Bracketed paste is on, and the screen asks nothing.
     Ready,
-    /// The screen asks the operator something; a paste would answer it.
+    /// The screen asks the user something; a paste would answer it.
     Asking,
     /// Not seeded yet, or bracketed paste is off.
     NotYet,
@@ -297,7 +297,7 @@ impl Future for Delivering {
             Ok(Heard::Pasted(blocker)) => Err(NotSubmitted(blocker).into()),
             Ok(Heard::Blocked(blocker)) => {
                 Err(anyhow::Error::new(blocker).context(
-                    "no input was sent. Inspect the pane and let the operator leave the mode or restore input",
+                    "no input was sent. Inspect the pane and let the user leave the mode or restore input",
                 ))
             }
             Ok(Heard::NotReady) => Err(NotReady.into()),

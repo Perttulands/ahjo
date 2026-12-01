@@ -74,7 +74,7 @@ pub struct Opened {
     /// The file changed on disk under an unsaved edit.
     pub changed_on_disk: bool,
     /// This open of a web page was dealt with outside the app (ADR 0006):
-    /// run in the system's browser, or the operator told why it could not.
+    /// run in the system's browser, or the user told why it could not.
     pub outside_done: bool,
     /// Why the web view cannot play or show this sound, video or model,
     /// once its page said so.
@@ -231,7 +231,7 @@ pub fn acknowledged(now: &str, sent: &str) -> Option<Draft> {
 pub enum Write {
     /// Over the version the edit began from, and only that.
     Save,
-    /// Over whatever the device has now: the operator chose it.
+    /// Over whatever the device has now: the user chose it.
     Overwrite,
     /// Beside it, as a new file under a free name.
     Copy,

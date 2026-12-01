@@ -16,7 +16,7 @@ pub const INVALID: &str = "harness_invalid";
 /// The harnesses this page reads, by the ids the tools report uses.
 pub const HARNESSES: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
 
-/// Where a thing comes from, as the operator thinks of it.
+/// Where a thing comes from, as the user thinks of it.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, JsonSchema,
 )]
@@ -24,14 +24,14 @@ pub const HARNESSES: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "C
 pub enum Origin {
     /// Set by the machine's administrator (`/etc`).
     Managed,
-    /// The operator's own, for every folder (`~/.claude`, `~/.codex`).
+    /// The user's own, for every folder (`~/.claude`, `~/.codex`).
     #[default]
     User,
     /// A folder above the project, on the way down to it.
     Ancestor,
     /// The project the folder belongs to: its root down to the folder.
     Project,
-    /// The operator's own for this project only, kept out of Git.
+    /// The user's own for this project only, kept out of Git.
     Local,
     /// What the harness wrote down for itself about this project.
     Memory,
@@ -137,7 +137,7 @@ pub struct Hook {
     pub file: String,
     pub origin: Origin,
     pub on: bool,
-    /// What the operator should know: it waits to be trusted, say.
+    /// What the user should know: it waits to be trusted, say.
     pub note: Option<String>,
     pub at: HookAt,
 }

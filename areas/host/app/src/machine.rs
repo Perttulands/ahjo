@@ -44,7 +44,7 @@ fn local_offset() -> i64 {
 }
 
 impl HostPage {
-    /// A node's services that need the operator: those the list shows
+    /// A node's services that need the user: those the list shows
     /// under Failed.
     pub(crate) fn failed(&self, node: &str) -> Vec<&Service> {
         self.sorted(node)

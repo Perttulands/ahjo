@@ -1,5 +1,5 @@
 //! How big a picture is drawn (CHROTE `imageZoom.ts`): one level, fit or a
-//! percentage, for every picture this app draws, because the operator is
+//! percentage, for every picture this app draws, because the user is
 //! setting how they look at pictures, not annotating one.
 //!
 //! Fit draws the picture at 1:1 when it fits its room and down at its own

@@ -8,7 +8,7 @@
 //! none is aimed at the focused window's session. A named session that is
 //! no longer listed leaves Send with no target, asking for one, never
 //! falling back to the focused session. The reference is shown, not
-//! edited, and the note under it is the operator's. It sends to one session or several, found
+//! edited, and the note under it is the user's. It sends to one session or several, found
 //! and marked in the shared finder ([`ahjo_app_kit::widgets::finder`]):
 //! Enter takes the lit one, Tab marks another. Enter in the note sends
 //! (paste and submit), Shift+Enter breaks the line, Ctrl+Enter or Paste
@@ -26,7 +26,7 @@
 //! drawer stays, keeps only the sessions it did not reach and says why for
 //! each. Where the reason is a rule rather than a failure (a shell would
 //! run the line naming a session; an outcome unknown might have arrived),
-//! the operator can send anyway, by the button beside the line or Alt+Enter
+//! the user can send anyway, by the button beside the line or Alt+Enter
 //! from anywhere in the drawer. The rules are `store::send`'s.
 
 use super::launcher::SEND;
@@ -77,9 +77,9 @@ pub struct Draft {
     /// Where the last send of several arrived, by name.
     pub reached: Vec<String>,
     /// A send's outcome is unknown: no sending again from here until the
-    /// operator says to.
+    /// user says to.
     pub stuck: bool,
-    /// The operator chose to send the line naming a session to a shell
+    /// The user chose to send the line naming a session to a shell
     /// too.
     pub anyway: bool,
     /// The picker's "New agent…" row is chosen.
@@ -191,7 +191,7 @@ impl Terminals {
     }
 
     /// Opens Send to Session with `reference`, the line naming what the
-    /// operator was looking at, aimed at `target`. A fresh opening is a
+    /// user was looking at, aimed at `target`. A fresh opening is a
     /// fresh message: the last note belonged to something else.
     pub fn open_send_with(
         &mut self,
@@ -221,7 +221,7 @@ impl Terminals {
             self.show_in_panel(surface::SEND, window, cx);
             return;
         }
-        // Opened again while open, it keeps what the operator wrote and
+        // Opened again while open, it keeps what the user wrote and
         // attached.
         let open = self.in_panel(surface::SEND, cx);
         let files = match open {
@@ -245,7 +245,7 @@ impl Terminals {
         self.show_in_panel(surface::SEND, window, cx);
     }
 
-    /// The operator came back to the drawer: the keyboard goes to the
+    /// The user came back to the drawer: the keyboard goes to the
     /// message, or to the sessions while none is picked.
     pub(super) fn send_resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.in_panel(surface::SEND, cx) {

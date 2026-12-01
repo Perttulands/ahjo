@@ -473,7 +473,7 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
 }
 
 /// An agent that asks something before its first prompt, as a harness asks
-/// to trust a folder, is not sent the brief: the answer is the operator's.
+/// to trust a folder, is not sent the brief: the answer is the user's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_brief_waits_for_no_question_and_says_so() {
     let Some(h) = Agents::start("agent-ask").await else {

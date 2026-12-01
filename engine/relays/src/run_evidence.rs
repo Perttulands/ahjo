@@ -121,7 +121,7 @@ impl Coordinator {
             walk(&dir, &step.id, 0, &mut files, &mut truncated).map_err(crate::error::io)?;
         }
         // What the run's agents wrote into its folder: a relay need not
-        // declare a file for the operator to find it.
+        // declare a file for the user to find it.
         let mut written = Vec::new();
         if only.is_none()
             && let Some(first) = events.first()
@@ -132,7 +132,7 @@ impl Coordinator {
             )
         {
             // A finished run wrote nothing after it ended: what changed
-            // later in its folder is another run's or the operator's.
+            // later in its folder is another run's or the user's.
             let ended = events
                 .iter()
                 .rev()

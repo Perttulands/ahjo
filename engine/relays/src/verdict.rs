@@ -38,7 +38,7 @@ impl Coordinator {
                 "run is final or aborting",
             ));
         }
-        let actor = if request.actor.is_empty() { "human:operator" } else { &request.actor };
+        let actor = if request.actor.is_empty() { "human:ui" } else { &request.actor };
         let event = RunEvent {
             kind: "human_verdict_recorded".into(),
             gate_id: gate.into(),
@@ -68,7 +68,7 @@ impl Coordinator {
             }) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "this gate waits for the operator to pick the best attempt, not for a verdict: answer it with ahjo run pick",
+                    "this gate waits for the user to pick the best attempt, not for a verdict: answer it with ahjo run pick",
                 ));
             }
             Ok(())

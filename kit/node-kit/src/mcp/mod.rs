@@ -221,7 +221,7 @@ impl Mcp {
             .map(|name| format!("{PATH}/{name}"))
             .collect();
         let mut text = format!(
-            "Ahjo, the operator's node: {} tools. Each is one of its commands, also run as \
+            "Ahjo, the user's node: {} tools. Each is one of its commands, also run as \
              `ahjo <noun> <verb>`, and runs on this node.",
             here.join(", ")
         );

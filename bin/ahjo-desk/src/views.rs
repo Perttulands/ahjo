@@ -1419,7 +1419,7 @@ fn sent_note(t: &Theme, ask: &Ask) -> AnyElement {
         .into_any_element()
 }
 
-/// A word in the thread between rounds: his to the right, the agent's
+/// A word in the exchange between rounds: his to the right, the agent's
 /// to the left.
 fn comment(t: &Theme, c: &model::Comment) -> AnyElement {
     let his = c.author == "WisQi";

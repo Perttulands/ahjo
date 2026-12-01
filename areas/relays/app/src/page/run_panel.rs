@@ -1,6 +1,6 @@
 //! A card's panel on a run's board: what the card did in this run, and
 //! what the plan says it does, to read. The plan is changed on the
-//! relay's own board; the run only takes the operator's answers.
+//! relay's own board; the run only takes the user's answers.
 use super::*;
 use crate::store::run_state::project;
 use ahjo_relays_contract::{EndOutcome, GateKind};

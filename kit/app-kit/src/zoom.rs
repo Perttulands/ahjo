@@ -1,4 +1,4 @@
-//! One rule for zooming what the operator reads or works in, on every
+//! One rule for zooming what the user reads or works in, on every
 //! surface that has a size of its own (a terminal, a code view, a picture,
 //! a reader): Ctrl+wheel over the surface zooms it, Ctrl+= (or Ctrl++) and
 //! Ctrl+- step it from the keyboard, Ctrl+0 puts it back. Each surface keeps

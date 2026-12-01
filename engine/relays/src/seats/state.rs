@@ -116,7 +116,7 @@ pub(super) const ENDED_GRACE: Duration = Duration::from_secs(20);
 /// The same when only the screen shows an empty prompt: the harness's own
 /// record has not said the turn ended.
 pub(super) const QUIET_GRACE: Duration = Duration::from_secs(120);
-/// Reminders before the step stops and asks for the operator.
+/// Reminders before the step stops and asks for the user.
 pub(super) const REMINDERS: usize = 2;
 
 /// What to do about a seat that stopped without its done line.
@@ -194,7 +194,7 @@ fn detail(state: &str) -> &'static str {
             "the brief waits to be pasted: the agent is busy or the input line holds unsent text"
         }
         "brief_not_taken" => {
-            "the brief is pasted but not sent: Enter did not send it, or the input line also holds text the operator does not send"
+            "the brief is pasted but not sent: Enter did not send it, or the input line also holds text the user does not send"
         }
         "turn_ended_without_sentinel" => {
             "the agent ended a turn without the completion sentinel; ask it to finish or send the sentinel"

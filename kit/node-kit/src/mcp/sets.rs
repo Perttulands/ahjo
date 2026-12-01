@@ -9,7 +9,7 @@
 //!
 //! - `swarm_search` finds commands by words, with what each does.
 //! - `swarm_read` runs one that only reads, so a client need not ask the
-//!   operator first; it refuses one that changes anything.
+//!   user first; it refuses one that changes anything.
 //! - `swarm_change` runs one that changes something, and is marked as a tool
 //!   that may destroy, so the client asks; it refuses one that only reads.
 //!

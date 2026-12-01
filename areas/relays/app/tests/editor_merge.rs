@@ -123,7 +123,7 @@ fn saving_merges_untouched_concurrent_fields_and_refuses_a_same_field_change(
         assert_eq!(doc["relay"]["step"][0]["brief"]["goal"], "My goal");
         assert_eq!(doc["relay"]["step"][0]["node"], "studio/linux");
         assert_eq!(doc["relay"]["rev"], renamed_rev + 1);
-        assert_eq!(doc["relay"]["updated_by"], "human:operator");
+        assert_eq!(doc["relay"]["updated_by"], "human:ui");
     });
     until(cx, "step again", |cx| {
         cx.debug_bounds("relay-card-fmn_work").is_some()

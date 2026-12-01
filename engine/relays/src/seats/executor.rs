@@ -364,7 +364,7 @@ impl SeatExecutor {
     /// Reattach to a dispatch, and to the correction it owes, until its result.
     async fn reattach_seat(&self, request: &OpenDispatch) -> Result<StepResult, String> {
         let mut result = self.wait(request, &request.dispatch_id).await?;
-        // A turn that stopped short left its seat for the operator. Each
+        // A turn that stopped short left its seat for the user. Each
         // resume asks that seat to go on once; continuations an earlier
         // resume finished are stepped over, and one a restart interrupted
         // is waited for.
@@ -780,7 +780,7 @@ impl SeatExecutor {
         if error.contains("seat_ledger_unavailable") || error.contains("seat stream closed") {
             return error;
         }
-        // A seat that stopped short stays, so the operator can look at it,
+        // A seat that stopped short stays, so the user can look at it,
         // help it on, and resume the run onto it.
         if error.contains("seat_idle_without_sentinel") || error.contains("seat_stuck") {
             return error;
@@ -1175,7 +1175,7 @@ fn correction_prompt(prompt: &str, error: &str) -> String {
     )
 }
 /// A turn that stopped without its done line, or never took its brief,
-/// and left its seat for the operator to help on.
+/// and left its seat for the user to help on.
 fn stopped_short(result: &DispatchResult) -> bool {
     result.status == "error"
         && (result.text.starts_with("seat_idle_without_sentinel")
@@ -1183,7 +1183,7 @@ fn stopped_short(result: &DispatchResult) -> bool {
 }
 fn continuation_prompt(prompt: &str) -> String {
     format!(
-        "{prompt}\nThis step stopped before you said it was done, and the operator has resumed it. If the work is finished, give your final answer again, ending with the done line; otherwise finish it first.\n"
+        "{prompt}\nThis step stopped before you said it was done, and the user has resumed it. If the work is finished, give your final answer again, ending with the done line; otherwise finish it first.\n"
     )
 }
 /// The output correction owed by a turn (the initial one, or a continuation

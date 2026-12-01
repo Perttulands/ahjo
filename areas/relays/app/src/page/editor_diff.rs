@@ -1,4 +1,4 @@
-//! Three-way editor save: only fields changed by the operator are written,
+//! Three-way editor save: only fields changed by the user are written,
 //! and a simultaneous edit of the same field is refused.
 use super::*;
 use crate::store::staffing::Staffing;

@@ -37,7 +37,7 @@ pub fn state_chip(status: &str) -> String {
     }
 }
 
-/// The run needs the operator: it waits at a human gate or is blocked.
+/// The run needs the user: it waits at a human gate or is blocked.
 pub fn needs_you(run: &Run) -> bool {
     !run.r#final && (run.status == "waiting_human" || run.status == "blocked")
 }
@@ -301,10 +301,10 @@ pub fn issue_label(work: &str) -> String {
     work.to_string()
 }
 
-/// Who an actor recorded in the ledger is, in the operator's words.
+/// Who an actor recorded in the ledger is, in the user's words.
 pub fn actor_label(actor: &str) -> String {
     match actor {
-        "human:operator" => "you".into(),
+        a if a.starts_with("human:") => "you".into(),
         "ahjo" | "archond" => "Ahjo".into(),
         other => other.trim_start_matches("agent:").to_string(),
     }

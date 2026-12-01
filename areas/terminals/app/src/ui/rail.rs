@@ -859,7 +859,7 @@ fn glyphs(s: &Session) -> Vec<(&'static str, String)> {
 
 /// A badge as one glyph, its explanation on hover.
 /// An agent's report, while it is news: a dot in the colour of what it
-/// said, done or waiting for the operator.
+/// said, done or waiting for the user.
 fn event_dot(t: &Theme, key: &Key, e: &AgentEvent) -> AnyElement {
     let (why, colour) = match e.kind {
         EventKind::Finished => ("Its agent finished", t.done),
@@ -873,7 +873,7 @@ fn event_dot(t: &Theme, key: &Key, e: &AgentEvent) -> AnyElement {
         .into_any_element()
 }
 
-/// A session waiting for the operator's answer: a question mark on the
+/// A session waiting for the user's answer: a question mark on the
 /// colour of what waits for them, unlike a finished report's dot.
 fn ask_mark(t: &Theme, key: &Key) -> AnyElement {
     div()

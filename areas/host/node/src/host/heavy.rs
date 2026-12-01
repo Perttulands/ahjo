@@ -1,7 +1,7 @@
 //! What is heavy now: every process's CPU time and memory, read twice,
 //! made into the few programs that weigh most. Processes running one
 //! program in one folder count as one (a build's twelve `rustc`), since that
-//! is what the operator acts on: which work, not which pid.
+//! is what the user acts on: which work, not which pid.
 
 use std::collections::HashMap;
 use std::time::Instant;

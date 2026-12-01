@@ -92,7 +92,7 @@ fn lab_judge_routes_a_synthetic_verdict() {
             &id,
             ahjo_relay_model::ResumeRequest {
                 take_fail: true,
-                actor: "human:operator".into(),
+                actor: "human:ui".into(),
                 ..Default::default()
             },
         ) {

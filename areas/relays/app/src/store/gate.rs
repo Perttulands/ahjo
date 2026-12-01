@@ -1,7 +1,7 @@
 //! Words for the routes a human gate may take.
 use ahjo_relays_contract::flow::Target;
 
-/// What an answer does, in the operator's words: the line under the
+/// What an answer does, in the user's words: the line under the
 /// answer and the button. `alone` says nothing else in the run is open, so
 /// a route that only ends paths ends the run (Archon's `gateRouteWords`).
 pub fn route(targets: &[Target], answer: &str, alone: bool) -> (String, String) {

@@ -1758,7 +1758,7 @@ impl Terminals {
     // ---- input to the terminal ----
 
     /// The screen a window shows now: its history, or its live pane.
-    /// What window `i` shows now, line by line, as the operator reads it.
+    /// What window `i` shows now, line by line, as the user reads it.
     pub fn window_text(&self, i: usize) -> Option<String> {
         let (screen, _) = self.shown_screen(i)?;
         let mut s = screen.lock();
@@ -1852,7 +1852,7 @@ impl Terminals {
             ""
         };
         // Drawn smaller than asked (its grid is set elsewhere): the size
-        // it is drawn at, which is what the operator sees.
+        // it is drawn at, which is what the user sees.
         let shown = drawn.filter(|_| capped).unwrap_or(size);
         let text = format!("Text {shown} px{reset}");
         self.toast(&text, cx);

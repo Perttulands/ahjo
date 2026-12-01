@@ -1,11 +1,11 @@
-//! How full the file systems the operator can fill are: on Linux the root
+//! How full the file systems the user can fill are: on Linux the root
 //! (on WSL the VM's virtual disk) and on WSL each Windows drive it mounts
 //! writable, since the virtual disk lives on one of them; on Windows the
 //! system drive. Which ones is read once, at start.
 
 use super::reading::Usage;
 
-/// A file system to report: what the operator calls it and where it is.
+/// A file system to report: what the user calls it and where it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mount {
     pub name: String,

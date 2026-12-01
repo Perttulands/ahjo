@@ -1,14 +1,14 @@
 # Lead, try on Windows, deploy
 
 The lead's part of [change-ahjo](SKILL.md): briefing lanes, trying a commit
-on Windows, and putting main on the operator's machine.
+on Windows, and putting main on the user's machine.
 
 ## Lead the work
 
 Work that runs in parallel goes to lanes: one agent owns one outcome end to
 end. A lane's brief stands on its own and names:
 
-- the outcome and why, in the operator's words where he gave them;
+- the outcome and why, in the user's words where he gave them;
 - what is known (files, commits, beads) and what is ruled out;
 - the kit elements to use, so the lane extends the kit rather than its page;
 - the stop conditions (`AGENTS.md`, Stop before building), and that a lane
@@ -20,13 +20,13 @@ end. A lane's brief stands on its own and names:
 Pick the model by the work: the strongest for design, hard bugs and review;
 a cheaper one for mechanical moves across many files. The lead reads each
 lane's screenshots and tries the batch on Windows before deploying, and
-deploys in batches, once or twice a day or when the operator asks, with one
+deploys in batches, once or twice a day or when the user asks, with one
 short note of what to try.
 
 ## Try it on Windows
 
 Before every upgrade the lead runs the commit's Windows apps on this machine
-and looks at every screenshot: Xvfb on Linux is not what the operator sees.
+and looks at every screenshot: Xvfb on Linux is not what the user sees.
 
 ```sh
 skills/change-ahjo/try-windows <commit> --page 'sessions --session agent' \
@@ -111,7 +111,7 @@ His desktop sees little: each window shows on his main screen for about
 has a taskbar button while the try runs. A second Swarm beside his is
 fine: the apps hold no lock or single-instance check.
 
-## Upgrade the operator's node
+## Upgrade the user's node
 
 The node is the systemd user unit `ahjo`, listening on `127.0.0.1:7310`
 (Windows Tailscale serves tailnet port 7300 to it, and the ChatGPT tunnel
@@ -152,7 +152,7 @@ irm http://landmass.tail1f2f3b.ts.net:7300/install.ps1 | iex
 
 `[node] desk` in `~/.config/ahjo/config.toml` is the desk the installed
 Desk opens on, as the laptop reaches it
-(`http://landmass.tail1f2f3b.ts.net:18782`). The operator's own apps on
+(`http://landmass.tail1f2f3b.ts.net:18782`). The user's own apps on
 this machine are such an install; try a changed script with `AHJO_INSTALL_DIR`, `AHJO_CONFIG_DIR` and `AHJO_START_MENU`
 set to a scratch folder, against a node of your own.
 
@@ -194,7 +194,7 @@ They are built with the node, as the upgrade above does, in the checkout
 menu and a taskbar pin start the same app the same way. `install.json` beside them names the local node
 (`http://127.0.0.1:7310/`), so they update themselves like the laptop's: after
 an upgrade with `--windows-apps`, each app shows Update in its top bar when the
-node hands out another build, and the operator presses it. Do not copy builds
+node hands out another build, and the user presses it. Do not copy builds
 over them or close his windows to deploy. Their settings are in `%APPDATA%\Ahjo`: `app.json`
 (Swarm, naming the node `http://127.0.0.1:7310`) and `desk.json` (Desk) and `brain.json` (Brain, which kept them in
 `%APPDATA%\ahjo-brain\settings.json` until ahjo-ctz: its first start, or

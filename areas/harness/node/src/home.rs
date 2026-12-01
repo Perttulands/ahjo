@@ -52,7 +52,7 @@ impl Home {
         std::env::join_paths(&self.path).unwrap_or_default()
     }
 
-    /// A path as the operator reads it: `~/…` under the home folder.
+    /// A path as the user reads it: `~/…` under the home folder.
     pub fn show(&self, path: &Path) -> String {
         match path.strip_prefix(&self.dir) {
             Ok(rest) if rest.as_os_str().is_empty() => "~".into(),

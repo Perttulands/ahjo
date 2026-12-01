@@ -72,7 +72,7 @@ pub fn takes_hooks(command: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     harness: Harness,
-    /// The operator's own Codex notify command, run after Ahjo's report.
+    /// The user's own Codex notify command, run after Ahjo's report.
     then: Vec<String>,
 }
 
@@ -200,8 +200,8 @@ impl Hooks {
 
     /// Settles the hooks of a launch of `command` with these `flags`, before
     /// its session exists: `None` for a harness that takes none, else what
-    /// [`Hooks::flags`] will add. Refused, with what to tell the operator,
-    /// where installing them would override something of the operator's: their own
+    /// [`Hooks::flags`] will add. Refused, with what to tell the user,
+    /// where installing them would override something of the user's: their own
     /// `--settings` or `notify` in the flags, or a Codex `notify` that can't
     /// be passed on.
     pub fn plan(&self, command: &str, flags: &str) -> Result<Option<Plan>, String> {
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn the_operators_own_codex_notify_runs_after_ahjos_report() {
+    fn the_users_own_codex_notify_runs_after_ahjos_report() {
         let dir = scratch("compose");
         let h = hooks(&dir);
         std::fs::create_dir_all(dir.join("codex")).unwrap();

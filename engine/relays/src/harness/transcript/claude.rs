@@ -108,7 +108,7 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
                 && s(&r["attachment"], "type") == "queued_command"
                 && s(&r["attachment"]["origin"], "kind") == "human")
         {
-            turn.operator_turns += 1;
+            turn.user_turns += 1;
         }
         if !s(r, "effort").is_empty() {
             turn.effort = s(r, "effort").into();

@@ -11,14 +11,14 @@ const OUTCOMES: [(EndOutcome, &str); 2] = [
     (EndOutcome::Rejected, "Rejected"),
 ];
 
-/// How a run asks the operator, as an input's panel offers it.
+/// How a run asks the user, as an input's panel offers it.
 const CHANNELS: [(HumanChannel, &str); 2] = [
     (HumanChannel::Notify, "A notification"),
     (HumanChannel::Session, "Its session"),
 ];
 
 impl RelaysPage {
-    /// How a run started here asks the operator. A notification is the
+    /// How a run started here asks the user. A notification is the
     /// only way that serves a gate he decides, and the default, so the
     /// choice shows only on a card set to its session, to set it back.
     pub(super) fn input_channel_part(

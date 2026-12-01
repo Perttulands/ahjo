@@ -401,7 +401,7 @@ fn resume(m: &Relays, args: RunResume) -> Result<RunChanged, Error> {
 fn abort(m: &Relays, args: RunAbort) -> Result<RunChanged, Error> {
     let id = required(&args.run, "run")?;
     let actor = args.actor.as_deref().unwrap_or("agent:ahjo");
-    let reason = args.reason.as_deref().unwrap_or("operator abort");
+    let reason = args.reason.as_deref().unwrap_or("user abort");
     let run = m.coordinator.abort(id, actor, reason)?;
     Ok(RunChanged {
         node: m.node.clone(),

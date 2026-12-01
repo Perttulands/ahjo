@@ -372,7 +372,7 @@ pub struct Terminals {
     /// it goes to and that window's tab.
     pub launches: HashMap<(String, u32), PendingLaunch>,
     /// Changes whenever this page publishes a status: older async successes
-    /// cannot replace a later status the operator has already been shown.
+    /// cannot replace a later status the user has already been shown.
     pub status_revision: u64,
     /// Kills asked of nodes, answered together (`store::selection`).
     pub kills: crate::store::selection::Kills,
@@ -414,7 +414,7 @@ pub struct Terminals {
     pub seen_sent: HashMap<String, u64>,
     /// The session whose report the status line says, and when it said it.
     pub told: Option<(Key, std::time::SystemTime)>,
-    /// The operator pressed a key or a button on this page, or showed a
+    /// The user pressed a key or a button on this page, or showed a
     /// session, since it last drew: he is looking at it.
     pub acted: bool,
     /// Wakes the page when the network thread fed a screen.
@@ -1730,7 +1730,7 @@ impl Terminals {
             },
         };
         let key = Key::of(session);
-        // Bindings in hidden windows and tabs remain the operator's intent.
+        // Bindings in hidden windows and tabs remain the user's intent.
         let bound = self
             .settings
             .workspace

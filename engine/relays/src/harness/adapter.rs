@@ -112,7 +112,7 @@ pub struct Turn {
     pub session_id: String,
     pub model: String,
     pub effort: String,
-    pub operator_turns: usize,
+    pub user_turns: usize,
     pub transcript: Option<PathBuf>,
 }
 impl Default for Turn {
@@ -123,7 +123,7 @@ impl Default for Turn {
             session_id: String::new(),
             model: String::new(),
             effort: String::new(),
-            operator_turns: 0,
+            user_turns: 0,
             transcript: None,
         }
     }

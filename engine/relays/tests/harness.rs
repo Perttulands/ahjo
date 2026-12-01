@@ -39,23 +39,23 @@ fn pointer(name: &str, path: PathBuf) -> Pointer {
     }
 }
 #[test]
-fn operator_turn_fixtures_complete_only_after_native_end() {
+fn user_turn_fixtures_complete_only_after_native_end() {
     for (adapter, cases) in [
         (
             &Claude as &dyn HarnessAdapter,
             vec![
-                ("claude-operator-queued-mid-tool", "midtool"),
-                ("claude-operator-after-answer", "afteranswer"),
-                ("claude-operator-chat-then-sentinel", "chat"),
-                ("claude-background-then-operator", "midturn"),
+                ("claude-user-queued-mid-tool", "midtool"),
+                ("claude-user-after-answer", "afteranswer"),
+                ("claude-user-chat-then-sentinel", "chat"),
+                ("claude-background-then-user", "midturn"),
             ],
         ),
         (
             &Codex as &dyn HarnessAdapter,
             vec![
-                ("codex-operator-steers-mid-turn", "midturn"),
-                ("codex-operator-after-answer", "afteranswer"),
-                ("codex-operator-chat-then-sentinel", "chat"),
+                ("codex-user-steers-mid-turn", "midturn"),
+                ("codex-user-after-answer", "afteranswer"),
+                ("codex-user-chat-then-sentinel", "chat"),
             ],
         ),
     ] {
@@ -68,7 +68,7 @@ fn operator_turn_fixtures_complete_only_after_native_end() {
                 matches!(result.state, TurnState::Completed { .. }),
                 "{name}: {result:?}"
             );
-            assert!(result.operator_turns > 0, "{name}");
+            assert!(result.user_turns > 0, "{name}");
         }
     }
 }
@@ -278,12 +278,12 @@ fn grok_native_turn_waits_for_turn_completed_and_counts_usage() {
             "{stop}"
         );
         if stop == "cancelled" {
-            assert!(turn.operator_turns >= 1, "{turn:?}");
+            assert!(turn.user_turns >= 1, "{turn:?}");
         }
     }
     let later = grok_row(
         "user_message_chunk",
-        r#""content":{"type":"text","text":"operator"},"_meta":{"modelId":"grok-4.7"}"#,
+        r#""content":{"type":"text","text":"user"},"_meta":{"modelId":"grok-4.7"}"#,
     );
     let plain = grok_row(
         "agent_message_chunk",
@@ -302,10 +302,10 @@ fn grok_native_turn_waits_for_turn_completed_and_counts_usage() {
         .turn(&TranscriptRoots::default(), &pointer, "run_1")
         .unwrap();
     assert!(matches!(steered.state, TurnState::Completed { .. }));
-    assert!(steered.operator_turns >= 1);
+    assert!(steered.user_turns >= 1);
     let switched = grok_row(
         "user_message_chunk",
-        r#""content":{"type":"text","text":"operator"},"_meta":{"modelId":"grok-4.5"}"#,
+        r#""content":{"type":"text","text":"user"},"_meta":{"modelId":"grok-4.5"}"#,
     );
     fs::write(&path, format!("{user}\n{switched}\n")).unwrap();
     assert!(
@@ -488,7 +488,7 @@ fn antigravity_turn_ends_at_a_response_without_tool_calls_and_counts_usage() {
 }
 
 #[test]
-fn antigravity_turn_waits_through_tool_calls_background_tasks_and_operator_turns() {
+fn antigravity_turn_waits_through_tool_calls_background_tasks_and_user_turns() {
     // Mid-turn: the last response called tools.
     let (root, path) = antigravity_root("midturn", 12, &[]);
     let pointer = antigravity_pointer(ANTIGRAVITY_BRIEF, Some(path));
@@ -515,9 +515,9 @@ fn antigravity_turn_waits_through_tool_calls_background_tasks_and_operator_turns
         fs::remove_dir_all(root).unwrap();
     }
 
-    // The operator typed while the brief ran.
+    // The user typed while the brief ran.
     let (root, path) = antigravity_root(
-        "operator",
+        "user",
         11,
         &[
             r#"{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nalso check the notes\n</USER_REQUEST>"}"#,
@@ -530,7 +530,7 @@ fn antigravity_turn_waits_through_tool_calls_background_tasks_and_operator_turns
             "run_z81",
         )
         .unwrap();
-    assert_eq!(turn.operator_turns, 1);
+    assert_eq!(turn.user_turns, 1);
     assert_eq!(turn.state, TurnState::EndedWithoutSentinel);
     fs::remove_dir_all(root).unwrap();
 }
@@ -814,7 +814,7 @@ fn growing_transcripts_never_complete_before_the_native_end() {
         (&Codex as &dyn HarnessAdapter, "codex"),
     ] {
         let fixture = fs::read_to_string(fixture(&format!(
-            "seats/{id}-operator-chat-then-sentinel.jsonl"
+            "seats/{id}-user-chat-then-sentinel.jsonl"
         )))
         .unwrap();
         let path = scratch.join(format!("{id}.jsonl"));
@@ -849,8 +849,7 @@ fn claude_reports_background_work_until_native_notice() {
     let scratch = std::env::temp_dir().join(format!("ahjo-104-background-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
     let path = scratch.join("turn.jsonl");
-    let source =
-        fs::read_to_string(fixture("seats/claude-background-then-operator.jsonl")).unwrap();
+    let source = fs::read_to_string(fixture("seats/claude-background-then-user.jsonl")).unwrap();
     let prefix = source.lines().take(8).collect::<Vec<_>>().join("\n");
     fs::write(&path, &prefix).unwrap();
     let p = pointer("midturn", path.clone());

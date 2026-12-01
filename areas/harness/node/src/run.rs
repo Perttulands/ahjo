@@ -26,7 +26,7 @@ pub fn command(home: &Home, program: &Path) -> Command {
         .env("PATH", home.path_var())
         .env("GIT_TERMINAL_PROMPT", "0")
         // Status refreshes the index only if it may lock it; it must not,
-        // so the operator's own git never finds a stale lock.
+        // so the user's own git never finds a stale lock.
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

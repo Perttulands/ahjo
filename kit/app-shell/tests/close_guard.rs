@@ -1,6 +1,6 @@
 //! The shell owns the window's one close handler. Pages, and views they
 //! show elsewhere, guard their unsaved work through their Host: the window
-//! closes when none holds any, and otherwise only once the operator chooses
+//! closes when none holds any, and otherwise only once the user chooses
 //! to leave it. Two toy pages and a toy draft view, made here.
 
 use ahjo_app_kit::{Build, Host, Mounted, Page, mount};
@@ -87,7 +87,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-/// The operator closes the window: whether it closed.
+/// The user closes the window: whether it closed.
 fn close(cx: &mut VisualTestContext) -> bool {
     let closed = cx.simulate_close();
     cx.run_until_parked();
@@ -104,7 +104,7 @@ fn shown(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'static s
 }
 
 #[gpui::test]
-fn unsaved_work_holds_the_window_until_the_operator_leaves_it(cx: &mut TestAppContext) {
+fn unsaved_work_holds_the_window_until_the_user_leaves_it(cx: &mut TestAppContext) {
     // A node nobody answers on: the guard needs none.
     let node = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -180,5 +180,5 @@ fn unsaved_work_holds_the_window_until_the_operator_leaves_it(cx: &mut TestAppCo
     assert!(!close(cx));
     assert_eq!(cx.windows().len(), 1);
     click(cx, "close-leave");
-    assert!(cx.windows().is_empty(), "the operator chose to leave");
+    assert!(cx.windows().is_empty(), "the user chose to leave");
 }

@@ -527,7 +527,7 @@ impl CannotShow {
         self.site == site(node, folder) && self.name == name && self.open_id == open_id
     }
 
-    /// Why, in a sentence, for the operator.
+    /// Why, in a sentence, for the user.
     pub fn why(&self) -> String {
         let name = &self.name;
         match &self.failure {

@@ -15,7 +15,7 @@ pub struct Tool {
     pub command: &'static str,
     /// The file whose presence means signed in, under the home folder.
     pub credentials: &'static str,
-    /// Settings files under the home folder, as the operator names them.
+    /// Settings files under the home folder, as the user names them.
     pub settings: &'static [&'static str],
     /// The skills folder it reads, by its id in [`super::skills::FOLDERS`].
     pub skills: Option<&'static str>,

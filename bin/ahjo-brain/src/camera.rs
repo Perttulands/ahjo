@@ -8,7 +8,7 @@
 //!
 //! A long flight rises: it zooms out on the way and back in on arrival (van
 //! Wijk and Nuij, "Smooth and efficient zooming and panning", 2003), so the
-//! operator sees where he is being taken and from where.
+//! user sees where he is being taken and from where.
 
 use crate::sky::Rect;
 

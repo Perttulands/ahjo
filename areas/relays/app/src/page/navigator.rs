@@ -1,4 +1,4 @@
-//! The list: runs that need the operator, what is running, what finished
+//! The list: runs that need the user, what is running, what finished
 //! lately, then the relays to set off.
 use super::*;
 use crate::store::{navigator as model, words};

@@ -7,9 +7,9 @@
     "priority": 1,
     "issue_type": "task",
     "assignee": "agent-one",
-    "owner": "operator@example.invalid",
+    "owner": "user@example.invalid",
     "created_at": "2026-11-08T17:31:40Z",
-    "created_by": "Operator",
+    "created_by": "User",
     "updated_at": "2026-11-08T17:31:42Z",
     "started_at": "2026-11-08T17:31:42Z",
     "labels": [
@@ -22,7 +22,7 @@
         "depends_on_id": "tst-qq9",
         "type": "parent-child",
         "created_at": "2026-11-08T19:31:39Z",
-        "created_by": "Operator",
+        "created_by": "User",
         "metadata": "{}"
       }
     ],
@@ -37,9 +37,9 @@
     "status": "open",
     "priority": 2,
     "issue_type": "task",
-    "owner": "operator@example.invalid",
+    "owner": "user@example.invalid",
     "created_at": "2026-11-08T17:31:41Z",
-    "created_by": "Operator",
+    "created_by": "User",
     "updated_at": "2026-11-08T17:31:41Z",
     "dependencies": [
       {
@@ -47,7 +47,7 @@
         "depends_on_id": "tst-qq9.1",
         "type": "blocks",
         "created_at": "2026-11-08T19:31:41Z",
-        "created_by": "Operator",
+        "created_by": "User",
         "metadata": "{}"
       },
       {
@@ -55,7 +55,7 @@
         "depends_on_id": "ctx-5t7",
         "type": "blocks",
         "created_at": "2026-11-08T17:31:41Z",
-        "created_by": "Operator",
+        "created_by": "User",
         "metadata": "{}"
       },
       {
@@ -63,7 +63,7 @@
         "depends_on_id": "tst-qq9",
         "type": "parent-child",
         "created_at": "2026-11-08T19:31:40Z",
-        "created_by": "Operator",
+        "created_by": "User",
         "metadata": "{}"
       }
     ],
@@ -85,8 +85,8 @@
     "dependency_count": 0,
     "dependent_count": 0,
     "comment_count": 0,
-    "owner": "operator@example.invalid",
-    "created_by": "Operator"
+    "owner": "user@example.invalid",
+    "created_by": "User"
   },
   {
     "id": "tst-qq9",
@@ -96,9 +96,9 @@
     "priority": 2,
     "issue_type": "epic",
     "assignee": "agent-one",
-    "owner": "operator@example.invalid",
+    "owner": "user@example.invalid",
     "created_at": "2026-11-08T17:31:18Z",
-    "created_by": "Operator",
+    "created_by": "User",
     "updated_at": "2026-11-08T17:31:43Z",
     "started_at": "2026-11-08T17:31:31Z",
     "dependency_count": 0,

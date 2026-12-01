@@ -617,7 +617,7 @@ impl RelaysPage {
         out
     }
 
-    /// What the relay is for, in the operator's words, first: the
+    /// What the relay is for, in the user's words, first: the
     /// relay's own comments, with a field to write them in.
     fn intent(&self, t: &Theme, relay: &Relay, cx: &mut Context<Self>) -> Div {
         let mut section = pane::section(t, "What it is for");

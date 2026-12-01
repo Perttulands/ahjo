@@ -183,7 +183,7 @@ fn each_resume_asks_the_kept_seat_to_go_on_once() {
     for turn in dispatched.iter() {
         assert_eq!(turn.reuse_dispatch.as_deref(), Some("dsp_initial"));
         assert!(turn.brief.starts_with("Answer.\n"), "{}", turn.brief);
-        assert!(turn.brief.contains("the operator has resumed it"));
+        assert!(turn.brief.contains("the user has resumed it"));
     }
     assert_ne!(dispatched[0].id, dispatched[1].id);
 }

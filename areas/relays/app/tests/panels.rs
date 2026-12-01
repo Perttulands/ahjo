@@ -19,7 +19,7 @@ const RELAYS: Listing = Listing {
     ..ahjo_relays::LISTING
 };
 
-/// A fix the operator reviews, sent back to the fixer up to three times.
+/// A fix the user reviews, sent back to the fixer up to three times.
 const RELAY: &str = r#"schema = 7
 id = "msn_fix"
 slug = "fix"
@@ -216,15 +216,15 @@ fn a_runs_gate_says_which_try_the_work_is_on(cx: &mut TestAppContext) {
     click(cx, &row);
     until(cx, "the run's view", |cx| has(cx, "run-graph"));
     click(cx, "run-graph");
-    until(cx, "the first try waits on the operator", |cx| {
+    until(cx, "the first try waits on the user", |cx| {
         has(cx, "gate-tries-gate_review: ↺ try 1 of 3")
     });
-    // In a run the gate opens its panel too, with the operator's answer.
+    // In a run the gate opens its panel too, with the user's answer.
     click(cx, "relay-card-gate_review");
     until(cx, "send back on the gate's panel", |cx| {
         has(cx, "panel-gate-fail")
     });
-    // The run's panel reads the plan and takes only the operator's answer.
+    // The run's panel reads the plan and takes only the user's answer.
     assert!(has(
         cx,
         "run-fact: Goes back to Fix, up to 3 tries; then the run fails"

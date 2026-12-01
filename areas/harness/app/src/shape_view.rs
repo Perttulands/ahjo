@@ -91,7 +91,7 @@ fn typed(text: &str) -> Value {
 }
 
 /// The files a new hook can go in: settings files for Claude Code,
-/// `hooks.json` files for Codex; the operator's own and the project's,
+/// `hooks.json` files for Codex; the user's own and the project's,
 /// never the managed ones.
 pub(crate) fn hook_files(shape: &Shape) -> Vec<String> {
     shape

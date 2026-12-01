@@ -447,7 +447,7 @@ impl RelaysPage {
                 example: example.map(|e| e.name.to_owned()),
                 about: Some(intent),
                 steps: Some(steps),
-                updated_by: Some("human:operator".into()),
+                updated_by: Some("human:ui".into()),
             },
             cx,
         );

@@ -1,5 +1,5 @@
 //! The close guard: the window closes only when no guarded view holds
-//! unsaved work, or when the operator chose to leave it (CHROTE's
+//! unsaved work, or when the user chose to leave it (CHROTE's
 //! leave-page guard). The shell owns the window's one close handler; pages
 //! guard their views through `Host::guard_close`.
 

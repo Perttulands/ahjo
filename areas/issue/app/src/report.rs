@@ -1,4 +1,4 @@
-//! A quick report over whichever page the operator is using. What the
+//! A quick report over whichever page the user is using. What the
 //! window showed as it opened goes with it ([`evidence`]): a picture of
 //! the window taken before the report drew, the builds, the page, panel
 //! and open surfaces, and the focused session's last lines, so whoever
@@ -53,7 +53,7 @@ pub(crate) struct Report {
     selected: Option<Project>,
     preferred: Option<Project>,
     pending_projects: usize,
-    /// What goes with the report; `None` once the operator removed it.
+    /// What goes with the report; `None` once the user removed it.
     evidence: Option<Evidence>,
     error: Option<String>,
     filing: bool,

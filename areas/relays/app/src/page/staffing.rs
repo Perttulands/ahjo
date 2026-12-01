@@ -212,7 +212,7 @@ impl RelaysPage {
 
     /// Every write's end calls this once `writing` is false: the picks made
     /// for a seat while it was in flight go on that seat as the write left
-    /// it. With no relay to write them on, the operator is told they were
+    /// it. With no relay to write them on, the user is told they were
     /// not saved.
     pub(super) fn staff_picked_meanwhile(&mut self, cx: &mut Context<Self>) {
         if self.staff_pending.is_empty() {

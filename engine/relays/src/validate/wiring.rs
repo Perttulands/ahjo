@@ -218,7 +218,7 @@ pub fn unfed_input_findings(relay: &Relay) -> Vec<Finding> {
     findings
 }
 
-/// One Input card per relay, on a channel the operator can be reached by.
+/// One Input card per relay, on a channel the user can be reached by.
 pub fn input_card_findings(relay: &Relay) -> Vec<Finding> {
     let mut findings = Vec::new();
     match relay.input_cards.len() {

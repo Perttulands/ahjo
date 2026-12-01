@@ -37,7 +37,7 @@ pub struct Claimed {
 }
 pub type Screens = Arc<Mutex<HashMap<u32, SharedScreen>>>;
 
-/// What happened that the operator may need to hear about.
+/// What happened that the user may need to hear about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
     /// Sessions that started waiting for an answer.
@@ -505,7 +505,7 @@ impl Remote {
         Some(id)
     }
 
-    /// Tells the node the operator looked at this session while it showed
+    /// Tells the node the user looked at this session while it showed
     /// the event heard at `at`.
     pub fn seen(&mut self, session_id: &str, at: u64) {
         self.send(Up::Seen {

@@ -1262,14 +1262,14 @@ fn rejected_admission_allocates_nothing_and_stale_revision_conflicts() {
     assert_eq!(std::fs::read_dir(dir.0.join("runs")).unwrap().count(), 0);
 }
 #[test]
-fn a_step_placed_elsewhere_needs_a_repository_and_a_well_formed_place() {
+fn a_step_placed_elsewhere_needs_a_repository_and_a_well_formed_node() {
     let dir = Scratch::new();
     let relay = dir.0.join("relays/hello.relay.toml");
     let source = std::fs::read_to_string(&relay).unwrap();
-    let place = |device: &str| {
+    let set_node = |node: &str| {
         let text = source.replacen(
             "id = \"fmn_work\"",
-            &format!("id = \"fmn_work\"\nnode = \"{device}\""),
+            &format!("id = \"fmn_work\"\nnode = \"{node}\""),
             1,
         );
         std::fs::write(&relay, text).unwrap();
@@ -1283,9 +1283,9 @@ fn a_step_placed_elsewhere_needs_a_repository_and_a_well_formed_place() {
         matches!(c.start_relay(request()), Err(ahjo_relay_engine::AdmissionFailure::Findings(f))
             if f.iter().any(|x| x.code == code && x.card_id == "fmn_work"))
     };
-    place("elsewhere");
+    set_node("elsewhere");
     assert!(refused(ahjo_relay_model::Code::UnknownNode));
-    place("elsewhere/windows");
+    set_node("elsewhere/windows");
     assert!(refused(ahjo_relay_model::Code::PlacementWithoutRepository));
     // A device missing from a fleet the node knows whole is refused; names
     // compare exactly, as placement finds the step's node.
@@ -1315,7 +1315,7 @@ fn a_step_placed_elsewhere_needs_a_repository_and_a_well_formed_place() {
     );
     assert_eq!(std::fs::read_dir(dir.0.join("runs")).unwrap().count(), 0);
     // The coordinator's own environment is not a placement.
-    place("here/wsl");
+    set_node("here/wsl");
     let id = c.start_relay(request()).unwrap();
     wait_final(&c, &id);
     assert_eq!(c.run(&id).unwrap().status, "succeeded");

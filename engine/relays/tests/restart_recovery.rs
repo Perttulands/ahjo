@@ -280,7 +280,7 @@ impl Node {
     }
 }
 
-/// The operator is not asked to act on a stop the restart already took up.
+/// The user is not asked to act on a stop the restart already took up.
 fn not_asked_to_act(c: &Coordinator, id: &str) {
     let asks: Vec<_> = c
         .notifications(id)
@@ -288,7 +288,7 @@ fn not_asked_to_act(c: &Coordinator, id: &str) {
         .into_iter()
         .filter(|ask| ask["kind"] != "final")
         .collect();
-    assert!(asks.is_empty(), "the operator was asked: {asks:?}");
+    assert!(asks.is_empty(), "the user was asked: {asks:?}");
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn a_seat_that_finished_while_the_node_was_down_is_kept_without_sending_it_again
 }
 
 #[test]
-fn a_seat_gone_while_the_node_was_down_waits_for_the_operator() {
+fn a_seat_gone_while_the_node_was_down_waits_for_the_user() {
     let node = Node::new();
     let c = node.start();
     let id = node.start_run(&c);
@@ -349,13 +349,13 @@ fn a_seat_gone_while_the_node_was_down_waits_for_the_operator() {
     assert_eq!(node.dispatches(&id), 1, "the work was sent again");
     assert!(
         !c.notifications(&id).unwrap().is_empty(),
-        "the operator is told"
+        "the user is told"
     );
-    // The operator's own resume may ask a seat to go on.
+    // The user's own resume may ask a seat to go on.
     c.resume(
         &id,
         ResumeRequest {
-            actor: "human:operator".into(),
+            actor: "human:ui".into(),
             ..Default::default()
         },
     )
@@ -413,16 +413,16 @@ fn a_node_stopped_again_while_reattaching_reattaches_again() {
 }
 
 #[test]
-fn a_block_the_restart_did_not_cause_still_waits_for_the_operator() {
+fn a_block_the_restart_did_not_cause_still_waits_for_the_user() {
     let node = Node::new();
     let c = node.start();
     let id = node.start_run(&c);
     node.stop(c, &id);
-    // The operator saw the run stop and the agent idle without its done line.
+    // The user saw the run stop and the agent idle without its done line.
     ahjo_relay_engine::Ledger::new(node.root.0.join("runs").join(format!("{id}.ndjson")), &id)
         .append(RunEvent {
             kind: "run_resumed".into(),
-            actor: "human:operator".into(),
+            actor: "human:ui".into(),
             timestamp: "2026-11-30T00:00:00Z".into(),
             data: json!({"resume_mode":"reattach"})
                 .as_object()
@@ -452,7 +452,7 @@ fn a_block_the_restart_did_not_cause_still_waits_for_the_operator() {
 }
 
 #[test]
-fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
+fn an_abort_the_node_stop_overtook_waits_for_the_user() {
     let node = Node::new();
     node.agent.slow_to_end.store(true, Ordering::Release);
     let c = node.start();
@@ -462,7 +462,7 @@ fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
     });
     let aborting = {
         let (c, id) = (c.clone(), id.clone());
-        std::thread::spawn(move || c.abort(&id, "human:operator", "not needed"))
+        std::thread::spawn(move || c.abort(&id, "human:ui", "not needed"))
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     while !node.agent.aborting.load(Ordering::Acquire) {
@@ -480,7 +480,7 @@ fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
         .rev()
         .find(|e| e.kind == "run_blocked")
         .unwrap();
-    assert_eq!(block.data["aborted_by"], "human:operator");
+    assert_eq!(block.data["aborted_by"], "human:ui");
 
     let c = node.start();
     std::thread::sleep(Duration::from_millis(200));
@@ -488,15 +488,15 @@ fn an_abort_the_node_stop_overtook_waits_for_the_operator() {
     assert_eq!(node.restart_resumes(&id), 0, "{}", node.ledger_text(&id));
     assert!(
         !c.notifications(&id).unwrap().is_empty(),
-        "the operator is told"
+        "the user is told"
     );
-    c.abort(&id, "human:operator", "not needed").unwrap();
+    c.abort(&id, "human:ui", "not needed").unwrap();
     assert_eq!(c.run(&id).unwrap().status, "canceled");
     assert_eq!(node.dispatches(&id), 1);
 }
 
 #[test]
-fn a_run_an_older_node_stopped_waits_for_the_operator() {
+fn a_run_an_older_node_stopped_waits_for_the_user() {
     let node = Node::new();
     let c = node.start();
     let id = node.start_run(&c);
@@ -513,7 +513,7 @@ fn a_run_an_older_node_stopped_waits_for_the_operator() {
     ledger
         .append(RunEvent {
             kind: "run_resumed".into(),
-            actor: "human:operator".into(),
+            actor: "human:ui".into(),
             timestamp: "2026-11-30T00:00:00Z".into(),
             data: json!({"resume_mode":"reattach"})
                 .as_object()
@@ -543,6 +543,6 @@ fn a_run_an_older_node_stopped_waits_for_the_operator() {
     assert_eq!(node.ledger_text(&id), before);
     assert!(
         !c.notifications(&id).unwrap().is_empty(),
-        "the operator is told"
+        "the user is told"
     );
 }

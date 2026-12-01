@@ -50,7 +50,7 @@ impl Coordinator {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, refusal));
         }
         if let Some(event) = crate::run_worker::pending_finalization(self, id)? {
-            let actor = if request.actor.is_empty() { "human:operator" } else { &request.actor };
+            let actor = if request.actor.is_empty() { "human:ui" } else { &request.actor };
             self.append(id, RunEvent {
                 kind: "run_resumed".into(),
                 actor: actor.into(),
@@ -77,7 +77,7 @@ impl Coordinator {
         )?)
         .map_err(io::Error::other)?;
         let actor = if request.actor.is_empty() {
-            "human:operator"
+            "human:ui"
         } else {
             &request.actor
         };

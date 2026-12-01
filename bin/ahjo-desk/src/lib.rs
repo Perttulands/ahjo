@@ -1,5 +1,5 @@
 //! The Desk: the shared surface where an agent publishes something (a
-//! picture, a clip, a page, a document, a question) and the operator
+//! picture, a clip, a page, a document, a question) and the user
 //! answers it freely, in his words and by marking what he sees, in a window
 //! of its own over each decision desk's HTTP API. `model` is the desk's
 //! asks as its server sends them, `desk` the server's calls, `answer` what

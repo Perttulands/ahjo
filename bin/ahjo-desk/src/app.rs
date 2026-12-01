@@ -1,5 +1,5 @@
 //! The Desk's window: the shared surface where an agent's ask is shown (its
-//! pictures, clips, page or document) and the operator answers it in his
+//! pictures, clips, page or document) and the user answers it in his
 //! own words, marking what he sees. Every desk's open asks in one queue; the
 //! one in front, its rounds as a dialogue, what he has written and marked
 //! on it so far, and the surface that shows and takes marks.
@@ -767,7 +767,7 @@ impl DeskApp {
 
     // ---- What the surface shows ----
 
-    /// What is in front of the operator: the ask's document, its own
+    /// What is in front of the user: the ask's document, its own
     /// media, then each option's; in a grill, the chosen question's.
     pub fn items(&self) -> Vec<Item> {
         let Some(ask) = self.current_ask() else {

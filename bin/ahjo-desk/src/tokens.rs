@@ -1,6 +1,6 @@
 //! The Desk's own measures. Colours come only from the kit's theme
 //! (`ahjo_app_kit::theme`), with the meanings it fixes: `accent` for what
-//! acts and has focus, `needs` for what waits on the operator, `done`,
+//! acts and has focus, `needs` for what waits on the user, `done`,
 //! `error`. The one colour that is not the theme's is a mark's ink, which is
 //! data: the store keeps it with the mark, and the web desk draws it too.
 //! Sizes the kit has are used from it; those only this app needs are named

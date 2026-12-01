@@ -59,7 +59,7 @@ pub(super) fn read_pi(rows: &[Value], pointer: &Pointer, sentinel: &str) -> io::
             "message" if turn.consumed => {
                 let msg = &r["message"];
                 match s(msg, "role") {
-                    "user" => turn.operator_turns += 1,
+                    "user" => turn.user_turns += 1,
                     "assistant" => {
                         if turn.model.is_empty() {
                             turn.model = model_name(s(msg, "provider"), s(msg, "model"));
@@ -74,7 +74,7 @@ pub(super) fn read_pi(rows: &[Value], pointer: &Pointer, sentinel: &str) -> io::
                             }
                             "stop" | "length" | "error" => TurnState::EndedWithoutSentinel,
                             "aborted" => {
-                                turn.operator_turns += 1;
+                                turn.user_turns += 1;
                                 TurnState::EndedWithoutSentinel
                             }
                             _ => TurnState::Pending,

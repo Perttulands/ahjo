@@ -52,7 +52,7 @@ pub enum RelayChange {
         /// Reference files as absolute paths.
         #[serde(default, deserialize_with = "default_on_null")]
         files: Vec<String>,
-        /// How to reach the operator. Blank uses notifications.
+        /// How to reach the user. Blank uses notifications.
         #[serde(default, deserialize_with = "default_on_null")]
         human_channel: HumanChannel,
         /// Horizontal board position.
@@ -574,7 +574,7 @@ pub struct InputCardUpdate {
     /// What to include in the run brief.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_hint: Option<String>,
-    /// How to reach the operator. Blank uses notifications.
+    /// How to reach the user. Blank uses notifications.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub human_channel: Option<HumanChannel>,
     /// Inputs declared by the card.

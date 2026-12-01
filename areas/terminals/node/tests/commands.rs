@@ -445,7 +445,7 @@ async fn session_read_and_send_report_the_same_tmux_blocker() {
     node.stop().await;
 }
 
-/// Without a pane, a send and a read go to the pane the operator is on,
+/// Without a pane, a send and a read go to the pane the user is on,
 /// not to the first window's shell, where the text would run.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_without_a_pane_goes_to_the_active_one() {
@@ -1077,7 +1077,7 @@ async fn launcher_lists_accessible_folders_and_explains_missing_ones() {
         .iter()
         .find(|p| p["path"] == project.to_string_lossy().as_ref())
         .unwrap_or_else(|| panic!("{projects}"));
-    // A test's node has no bd of the operator's: one that names none is
+    // A test's node has no bd of the user's: one that names none is
     // refused it, and the store says it could not be read.
     assert_eq!(listed["name"], "project");
     assert!(

@@ -542,7 +542,7 @@ mod tests {
             "gate_verdict",
             "gate",
             2,
-            json!({"pick":{"step_id":"work","attempt":1,"pick_seq":2,"decided_by":"operator"},"input_ref":{"origin":{"card_id":"work","port_id":"out","attempt":1}}}),
+            json!({"pick":{"step_id":"work","attempt":1,"pick_seq":2,"decided_by":"user"},"input_ref":{"origin":{"card_id":"work","port_id":"out","attempt":1}}}),
         );
         picked.seq = 3;
         picked.gate_id = "gate".into();
@@ -702,7 +702,7 @@ mod tests {
             "gate_verdict",
             "gate",
             1,
-            json!({"route_port":"pass","pick":{"step_id":"work","attempt":1,"decided_by":"operator"},"input_ref":{"origin":{"card_id":"work","port_id":"out","attempt":1}}}),
+            json!({"route_port":"pass","pick":{"step_id":"work","attempt":1,"decided_by":"user"},"input_ref":{"origin":{"card_id":"work","port_id":"out","attempt":1}}}),
         );
         verdict.seq = 3;
         verdict.gate_id = "gate".into();

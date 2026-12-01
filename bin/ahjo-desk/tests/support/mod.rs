@@ -166,7 +166,7 @@ pub fn grill_ask(id: &str, round: u32) -> Value {
 }
 
 /// A scratch folder for what the app keeps (its settings and drafts), so
-/// nothing of the operator's is read or written.
+/// nothing of the user's is read or written.
 pub fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("ahjo-desk-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

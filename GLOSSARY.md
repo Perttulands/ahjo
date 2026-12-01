@@ -1,66 +1,56 @@
 # Ahjo
 
-The words Ahjo uses, for all three apps: Swarm, Brain and Desk. One word means
-one thing, everywhere: in a command, in a saved file and on the screen. Words
-under _Avoid_ are old names; do not use them.
+This file builds on [`/srv/GLOSSARY.md`](/srv/GLOSSARY.md), the words every
+project shares: user, relay, run, step, seat, gate, judge, attempt, comment,
+agent, saved agent, harness, session, conversation, node, environment, issue
+and the rest. Read that file first. This file never redefines a word in it and
+holds only Ahjo's own words, for all three apps: Swarm, Brain and Desk. One
+word means one thing, everywhere: in a command, in a saved file and on the
+screen. Words under _Avoid_ are old names; search maps them to the word here.
+
+## Code
+
+**Area**:
+A division of Ahjo's code under `areas/`, such as terminals, files or relays,
+with a contract, a node side and an app side. Korpi uses the word differently
+(`/srv/GLOSSARY.md`, Same word).
 
 ## Relays
-
-**Relay**:
-A plan of work for agents: steps, gates, limits and ends, saved as one file.
-_Avoid_: mission, board, flow
 
 **Card**:
 Anything on a relay's board: an input, a step, a gate, a limit or an end.
 _Avoid_: node
-
-**Step**:
-One piece of a relay's work. Agents sitting in its seats do it, or, in a
-command step, one command.
-_Avoid_: formation (for the step itself), node
 
 **Command step**:
 A step with no seat that runs one command line in its folder; what it printed
 and its exit code are its output.
 _Avoid_: script step, shell step
 
-**Seat**:
-A place in a step where one agent sits, with a harness, a model and an effort,
-or a saved agent that brings them.
-_Avoid_: slot
-
-**Lead seat**:
-The seat whose agent leads the others in an orchestrated step.
-_Avoid_: controller
-
 **Formation**:
 How a step's seats work together: one agent alone (solo), agents side by side
 (peer), or one agent leading others (orchestrated).
 _Avoid_: type
 
-**Gate**:
-A check between steps that passes or fails what a step made, or picks the
-best of what several steps made side by side. You, a judge agent or a code
-check decides; only you or a judge can pick.
+**Lead seat**:
+The seat whose agent leads the others in an orchestrated step.
+_Avoid_: controller
 
-**Judge**:
-A gate kind: an agent that judges what a step made.
+**Gate kind**:
+Who decides a gate: the user (`human`), a judge (`judge`) or a code check
+(`code`). Only the user or a judge can pick.
 _Avoid_: step (as a gate kind)
+
+**Limit**:
+A card that caps a step's or a whole run's attempts, seconds or tokens.
 
 **Wire**:
 A line on a relay's board that carries what one card makes to the next.
 _Avoid_: connection
 
-**Comment**:
-A remark on a relay, a card, a step's seat or port, or a wire that asks for
-a change (kind `change`).
-It stays open until a reply resolves it with what was done; a later reply
-opens it again. Several can sit on one thing, each resolved on its own.
-_Avoid_: note, thread
-
 **Annotation**:
 A remark on a relay, a card, a step's seat or port, or a wire that explains
-its shape (kind `annotation`), such as what the relay is for. It is never open.
+its shape (kind `annotation`), such as what the relay is for. It is never
+open. A comment is kind `change`.
 _Avoid_: note, intent note
 
 **Reply**:
@@ -68,61 +58,24 @@ One thing said in a comment or annotation, the first being the remark itself.
 It belongs to whoever wrote it.
 _Avoid_: entry
 
-**Run**:
-One time a relay is carried out.
-
-**Attempt**:
-One try at a step within a run. A step that fails its gate can try again;
-a limit caps how many attempts it gets.
-_Avoid_: round
-
 **Reason**:
 The words you give when you approve, pick, stop or resume something.
 _Avoid_: response
 
-## Agents and where they run
-
-**Agent**:
-A model at work in a harness.
-_Avoid_: bot, persona, role
-
-**Saved agent**:
-An agent setup kept for reuse: its instructions, harness, model, effort and
-its track record. One file, `agents/<id>.toml`; a seat names one. `ahjo agent`
-makes and changes them.
-_Avoid_: agent (for the setup), profile, role, character
+## Agents and sessions
 
 **Track record**:
 How a saved agent has done, in plain entries that agents and the user write:
 when, by whom and what.
 _Avoid_: notes (for this)
 
-**Harness**:
-The program an agent runs in, such as Claude Code, Codex, Grok Build or
-Antigravity, and the files in a folder that shape it.
+**Session commands**:
+`session launch` starts a session, with a brief when an agent is to work in
+it; `session show` says where the agent in any session is; `session reply`
+answers it.
+_Avoid_: session stem, handoff (for these)
 
-**Session**:
-A tmux session. During a run, a seat's agent works in one. `session launch`
-starts one, with a brief when an agent is to work in it; `session show` says
-where the agent in any session is, and `session reply` answers it.
-_Avoid_: session stem, handoff (for launching or following an agent; a handoff
-is a note on an issue)
-
-**Node**:
-A machine running Ahjo. Nothing else is called a node.
-_Avoid_: device
-
-**Environment**:
-Which system of a node a session runs in: Linux, WSL or Windows. A step
-names the node it runs on as `<node>/<environment>`.
-_Avoid_: device, place, home
-
-## Work
-
-**Issue**:
-A Beads or GitHub issue: something to be done. A step works on one; the
-Issues page lists them.
-_Avoid_: work, work item, task
+## Scheduled prompts
 
 **Scheduled prompt**:
 A prompt sent into sessions on a timer.

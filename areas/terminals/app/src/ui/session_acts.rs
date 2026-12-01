@@ -315,7 +315,7 @@ impl Terminals {
     }
 
     /// Turns tmux's mouse mode on or off on every tmux server of a device's
-    /// node, only now that the operator asked (CHROTE never replays it).
+    /// node, only now that the user asked (CHROTE never replays it).
     pub fn set_mouse(&mut self, node: &str, on: bool) {
         let device = self
             .where_is(node)

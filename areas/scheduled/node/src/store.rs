@@ -483,7 +483,7 @@ mod tests {
     }
 
     /// Both folders there is refused and moves nothing: the prompts in
-    /// each stay where they are until the operator merges them.
+    /// each stay where they are until the user merges them.
     #[test]
     fn an_old_folder_beside_the_new_one_is_refused_and_left_alone() {
         let node = ahjo_testkit::fresh_dir("scheduled-both-folders");

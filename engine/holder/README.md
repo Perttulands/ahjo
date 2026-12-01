@@ -83,7 +83,7 @@ Windows machine with WSL, `engine/holder/check-windows.sh` copies the
 crate to a scratch directory under `%TEMP%` and runs fmt, clippy and every
 test there with the Windows toolchain. Set `AHJO_HOLDER_SCRATCH` to a unique
 directory name when other agents may run it at the same time. Each test starts
-its own holder on a scratch pipe and ends it, so the operator's holder and
+its own holder on a scratch pipe and ends it, so the user's holder and
 sessions are untouched.
 
 | Test | Shows |

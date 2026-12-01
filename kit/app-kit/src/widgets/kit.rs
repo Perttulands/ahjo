@@ -445,7 +445,7 @@ pub fn device_label(t: &Theme, device: &str, environment: &str) -> Div {
         .child(note(t, environment.to_string(), Some(t.dim)))
 }
 
-/// The mark of a session with news for the operator: a dot in the colour
+/// The mark of a session with news for the user: a dot in the colour
 /// of what waits for them.
 pub fn waiting_dot(t: &Theme) -> Div {
     state_dot(t.needs)

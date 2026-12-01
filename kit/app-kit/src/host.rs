@@ -527,7 +527,7 @@ impl Host {
     /// `view` lives, closing the window asks `unsaved`, which names what it
     /// holds unsaved (a file's name) or is `None` when all is saved. While
     /// any guarded view names something, the window stays open until the
-    /// operator chooses to leave.
+    /// user chooses to leave.
     pub fn guard_close<T: 'static>(
         &self,
         view: &Entity<T>,

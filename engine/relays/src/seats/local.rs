@@ -139,7 +139,7 @@ impl LocalSeats {
             let mut env = BTreeMap::new();
             if request.harness == "claude-code" {
                 // Claude's unstyled ghost text is indistinguishable from an
-                // operator's unsent input on a terminal screen.
+                // user's unsent input on a terminal screen.
                 env.insert(
                     "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION".into(),
                     "false".into(),

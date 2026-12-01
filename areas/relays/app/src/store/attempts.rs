@@ -61,7 +61,7 @@ impl AttemptsWindow {
     }
 
     /// Takes a fresh read: opens on the judge's pick, the settled attempt or
-    /// the latest, then follows new attempts unless the operator stepped back.
+    /// the latest, then follows new attempts unless the user stepped back.
     pub fn read(&mut self, step: StepAttempts, recommended: Option<i64>) {
         let before = self.numbers().last().copied();
         self.data = Fetched::Ready(step);
@@ -158,7 +158,7 @@ pub fn outcome_word(o: Outcome) -> &'static str {
     }
 }
 
-/// `waiting` names the gates that wait for the operator.
+/// `waiting` names the gates that wait for the user.
 pub fn outcome(a: &StepAttempt, waiting: &HashSet<String>) -> Outcome {
     if a.picked.is_some() {
         return Outcome::Picked;
@@ -373,10 +373,10 @@ mod tests {
         .unwrap()
     }
     fn verdict(gate: &str, verdict: &str, pending: bool) -> AttemptVerdict {
-        serde_json::from_value(serde_json::json!({"gate_id":gate,"gate_title":"Review","evaluation_seq":1,"verdict":verdict,"decided_by":"human:operator","pending":pending,"reason":{"text":"","bytes":0},"evidence":[]})).unwrap()
+        serde_json::from_value(serde_json::json!({"gate_id":gate,"gate_title":"Review","evaluation_seq":1,"verdict":verdict,"decided_by":"human:ui","pending":pending,"reason":{"text":"","bytes":0},"evidence":[]})).unwrap()
     }
     fn make_pick() -> AttemptPick {
-        serde_json::from_value(serde_json::json!({"gate_id":"gate","seq":1,"reason":{"text":"","bytes":0},"decided_by":"human:operator","candidates":[],"trigger":""})).unwrap()
+        serde_json::from_value(serde_json::json!({"gate_id":"gate","seq":1,"reason":{"text":"","bytes":0},"decided_by":"human:ui","candidates":[],"trigger":""})).unwrap()
     }
     fn attempt(n: i64, status: &str, v: &str) -> StepAttempt {
         serde_json::from_value(serde_json::json!({"attempt":n,"status":status,"started_seq":1,"started_at":"","outputs":[output()],"verdicts": if v.is_empty() { vec![] } else { vec![verdict("gate",v,false)] }})).unwrap()
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_read_follows_a_new_attempt_unless_the_operator_stepped_back() {
+    fn a_fresh_read_follows_a_new_attempt_unless_the_user_stepped_back() {
         let mut w = AttemptsWindow::new("n", "r", "s", "Work", 0);
         let read = |n: i64| step((1..=n).map(|i| attempt(i, "done", "fail")).collect());
         w.read(read(2), None);

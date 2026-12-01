@@ -175,12 +175,12 @@ async fn command_patch_uses_the_same_schema_and_stages_a_batch() {
             .contains("change at index 1: create_end: unknown field bogus"),
         "{error}"
     );
-    let after = edit(&node, "batch", json!({"rev":1,"updated_by":"human:operator","changes":[{"create_step":{"title":"Work"}},{"title":"Changed"}]}), tag).await;
+    let after = edit(&node, "batch", json!({"rev":1,"updated_by":"human:ui","changes":[{"create_step":{"title":"Work"}},{"title":"Changed"}]}), tag).await;
     assert_eq!(after["relay"]["rev"], 2);
     assert_eq!(after["relay"]["title"], "Changed");
     assert_eq!(after["relay"]["step"][0]["title"], "Work");
     assert_eq!(after["layout"]["relay_rev"], 2);
-    assert_eq!(after["relay"]["updated_by"], "human:operator");
+    assert_eq!(after["relay"]["updated_by"], "human:ui");
     node.stop().await;
 }
 

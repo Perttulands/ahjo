@@ -451,7 +451,7 @@ fn a_page_hands_a_reference_into_a_session_through_send(cx: &mut TestAppContext)
     });
     click(cx, "toy-send".into());
     // Send opens in the panel beside the page that asked, which stays
-    // shown (sending an item keeps the operator on Work), aimed at the
+    // shown (sending an item keeps the user on Work), aimed at the
     // session of the window that last had focus, named at its top.
     until(cx, "Send in the panel", |cx| {
         cx.debug_bounds("send-go").is_some() && cx.debug_bounds("panel-right").is_some()

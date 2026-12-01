@@ -1,6 +1,6 @@
 //! The fleet recovers by itself (#163): a peer and the serving node are
 //! killed and started again on their addresses, and every link comes back
-//! without the operator asking, the away node named meanwhile by the hello
+//! without the user asking, the away node named meanwhile by the hello
 //! it gave last. The nodes are fakes on loopback that speak the hello,
 //! nodes and one area's frame, the serving one piping `/ws?node=` to its
 //! peer as a real node does; a killed fake drops every socket it held.

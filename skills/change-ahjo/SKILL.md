@@ -1,6 +1,6 @@
 ---
 name: change-ahjo
-description: Change Ahjo itself, in its repository at /srv/ahjo, and put the change on the operator's machine. Use when adding or fixing an area, command, page or setting, upgrading the landmass node, or building the Windows app.
+description: Change Ahjo itself, in its repository at /srv/ahjo, and put the change on the user's machine. Use when adding or fixing an area, command, page or setting, upgrading the landmass node, or building the Windows app.
 ---
 
 # Change Ahjo
@@ -63,7 +63,7 @@ Make style edits before the checks: a recheck waits for `heavy` again.
 When they pass, push and bring the shared checkout up to it, which only
 moves `/srv/ahjo` when it is on `main` with no tracked file changed.
 Untracked files do not count: a fast-forward refuses to overwrite one, and
-the operator keeps some there, so counting them would block every
+the user keeps some there, so counting them would block every
 fast-forward:
 
 ```sh
@@ -97,7 +97,7 @@ that started them, whatever runs your shell:
    `R="$AHJO_TMUX -S $S/run.sock"`, then
    `$R new-session -d -s node "env HOME=$S XDG_CONFIG_HOME=$S/xdg $B/ahjo serve 2>$S/node.log"`.
    With `HOME` and the roots in your scratch folder, nothing of the
-   operator's shows in a screenshot. `$B/ahjo version --node
+   user's shows in a screenshot. `$B/ahjo version --node
    127.0.0.1:<port>` answers when it is up.
 4. Start the display and keep its process id:
    `X=$($R new-window -P -F '#{pane_pid}' -t node "exec Xvfb :<n> -screen 0 1600x1000x24 -nolisten tcp")`.
@@ -107,7 +107,7 @@ that started them, whatever runs your shell:
    `$R new-window -t node "env -u WAYLAND_DISPLAY DISPLAY=:<n> VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json XDG_CONFIG_HOME=$S/xdg AHJO_SWARM_CONFIG=$S/app.json AHJO_SWARM_BOUNDS=0,0,1600,1000 $B/ahjo-swarm --node http://127.0.0.1:<port> 2>$S/app.log"`.
 5. Open the page with `$B/ahjo view open <page> --node http://127.0.0.1:<port>`
    (every `ahjo` call names your node with `--node`, or it reaches the
-   operator's) and take `ffmpeg -f x11grab -i :<n> -frames:v 1 $S/shot.png`.
+   user's) and take `ffmpeg -f x11grab -i :<n> -frames:v 1 $S/shot.png`.
    Use it as a person does with `xdotool` on your display: `DISPLAY=:<n>
    xdotool mousemove <x> <y> click 1`, `xdotool key Down Return Escape
    ctrl+p`, `xdotool type --delay 20 'text'`. Coordinates are the

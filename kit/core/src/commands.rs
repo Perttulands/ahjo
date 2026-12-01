@@ -68,7 +68,7 @@ pub struct ViewOpen {
     pub step: Option<String>,
 }
 
-/// Open Swarm's Send to Session with text for the operator to send.
+/// Open Swarm's Send to Session with text for the user to send.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewSend {

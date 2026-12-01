@@ -570,7 +570,7 @@ pub fn cell(text: impl Into<SharedString>) -> Div {
 }
 
 /// What follows a row's name: small, in `colour` (dim unless it is a state
-/// that needs the operator), never shrinking.
+/// that needs the user), never shrinking.
 pub fn meta(t: &Theme, text: impl Into<SharedString>, colour: Option<Hsla>) -> Div {
     div()
         .flex_none()

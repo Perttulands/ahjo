@@ -1,4 +1,4 @@
-//! Runtime events: what happened to this node that an operator would want
+//! Runtime events: what happened to this node that a user would want
 //! to know when something looks degraded (the node started, a peer went
 //! away or came back, a service action, a transfer that failed). One
 //! bounded ring per node, [`KEPT`] long, in memory only. Recording is a push

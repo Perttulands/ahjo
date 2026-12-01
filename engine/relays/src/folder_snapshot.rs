@@ -788,12 +788,12 @@ mod tests {
         fs::write(attempt.join("file"), "after").unwrap();
         let (collision, journal) = transaction_paths(&workspace, &baseline);
         fs::create_dir(&collision).unwrap();
-        fs::write(collision.join("keep"), "operator data").unwrap();
+        fs::write(collision.join("keep"), "user data").unwrap();
         let error = publish(&workspace, &attempt, &baseline, &[]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(
             fs::read_to_string(collision.join("keep")).unwrap(),
-            "operator data"
+            "user data"
         );
         assert!(!journal.exists());
         fs::remove_dir_all(&workspace).unwrap();

@@ -205,8 +205,8 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
     use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let relay = store.create_relay("notes", "Notes", "").unwrap();
-    let relay_path = dir.0.join("relays/notes.relay.toml");
+    let relay = store.create_relay("remarks", "Remarks", "").unwrap();
+    let relay_path = dir.0.join("relays/remarks.relay.toml");
     let relay_before = std::fs::read(&relay_path).unwrap();
     let add = |by: &str, text: &str| CommentPatch::Add {
         kind: CommentKind::Change,
@@ -215,18 +215,18 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
         text: text.into(),
     };
     let one = store
-        .patch_comments("notes", "*", add("human:one", "First"))
+        .patch_comments("remarks", "*", add("human:one", "First"))
         .unwrap()
         .edit;
     let two = store
-        .patch_comments("notes", &one.etag, add("agent:two", "Second"))
+        .patch_comments("remarks", &one.etag, add("agent:two", "Second"))
         .unwrap()
         .edit;
-    let path = dir.0.join("comments/notes.comments.toml");
+    let path = dir.0.join("comments/remarks.comments.toml");
     let before = std::fs::read(&path).unwrap();
     assert_eq!(
         store
-            .patch_comments("notes", &one.etag, add("human:one", "Stale"))
+            .patch_comments("remarks", &one.etag, add("human:one", "Stale"))
             .unwrap_err()
             .code
             .as_str(),
@@ -240,7 +240,7 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
         ["First", "Second"]
     );
     assert_eq!(std::fs::read(relay_path).unwrap(), relay_before);
-    assert_eq!(store.relay_edit("notes").unwrap().etag, relay.etag);
+    assert_eq!(store.relay_edit("remarks").unwrap().etag, relay.etag);
 }
 
 // Ported from toml_value_fidelity_test.go: paired creates and deletes must
@@ -353,10 +353,10 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let edit = store.create_relay("thread", "Thread", "").unwrap();
+    let edit = store.create_relay("remarks", "Remarks", "").unwrap();
     let edit = store
         .patch(
-            "thread",
+            "remarks",
             pre(&edit),
             RelayChange::CreateStep {
                 formation: ahjo_relay_model::Formation::Solo,
@@ -370,7 +370,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     let target = edit.relay.steps[0].id.clone();
     let first = store
         .patch_comments(
-            "thread",
+            "remarks",
             "*",
             CommentPatch::Add {
                 kind: CommentKind::Change,
@@ -385,7 +385,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     let human = first.comments.comments[0].replies[0].id.clone();
     let second = store
         .patch_comments(
-            "thread",
+            "remarks",
             &first.etag,
             CommentPatch::Reply {
                 comment_id: comment.clone(),
@@ -406,7 +406,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     };
     assert_eq!(
         store
-            .patch_comments("thread", &second.etag, unauthorized)
+            .patch_comments("remarks", &second.etag, unauthorized)
             .unwrap_err()
             .code
             .as_str(),
@@ -414,7 +414,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     );
     let updated = store
         .patch_comments(
-            "thread",
+            "remarks",
             &second.etag,
             CommentPatch::Edit {
                 comment_id: comment.clone(),
@@ -432,7 +432,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     assert!(replies[1].edited_at.is_some());
     let deleted = store
         .patch_comments(
-            "thread",
+            "remarks",
             &updated.etag,
             CommentPatch::Delete {
                 comment_id: comment.clone(),
@@ -446,7 +446,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
     // The last reply gone, the comment goes with it.
     let cleared = store
         .patch_comments(
-            "thread",
+            "remarks",
             &deleted.etag,
             CommentPatch::Delete {
                 comment_id: comment,
@@ -615,7 +615,7 @@ fn populated_inline_steps_and_wires_can_be_updated_and_deleted() {
         .unwrap();
     assert_eq!(edit.relay.steps[0].title, "Updated");
     // A step is placed on a node and back on the coordinator (#124).
-    let place = |edit: &ahjo_relay_model::Edit, node: &str| {
+    let set_node = |edit: &ahjo_relay_model::Edit, node: &str| {
         store
             .patch(
                 "inline",
@@ -629,9 +629,9 @@ fn populated_inline_steps_and_wires_can_be_updated_and_deleted() {
             )
             .unwrap()
     };
-    let edit = place(&edit, " landmass/windows ");
+    let edit = set_node(&edit, " landmass/windows ");
     assert_eq!(edit.relay.steps[0].node, "landmass/windows");
-    let edit = place(&edit, "");
+    let edit = set_node(&edit, "");
     assert_eq!(edit.relay.steps[0].node, "");
     assert!(!std::fs::read_to_string(&path).unwrap().contains("\nnode"));
     let edit = store
@@ -651,13 +651,15 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
     use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let relay = store.create_relay("inline-notes", "Notes", "").unwrap();
+    let relay = store
+        .create_relay("inline-comments", "Comments", "")
+        .unwrap();
     let comments_dir = dir.0.join("comments");
     std::fs::create_dir_all(&comments_dir).unwrap();
     // Written as the relay was made, the first is what it is for.
     let at = &relay.relay.updated_at;
-    std::fs::write(comments_dir.join("inline-notes.comments.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '{at}'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Before' }}, {{ id = 'nte_b', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Later' }}]\n", relay.relay.id)).unwrap();
-    let comments = store.comments_edit("inline-notes").unwrap();
+    std::fs::write(comments_dir.join("inline-comments.comments.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '{at}'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Before' }}, {{ id = 'nte_b', target = 'relay', author = 'human:ui', created_at = '{at}', text = 'Later' }}]\n", relay.relay.id)).unwrap();
+    let comments = store.comments_edit("inline-comments").unwrap();
     let kinds: Vec<_> = (comments.comments.comments.iter())
         .map(|c| (c.id.as_str(), c.kind))
         .collect();
@@ -670,7 +672,7 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
     );
     let comments = store
         .patch_comments(
-            "inline-notes",
+            "inline-comments",
             &comments.etag,
             CommentPatch::Edit {
                 comment_id: "cmt_a".into(),
@@ -684,7 +686,7 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
     assert_eq!(comments.comments.comments[0].replies[0].text, "After");
     let comments = store
         .patch_comments(
-            "inline-notes",
+            "inline-comments",
             &comments.etag,
             CommentPatch::Delete {
                 comment_id: "cmt_a".into(),

@@ -98,7 +98,7 @@ pub mod fade {
     pub const DIMMED: f32 = 0.5;
 }
 
-/// Devices and environments (the operator's direction, 2026-11-08): a
+/// Devices and environments (the user's direction, 2026-11-08): a
 /// device is the frame, a solid plate in its own colour; an environment is
 /// the material inside, a named strip with its own texture. Change the
 /// treatment here and in `ui/node_mark.rs`, nowhere else.

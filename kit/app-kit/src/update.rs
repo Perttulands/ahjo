@@ -1,7 +1,7 @@
 //! An installed app updating itself from the node it was installed from
 //! (ARCHITECTURE.md, Install and upgrade). The install script leaves
 //! `install.json` beside the apps, naming that node; an app with none
-//! beside it (the operator's own, a build run where cargo put it) never
+//! beside it (the user's own, a build run where cargo put it) never
 //! offers anything.
 //!
 //! The node hands out the builds of its own commit (`/apps/<platform>`).

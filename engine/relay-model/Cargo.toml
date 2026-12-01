@@ -3,7 +3,7 @@ name = "ahjo-relay-model"
 version = "0.0.1"
 edition = "2024"
 license = "MIT"
-description = "A relay's data as it crosses the wire: definition, layout, notes, authoring, runs and findings. No I/O."
+description = "A relay's data as it crosses the wire: definition, layout, comments, authoring, runs and findings. No I/O."
 publish = false
 
 [dependencies]

@@ -57,11 +57,11 @@ through the `ahjo` command and can do everything you can.
 
 Swarm is finished when both of these are true:
 
-1. The operator works in Swarm alone.
+1. The user works in Swarm alone.
 2. Archon is switched off, and CHROTE runs only for the phone, which Swarm
    does not cover.
 
-Judge Swarm by what the operator can do and how it goes for them. They can do
+Judge Swarm by what the user can do and how it goes for them. They can do
 everything they did before, with the best experience and the simplest solution
 we can build. Swarm keeps no compatibility with the old tools.
 
@@ -77,9 +77,9 @@ Swarm must cover these areas:
   works, and its track record says how it has done.
 - **Scheduled and Host.** Scheduled prompts, services, health, settings, and
   install and upgrade. None of these ever stops a session.
-- **Relays.** A relay lets one operator get much more done. You define a
+- **Relays.** A relay lets one user get much more done. You define a
   graph of work for several agents, set up what it needs, start it, and come
-  back to the result. A relay rarely waits for a person. When the operator is
+  back to the result. A relay rarely waits for a person. When the user is
   needed, one relay ends with something for them to look at, and the next
   relay starts from there.
 
@@ -90,7 +90,7 @@ These come after Swarm is finished:
 - Windows terminals;
 - relays across devices;
 - moving files between devices;
-- an agent arranging the operator's view.
+- an agent arranging the user's view.
 
 There is no phone app. Any MCP client in the inner ring (ChatGPT, Grok,
 Claude, Gemini on the user's own subscriptions) reaches every command now.
@@ -112,7 +112,7 @@ The brain and the decision desk are separate apps, each with one purpose:
 
 - **Ahjo Brain** is for exploring what we know.
 - **Ahjo Desk** is the shared place where an agent publishes something, such
-  as a picture, a video, a rendered page or a question. The operator answers
+  as a picture, a video, a rendered page or a question. The user answers
   freely, in his own words and by marking what he sees.
 
 Both apps look like Swarm, but you do not open them from Swarm.

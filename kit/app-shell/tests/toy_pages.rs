@@ -603,7 +603,7 @@ fn two_toy_pages_plug_in_through_their_host(cx: &mut TestAppContext) {
     assert_eq!(refused.code, "published_twice");
     assert_eq!(b.read_with(cx, |b, cx| b.heard.read(cx).0), 1);
 
-    // Its chord, by Alt and by the leader; quietly, unless the operator
+    // Its chord, by Alt and by the leader; quietly, unless the user
     // asked to see the keys.
     cx.simulate_keystrokes("alt-t");
     cx.run_until_parked();

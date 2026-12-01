@@ -1,17 +1,17 @@
 # Ahjo
 
-Ahjo is three apps on one app kit. Ahjo Swarm is the operator's agent
+Ahjo is three apps on one app kit. Ahjo Swarm is the user's agent
 workspace: terminals, files, work, host and relays in one Rust binary, used
 through a native app and the `ahjo` CLI, which also reaches the brain. Ahjo
 Brain and Ahjo Desk are standalone apps. `VISION.md` says what Swarm is for,
 `DESIGN.md` what good looks like in the app, `ARCHITECTURE.md` how it is built
 (its boundaries and Kit), `GLOSSARY.md` what its words mean and `CODING_STANDARDS.md` what a review holds a
 change to. `skills/change-ahjo` says where a change lives, how to build and
-check it, and how it reaches the operator's machine.
+check it, and how it reaches the user's machine.
 
-## The operator works on this machine while you do
+## The user works on this machine while you do
 
-- The operator's tmux sessions survive everything you do. Tests start their own
+- The user's tmux sessions survive everything you do. Tests start their own
   tmux servers and Ahjo nodes through `kit/testkit` and act only on those,
   never on the real fleet or the real Tailscale. A test needs only Rust and
   tmux: any other program (`bd`, `gh`, a harness) is a fake the test writes.
@@ -21,7 +21,7 @@ check it, and how it reaches the operator's machine.
 ## Stop before building
 
 Three cases mean the decision is not yours to make in code. Stop and get it
-from whoever leads the work, and from the operator when it changes how
+from whoever leads the work, and from the user when it changes how
 something feels to use:
 
 - The change would break a boundary `ARCHITECTURE.md` lists.

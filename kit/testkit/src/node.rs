@@ -2,10 +2,10 @@
 //! with its config folder in a directory of the test's own and listening on
 //! a port of its own. Its home is a folder of the test's own too, and so is
 //! the process's (`HOME` and the XDG folders, [`crate::home`]); every
-//! program an area runs on the operator's own state is a stand-in that
+//! program an area runs on the user's own state is a stand-in that
 //! refuses, unless the test's config names one (`[terminals] bd`,
 //! [`DEFAULTS`]). A test that forgets fails; it never reaches the
-//! operator's files.
+//! user's files.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -158,7 +158,7 @@ impl Node {
     }
 }
 
-/// The programs an area runs on the operator's own state, as
+/// The programs an area runs on the user's own state, as
 /// `(area, key)`: a test's node is given one that is not there, so the area
 /// says it could not run it, unless the test's config names its own.
 pub const DEFAULTS: &[(&str, &str)] = &[("terminals", "bd")];

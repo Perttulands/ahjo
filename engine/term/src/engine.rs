@@ -209,7 +209,7 @@ struct Pane {
     changes: u64,
     /// A character the output left half done (issue #29).
     utf8: Utf8Gate,
-    /// The question the screen asks the operator, if it asks one, as of the
+    /// The question the screen asks the user, if it asks one, as of the
     /// last look at it.
     waiting: Option<String>,
     /// `changes` at that look.
@@ -290,7 +290,7 @@ pub struct SessionInfo {
     /// `None` until tmux has told us.
     pub facts: Option<Facts>,
     pub activity: Activity,
-    /// Panes whose screen asks the operator something, and the question
+    /// Panes whose screen asks the user something, and the question
     /// (empty if it isn't on screen). See [`crate::waiting`].
     pub waiting: Vec<(PaneId, String)>,
     /// Whose tmux server it is on, if not the service user's own. Set by
@@ -1405,7 +1405,7 @@ async fn list_sessions(backend: &dyn Backend) -> Result<Vec<(String, String)>> {
 /// none, and "[server exited unexpectedly]" when the server accepted the
 /// command but exited before answering, as one that `kill-server` just told
 /// to go does (#232): it is gone, with its sessions. Any other connection
-/// error, such as a socket it may not open, is a fault: a server may be there. The socket path is the operator's to name,
+/// error, such as a socket it may not open, is a fault: a server may be there. The socket path is the user's to name,
 /// so only the words around it are read.
 fn no_server(error: &anyhow::Error) -> bool {
     let error = error.to_string();
@@ -1468,7 +1468,7 @@ fn starting_output(activity: &str) -> Option<u64> {
 }
 
 /// The last output in any of a session's windows, from a line of
-/// [`ACTIVITY_FORMAT`] for each: the window the operator has open need not
+/// [`ACTIVITY_FORMAT`] for each: the window the user has open need not
 /// be the one that wrote.
 fn session_output<'a>(windows: impl IntoIterator<Item = &'a str>) -> Option<u64> {
     windows
@@ -1968,7 +1968,7 @@ async fn follow_inner(
 /// The window follows tmux's `window-size latest`: whichever client was
 /// used last sizes it. Holding the seat makes our client one of the sizing
 /// clients and the one used last, so the window takes the app's grid; when
-/// the operator types in another client, tmux hands the window to that
+/// the user types in another client, tmux hands the window to that
 /// client, and a later claim (the app shown, resized or typed into) takes it
 /// back. Nobody else's flags are touched.
 #[derive(Default)]

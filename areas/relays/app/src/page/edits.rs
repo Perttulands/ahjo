@@ -170,7 +170,7 @@ impl RelaysPage {
                         relay: pending.slug.clone(),
                         change: EditRequest {
                             rev: Some(relay.rev),
-                            updated_by: "human:operator".into(),
+                            updated_by: "human:ui".into(),
                             changes: Changes::Batch(
                                 patches.iter().map(|(patch, _)| (**patch).clone()).collect(),
                             ),
@@ -444,7 +444,7 @@ pub(super) fn board_edit(relay: String, patch: RelayChange, rev: i64, etag: Stri
         relay,
         change: EditRequest {
             rev: None,
-            updated_by: "human:operator".into(),
+            updated_by: "human:ui".into(),
             changes: Changes::Single(Box::new(patch)),
         },
         rev: Some(rev),
@@ -460,7 +460,7 @@ pub(super) fn assert_board_edit_decodes(patch: RelayChange) {
     let decoded: RelayEdit = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded.rev, Some(7));
     assert_eq!(decoded.etag.as_deref(), Some("version"));
-    assert_eq!(decoded.change.updated_by, "human:operator");
+    assert_eq!(decoded.change.updated_by, "human:ui");
     let Changes::Single(received) = decoded.change.changes else {
         panic!("expected one edit");
     };

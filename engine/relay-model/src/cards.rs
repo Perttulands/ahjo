@@ -23,7 +23,7 @@ pub struct InputCard {
     pub inputs: Vec<RelayInput>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<RelayOutput>,
-    /// How to reach the operator. Blank uses notifications.
+    /// How to reach the user. Blank uses notifications.
     #[serde(skip_serializing_if = "HumanChannel::is_unset")]
     pub human_channel: HumanChannel,
 }

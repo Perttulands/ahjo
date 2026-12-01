@@ -8,7 +8,7 @@ follows. Read it before you change anything on screen.
 - `GLOSSARY.md` defines the words used here.
 
 Change this file only when the design changes. Open questions and work in
-progress belong in Beads and on the desk. The operator's own words behind these
+progress belong in Beads and on the desk. The user's own words behind these
 principles are in the brain: the `interface-taste` page and the Ahjo desk
 records.
 
@@ -19,8 +19,8 @@ records.
   - see and reach every session;
   - see what shapes each agent, and what work is open;
   - chain agents into relays.
-- **Ahjo Desk** is where an agent shows the operator something real. The
-  operator answers in his own words.
+- **Ahjo Desk** is where an agent shows the user something real. The
+  user answers in his own words.
 - **Ahjo Brain** is where we explore what we know and add to it.
 
 The three apps share one look and one kit. Each app also works on its own.
@@ -39,8 +39,8 @@ reads.
   work side by side, the gate chooses the best result instead. A gate has
   three parts:
   - a condition;
-  - who decides it: an agent, code or the operator. Only an agent or the
-    operator can choose among several results;
+  - who decides it: an agent, code or the user. Only an agent or the
+    user can choose among several results;
   - for each answer, where the work goes next.
 
   Only the chosen result goes on. The others are kept to look at.
@@ -48,17 +48,18 @@ reads.
   setup kept for reuse. It is made good and keeps getting better: its **track
   record**, written beside it, says how it has done.
 - A **run** is one time a relay is carried out.
-  - The run's agents work in ordinary sessions. The operator can talk to them
+  - The run's agents work in ordinary sessions. The user can talk to them
     while the run is going.
   - A step's seats share one workspace. They keep that workspace when the step
     is tried again.
   - When the run ends, it closes its sessions. It keeps them only if the
-    operator started it with the option to keep them.
-- A **note** is a thought that a person or an agent puts on the wall. A note
-  is about a relay or one of its steps.
-- A **desk ask** puts something real in front of the operator, such as
+    user started it with the option to keep them.
+- A **comment** is a thought that the user or an agent puts on the wall: on a
+  relay, a card or a wire. It stays open until a reply resolves it. An
+  **annotation** explains the relay's shape and is never open.
+- A **desk ask** puts something real in front of the user, such as
   pictures, a clip, a page or a document. It carries the agent's reasoned view
-  and waits for the operator's answer.
+  and waits for the user's answer.
 - **The brain** keeps three kinds of thing:
   - **originals**, which never change;
   - **extractions**, which models can write again;
@@ -84,7 +85,7 @@ a loop, and a choice looks chosen.
 **Everything earns its place.** Show a thing only if it does at least one of
 these jobs:
 
-1. **Informs**: it tells the operator something he would not otherwise know.
+1. **Informs**: it tells the user something he would not otherwise know.
 2. **Is acted on**: it is the thing he acts on.
 3. **Delights**: it has character, play or a beautiful detail. Delight is a
    reason on its own, not filler.
@@ -100,13 +101,13 @@ Remove filler that says nothing. Examples of filler:
 person's name. Show a choice through how the chosen thing looks, not with a
 tag beside it.
 
-**Understand change; approve nothing.** Show the operator what changed and who
+**Understand change; approve nothing.** Show the user what changed and who
 changed it, as a difference he can read. Never ask him to sign off on edits.
 When a decision really is his, make it a part of the plan, in the place where
 that decision belongs.
 
-**Free expression.** The operator answers in his own words and by marking what
-he sees. He throws a note onto the wall without choosing where it belongs.
+**Free expression.** The user answers in his own words and by marking what
+he sees. He throws a comment onto the wall without choosing where it belongs.
 Never force him into a form, a fixed set of options, or a structure he did not
 ask for.
 
@@ -115,7 +116,7 @@ panel, follows these rules:
 
 - It makes room for itself: the windows get narrower.
 - It never covers the work and never moves anything.
-- It takes the keyboard only when the operator opens it.
+- It takes the keyboard only when the user opens it.
 - When it takes the keyboard, it puts the keyboard into what he came for.
   Example: when Alt+L opens the list, the search gets the keyboard; when Alt+L
   reopens a page, the reader gets it.
@@ -124,7 +125,7 @@ panel, follows these rules:
 - When it closes, the keyboard goes back to the work.
 
 **Act where it is.** When you start an action from a thing, the action happens
-at that thing. The operator's eyes and hand stay where they were.
+at that thing. The user's eyes and hand stay where they were.
 
 - A rename edits the name where the name is shown.
 - A small form (a popup) opens beside what you clicked. It moves as needed to stay on screen.
@@ -140,7 +141,7 @@ at that thing. The operator's eyes and hand stay where they were.
   send, one way to zoom.
 
 **Reviewed before it is shown.** Someone looks at every screen before it
-reaches the operator. A person, helped by cheap checks, looks at every picture
+reaches the user. A person, helped by cheap checks, looks at every picture
 before it is sent.
 
 ## Look and feel
@@ -153,7 +154,7 @@ before it is sent.
   - action and focus;
   - done;
   - failed;
-  - needs the operator;
+  - needs the user;
   - running.
 
   Never use one colour for two of these meanings. Never use colour as
@@ -172,7 +173,7 @@ before it is sent.
 **Swarm**
 
 - **Sessions**: start an agent in the right folder in seconds. See and reach
-  every session. Arrange sessions the way the operator likes, and keep that
+  every session. Arrange sessions the way the user likes, and keep that
   arrangement.
 - **Files**: read and change what agents wrote, beside the session that wrote
   it. Editing works at least as well as in a good editor.
@@ -193,7 +194,7 @@ before it is sent.
 - The thing being asked about fills the screen.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one.
-- The operator answers in his own words and with marks.
+- The user answers in his own words and with marks.
 
 **Brain**: a really good editor and note app over what we know.
 

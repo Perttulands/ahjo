@@ -122,7 +122,7 @@ pub struct Comment {
     pub at: String,
 }
 
-/// A mark the operator made, in the store's one format the web desk and the
+/// A mark the user made, in the store's one format the web desk and the
 /// agents read: on a picture, a clip's frame or a page's element (`media`,
 /// `points` from 0 to 1 across it), or on a passage of the document
 /// (`start` and `end`, characters into its text). Fields this app does not
@@ -314,7 +314,7 @@ fn own_label(name: &str) -> Option<(&str, &str)> {
     Some((&name[..end], rest[1..].trim_start()))
 }
 
-/// The option's letter as the operator sees it: its own when its name
+/// The option's letter as the user sees it: its own when its name
 /// brings one, else A, B, C by place.
 pub fn letter(options: &[Choice], i: usize) -> String {
     match own_label(&options[i].name) {

@@ -120,7 +120,7 @@ pub fn start_tokens(shape: &Shape) -> u64 {
         .sum()
 }
 
-/// A path as the operator reads it: under the project as `./…`, under
+/// A path as the user reads it: under the project as `./…`, under
 /// the home folder as `~/…`.
 pub fn short(path: &str, root: Option<&str>, home: &str) -> String {
     // A memory's folder is named for the whole project path: said once.

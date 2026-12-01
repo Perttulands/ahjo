@@ -110,7 +110,7 @@ pub struct HumanVerdict {
     pub actor: String,
 }
 
-/// The operator's pick on a gate's pending pick.
+/// The user's pick on a gate's pending pick.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub struct HumanPick {

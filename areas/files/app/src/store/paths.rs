@@ -92,7 +92,7 @@ pub fn elide_name(name: &str, most: usize) -> String {
     out
 }
 
-/// A path as the operator reads it: under its root's name (`~/kuvio`).
+/// A path as the user reads it: under its root's name (`~/kuvio`).
 pub fn shown(roots: &[Root], path: &str) -> String {
     match root_of(roots, path) {
         Some(r) if r.path == path => r.name.clone(),

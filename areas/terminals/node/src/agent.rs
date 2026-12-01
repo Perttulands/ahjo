@@ -456,7 +456,7 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
 
     // The brief goes in once the agent is ready for a paste. A question on
     // its screen meanwhile (trusting the folder, a sign-in) is the
-    // operator's to answer, so the brief waits for that, and is withdrawn
+    // user's to answer, so the brief waits for that, and is withdrawn
     // unsent if it stays.
     let mut changed = ctx.hub.watch();
     let delivering = ctx.hub.deliver_when_ready(pane, brief, true).await?;

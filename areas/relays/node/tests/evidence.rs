@@ -1,4 +1,4 @@
-//! Evidence and attempts through the same CLI and typed node commands as an operator.
+//! Evidence and attempts through the same CLI and typed node commands as a user.
 use ahjo_node_kit::{Built, Listing, Setup};
 use ahjo_relay_engine::{ExecutionSink, Executor, LabExecutor, StepExecution, StepResult};
 use ahjo_testkit::{node::Node, sessions};

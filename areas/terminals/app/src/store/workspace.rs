@@ -1,8 +1,8 @@
 //! The terminal workspace, as CHROTE's (ADR-0017 decision 5): tabs, each a
-//! layout of windows split side by side and stacked as the operator likes
-//! (`layout::Split`), each window holding the sessions the operator bound
+//! layout of windows split side by side and stacked as the user likes
+//! (`layout::Split`), each window holding the sessions the user bound
 //! to it as tags, one of them on screen. A binding is intent, not a cache
-//! of live sessions: it stays until the operator removes it, whatever
+//! of live sessions: it stays until the user removes it, whatever
 //! happens to the session. A session is bound in one window at a time;
 //! binding it elsewhere moves it.
 //!
@@ -10,7 +10,7 @@
 //! say how many are shown, and the shown windows are the layout's leaves.
 //! Fewer windows hide the rest with their bindings and names, and more
 //! bring them back: a layout shrinks, it never forgets, except a window
-//! the operator closes. The app owns all of this; losing it loses a
+//! the user closes. The app owns all of this; losing it loses a
 //! layout, never work.
 
 use super::layout::{Side, Split};
@@ -113,7 +113,7 @@ fn windows() -> Vec<Window> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredTab")]
 pub struct Tab {
-    /// The operator's name for it; unnamed tabs read Sessions, Sessions 2…
+    /// The user's name for it; unnamed tabs read Sessions, Sessions 2…
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Always eight; the first `count` are shown.

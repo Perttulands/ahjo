@@ -232,7 +232,7 @@ impl Remotes {
         self.get_mut(node)?.mouse(on)
     }
 
-    /// Tells a node the operator looked at one of its sessions while it
+    /// Tells a node the user looked at one of its sessions while it
     /// showed the event heard at `at`.
     pub fn seen(&mut self, s: &Session, at: u64) {
         let id = s.id.clone();

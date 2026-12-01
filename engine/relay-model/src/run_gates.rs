@@ -1,4 +1,4 @@
-//! A run's gates and the routes a pending operator decision could take.
+//! A run's gates and the routes a pending user decision could take.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

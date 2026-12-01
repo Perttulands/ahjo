@@ -41,7 +41,7 @@ pub enum Fetch {
 }
 
 impl Checkout {
-    /// The folder's name, as the operator calls the repository.
+    /// The folder's name, as the user calls the repository.
     pub fn name(&self) -> String {
         self.path
             .file_name()

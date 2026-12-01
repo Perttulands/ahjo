@@ -1,4 +1,4 @@
-//! Marks as the operator makes them: a pin, a box, an arrow or a line drawn
+//! Marks as the user makes them: a pin, a box, an arrow or a line drawn
 //! on a picture or a paused clip's frame, a click on a page's element, a
 //! passage chosen in the document. Each becomes one [`Mark`] in the store's
 //! format, so the web desk shows it and agents read it unchanged. Pure.

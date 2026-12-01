@@ -682,7 +682,7 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
 }
 
 /// Takes the unit and what `ahjo install` put in place away. Sessions are
-/// tmux's and the config and state are the operator's: both stay.
+/// tmux's and the config and state are the user's: both stay.
 fn uninstall(flags: &Flags) -> Result<Value, Error> {
     linux_only()?;
     let unit_file = unit_file(flags)?;

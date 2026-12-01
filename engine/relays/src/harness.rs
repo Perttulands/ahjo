@@ -59,7 +59,7 @@ const HARNESSES: &[HarnessOptions] = &[
 /// What `agy --effort` accepts for Gemini 4 Hydrogen; `max` it refuses.
 const ANTIGRAVITY_EFFORTS: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh];
 
-/// A harness as the operator may name it: the UI's word (`Claude`,
+/// A harness as the user may name it: the UI's word (`Claude`,
 /// `codex`) or its id (`claude-code`).
 pub fn harness_id(name: &str) -> String {
     match name.trim().to_lowercase().as_str() {
@@ -71,7 +71,7 @@ pub fn harness_id(name: &str) -> String {
     }
 }
 
-/// A harness id as the operator says it.
+/// A harness id as the user says it.
 pub fn harness_word(id: &str) -> &str {
     match id {
         "claude-code" => "Claude",

@@ -1,5 +1,5 @@
 //! The corpus as git knows it: what changed lately, when each page last
-//! moved and who moved it, and the operator's own edits committed back
+//! moved and who moved it, and the user's own edits committed back
 //! (CHROTE `library.go`). Everything runs the git binary inside the corpus
 //! root, with paths relative to it, so a corpus that is a folder of a larger
 //! checkout reads the same as one that is a checkout of its own.
@@ -143,7 +143,7 @@ impl Author {
 /// Writes `text` to the page at `path` (corpus-relative; `file` is where it
 /// is on disk) and commits it alone, as `author`, with `message`. A page
 /// with an uncommitted change already is refused rather than swallowed into
-/// the operator's commit. A save that changes nothing commits nothing. A
+/// the user's commit. A save that changes nothing commits nothing. A
 /// commit git refuses puts the page back as it was.
 pub async fn save(
     root: &Path,

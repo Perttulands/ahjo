@@ -323,7 +323,7 @@ impl Hub {
                             format!("Connected through {to} while {} is away", self.home_name())
                         }
                         // Connected as asked: nothing to say, unless it
-                        // follows a failure the operator saw.
+                        // follows a failure the user saw.
                         None if self
                             .frame
                             .read(cx)

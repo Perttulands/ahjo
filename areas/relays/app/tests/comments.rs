@@ -110,7 +110,7 @@ fn a_comment_mark_opens_its_comments_and_preserves_edits(cx: &mut TestAppContext
             false
         }
     });
-    let entry = format!("canvas-reply-{id}-operator");
+    let entry = format!("canvas-reply-{id}-you");
     until(cx, "rendered author and entry", |cx| has(cx, &entry));
     let edit = format!("canvas-reply-edit-{id}");
     click(cx, &edit);

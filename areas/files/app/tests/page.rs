@@ -512,7 +512,7 @@ fn a_printed_path_opens_the_one_files_panel_and_the_windows_make_room(cx: &mut T
 }
 
 /// Paths as agents print them that name their file only with the device's
-/// help (ahjo-uza), printed in a real shell and clicked as the operator
+/// help (ahjo-uza), printed in a real shell and clicked as the user
 /// does: each opens the whole file beside the terminal. The shell's home
 /// is not where it works, so a `~` path is the node's home.
 #[cfg(unix)]
@@ -2273,7 +2273,7 @@ fn find_shows_a_hit_in_the_tree_and_its_text(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A stale save keeps both the outside change and the operator's draft.
+/// A stale save keeps both the outside change and the user's draft.
 #[gpui::test]
 fn conflicting_save_can_write_a_separate_copy(cx: &mut TestAppContext) {
     let root = ahjo_testkit::fresh_dir("files-conflict");
@@ -2404,7 +2404,7 @@ fn the_folders_come_back_on_the_file_a_find_opened(cx: &mut TestAppContext) {
 
 /// Unsaved edits in the main Files page hold the app window open.
 #[gpui::test]
-fn unsaved_file_holds_the_window_until_the_operator_decides(cx: &mut TestAppContext) {
+fn unsaved_file_holds_the_window_until_the_user_decides(cx: &mut TestAppContext) {
     let root = ahjo_testkit::fresh_dir("files-close");
     std::fs::write(root.join("note.txt"), "before").unwrap();
     let running = start(root.clone());

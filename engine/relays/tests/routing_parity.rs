@@ -775,7 +775,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
                 let last: Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
                 assert_eq!(last["data"]["code"], "path_rejected");
                 assert_eq!(last["data"]["reason"], "needs work");
-                assert_eq!(last["actor"], "human:operator");
+                assert_eq!(last["actor"], "human:ui");
                 let end_ids = last["data"]["end_ids"].as_array().unwrap();
                 assert!(end_ids.contains(&"end_done".into()));
                 assert!(end_ids.contains(&"end_rejected".into()));
@@ -1038,7 +1038,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             &id,
             ahjo_relay_model::ResumeRequest {
                 take_fail: true,
-                actor: "human:operator".into(),
+                actor: "human:ui".into(),
                 ..Default::default()
             },
         ) {
@@ -1089,7 +1089,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             &id,
             ahjo_relay_model::ResumeRequest {
                 take_fail: true,
-                actor: "human:operator".into(),
+                actor: "human:ui".into(),
                 ..Default::default()
             },
         ) {

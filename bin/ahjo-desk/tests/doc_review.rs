@@ -1,4 +1,4 @@
-//! A document put to the operator, read and marked like a paper he is
+//! A document put to the user, read and marked like a paper he is
 //! grading, against a desk of the test's own.
 
 mod support;

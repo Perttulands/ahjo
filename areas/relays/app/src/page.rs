@@ -60,7 +60,7 @@ pub struct RelaysPage {
     navigator: navigator::Navigator,
     manage: manage::Manage,
     canvas: canvas::View,
-    /// Flow beside the board, as the operator last left it; until then,
+    /// Flow beside the board, as the user last left it; until then,
     /// open when the detail is wide enough for both.
     flow_open: Option<bool>,
     /// The panel shows Flow, the relay in words, instead of Activity.
@@ -127,7 +127,7 @@ pub struct RelaysPage {
     /// A step or End being added: once it exists, wire it from this port
     /// (if any); a step then opens in the editor.
     new_step: Option<(board::Kind, Option<String>)>,
-    /// The operator asked to run this relay while it could not: what it
+    /// The user asked to run this relay while it could not: what it
     /// still lacks now reads as a problem rather than as a to-do.
     run_tried: bool,
     /// What was picked for each seat while another write was in flight, one
@@ -732,7 +732,7 @@ impl RelaysPage {
                 EditKind::Input,
                 c.title.clone(),
                 c.goal.clone(),
-                // How a run asks the operator is chosen on the panel and
+                // How a run asks the user is chosen on the panel and
                 // saved as chosen; no field holds it.
                 String::new(),
                 Default::default(),

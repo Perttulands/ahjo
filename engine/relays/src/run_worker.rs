@@ -76,7 +76,7 @@ pub fn execute(
                 .unwrap_or_default();
             // The next node takes the run up again by itself (policy
             // `restart`) only when this block names every seat left working.
-            // An abort the shutdown overtook stays the operator's to finish.
+            // An abort the shutdown overtook stays the user's to finish.
             let aborted_by = control.actor.lock().unwrap().clone();
             // A command the shutdown stopped may have done half its work, so
             // running it again is a person's call.

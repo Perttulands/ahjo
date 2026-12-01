@@ -61,7 +61,7 @@ pub(super) fn read_codex(rows: &[Value], pointer: &Pointer, sentinel: &str) -> i
                     .is_some_and(|a| a.iter().any(|v| v == needle))
             };
             if role == "user" && (kinds.as_array().is_none_or(Vec::is_empty) || has("user.text")) {
-                turn.operator_turns += 1;
+                turn.user_turns += 1;
             }
             if role == "developer" && has("model_switch.instructions") {
                 return Err(changed("Codex model changed"));
@@ -74,7 +74,7 @@ pub(super) fn read_codex(rows: &[Value], pointer: &Pointer, sentinel: &str) -> i
             }
         }
         if kind == "event_msg" && s(p, "type") == "turn_aborted" {
-            turn.operator_turns += 1;
+            turn.user_turns += 1;
             answer.clear();
         }
         if kind == "event_msg" && s(p, "type") == "task_complete" && !answer.is_empty() {

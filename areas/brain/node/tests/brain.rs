@@ -527,12 +527,12 @@ async fn lists_collections_arrivals_and_a_pages_history() {
 }
 
 #[tokio::test]
-async fn an_edit_is_one_commit_signed_as_the_operator() {
+async fn an_edit_is_one_commit_signed_as_the_user() {
     let corpus = shelved("save");
     let addr = serve_brain_as(
         Some(&corpus.0),
         None,
-        Some("Ada Operator <ada@example.org>"),
+        Some("Ada Lovelace <ada@example.org>"),
     )
     .await;
     // Somebody else's change elsewhere stays theirs.
@@ -544,14 +544,14 @@ async fn an_edit_is_one_commit_signed_as_the_operator() {
     let (status, commit) = put(addr, "brain_write", save.clone()).await;
     assert_eq!(status, 200, "{commit}");
     assert_eq!(commit["message"], "Say the overlap");
-    assert_eq!(commit["author"], "Ada Operator");
+    assert_eq!(commit["author"], "Ada Lovelace");
     let log = git(
         &corpus.0,
         &["log", "-1", "--format=%an <%ae>|%s", "--name-only"],
     );
     assert_eq!(
         log.trim(),
-        "Ada Operator <ada@example.org>|Say the overlap\n\nknowledge/upscaling.md"
+        "Ada Lovelace <ada@example.org>|Say the overlap\n\nknowledge/upscaling.md"
     );
     let (_, page) = get(addr, "brain_read?path=knowledge/upscaling.md").await;
     assert_eq!(
@@ -559,7 +559,7 @@ async fn an_edit_is_one_commit_signed_as_the_operator() {
         "# Tiled upscaling\n\nTiles overlap by 64 px.\n"
     );
     assert_eq!(page["history"][0]["hash"], commit["hash"]);
-    assert_eq!(page["author"], "Ada Operator");
+    assert_eq!(page["author"], "Ada Lovelace");
     assert_eq!(
         git(&corpus.0, &["status", "--porcelain"]).trim(),
         "M self/pace.md",

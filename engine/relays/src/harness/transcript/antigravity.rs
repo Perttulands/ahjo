@@ -151,7 +151,7 @@ fn held_in(root: &Path, pid: u32, proc: &Path) -> BTreeSet<String> {
     found
 }
 
-/// What the operator typed, without the `<USER_REQUEST>` wrapper and the
+/// What the user typed, without the `<USER_REQUEST>` wrapper and the
 /// metadata agy appends.
 pub(crate) fn said(content: &str) -> &str {
     content
@@ -209,7 +209,7 @@ pub(super) fn read_antigravity(
                         ..Turn::default()
                     };
                 } else if turn.consumed {
-                    turn.operator_turns += 1;
+                    turn.user_turns += 1;
                     turn.state = TurnState::EndedWithoutSentinel;
                 }
             }

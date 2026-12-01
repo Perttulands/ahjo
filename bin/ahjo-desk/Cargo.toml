@@ -3,7 +3,7 @@ name = "ahjo-app-desk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ahjo Desk: the shared surface where agents publish and the operator answers in his words and marks, in its own window, over the decision desk's HTTP API."
+description = "Ahjo Desk: the shared surface where agents publish and the user answers in his words and marks, in its own window, over the decision desk's HTTP API."
 publish = false
 
 [lints]

@@ -1,4 +1,4 @@
-# The Windows half of try-windows: runs in the operator's desktop session
+# The Windows half of try-windows: runs in the user's desktop session
 # (a one-off scheduled task with /IT) and acts only on the processes it
 # started, by the ids it wrote. One step per run, named in the run folder's
 # job.txt; done.txt (or failed.txt) says when it is over.

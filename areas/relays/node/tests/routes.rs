@@ -221,7 +221,7 @@ async fn run_changes_arrive_on_the_socket_through_completion() {
         .request(Method::GET, "/api/health", None, None)
         .await
         .unwrap();
-    let place = format!(
+    let here = format!(
         "{}/{}",
         health["device"].as_str().unwrap(),
         health["environment"].as_str().unwrap()
@@ -231,7 +231,7 @@ async fn run_changes_arrive_on_the_socket_through_completion() {
         .replace("id = \"msn_hello\"", "id = \"msn_local\"")
         .replace(
             "id = \"fmn_work\"",
-            &format!("id = \"fmn_work\"\nnode = \"{place}\""),
+            &format!("id = \"fmn_work\"\nnode = \"{here}\""),
         );
     std::fs::write(folder.join("local.relay.toml"), local).unwrap();
     let local_run = node.call("relay_run", json!({"relay":"local", "input":"inp_hello", "expected_rev":1, "inputs":{"brief":"hello"}})).await.unwrap();

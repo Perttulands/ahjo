@@ -1,5 +1,5 @@
 //! How a tab's windows share it: a tree of rows (side by side) and columns
-//! (stacked), nested as deep as the operator splits them, each leaf one of
+//! (stacked), nested as deep as the user splits them, each leaf one of
 //! the tab's windows by its index. Every part of a group carries its share,
 //! a weight its siblings divide the group's room by, so a dragged divider
 //! moves only the two windows either side of it.

@@ -1,6 +1,6 @@
 //! A harness's own hook reports to the node, over the socket, against a
 //! real tmux. Alone in its binary: it points `CODEX_HOME` away from the
-//! operator's. Linux and macOS only; skips without tmux unless
+//! user's. Linux and macOS only; skips without tmux unless
 //! `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
 
@@ -51,7 +51,7 @@ async fn an_agents_report_reaches_the_client_until_it_is_seen() {
     };
     tmux.run(&["new-session", "-d", "-s", "keep"]);
     let dir = ahjo_testkit::fresh_dir("ahjo-hooks");
-    // No Codex config of the operator's: its own notify would be passed on.
+    // No Codex config of the user's: its own notify would be passed on.
     // SAFETY: this test is alone in its binary, and sets it before any
     // thread that could read the environment starts.
     unsafe { std::env::set_var("CODEX_HOME", dir.join("no-codex")) };

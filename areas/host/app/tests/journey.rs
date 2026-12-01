@@ -1,4 +1,4 @@
-//! The operator's Host journeys, with a fake service manager
+//! The user's Host journeys, with a fake service manager
 //! and controlled readings.
 use ahjo_testkit::app::{Served, Started, click, serve, until};
 use std::{

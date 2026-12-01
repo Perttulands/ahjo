@@ -364,7 +364,7 @@ fn lead_to_found<'a>(text: &'a str, query: &str) -> std::borrow::Cow<'a, str> {
 
 /// The colour a file's state against HEAD shows in, by the theme's
 /// meanings: new is done work, taken out an error's colour, changed and not
-/// committed waits on the operator.
+/// committed waits on the user.
 pub fn state_colour(t: &Theme, state: char) -> gpui::Hsla {
     match state {
         '?' | 'A' => t.done,

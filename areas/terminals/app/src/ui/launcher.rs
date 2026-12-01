@@ -33,7 +33,7 @@ pub struct Launcher {
     folder: Entity<FolderField>,
     flags: Entity<TextField>,
     name: Entity<TextField>,
-    /// The operator typed a name: stop suggesting one.
+    /// The user typed a name: stop suggesting one.
     named: bool,
     flags_touched: bool,
     pending: bool,

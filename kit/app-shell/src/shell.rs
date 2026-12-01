@@ -39,7 +39,7 @@ pub struct Shell {
     /// Pages whose channels are on: the one shown, and those whose section
     /// or content shows on it.
     channels_on: HashSet<&'static str>,
-    /// The operator chose to close the window over unsaved work.
+    /// The user chose to close the window over unsaved work.
     leaving: bool,
     /// Each page's own chord, made once from its key: the page, the
     /// leader's key, the Alt key and whether Shift goes with Alt.
@@ -457,7 +457,7 @@ impl Shell {
     }
 
     /// Whether the window may close: yes when no guarded view holds unsaved
-    /// work, or the operator chose to leave it. Otherwise the page holding
+    /// work, or the user chose to leave it. Otherwise the page holding
     /// the first comes forward and the close guard asks over the window.
     pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.leaving {
@@ -483,7 +483,7 @@ impl Shell {
         false
     }
 
-    /// Closes the window over the unsaved work, as the operator chose.
+    /// Closes the window over the unsaved work, as the user chose.
     pub fn leave(&mut self, window: &mut Window) {
         self.leaving = true;
         window.remove_window();
@@ -682,7 +682,7 @@ impl Shell {
         }));
     }
 
-    /// Shows a shortcut's keys for a moment, when the operator asked to
+    /// Shows a shortcut's keys for a moment, when the user asked to
     /// see them (`show_keys`).
     fn show_echo(&mut self, caps: Vec<String>, cx: &mut Context<Self>) {
         if !self.hub.read(cx).settings.show_keys {

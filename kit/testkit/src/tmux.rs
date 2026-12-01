@@ -46,7 +46,7 @@ impl Server {
         let dir = fresh_dir(label);
         // Shells in this server find these before any real harness, so a
         // test that types a bare `claude` or `codex` fails loudly instead of
-        // starting the operator's agent (#215). Tests run fakes by path.
+        // starting the user's agent (#215). Tests run fakes by path.
         let stubs = dir.join("no-harness");
         std::fs::create_dir(&stubs).unwrap();
         for harness in HARNESSES {

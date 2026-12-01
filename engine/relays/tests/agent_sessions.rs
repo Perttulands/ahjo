@@ -54,7 +54,7 @@ async fn an_agents_session_is_used_again_and_a_namesake_is_left_alone() {
     // process: the fake must come first or the real harness would run.
     // SAFETY: this file's only test, before anything reads the environment.
     unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
-    // The operator's own session, started for something else, happens to
+    // The user's own session, started for something else, happens to
     // have the name the writer's session would get.
     let home = server.dir().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -301,7 +301,7 @@ impl Executor for TmuxLab {
     }
 }
 
-async fn run_owned_seats_end_with_the_run(server: &Server, node: &Node, operator_id: String) {
+async fn run_owned_seats_end_with_the_run(server: &Server, node: &Node, user_id: String) {
     let root = server.dir().join("coordinator");
     std::fs::create_dir_all(root.join("relays")).unwrap();
     std::fs::write(
@@ -362,6 +362,6 @@ async fn run_owned_seats_end_with_the_run(server: &Server, node: &Node, operator
     }
     assert_eq!(
         server.display("demo-reviewer", "#{session_id}").trim(),
-        operator_id
+        user_id
     );
 }

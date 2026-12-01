@@ -142,7 +142,7 @@ pub enum Step {
     End,
 }
 
-/// The list's groups, in its order: what needs the operator, what runs,
+/// The list's groups, in its order: what needs the user, what runs,
 /// what is stopped (on purpose: a stop that failed is in Failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
@@ -219,7 +219,7 @@ pub fn looping(s: &Service) -> bool {
     s.components.iter().any(|c| c.sub == "auto-restart")
 }
 
-/// Whether a service needs the operator: what the list puts under
+/// Whether a service needs the user: what the list puts under
 /// Failed. The verdict and the machine's row count the same.
 pub fn needs_you(s: &Service) -> bool {
     Group::of(s) == Group::Failed

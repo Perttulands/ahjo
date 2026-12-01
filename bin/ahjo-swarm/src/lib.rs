@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 /// The first page is the one the app opens on: the terminals, where the
-/// operator spends the day.
+/// user spends the day.
 pub const PAGES: &[Build] = &[
     ahjo_terminals_app::build,
     ahjo_files_app::build,

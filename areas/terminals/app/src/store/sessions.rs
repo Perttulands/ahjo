@@ -317,7 +317,7 @@ pub fn news(s: &Session) -> Option<&AgentEvent> {
     s.event.as_ref().filter(|e| !e.seen)
 }
 
-/// Whether the session asks the operator something now: a question on its
+/// Whether the session asks the user something now: a question on its
 /// screen, or a needs-input report not yet looked at. A finished report
 /// before it is old news.
 pub fn asks(s: &Session) -> bool {
@@ -327,7 +327,7 @@ pub fn asks(s: &Session) -> bool {
 /// Where Alt+J goes: a session with a question on its screen, then one
 /// whose agent reported it needs input, the latest first, then the one
 /// whose agent reported last and has not been looked at. Never the session
-/// the operator is on, `here`.
+/// the user is on, `here`.
 pub fn next_news<'a>(all: &'a [Session], here: Option<&Key>) -> Option<&'a Session> {
     let elsewhere = |s: &&Session| here.is_none_or(|k| *k != Key::of(s));
     let latest = |s: &&Session| news(s).map_or(0, |e| e.at);
@@ -698,7 +698,7 @@ mod tests {
         assert!(next_news(&before, None).is_none());
 
         // A session that asks comes before any report, newer or not, and
-        // the one the operator is on is passed over.
+        // the one the user is on is passed over.
         let mut asking = again.to_vec();
         asking.push(s("c"));
         asking[2].panes[0].waiting = Some("Tea or coffee?".into());

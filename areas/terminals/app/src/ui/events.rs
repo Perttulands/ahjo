@@ -1,9 +1,9 @@
-//! Telling the operator what an agent reported (docs/protocol.md, Agent
+//! Telling the user what an agent reported (docs/protocol.md, Agent
 //! events), as CHROTE tells it: the status line always, the toast, a tone, a
 //! mark on the session's row and tab until he looks at it, and a desktop
 //! notification while the window is not the active one. Looking is the
 //! focused window of the terminal page showing the session while this window
-//! is active, or right after the operator acted on the page or showed the
+//! is active, or right after the user acted on the page or showed the
 //! session (which needs no window manager to tell); it tells the node, so
 //! every device agrees.
 
@@ -65,7 +65,7 @@ impl Terminals {
         })
     }
 
-    /// Tells the node the operator is looking at the focused session, once
+    /// Tells the node the user is looking at the focused session, once
     /// per report. Runs as the window draws: a lookup and a compare.
     pub fn see_focused(&mut self, window: &Window) {
         let acted = std::mem::take(&mut self.acted);
@@ -89,7 +89,7 @@ impl Terminals {
         }
     }
 
-    /// The operator answered `k`: what the status line says it reported is
+    /// The user answered `k`: what the status line says it reported is
     /// over, so it goes at once rather than after a while.
     pub fn answered(&mut self, k: &Key, cx: &mut Context<Self>) {
         if self.told.as_ref().is_some_and(|(told, _)| told == k)

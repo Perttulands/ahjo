@@ -211,7 +211,7 @@ impl Workspaces {
             )?;
             let notes = remove_shared_refs(tree, published)?;
             // Branch deletion checks HEAD. A detached temporary worktree puts HEAD on
-            // the recorded base without touching the operator's checkout.
+            // the recorded base without touching the user's checkout.
             let check = self
                 .root
                 .join(format!(".land-{}", tree.branch.replace('/', "-")));

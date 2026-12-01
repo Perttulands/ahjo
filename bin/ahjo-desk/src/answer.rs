@@ -1,4 +1,4 @@
-//! What the operator has said on an ask so far, and the answer it makes:
+//! What the user has said on an ask so far, and the answer it makes:
 //! the JSON the desk's `/api/asks/<id>/answer` takes. His words are the
 //! answer; a pick, a "looks good" or a grill's picks come with them when he
 //! wants. Pure, so each payload is tested here and nowhere needs a server.

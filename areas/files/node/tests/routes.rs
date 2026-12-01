@@ -313,7 +313,7 @@ async fn a_save_from_a_stale_base_and_an_upload_over_a_file_are_refused() {
     let read = version(b"first");
     std::fs::write(&file, "an agent's edit").unwrap();
     let stale = format!("{}&base={read}", at("file", &file));
-    let (status, body, _) = call(&app, "PUT", &stale, "operator's draft").await;
+    let (status, body, _) = call(&app, "PUT", &stale, "user's draft").await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
     assert!(text(&body).contains("Changed"), "{}", text(&body));
     assert_eq!(std::fs::read(&file).unwrap(), b"an agent's edit");

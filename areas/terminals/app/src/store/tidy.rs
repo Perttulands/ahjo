@@ -1,7 +1,7 @@
 //! What could be cleared away: tags whose session has ended, and sessions
 //! nobody has used for a day or more. The page offers them once, quietly;
 //! clearing an ended tag frees a window, and a live session goes only on
-//! the operator's own click. What was offered and waved away is not
+//! the user's own click. What was offered and waved away is not
 //! offered again until something new joins it.
 
 use super::sessions::{Key, waiting};

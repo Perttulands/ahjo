@@ -1,6 +1,6 @@
 //! Brain: the context corpus. Search goes through Context Citadel; pages are
 //! read from the corpus checkout, with the links they make, the pages that
-//! link to them and their history in git. The operator's own edits are
+//! link to them and their history in git. The user's own edits are
 //! written back, each a commit. Either half may be left unconfigured, and
 //! then says so.
 //!
@@ -96,7 +96,7 @@ impl Brain {
         Ok(page)
     }
 
-    /// Writes the page at `path` and commits it, signed as the operator, with
+    /// Writes the page at `path` and commits it, signed as the user, with
     /// `summary` as its message (`Edit <path>` when empty).
     pub async fn save(
         &self,

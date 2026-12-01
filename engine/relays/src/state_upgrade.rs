@@ -205,7 +205,7 @@ fn repair_pending(new: &Path) -> Result<(), Error> {
 }
 
 /// Moves every entry of `from` into `to`, folder into folder; a file at both
-/// is a collision the operator settles.
+/// is a collision the user settles.
 fn merge(from: &Path, to: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to).is_err() {
         return fs::rename(from, to);

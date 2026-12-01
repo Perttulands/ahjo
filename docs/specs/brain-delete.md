@@ -67,7 +67,7 @@ writes the file:
 3. When `base` is given, refuse with `409` if the page's newest commit is
    not `base`.
 4. Refuse with `409` when `git status --porcelain -- <path>` shows an
-   uncommitted change, so the operator's work in progress is never
+   uncommitted change, so the user's work in progress is never
    committed as a deletion.
 5. Refuse with `409` while other pages link to the page, by its file stem
    or by one of its `aliases`, and name the pages that link to it. The
@@ -75,7 +75,7 @@ writes the file:
    check `brain_write` has no counterpart for. Without it, every delete
    leaves dangling `[[links]]` for the gardener to discover later.
 6. Run `git rm -q -- <path>` and then commit that path alone, as the
-   operator, with `summary` as the message. When the commit fails, put
+   user, with `summary` as the message. When the commit fails, put
    the file back with `git reset -q -- <path>` and
    `git checkout -- <path>`.
 7. Answer with the new commit.
@@ -88,7 +88,7 @@ writes the file:
 - **Effect: `Destroys`.** Git still holds the page, but the assistant has
   no tool that can bring it back, so from where the caller stands the
   removal is permanent. `destroys` also makes ChatGPT and Grok ask the
-  operator before each call, which is right for a removal.
+  user before each call, which is right for a removal.
 - **One page per call.** Batch removal invites a bad search result to
   wipe a whole folder. Merges and retirements are rare enough that
   removing one page at a time costs nothing.

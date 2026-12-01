@@ -227,7 +227,7 @@ async fn each_harness_reads_its_own_files_in_its_own_order() {
         "approved at Claude Code's prompt, the project's server needs no asking"
     );
 
-    // A project under the home folder: the operator's own file is theirs,
+    // A project under the home folder: the user's own file is theirs,
     // once, and is no CLAUDE.md above the project that would hide its
     // AGENTS.md.
     let under = w.home.join("work/garden");

@@ -1453,7 +1453,7 @@ mod tests {
     }
 
     /// A fix that two gates send back to, the way a relay is usually
-    /// written: tests, then review, then the operator's word.
+    /// written: tests, then review, then the user's word.
     fn ship_a_fix() -> Relay {
         serde_json::from_value(serde_json::json!({
             "input_card": [{"id": "inp", "inputs": [{"name": "report"}]}],

@@ -44,11 +44,11 @@ pub enum Lead {
     None,
     /// The square of the user it runs as.
     User(String),
-    /// Something waits there for the operator.
+    /// Something waits there for the user.
     Waiting,
 }
 
-/// What the operator did in the list.
+/// What the user did in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FinderEvent {
     /// Took this one: Enter on it, or a click.
@@ -57,7 +57,7 @@ pub enum FinderEvent {
     Mark(SharedString),
     /// Marked every one shown now.
     MarkAll(Vec<SharedString>),
-    /// Enter or Tab with no row lit: the operator is done here.
+    /// Enter or Tab with no row lit: the user is done here.
     Leave,
 }
 
@@ -77,7 +77,7 @@ pub struct Finder {
     several: bool,
     /// The lit row, among the first row and the rows shown.
     cursor: usize,
-    /// A row is lit only once the operator typed or moved: Enter on an
+    /// A row is lit only once the user typed or moved: Enter on an
     /// untouched list takes nothing.
     moved: bool,
     /// How many rows stand before the list scrolls.

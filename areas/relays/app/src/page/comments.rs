@@ -30,7 +30,7 @@ pub(super) struct CommentsUi {
 const TINT: f32 = 0.08;
 
 /// A reply's look, an annotation rather than a banner: a rule at its left
-/// in its author's colour (the agent's the accent, the operator's amber),
+/// in its author's colour (the agent's the accent, the user's amber),
 /// a faint tint of it while its comment is open, and the plain page with a
 /// grey rule once it is resolved.
 struct Paper {
@@ -79,7 +79,7 @@ fn author(value: &str) -> (bool, String) {
         (
             false,
             if name.is_empty() || name == "ui" {
-                "operator"
+                "you"
             } else {
                 name
             }
@@ -306,7 +306,7 @@ impl RelaysPage {
                     ),
             )
     }
-    /// Keep a failed read of the comments visible and let the operator retry it.
+    /// Keep a failed read of the comments visible and let the user retry it.
     pub(super) fn load_comments(&mut self, node: String, slug: String, cx: &mut Context<Self>) {
         if self.comments_ui.loading {
             return;

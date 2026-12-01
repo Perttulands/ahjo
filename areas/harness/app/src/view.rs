@@ -603,7 +603,7 @@ impl HarnessPage {
     }
 }
 
-/// Needs the operator in the theme's colour for it, broken in its error
+/// Needs the user in the theme's colour for it, broken in its error
 /// colour, the rest quiet.
 fn tone_colour(t: &Theme, tone: Tone) -> Hsla {
     match tone {
@@ -627,7 +627,7 @@ fn worst_tone(tones: impl Iterator<Item = Tone>) -> Tone {
     tones.min_by_key(|t| rank(*t)).unwrap_or(Tone::Ok)
 }
 
-/// The word of the place that most needs the operator.
+/// The word of the place that most needs the user.
 fn worst(states: impl Iterator<Item = (String, Tone)>) -> (String, Tone) {
     states
         .min_by_key(|(_, t)| rank(*t))

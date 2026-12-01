@@ -100,7 +100,7 @@ impl Relay {
         ""
     }
 
-    /// Names a card for the operator: its title, or its id when it has none.
+    /// Names a card for the user: its title, or its id when it has none.
     pub fn card_name<'a>(&'a self, id: &'a str) -> &'a str {
         match self.card_title(id).trim() {
             "" => id,

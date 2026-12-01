@@ -812,7 +812,7 @@ async fn a_claim_sizes_the_window_until_another_client_is_used() {
     })
     .await;
 
-    // The operator types in the other client: it sizes the window while he
+    // The user types in the other client: it sizes the window while he
     // is there, and the app takes it back when used again.
     viewer.press("x");
     window_becomes(&server, "alpha", "120x40").await;
@@ -994,7 +994,7 @@ async fn records_what_other_tools_can_see() {
 }
 
 /// The goal from issue #4: following must not send focus events, because an
-/// agent can read a focus-in as the operator arriving. tmux 3.4 marks every
+/// agent can read a focus-in as the user arriving. tmux 3.4 marks every
 /// client focused on attach and only a terminal's focus report clears it, so
 /// a control client can't avoid this. Run with `--ignored` to check a newer
 /// tmux.
@@ -1615,7 +1615,7 @@ async fn a_watching_follower_keeps_no_output_for_a_later_mode_change() {
 }
 
 /// A follower starts from the last output in any of the session's windows,
-/// not only the one the operator has open.
+/// not only the one the user has open.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_follower_starts_from_output_in_another_window() {
     let Some(server) = Server::start_in("terminal-windows") else {

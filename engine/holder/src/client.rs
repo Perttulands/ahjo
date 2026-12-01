@@ -31,7 +31,7 @@ impl Endpoint {
     }
 
     /// A scratch holder of its own, for tests and experiments, so the
-    /// operator's sessions stay untouched.
+    /// user's sessions stay untouched.
     pub fn scratch(name: &str) -> Self {
         Endpoint {
             path: pipe::path(name),

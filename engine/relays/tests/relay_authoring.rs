@@ -238,7 +238,7 @@ fn every_save_is_kept_and_a_deleted_relay_takes_its_history_along() {
 }
 
 #[test]
-fn delete_archives_relay_layout_and_its_own_notes() {
+fn delete_archives_relay_layout_and_its_own_comments() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let edit = store.create_relay("work", "Work", "human:ui").unwrap();
@@ -255,7 +255,7 @@ fn delete_archives_relay_layout_and_its_own_notes() {
             "human:ui",
         )
         .unwrap();
-    let saved_notes = store
+    let saved_comments = store
         .patch_comments(
             "work",
             "*",
@@ -287,13 +287,13 @@ fn delete_archives_relay_layout_and_its_own_notes() {
             .exists()
     );
     assert!(!dir.0.join("comments/work.comments.toml").exists());
-    let archived_notes = std::fs::read_to_string(dir.0.join(format!(
+    let archived_comments = std::fs::read_to_string(dir.0.join(format!(
         "comments/work.comments.toml.deleted-{}",
         removed.archive_id
     )))
     .unwrap();
-    let archived_notes = ahjo_relay_model::Comments::parse(&archived_notes).unwrap();
-    assert_eq!(archived_notes, saved_notes.comments);
+    let archived_comments = ahjo_relay_model::Comments::parse(&archived_comments).unwrap();
+    assert_eq!(archived_comments, saved_comments.comments);
 }
 
 #[test]
@@ -1665,7 +1665,7 @@ fn comments_refuse_missing_targets_large_replies_and_old_relay_ids() {
             .as_str(),
         "comment_too_large"
     );
-    let old_notes = store
+    let old_comments = store
         .patch_comments("work", "*", patch("relay", "Old".into()))
         .unwrap()
         .edit;
@@ -1681,18 +1681,21 @@ fn comments_refuse_missing_targets_large_replies_and_old_relay_ids() {
     );
     assert_eq!(
         store
-            .patch_comments("work", &old_notes.etag, patch("relay", "Stale".into()))
+            .patch_comments("work", &old_comments.etag, patch("relay", "Stale".into()))
             .unwrap_err()
             .code
             .as_str(),
         "conflict"
     );
-    let new_notes = store
+    let new_comments = store
         .patch_comments("work", "*", patch("relay", "New".into()))
         .unwrap()
         .edit;
-    assert_eq!(new_notes.comments.comments[0].replies[0].text, "New");
-    assert_ne!(new_notes.comments.relay_id, old_notes.comments.relay_id);
+    assert_eq!(new_comments.comments.comments[0].replies[0].text, "New");
+    assert_ne!(
+        new_comments.comments.relay_id,
+        old_comments.comments.relay_id
+    );
 }
 
 #[test]
@@ -1910,7 +1913,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
                 by: "human:ui".into(),
-                text: "original notes".into(),
+                text: "original comments".into(),
             },
         )
         .unwrap();
@@ -1928,7 +1931,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
                 by: "human:ui".into(),
-                text: "replacement notes".into(),
+                text: "replacement comments".into(),
             },
         )
         .unwrap();
@@ -1954,7 +1957,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
     assert_eq!(store.relay_edit("work").unwrap().relay.id, current.relay.id);
     assert_eq!(
         store.comments_edit("work").unwrap().comments.comments[0].replies[0].text,
-        "replacement notes"
+        "replacement comments"
     );
     assert_eq!(
         std::fs::read_to_string(dir.0.join("runs/run_1.ndjson")).unwrap(),
@@ -2066,24 +2069,24 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
                 by: "human:ui".into(),
-                text: "legacy note".into(),
+                text: "legacy comment".into(),
             },
         )
         .unwrap();
     let removed = store.delete_relay("work", pre(&original)).unwrap();
-    let live_notes = dir.0.join("comments/work.comments.toml");
+    let live_comments = dir.0.join("comments/work.comments.toml");
     std::fs::rename(
         dir.0.join(format!(
             "comments/work.comments.toml.deleted-{}",
             removed.archive_id
         )),
-        &live_notes,
+        &live_comments,
     )
     .unwrap();
     let archived = store.relay_archives().unwrap();
     assert_eq!(archived.len(), 1);
     assert!(archived[0].relay && archived[0].retained_comments && !archived[0].comments);
-    // A replacement with a different relay ID does not own the old notes.
+    // A replacement with a different relay ID does not own the old comments.
     let replacement = store
         .create_relay("work", "Replacement", "human:ui")
         .unwrap();
@@ -2092,7 +2095,7 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
         .remove_relay_archive("work", &removed.archive_id)
         .unwrap();
     assert!(purged.retained_comments);
-    assert!(!live_notes.exists());
+    assert!(!live_comments.exists());
     assert_eq!(
         store.relay_edit("work").unwrap().relay.id,
         replacement.relay.id
@@ -2100,7 +2103,7 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
 }
 
 #[test]
-fn legacy_notes_are_not_claimed_when_ownership_is_ambiguous_or_live() {
+fn legacy_comments_are_not_claimed_when_ownership_is_ambiguous_or_live() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let original = store.create_relay("work", "Original", "human:ui").unwrap();
@@ -2112,18 +2115,18 @@ fn legacy_notes_are_not_claimed_when_ownership_is_ambiguous_or_live() {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
                 by: "human:ui".into(),
-                text: "notes".into(),
+                text: "comments".into(),
             },
         )
         .unwrap();
     let removed = store.delete_relay("work", pre(&original)).unwrap();
-    let live_notes = dir.0.join("comments/work.comments.toml");
+    let live_comments = dir.0.join("comments/work.comments.toml");
     std::fs::rename(
         dir.0.join(format!(
             "comments/work.comments.toml.deleted-{}",
             removed.archive_id
         )),
-        &live_notes,
+        &live_comments,
     )
     .unwrap();
     let archived = dir.0.join(format!(
@@ -2140,37 +2143,39 @@ fn legacy_notes_are_not_claimed_when_ownership_is_ambiguous_or_live() {
             .all(|archive| !archive.retained_comments)
     );
     // A live definition with the same identity also prevents the archive from
-    // claiming notes, even when it is the sole archive.
+    // claiming comments, even when it is the sole archive.
     std::fs::remove_file(second).unwrap();
     std::fs::copy(&archived, dir.0.join("relays/work.relay.toml")).unwrap();
     assert!(!store.relay_archives().unwrap()[0].retained_comments);
     store
         .remove_relay_archive("work", &removed.archive_id)
         .unwrap();
-    assert!(live_notes.exists());
+    assert!(live_comments.exists());
     assert_eq!(
         store.comments_edit("work").unwrap().comments.comments[0].replies[0].text,
-        "notes"
+        "comments"
     );
 }
 
 #[test]
-fn orphaned_note_archives_are_listed_and_removed() {
+fn orphaned_comment_archives_are_listed_and_removed() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     std::fs::create_dir_all(dir.0.join("comments")).unwrap();
-    let notes = dir
+    let comments = dir
         .0
-        .join("comments/work.comments.toml.deleted-archive_note");
-    std::fs::write(&notes, "old note archive").unwrap();
+        .join("comments/work.comments.toml.deleted-archive_comments");
+    std::fs::write(&comments, "old comment archive").unwrap();
     let archives = store.relay_archives().unwrap();
     assert_eq!(archives.len(), 1);
     assert!(archives[0].comments && !archives[0].relay && !archives[0].layout);
     assert_eq!(
-        store.remove_relay_archive("work", "archive_note").unwrap(),
+        store
+            .remove_relay_archive("work", "archive_comments")
+            .unwrap(),
         archives[0]
     );
-    assert!(!notes.exists());
+    assert!(!comments.exists());
 }
 
 #[test]
@@ -2180,7 +2185,7 @@ fn deleting_refuses_unreadable_notes_without_archiving_the_relay() {
     let original = store.create_relay("work", "Original", "human:ui").unwrap();
     std::fs::create_dir_all(dir.0.join("comments")).unwrap();
     let path = dir.0.join("comments/work.comments.toml");
-    std::fs::write(&path, "not a valid note file").unwrap();
+    std::fs::write(&path, "not a valid comment file").unwrap();
     let error = store.delete_relay("work", pre(&original)).unwrap_err();
     assert_eq!(error.code, "invalid_definition_source");
     assert_eq!(
@@ -2189,13 +2194,13 @@ fn deleting_refuses_unreadable_notes_without_archiving_the_relay() {
     );
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
-        "not a valid note file"
+        "not a valid comment file"
     );
     assert!(store.relay_archives().unwrap().is_empty());
 }
 
 #[test]
-fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_notes() {
+fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_comments() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let old = store.create_relay("work", "Old", "human:ui").unwrap();
@@ -2207,25 +2212,25 @@ fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_notes() {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
                 by: "human:ui".into(),
-                text: "older notes".into(),
+                text: "older comments".into(),
             },
         )
         .unwrap();
     let old_archive = store.delete_relay("work", pre(&old)).unwrap();
-    let live_notes = dir.0.join("comments/work.comments.toml");
+    let live_comments = dir.0.join("comments/work.comments.toml");
     std::fs::rename(
         dir.0.join(format!(
             "comments/work.comments.toml.deleted-{}",
             old_archive.archive_id
         )),
-        &live_notes,
+        &live_comments,
     )
     .unwrap();
     let replacement = store
         .create_relay("work", "Replacement", "human:ui")
         .unwrap();
     let replacement_archive = store.delete_relay("work", pre(&replacement)).unwrap();
-    assert!(live_notes.exists());
+    assert!(live_comments.exists());
     let archives = store.relay_archives().unwrap();
     let original = archives
         .iter()
@@ -2240,14 +2245,14 @@ fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_notes() {
     store
         .remove_relay_archive("work", &replacement_archive.archive_id)
         .unwrap();
-    assert!(live_notes.exists());
+    assert!(live_comments.exists());
     assert!(
         store
             .remove_relay_archive("work", &old_archive.archive_id)
             .unwrap()
             .retained_comments
     );
-    assert!(!live_notes.exists());
+    assert!(!live_comments.exists());
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub fn seat_note(events: &[RunEvent], node: &str) -> Option<String> {
 }
 
 /// A recorded problem as it reads now: a block the run has since resumed
-/// from no longer tells the operator to resume it.
+/// from no longer tells the user to resume it.
 pub fn problem_now(events: &[RunEvent], seq: u64, reason: &str) -> String {
     let resumed = events
         .iter()
@@ -285,7 +285,7 @@ pub struct Point {
     /// What the ledger recorded, when that says more than `reason` (an
     /// agent's whole answer): shown on asking.
     pub raw: String,
-    /// A running gate whose operator verdict the run is about to route.
+    /// A running gate whose user verdict the run is about to route.
     pub answered: bool,
     pub picking: bool,
 }
@@ -305,7 +305,7 @@ impl Point {
     }
 }
 
-/// Every place a run is now, the one most needing the operator first:
+/// Every place a run is now, the one most needing the user first:
 /// each gate waiting for them, then each step and gate running. A blocked
 /// run names its block first; a failed or canceled run where it stopped.
 pub fn points(run: &Run) -> Vec<Point> {
@@ -568,8 +568,8 @@ mod tests {
         assert_eq!(p.states["a"], CardState::Done);
         assert_eq!(p.states["g"], CardState::Waiting);
         assert_eq!(
-            phrase(&pts[0], "Operator verdict"),
-            "waiting for you at Operator verdict"
+            phrase(&pts[0], "User verdict"),
+            "waiting for you at User verdict"
         );
     }
 

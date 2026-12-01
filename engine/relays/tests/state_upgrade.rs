@@ -288,7 +288,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
 }
 
 #[test]
-fn an_old_folder_beside_a_new_one_is_left_for_the_operator() {
+fn an_old_folder_beside_a_new_one_is_left_for_the_user() {
     let node = ahjo_testkit::fresh_dir("state-upgrade-both");
     write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
     write(&node.join("relays/relays/b.relay.toml"), OLD_RELAY);
@@ -312,7 +312,7 @@ fn an_agent_in_both_places_stops_the_move_and_says_what_to_do() {
     assert!(node.join("missions/missions/a.mission.toml").is_file());
     assert!(!node.join("relays").exists());
 
-    // Settled by the operator, the next start carries on.
+    // Settled by the user, the next start carries on.
     std::fs::remove_file(node.join("missions/agents/writer.toml")).unwrap();
     Store::upgrade_in(&node).unwrap();
     assert!(node.join("relays/relays/a.relay.toml").is_file());

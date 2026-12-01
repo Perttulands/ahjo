@@ -291,7 +291,7 @@ impl Scheduled {
     }
 
     /// Holds a prompt back: it will not fire until saved again, and the
-    /// operator is told.
+    /// user is told.
     fn hold(&self, id: &str, why: String) {
         self.due.lock().unwrap().remove(id);
         let name = match self.store.get(id) {

@@ -22,7 +22,7 @@ const SPENT: [(WhenSpent, &str); 3] = [
 
 impl RelaysPage {
     /// The gate's tries in the run shown: each verdict, newest last, and
-    /// the answer it waits for from the operator.
+    /// the answer it waits for from the user.
     pub(super) fn gate_run_part(
         &self,
         t: &ahjo_app_kit::theme::Theme,

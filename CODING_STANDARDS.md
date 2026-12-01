@@ -121,7 +121,7 @@ test reads that state directly.
 
 Why: the test for idle sessions looking active (ahjo-j0f.12, 9bf76114) started
 a second node and checked that Ahjo's reported `last_output` and `active` did
-not change. It passed. Meanwhile, connecting the app on the operator's server
+not change. It passed. Meanwhile, connecting the app on the user's server
 moved tmux's own `session_activity` on 12 of 15 sessions (ahjo-j0f.17). The
 test in a3bf9cc0 compares tmux's `session_activity`, window size and contents
 before and after a listing, with other clients attached. b89682a1 fixed the

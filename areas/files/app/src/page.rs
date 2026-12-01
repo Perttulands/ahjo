@@ -1584,7 +1584,7 @@ impl FilesPage {
     pub fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_as(path, true, window, cx)
     }
-    /// Opens a file the operator did not ask to see as a page now.
+    /// Opens a file the user did not ask to see as a page now.
     fn open_unasked(
         &mut self,
         path: String,

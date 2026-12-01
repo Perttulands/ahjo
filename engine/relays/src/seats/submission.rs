@@ -87,7 +87,7 @@ mod tests {
             SubmissionAction::Wait
         );
         assert_eq!(
-            submit.observe(Harness::Codex, &screen("read /tmp/brief operator"), now),
+            submit.observe(Harness::Codex, &screen("read /tmp/brief user"), now),
             SubmissionAction::Wait
         );
         let pointer = screen("read /tmp/brief");

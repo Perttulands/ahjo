@@ -1,7 +1,7 @@
 pub use ahjo_harness_contract::*;
 use std::collections::{BTreeMap, HashMap};
 
-/// Gold needs the operator, error is broken, plain is worth knowing.
+/// Gold needs the user, error is broken, plain is worth knowing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Behind,
@@ -141,7 +141,7 @@ fn skill_drift(r: &Report, skills: &[&Skill], folder: &str) -> Vec<Drift> {
         .collect()
 }
 
-/// Everything about a tool that needs the operator.
+/// Everything about a tool that needs the user.
 pub fn tool_drift(r: &Report, t: &Tool) -> Vec<Drift> {
     if t.path.is_none() {
         return vec![Drift {
@@ -187,7 +187,7 @@ pub fn checkout_skills<'a>(r: &'a Report, c: &Checkout) -> Vec<&'a Skill> {
         .collect()
 }
 
-/// Everything about a checkout that needs the operator, in every folder.
+/// Everything about a checkout that needs the user, in every folder.
 pub fn checkout_drift(r: &Report, c: &Checkout) -> Vec<Drift> {
     let skills = checkout_skills(r, c);
     let mut out = upstream_drift(c);
@@ -248,7 +248,7 @@ pub fn upstream_words(c: &Checkout) -> String {
     format!("{at} {up} · {when}")
 }
 
-/// How one thing that needs the operator is put right.
+/// How one thing that needs the user is put right.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     /// Sync the checkout (fetch, fast-forward, run its setup if it has
@@ -260,7 +260,7 @@ pub enum Fix {
     Words(String),
 }
 
-/// One thing that needs the operator: a harness, or a checkout and the
+/// One thing that needs the user: a harness, or a checkout and the
 /// skills it gives, with what is wrong and its fix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Off {
@@ -279,7 +279,7 @@ fn names(list: &std::collections::BTreeSet<String>) -> String {
     list.iter().cloned().collect::<Vec<_>>().join(", ")
 }
 
-/// Everything in a report that needs the operator, one line per harness
+/// Everything in a report that needs the user, one line per harness
 /// or checkout, worst first. Nothing when all is in order.
 pub fn off(r: &Report) -> Vec<Off> {
     let mut out = vec![];

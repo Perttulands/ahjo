@@ -4,9 +4,9 @@
 //!
 //! A colour carries one meaning, the same on every page: `accent` is what
 //! acts and what has focus; `running`, `done`, `needs` (waits for the
-//! operator) and `error` (failed) are states; `chart` draws data. A
+//! user) and `error` (failed) are states; `chart` draws data. A
 //! relay's wires have their own: `wire` carries work, `pass` and `fail`
-//! leave a gate. No colour stands for two of them. The operator picks the theme
+//! leave a gate. No colour stands for two of them. The user picks the theme
 //! ([`Direction`], the `theme` setting); every direction fills every token.
 //!
 //! Three directions are the app's own, Odin's ravens with their own art and
@@ -375,7 +375,7 @@ pub struct Theme {
     pub running: Hsla,
     /// Done, passed, finished well.
     pub done: Hsla,
-    /// Waits for the operator.
+    /// Waits for the user.
     pub needs: Hsla,
     /// Data drawn: a chart's line and fill.
     pub chart: Hsla,
@@ -609,7 +609,7 @@ fn picture(format: ImageFormat, bytes: &[u8]) -> Arc<Image> {
 }
 
 /// The theme chosen in Ahjo Swarm's settings, for an app of the kit that runs
-/// on its own (Brain, Desk) and draws as the operator chose. No settings,
+/// on its own (Brain, Desk) and draws as the user chose. No settings,
 /// or settings that do not read, give the default; so does a theme no
 /// direction is called, with a notice that says so. The file is only read.
 pub fn chosen() -> (Theme, Option<String>) {

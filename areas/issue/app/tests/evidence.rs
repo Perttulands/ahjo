@@ -1,4 +1,4 @@
-//! A report carries what the window showed: the operator opens a page
+//! A report carries what the window showed: the user opens a page
 //! and a panel with a session focused, presses Alt+R, types a title and
 //! files; the issue names the page, the panel and the session with its
 //! last lines, and points to the window's picture on the node. Removed,

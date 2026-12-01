@@ -123,7 +123,7 @@ impl View {
     pub(super) fn invalidate_fit(&mut self) {
         self.fitted = false;
     }
-    /// The board's room changed by the operator's own choice (Flow shown or
+    /// The board's room changed by the user's own choice (Flow shown or
     /// hidden): framed again for it, unless the view was moved by hand.
     pub(super) fn room_changed(&mut self) {
         if !self.touched {
@@ -207,7 +207,7 @@ impl View {
         let (_, _, w, h) = self.bounds.get();
         (w / 2., h / 2.)
     }
-    /// Fit the whole board in view. The view is the operator's again, so it
+    /// Fit the whole board in view. The view is the user's again, so it
     /// stops following an edited card.
     fn fit(&mut self, board: &board::Board) {
         let (_, _, w, h) = self.bounds.get();
@@ -725,7 +725,7 @@ impl RelaysPage {
                 .border_l_1()
                 .border_color(t.divider)
                 .on_click(cx.listener(move |p, _, _, cx| {
-                    // The view is the operator's again: it stops following an
+                    // The view is the user's again: it stops following an
                     // edited card and frames each change.
                     p.canvas.follow = None;
                     p.canvas.touched = false;
@@ -2211,7 +2211,7 @@ pub(super) fn harness_mark(
     )
 }
 
-/// Whether any gate in the relay waits on the operator.
+/// Whether any gate in the relay waits on the user.
 pub(super) fn asks_you(relay: &Relay) -> bool {
     relay
         .gates

@@ -156,7 +156,7 @@ pub enum Up {
         pane: PaneId,
         id: u32,
     },
-    /// The operator looked at this session, by its hub id, when its agent
+    /// The user looked at this session, by its hub id, when its agent
     /// event was the one heard at `event` (its `at`): that event is no
     /// longer news. No pane.
     Seen {

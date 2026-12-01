@@ -370,7 +370,7 @@ fn warning_text(relay: &Relay, limit: &Limit, left: i64) -> String {
         ahjo_relay_model::WhenSpent::Best => {
             "picks the best judged attempt, or waits if none is eligible"
         }
-        _ => "waits for the operator",
+        _ => "waits for the user",
     };
     format!(
         "Ahjo: {} left of {whose} working time (Limit card {}). When it runs out the step stops and the run {ending}. Finish your output now.",
@@ -579,7 +579,7 @@ mod tests {
                 .text
                 .contains("10 s left of this step's working time")
         );
-        assert!(warnings[0].text.contains("waits for the operator"));
+        assert!(warnings[0].text.contains("waits for the user"));
     }
 
     #[test]

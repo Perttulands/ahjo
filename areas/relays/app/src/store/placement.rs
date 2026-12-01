@@ -13,18 +13,18 @@ pub struct Env {
 
 /// Where a step runs, as the itinerary draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
+pub struct StepNode {
     pub device: String,
     /// Blank when the step names a node with several environments.
     pub environment: String,
-    /// The node, when the step's place is one the app knows.
+    /// The node, when the app knows it.
     pub node: Option<String>,
     pub online: bool,
-    /// The step names its place; otherwise it runs on the coordinator.
+    /// The step names its node; otherwise it runs on the coordinator.
     pub named: bool,
 }
 
-impl Place {
+impl StepNode {
     fn of(env: &Env, named: bool) -> Self {
         Self {
             device: env.device.clone(),
@@ -36,18 +36,18 @@ impl Place {
     }
 
     /// Two steps on the same environment: no hop between them.
-    pub fn same(&self, other: &Place) -> bool {
+    pub fn same(&self, other: &StepNode) -> bool {
         self.device == other.device && self.environment == other.environment
     }
 }
 
 /// Where a step with this `node` runs, for a run coordinated by `here`.
-pub fn resolve(environment: &str, here: &str, fleet: &[Env]) -> Place {
+pub fn resolve(environment: &str, here: &str, fleet: &[Env]) -> StepNode {
     let placement = environment.trim();
     if placement.is_empty() {
         return match fleet.iter().find(|e| e.node == here) {
-            Some(e) => Place::of(e, false),
-            None => Place {
+            Some(e) => StepNode::of(e, false),
+            None => StepNode {
                 device: String::new(),
                 environment: String::new(),
                 node: Some(here.to_string()),
@@ -57,14 +57,14 @@ pub fn resolve(environment: &str, here: &str, fleet: &[Env]) -> Place {
         };
     }
     // The node's rule: exactly `<node>/<environment>`, as validation and
-    // placement read it. Anything else is a place no node will take.
+    // placement read it. No node takes anything else.
     let (name, environment) = placement.split_once('/').unwrap_or((placement, ""));
     match fleet
         .iter()
         .find(|e| e.device == name && e.environment == environment)
     {
-        Some(e) => Place::of(e, true),
-        None => Place {
+        Some(e) => StepNode::of(e, true),
+        None => StepNode {
             device: name.to_string(),
             environment: environment.to_string(),
             node: None,
@@ -105,7 +105,7 @@ mod tests {
         assert!(!resolve("server/linux", "b1", &f).online);
         // A step named on the coordinator's own environment makes no hop.
         assert!(resolve("desktop/wsl", "b1", &f).same(&resolve("", "a1", &f)));
-        // Forms the node refuses are not taken for a place in reach.
+        // Forms the node refuses are not taken for a node in reach.
         for loose in ["a2", "desktop", "desktop:wsl", "Desktop/wsl", "moon/wsl"] {
             let p = resolve(loose, "b1", &f);
             assert!(p.node.is_none() && !p.online, "{loose}");

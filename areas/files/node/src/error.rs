@@ -1,4 +1,4 @@
-//! What can go wrong with a file, in words the operator reads.
+//! What can go wrong with a file, in words the user reads.
 
 use ahjo_core::Error;
 use ahjo_files_contract::{

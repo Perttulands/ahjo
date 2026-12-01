@@ -354,15 +354,15 @@ mod tests {
     #[test]
     fn a_single_edit_decodes_with_metadata_at_either_level() {
         for body in [
-            json!({"expected_rev":7,"updated_by":"human:operator","create_gate":{"title":"Review"}}),
-            json!({"create_gate":{"expected_rev":7,"updated_by":"human:operator","title":"Review"}}),
+            json!({"expected_rev":7,"updated_by":"human:ui","create_gate":{"title":"Review"}}),
+            json!({"create_gate":{"expected_rev":7,"updated_by":"human:ui","title":"Review"}}),
         ] {
             assert!(
                 matches!(decode(&body).unwrap(), RelayChange::CreateGate { title, .. } if title == "Review")
             );
             let request = decode_request(&body).unwrap();
             assert_eq!(request.rev, Some(7));
-            assert_eq!(request.updated_by, "human:operator");
+            assert_eq!(request.updated_by, "human:ui");
             assert!(
                 matches!(request.changes, Changes::Single(change) if matches!(change.as_ref(), RelayChange::CreateGate { title, .. } if title == "Review"))
             );

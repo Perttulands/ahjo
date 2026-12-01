@@ -6,7 +6,7 @@
 //!
 //! In a run the grate rises on a pass and the line runs through lit; on a
 //! fail the grate stays down in the fail colour and the work leaves by the
-//! postern; while it is decided a pennant flies, in the operator's colour
+//! postern; while it is decided a pennant flies, in the user's colour
 //! when it waits on him. Only the meanings colour it.
 //!
 //! The art is SVG made for the card's size, as the raven is drawn
@@ -31,7 +31,7 @@ pub struct Ink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Moment {
     Plan,
-    /// Reached and being decided: a pennant in the operator's colour when
+    /// Reached and being decided: a pennant in the user's colour when
     /// it waits on him, in the running colour while a judge or check works.
     Deciding,
     Passed,

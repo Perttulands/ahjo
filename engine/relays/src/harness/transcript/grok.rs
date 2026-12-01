@@ -124,7 +124,7 @@ pub(super) fn read_grok(
                     if model_changed(&turn.model, next_model) {
                         return Err(changed("Grok model changed"));
                     }
-                    turn.operator_turns += 1;
+                    turn.user_turns += 1;
                     answer.clear();
                     turn.state = TurnState::EndedWithoutSentinel;
                 }
@@ -136,7 +136,7 @@ pub(super) fn read_grok(
             "turn_completed" if turn.consumed => {
                 let stop = s(update, "stop_reason");
                 if stop == "cancelled" {
-                    turn.operator_turns += 1;
+                    turn.user_turns += 1;
                     answer.clear();
                     turn.state = TurnState::EndedWithoutSentinel;
                     continue;

@@ -1,4 +1,4 @@
-//! A two-step relay authored and driven through the same CLI as an operator.
+//! A two-step relay authored and driven through the same CLI as a user.
 #![cfg(unix)]
 use ahjo_node_kit::{Built, Listing, Setup};
 use ahjo_relay_engine::{ExecutionSink, Executor, LabExecutor, StepExecution, StepResult};

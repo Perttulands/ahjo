@@ -485,7 +485,7 @@ pub async fn launch(
         };
         if let Err(error) = typed.await {
             // The session is a working shell in the folder: it stays, as in
-            // CHROTE, and the operator is told what did not start.
+            // CHROTE, and the user is told what did not start.
             let reason = if error.is::<ahjo_term::engine::NotReady>() {
                 format!(
                     "{error:#}; the shell may never have enabled bracketed paste (bash older than 5.1, enable-bracketed-paste off in .inputrc, sh/dash, or the launch gate's timeout command missing)"

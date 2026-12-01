@@ -3,7 +3,7 @@
 # machine, before it is deployed. Builds the commit's Windows apps and node
 # in try checkouts of their own, starts a scratch node in WSL with scratch
 # tmux sessions, files and brain, a fake desk, and the Windows apps on the
-# operator's desktop with scratch settings, opens the asked pages, captures
+# user's desktop with scratch settings, opens the asked pages, captures
 # each window, and stops everything it started.
 set -euo pipefail
 
@@ -116,7 +116,7 @@ RUNW=$(wslpath -w "$RUN")
 TASK=ahjo-try-$$
 pids=()
 
-# One step of try-windows.ps1 in the operator's desktop session: WSL runs in
+# One step of try-windows.ps1 in the user's desktop session: WSL runs in
 # session 0, where a window never shows, so the step goes through a one-off
 # scheduled task with /IT, run by a headless console (no window of its own).
 step() {
@@ -197,12 +197,12 @@ summary: A scratch page the try-windows brain holds.
 ---
 # Trying a build on Windows
 
-The lead looks at every screen before the operator does.
+The lead looks at every screen before the user does.
 EOF
 cat > "$S/brain/knowledge/try/scratch.md" <<'EOF'
 ---
 title: Scratch brain
-summary: Nothing here is the operator's.
+summary: Nothing here is the user's.
 ---
 # Scratch brain
 

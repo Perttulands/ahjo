@@ -6,7 +6,7 @@ use std::path::PathBuf;
 impl Coordinator {
     /// Delete a finished run: its event record, frozen relay, bindings,
     /// kept outputs, the branches its failed attempts' work was kept on and
-    /// the folder Ahjo made for it. A folder the operator
+    /// the folder Ahjo made for it. A folder the user
     /// gave stays, and a repository run is landed first so its branch is
     /// not lost.
     pub fn delete_run(&self, id: &str) -> Result<(), crate::Error> {

@@ -1,5 +1,5 @@
 //! Sync: fetch, then fast-forward and run setup in a new tmux
-//! session so the operator can watch it and read what it said. Git is kept
+//! session so the user can watch it and read what it said. Git is kept
 //! non-interactive even though the session has a terminal.
 
 use anyhow::Result;
@@ -9,7 +9,7 @@ use super::report::checkout_paths;
 use super::{Home, run, skills};
 use ahjo_term::{Sessions, Start};
 
-/// Starts syncing the checkout the operator knows as `shown` (as the report
+/// Starts syncing the checkout the user knows as `shown` (as the report
 /// shows its path), if it is one the skills come from. Returns the new
 /// session's name.
 pub async fn sync(home: &Home, sessions: &dyn Sessions, shown: &str) -> Result<String> {

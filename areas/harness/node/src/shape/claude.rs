@@ -1,6 +1,6 @@
 //! What Claude Code reads, from its documentation (code.claude.com/docs/en:
 //! memory, skills, hooks, settings, mcp) and checked against Claude Code
-//! 2.1.326 on the operator's machine.
+//! 2.1.326 on the user's machine.
 //!
 //! Instructions, in this order: the managed `CLAUDE.md`; `~/.claude/CLAUDE.md`;
 //! `~/.claude/rules/**/*.md`; then each folder from the filesystem's root
@@ -15,7 +15,7 @@
 //! its first 200 lines or 25 KB. Instruction files in folders below load
 //! when the agent works there.
 //!
-//! The documentation does not say where the walk up stops; the operator's
+//! The documentation does not say where the walk up stops; the user's
 //! own `claudeMdExcludes` leaves out `~/AGENTS.md`, which only matters if
 //! it reaches the home folder, so it is read to the root.
 
@@ -169,7 +169,7 @@ fn instructions(
             add(rule_file(&rule, Origin::User), &mut found);
         }
         let folders = ancestors(dir);
-        // The home folder's .claude/CLAUDE.md is the operator's own file,
+        // The home folder's .claude/CLAUDE.md is the user's own file,
         // read once, as theirs, and not a project's above the folder.
         let users = user.join("CLAUDE.md");
         let claude_names = |d: &Path| {

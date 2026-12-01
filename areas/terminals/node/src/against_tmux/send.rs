@@ -633,7 +633,7 @@ async fn an_unrecognised_harness_question_receives_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A harness the operator has signed in, and how to get past its first screen.
+/// A harness the user has signed in, and how to get past its first screen.
 struct Harness {
     name: &'static str,
     /// On screen once the prompt takes text.

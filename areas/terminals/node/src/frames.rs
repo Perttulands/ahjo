@@ -14,7 +14,7 @@ use crate::launch::Config;
 /// `0x01` and a JSON array: `[{"id":"$0","name":"a","panes":[{"id":1,"cols":80,"rows":24}]}]`.
 /// A session whose sizing seat a client holds also has `"seat"`: `"mine"`
 /// for the client `me`, `"other"` for anyone else. A pane whose screen asks
-/// the operator something has `"waiting"` with the question. A session on
+/// the user something has `"waiting"` with the question. A session on
 /// another Unix user's tmux server has `"user"`. A session whose agent
 /// reported has `"event"`, its last report (`crate::agent_events`).
 pub fn sessions(sessions: &[SessionInfo], events: &HashMap<String, Event>, me: u64) -> Vec<u8> {

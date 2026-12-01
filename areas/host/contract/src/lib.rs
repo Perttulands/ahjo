@@ -49,11 +49,11 @@ impl Usage {
         (self.total > 0).then(|| self.used as f32 / self.total as f32 * 100.0)
     }
 }
-/// A file system the operator can fill: the root, and on WSL each Windows
+/// A file system the user can fill: the root, and on WSL each Windows
 /// drive it mounts (`C:` at `/mnt/c`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
 pub struct Disk {
-    /// What the operator calls it: `/`, `C:`.
+    /// What the user calls it: `/`, `C:`.
     pub name: String,
     /// Where it is mounted here.
     pub mount: String,

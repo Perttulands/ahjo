@@ -1,5 +1,5 @@
 //! The window's own pixels, as it shows now: what a report attaches so
-//! whoever reads it sees what the operator saw. The app binary reads them
+//! whoever reads it sees what the user saw. The app binary reads them
 //! from its platform's window (Swarm's `capture`) and hands the hub how
 //! ([`Capture`]); an app or test that names none captures nothing.
 

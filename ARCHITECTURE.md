@@ -25,7 +25,7 @@ search, a reader and an editor.
   over it without asking.
 - Brain saves a captured note, and each daily note, through the same route
   into `knowledge/_inbox`, with the note's header filled in.
-- Agents later file inbox notes into the brain. When the operator opens the
+- Agents later file inbox notes into the brain. When the user opens the
   inbox, Brain reads the brain's git history to show which notes agents filed,
   and where.
 - Brain can read another machine's brain through that machine's node. The
@@ -35,7 +35,7 @@ search, a reader and an editor.
   forward, it fetches only what changed. It reads the copy as a read-only brain
   and sends searches to that node.
 
-**Ahjo Desk** (`ahjo-desk`) is where agents publish and the operator answers in
+**Ahjo Desk** (`ahjo-desk`) is where agents publish and the user answers in
 his own words and marks.
 
 - Desk talks only to the decision desks' HTTP API (`/srv/desk`), never to a
@@ -72,7 +72,7 @@ Each directory under an area, `kit/`, `bin/` and `engine/` is one crate.
 
 An app's package is named `ahjo-app-<name>`: `ahjo-app-swarm`, `ahjo-app-brain`
 and `ahjo-app-desk`. The prefix is needed because `ahjo-brain` is already the
-name of the brain area's node crate. The app's binary has the name the operator
+name of the brain area's node crate. The app's binary has the name the user
 runs.
 
 The areas are terminals, files, issue, brain, host, scheduled, harness and
@@ -187,7 +187,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     does this for an image in a folder under the roots.
   - Each command declares its effect: reads, writes, sets or destroys. Its MCP
     tool carries the effect as annotations. Mark every command that only reads
-    as a read. A client such as ChatGPT asks the operator before it runs any
+    as a read. A client such as ChatGPT asks the user before it runs any
     tool not marked read-only.
 - **MCP servers.** Each area's tools form an MCP server of their own at
   `/mcp/<area>`.
@@ -251,7 +251,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     refuses with `no_page`. The error says where the page went.
   - `ahjo view send --text <text>` lets another app use Swarm's Send. For
     example, Ahjo Brain's Send sends `brain page <file>`. Swarm brings forward
-    the page that answers `Ask::Send` and passes it the text. The operator then
+    the page that answers `Ask::Send` and passes it the text. The user then
     picks the session in Swarm's Send to Session.
 - **Provided interfaces.** When one area offers something to other areas, it
   offers a narrow trait.
@@ -354,7 +354,7 @@ the real list.
 - **Side sections.** The column at the window's left belongs to the shell and
   is on every page.
   - Each page may lend the column one side section (`Host::lend_side`).
-  - The operator can shrink the column to a narrow edge and open it again
+  - The user can shrink the column to a narrow edge and open it again
     (`Host::set_side_open`). The app keeps this in `app.json`.
   - Sessions lends its rail, on every page. On the Sessions page, the column is
     the rail the page always had. On other pages, the column makes the page
@@ -379,7 +379,7 @@ the real list.
   waits under it. Back brings the earlier content back. So does the page
   removing its newer content (`Host::close_panel`), as an arrived send does.
   Content opened while the panel is put away starts the panel's history over.
-  So Back leads only to content the operator saw.
+  So Back leads only to content the user saw.
 
   Content says on which pages it stands (`SideOn`). For example, Files does not
   open in the panel on the Files page, which already shows the same thing. A
@@ -395,13 +395,13 @@ the real list.
   has the keyboard, the keyboard goes to the page. The shell gets Ctrl+B only
   when whatever has the keyboard does not take it. A terminal always takes
   Ctrl+B, for tmux's prefix, a harness's background key and readline. So from
-  a terminal, the operator uses each content's own chord.
+  a terminal, the user uses each content's own chord.
 
   While a page's content shows in the panel, that page's channels stay on. The
   app keeps the panel's width, dragged at its inner edge, in `app.json`. It does
   not keep whether the panel is open.
 
-  Every edge the operator drags to size something (the panel, Issues' list) is
+  Every edge the user drags to size something (the panel, Issues' list) is
   `kit::grip`. A grip has one hit width. The window catches the release, not a
   cover laid over it. A double click puts back the first width. The panel's
   column (head, Back, ×, grip, slide) is `panel::EdgeColumn`. Desk's list of
@@ -416,7 +416,7 @@ the real list.
   which serves only the folder it was opened in: Files' `live::Live` reads
   each request over the link from the node's read-only folder route
   (`/api/files/folder/file`, streamed, one byte range at a time). On Linux it
-  opens in the system's browser, once each time the operator opens it. Sound
+  opens in the system's browser, once each time the user opens it. Sound
   and video play in the same web view, in a player page the scheme serves at
   the folder's root, and a PDF shows in the web view's own viewer. A 3D
   model (glb, gltf, obj, fbx, stl) turns in a model page served there too,
@@ -463,7 +463,7 @@ the real list.
     `popup::form`. Its fields scroll when the window is short. Its actions stay
     under the fields, always in view.
   - **In place.** What opens in place stays the page's own, such as a rename in
-    a head or a tab, a relay's note paper, or the files palette.
+    a head or a tab, a relay's comment field, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the
     close guard. This follows "Act where it is" in DESIGN.md.
   - **Layers.** Layers are the stack's other kind. They are Overview and Peek,
@@ -485,7 +485,7 @@ the real list.
   its content to its own height as a row, so nothing past it was measured, and
   Desk's document did not scroll.
 - **Window sizes.** A shared session's terminal windows change size only when
-  the operator acts himself:
+  the user acts himself:
   - he opens the panel or puts it away, for example when a path he clicks,
     Send or an item's card opens it;
   - he drags an edge.
@@ -505,7 +505,7 @@ the real list.
   (`Page::SETTINGS`: key, label, control, default).
   - The shell's Settings page lists the shell's own settings (node, keys).
     Below them, it lists each page's settings under the page's title.
-  - When the operator changes a setting, the Settings page stores it under its
+  - When the user changes a setting, the Settings page stores it under its
     key in the page's section of `app.json`. It then tells the page
     (`Page::settings_changed`).
   - A key declared twice stops the app from starting.
@@ -677,9 +677,9 @@ working seat in its session and blocks the run as `coordinator_shutdown`,
 marking the block with the `restart` resume policy when it names every seat
 left working. The next node reattaches to those seats without sending the work
 again, as it does after a crash. Only a block so marked is taken up this way:
-any other block waits for the operator, and so do a shutdown that overtook an
+any other block waits for the user, and so do a shutdown that overtook an
 abort and a block written by a node older than this rule. A restart never asks
-a seat that stopped short to go on; that seat waits for the operator as it
+a seat that stopped short to go on; that seat waits for the user as it
 does in a live run.
 
 A command step's command is the node's own child, so it stops with the node:
@@ -754,9 +754,9 @@ signals only the node, and a tmux server the node started keeps running.
     arguments. In Swarm, the unsaved-work guard runs first.
   - When a node refused the app's protocol, the app says so, with Update as
     the action.
-  - The operator's own apps have no `install.json` and never update this way.
+  - The user's own apps have no `install.json` and never update this way.
 
-`deploy/` holds the operator's own machine's setup:
+`deploy/` holds the user's own machine's setup:
 
 - `ahjo.service`, as `ahjo install --root ~/.local/share/ahjo` wrote it,
   linked into `~/.config/systemd/user`. It listens on 127.0.0.1:7310. Windows
@@ -778,7 +778,7 @@ session of its own.
 An area's tests live in its crates and run against `testkit`. `testkit` starts
 a node with only the named areas, on a port and a tmux server of its own. The
 node's home is the test's own, and so is the test process's (`HOME` and the
-XDG folders). A program an area runs on the operator's own state (`[terminals]
+XDG folders). A program an area runs on the user's own state (`[terminals]
 bd`) is one that is not there unless the test's config names a stand-in, so a
-test that forgets fails rather than reading the operator's stores.
+test that forgets fails rather than reading the user's stores.
 `bin/ahjo` holds the few tests that need the whole binary.

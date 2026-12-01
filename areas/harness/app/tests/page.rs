@@ -96,7 +96,7 @@ fn agent_view_reads_a_folder_and_saves_an_instruction_in_place(cx: &mut TestAppC
     click(cx, "shape-folder");
     cx.simulate_input(&running.home.join("proj").to_string_lossy());
     cx.simulate_keystrokes("enter");
-    // The operator's own file first, then the project's.
+    // The user's own file first, then the project's.
     until(cx, "the instructions", |cx| {
         cx.debug_bounds("shape-instruction-1").is_some()
     });
@@ -115,7 +115,7 @@ fn agent_view_reads_a_folder_and_saves_an_instruction_in_place(cx: &mut TestAppC
     until(cx, "the editor closed", |cx| {
         cx.debug_bounds("shape-edit").is_some()
     });
-    // A hook added in place lands in the operator's settings.
+    // A hook added in place lands in the user's settings.
     click(cx, "shape-hook-add");
     click(cx, "shape-hook-field-Run");
     cx.simulate_input("echo started");
@@ -154,7 +154,7 @@ fn a_reveal_of_an_agent_opens_its_folder_by_its_harness(cx: &mut TestAppContext)
             s.hub().read(cx).fleet.here().state == LinkState::Open
         })
     });
-    // The operator is on another subpage when Sessions asks.
+    // The user is on another subpage when Sessions asks.
     click(cx, "harness-sub-skills");
     let node = shell.read_with(cx, |s, cx| s.hub().read(cx).live_nodes()[0].id.clone());
     let sessions = shell.read_with(cx, |s, _| Host::new(s.hub()).for_page("sessions", &[]));
@@ -168,7 +168,7 @@ fn a_reveal_of_an_agent_opens_its_folder_by_its_harness(cx: &mut TestAppContext)
     };
     cx.update(|_, cx| sessions.ask(ask, cx)).unwrap();
     // Codex reads only the project's AGENTS.md; Claude Code would read
-    // the operator's CLAUDE.md first.
+    // the user's CLAUDE.md first.
     until(cx, "the Codex instructions", |cx| {
         cx.debug_bounds("shape-instruction-0").is_some()
     });
@@ -213,7 +213,7 @@ fn the_reader_follows_a_switch_of_harness(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     // Claude Code's own file, which Codex does not read, is opened.
     click(cx, "shape-instruction-0");
-    until(cx, "the operator's CLAUDE.md open", |cx| {
+    until(cx, "the user's CLAUDE.md open", |cx| {
         cx.debug_bounds(mine).is_some()
     });
     click(cx, "shape-harness-codex");

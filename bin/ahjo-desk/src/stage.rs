@@ -1,5 +1,5 @@
 //! The surface: what the agent published, as big as the room allows, and
-//! where the operator marks it. Pictures and clips sit on the dark ground
+//! where the user marks it. Pictures and clips sit on the dark ground
 //! they read true on, one or two side by side (C) at the same zoom and
 //! place; the wheel zooms about the pointer, a drag moves, a double click
 //! goes between fit and 1:1, and a clip plays, scrubs and steps by the

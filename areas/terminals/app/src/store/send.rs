@@ -1,9 +1,9 @@
 //! Send to Session, the one way to send a reference (CHROTE's `SendDrawer`, S22–S32): what
-//! the drawer hands over, what the operator is told became of it, and how
+//! the drawer hands over, what the user is told became of it, and how
 //! wide it stands. A surface opens the drawer with a reference, the one line
 //! naming the object it was looking at; the reference is shown, not edited,
 //! because an edited reference names nothing. The note under it is the
-//! operator's. Files attached land on the target's node first, and their
+//! user's. Files attached land on the target's node first, and their
 //! paths follow the note.
 
 use crate::store::sessions::Key;
@@ -33,7 +33,7 @@ pub fn message(reference: Option<&str>, note: &str, files: &[String]) -> String 
 /// would run that line as a command, so a shell gets the note alone. Any
 /// other reference is the thing sent, and goes as it is.
 ///
-/// `anyway` is the operator's Send anyway: the line goes to a shell too.
+/// `anyway` is the user's Send anyway: the line goes to a shell too.
 pub fn reference_for<'a>(
     reference: Option<&'a str>,
     names_a_session: bool,
@@ -76,7 +76,7 @@ pub fn names(list: &[String]) -> String {
     }
 }
 
-/// What the operator is told once a send to several arrived everywhere.
+/// What the user is told once a send to several arrived everywhere.
 pub fn arrived_all(names_sent: &[String], enter: bool) -> String {
     match names_sent {
         [one] => arrived(one, false, enter),
@@ -122,7 +122,7 @@ pub fn said(outcome: Outcome, name: &str) -> Option<String> {
     }
 }
 
-/// What the operator is told once a send to `name` arrived: a launch's
+/// What the user is told once a send to `name` arrived: a launch's
 /// message waits on the new agent's line, unsubmitted; a send without
 /// Enter was pasted; one with it was sent (#242).
 pub fn arrived(name: &str, launched: bool, enter: bool) -> String {
@@ -175,7 +175,7 @@ pub fn launch_paste(all: &[Session], node: &str, sid: &str) -> Option<(Key, bool
         .map(|s| (Key::of(s), false))
 }
 
-/// The session Send opens aimed at, by one rule the operator can predict:
+/// The session Send opens aimed at, by one rule the user can predict:
 /// the session a page names when it asks for one (a run's own seat); with
 /// none named, the session of the terminal window that last had focus.
 /// Only a session still listed in `all`, and never one picked by the
@@ -311,7 +311,7 @@ mod tests {
             ),
             "echo hi"
         );
-        // Send anyway: the operator chose to have the shell get it too.
+        // Send anyway: the user chose to have the shell get it too.
         assert_eq!(reference_for(line, true, Some(&with("bash")), true), line);
         // A file or an item handed over is what is sent, to a shell too.
         let path = Some("path /srv/x.rs");

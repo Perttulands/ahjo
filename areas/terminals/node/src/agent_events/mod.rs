@@ -1,5 +1,5 @@
 //! Agent events, as CHROTE has them: a harness's own hooks report that its
-//! agent finished a turn or needs the operator, and the node keeps the last
+//! agent finished a turn or needs the user, and the node keeps the last
 //! report per session until someone looks at it (docs/protocol.md, Agent
 //! events). Nothing here guesses from the screen; that is `waiting`.
 //!
@@ -41,7 +41,7 @@ pub const PATH: &str = "/api/agent/event";
 pub enum Kind {
     /// The agent finished a turn.
     Finished,
-    /// The agent waits on the operator: a permission, or idle input.
+    /// The agent waits on the user: a permission, or idle input.
     NeedsInput,
 }
 
@@ -153,9 +153,9 @@ pub fn summary(payload: &[u8]) -> String {
 }
 
 /// Whether a payload reports Codex's side task that names the thread, not
-/// the operator's turn: its last message is only `{"title": …}`. Codex
+/// the user's turn: its last message is only `{"title": …}`. Codex
 /// notifies for it just after the real turn, which it would otherwise
-/// replace, with a second report the operator did not ask for.
+/// replace, with a second report the user did not ask for.
 fn names_the_thread(payload: &[u8]) -> bool {
     serde_json::from_slice::<Value>(payload)
         .ok()

@@ -128,7 +128,7 @@ pub fn metrics(window: &Window, font_px: f32) -> Metrics {
 }
 
 /// The text size a terminal drawn at `font_size` has on the screen, in the
-/// half pixels its sizes step by: what the operator set, whatever the
+/// half pixels its sizes step by: what the user set, whatever the
 /// app's zoom.
 pub fn design_px(font_size: Pixels, window: &Window) -> f32 {
     (f32::from(font_size) * window.ui_scale() * 2.).round() / 2.

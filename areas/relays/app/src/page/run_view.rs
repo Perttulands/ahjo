@@ -1,4 +1,4 @@
-//! A run on the page skeleton, as the operator reads it on coming back:
+//! A run on the page skeleton, as the user reads it on coming back:
 //! where it stands in one line, what it produced, then each step with who
 //! does it, its seat and its brief.
 use super::run::sentence;
@@ -65,7 +65,7 @@ impl RelaysPage {
             .as_ref()
             .map(|(n, _)| n.clone())
             .unwrap_or_default();
-        let place = self
+        let node_name = self
             .host
             .nodes(cx)
             .into_iter()
@@ -79,7 +79,7 @@ impl RelaysPage {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| id.to_owned())
         };
-        let head = self.run_head(t, &run, relay.as_ref(), &node, &place, cx);
+        let head = self.run_head(t, &run, relay.as_ref(), &node, &node_name, cx);
         let shown = format!("run-detail-{}", run.run_id);
         let mut body = div()
             .debug_selector(move || shown.clone())
@@ -117,8 +117,8 @@ impl RelaysPage {
                 .unwrap_or_default();
             body = body.child(self.resume_choices(t, &run, &reason, cx));
         }
-        body = body.children(self.run_gates(t, &run, relay.as_ref(), &place, cx));
-        body = body.children(self.run_result(t, &run, &node, &place, &name_of, cx));
+        body = body.children(self.run_gates(t, &run, relay.as_ref(), &node_name, cx));
+        body = body.children(self.run_result(t, &run, &node, &node_name, &name_of, cx));
         if let Some(relay) = &relay {
             body = body.child(self.run_steps(t, &run, relay, &node, cx));
         }
@@ -138,7 +138,7 @@ impl RelaysPage {
         run: &RunProjection,
         relay: Option<&Relay>,
         node: &str,
-        place: &str,
+        node_name: &str,
         cx: &mut Context<Self>,
     ) -> Div {
         let title = relay
@@ -158,8 +158,13 @@ impl RelaysPage {
         let mut head = pane::head(t)
             .child(pane::title(t, heading).debug_selector(move || format!("run-relay-{title}")))
             .child(
-                pane::send(t, "run-send", &self.host, words::run_reference(run, place))
-                    .debug_selector(|| "run-send".into()),
+                pane::send(
+                    t,
+                    "run-send",
+                    &self.host,
+                    words::run_reference(run, node_name),
+                )
+                .debug_selector(|| "run-send".into()),
             )
             .child(
                 pane::act(
@@ -428,7 +433,7 @@ impl RelaysPage {
         t: &Theme,
         run: &RunProjection,
         node: &str,
-        place: &str,
+        node_name: &str,
         name_of: &dyn Fn(&str) -> String,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -444,10 +449,10 @@ impl RelaysPage {
         }
         let mut section = pane::section(t, "Result").debug_selector(|| "run-result".into());
         for output in &run.outputs {
-            section = section.child(self.output(t, run, output, node, place, name_of, cx));
+            section = section.child(self.output(t, run, output, node, node_name, name_of, cx));
         }
         for output in &written {
-            section = section.child(self.output(t, run, output, node, place, name_of, cx));
+            section = section.child(self.output(t, run, output, node, node_name, name_of, cx));
         }
         Some(section)
     }
@@ -461,13 +466,13 @@ impl RelaysPage {
         run: &RunProjection,
         output: &RunOutput,
         node: &str,
-        place: &str,
+        node_name: &str,
         name_of: &dyn Fn(&str) -> String,
         cx: &mut Context<Self>,
     ) -> Div {
         let reference = format!(
             "{}: {} from run {} (relay {}) on {}",
-            output.name, output.value, run.run_id, run.relay_slug, place
+            output.name, output.value, run.run_id, run.relay_slug, node_name
         );
         let send = pane::send(
             t,
@@ -855,7 +860,8 @@ fn standing(
                 .iter()
                 .rfind(|e| e.kind == "run_canceled")
                 .map(|e| e.detail.trim())
-                .filter(|why| !why.is_empty() && *why != "operator abort")
+                // The default reason says nothing; before 2026-12-01 it was "operator abort".
+                .filter(|why| !why.is_empty() && !matches!(*why, "user abort" | "operator abort"))
                 .map(|why| (sentence(why).trim_end_matches('.').to_owned(), false));
             let reason = if run.status == "canceled" {
                 stopped_for
@@ -929,7 +935,7 @@ fn resume_offers(
         grant: false,
         pick_best: false,
         reason: None,
-        actor: Some("human:operator".into()),
+        actor: Some("human:ui".into()),
     };
     let grant = (
         "run-grant",
@@ -1043,14 +1049,14 @@ fn state_colour(t: &Theme, state: Option<run_state::CardState>, word: &str) -> g
 }
 
 impl RelaysPage {
-    /// Each gate waiting on the operator: what it asks, what it was handed,
+    /// Each gate waiting on the user: what it asks, what it was handed,
     /// and its answers.
     fn run_gates(
         &self,
         t: &Theme,
         run: &RunProjection,
         relay: Option<&Relay>,
-        place: &str,
+        node_name: &str,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
         let mut out = Vec::new();
@@ -1262,7 +1268,7 @@ impl RelaysPage {
                 t,
                 SharedString::from(format!("gate-send-{gate_id}")),
                 &self.host,
-                crate::store::words::gate_reference(run, gate, place),
+                crate::store::words::gate_reference(run, gate, node_name),
             ));
             out.push(row.child(actions));
         }

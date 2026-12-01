@@ -762,7 +762,7 @@ impl RelaysPage {
             String::new()
         };
         // An uncertain start must retry its exact body. For a fresh start,
-        // tell the operator about missing required inputs before sending it.
+        // tell the user about missing required inputs before sending it.
         let input = m.input_cards.iter().find(|card| card.id == input_card_id);
         if self.run.uncertain.is_none()
             && target.is_none()
@@ -824,7 +824,7 @@ impl RelaysPage {
             expected_rev: Some(m.rev),
             expected_etag: Some(etag),
             inputs: values,
-            actor: Some("human:operator".into()),
+            actor: Some("human:ui".into()),
             request_id: Some(self.run.request_id.clone()),
             rerun_of: None,
             cwd: Some(self.run.cwd.read(cx).text.clone()),
@@ -954,7 +954,7 @@ impl RelaysPage {
                     gate: gate.into(),
                     seq,
                     reason,
-                    actor: Some("human:operator".into()),
+                    actor: Some("human:ui".into()),
                     relayed_by: None,
                 },
                 cx,
@@ -966,7 +966,7 @@ impl RelaysPage {
                     gate: gate.into(),
                     seq,
                     reason,
-                    actor: Some("human:operator".into()),
+                    actor: Some("human:ui".into()),
                     relayed_by: None,
                 },
                 cx,
@@ -1005,7 +1005,7 @@ impl RelaysPage {
                 attempt,
                 step,
                 reason,
-                actor: Some("human:operator".into()),
+                actor: Some("human:ui".into()),
                 relayed_by: None,
             },
             cx,
@@ -1639,7 +1639,7 @@ impl RelaysPage {
                             |run| RunAbort {
                                 run,
                                 reason: Some(reason),
-                                actor: Some("human:operator".into()),
+                                actor: Some("human:ui".into()),
                             },
                             cx,
                         );

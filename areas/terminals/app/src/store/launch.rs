@@ -561,12 +561,12 @@ mod tests {
     fn a_fragment_ranks_the_offered_folders_with_the_best_lit() {
         let offered = [
             "/srv/chrote".to_string(),
-            "/home/operator/repos/VSK-Zone".to_string(),
+            "/home/user/repos/VSK-Zone".to_string(),
             "/srv/context-citadel".to_string(),
         ];
         let found = matching("rep VSK", &offered);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].path, "/home/operator/repos/VSK-Zone");
+        assert_eq!(found[0].path, "/home/user/repos/VSK-Zone");
         assert_eq!(first_lit(&FolderList::Matching, found.len()), Some(0));
         let offered = ["/srv/music".to_string(), "/srv/chrote".to_string()];
         let paths: Vec<String> = matching("c", &offered)
@@ -585,8 +585,8 @@ mod tests {
         let paths = [
             "/srv/chroma-tester",
             "/srv/chrote",
-            "/home/operator/repos/VSK-Zone",
-            "/home/operator/repos/vsk-notes",
+            "/home/user/repos/VSK-Zone",
+            "/home/user/repos/vsk-notes",
             "/VSK/elsewhere/project",
         ]
         .map(str::to_string);
@@ -599,10 +599,7 @@ mod tests {
         assert_eq!(names("chrote"), ["/srv/chrote", "/srv/chroma-tester"]);
         assert_eq!(
             names("rep VSK"),
-            [
-                "/home/operator/repos/VSK-Zone",
-                "/home/operator/repos/vsk-notes"
-            ]
+            ["/home/user/repos/VSK-Zone", "/home/user/repos/vsk-notes"]
         );
         assert!(names("xyz").is_empty());
         let ties = [r"C:\repos\same", r"D:\repos\same"].map(str::to_string);
@@ -621,26 +618,21 @@ mod tests {
         let offered = [
             "/srv/ahjo".to_string(),
             "~".to_string(),
-            "/home/operator/wealth/".to_string(),
+            "/home/user/wealth/".to_string(),
         ];
         let projects = [
-            "/home/operator/wealth".to_string(),
+            "/home/user/wealth".to_string(),
             "/srv/games/korpi".to_string(),
             "/srv/ahjo".to_string(),
         ];
         let all = searched(&offered, &projects, None);
         assert_eq!(
             all,
-            [
-                "/srv/ahjo",
-                "~",
-                "/home/operator/wealth/",
-                "/srv/games/korpi"
-            ],
+            ["/srv/ahjo", "~", "/home/user/wealth/", "/srv/games/korpi"],
             "a folder Tab completed is the project it names"
         );
         let first = |q| matching(q, &all).into_iter().next().map(|s| s.path);
-        assert_eq!(first("wealth").as_deref(), Some("/home/operator/wealth/"));
+        assert_eq!(first("wealth").as_deref(), Some("/home/user/wealth/"));
         assert_eq!(first("kor").as_deref(), Some("/srv/games/korpi"));
         assert_eq!(first("KOR").as_deref(), Some("/srv/games/korpi"));
     }
@@ -648,7 +640,7 @@ mod tests {
     #[test]
     fn a_suggestion_marks_the_letters_that_found_it_in_its_path() {
         let offered = [
-            "/home/operator/repos/VSK-Zone".to_string(),
+            "/home/user/repos/VSK-Zone".to_string(),
             r"C:\repos\same".to_string(),
         ];
         let marked = |q| -> Vec<String> {
@@ -660,7 +652,7 @@ mod tests {
         assert_eq!(marked("rep VSK"), ["r", "e", "p", "V", "S", "K"]);
         assert_eq!(marked("rpsm"), ["r", "p", "s", "m"]);
         let found = matching("rep VSK", &offered);
-        assert_eq!(found[0].at, vec![15, 16, 17, 21, 22, 23]);
+        assert_eq!(found[0].at, vec![11, 12, 13, 17, 18, 19]);
         // Listed inside a folder, the start that was typed.
         let inside = inside("/srv/", "ch", &["chrote".to_string()]);
         assert_eq!(inside[0].at, vec![5, 6]);
@@ -670,17 +662,17 @@ mod tests {
     /// and the node's walk each wrote it.
     #[test]
     fn a_folder_under_home_is_one_folder_written_with_a_tilde() {
-        let home = Some("/home/operator");
-        assert_eq!(tilde("/home/operator", home), "~");
-        assert_eq!(tilde("/home/operator/", Some("/home/operator/")), "~/");
-        assert_eq!(tilde("/home/operator/wealth", home), "~/wealth");
-        assert_eq!(tilde("/home/operators/x", home), "/home/operators/x");
+        let home = Some("/home/user");
+        assert_eq!(tilde("/home/user", home), "~");
+        assert_eq!(tilde("/home/user/", Some("/home/user/")), "~/");
+        assert_eq!(tilde("/home/user/wealth", home), "~/wealth");
+        assert_eq!(tilde("/home/users/x", home), "/home/users/x");
         assert_eq!(tilde(r"C:\Users\me\src", Some(r"C:\Users\me")), r"~\src");
         assert_eq!(tilde("/srv/ahjo", None), "/srv/ahjo");
         let offered = ["~/wealth".to_string()];
         let projects = [
-            "/home/operator/wealth".to_string(),
-            "/home/operator/korpi".to_string(),
+            "/home/user/wealth".to_string(),
+            "/home/user/korpi".to_string(),
         ];
         assert_eq!(searched(&offered, &projects, home), ["~/wealth", "~/korpi"]);
         let at = |cwd: &str| Session {
@@ -689,9 +681,9 @@ mod tests {
         };
         assert_eq!(
             folders(
-                &["/home/operator/wealth".into()],
+                &["/home/user/wealth".into()],
                 &["~".into(), "~/wealth".into()],
-                &[at("/home/operator"), at("/home/operator/korpi")],
+                &[at("/home/user"), at("/home/user/korpi")],
                 "",
                 home
             ),
@@ -701,28 +693,28 @@ mod tests {
 
     #[test]
     fn a_typed_path_lists_the_folders_under_it_dot_folders_last() {
-        let list = folder_list("/home/operator/re", true);
+        let list = folder_list("/home/user/re", true);
         assert_eq!(
             list,
             FolderList::Inside {
-                dir: "/home/operator/".into(),
+                dir: "/home/user/".into(),
                 segment: "re".into()
             }
         );
         let names = [".cache", "research", "repos"].map(String::from);
-        let all: Vec<String> = inside("/home/operator/", "", &names)
+        let all: Vec<String> = inside("/home/user/", "", &names)
             .into_iter()
             .map(|s| s.path)
             .collect();
         assert_eq!(
             all,
             [
-                "/home/operator/research",
-                "/home/operator/repos",
-                "/home/operator/.cache"
+                "/home/user/research",
+                "/home/user/repos",
+                "/home/user/.cache"
             ]
         );
-        let some = inside("/home/operator/", "RE", &names);
+        let some = inside("/home/user/", "RE", &names);
         assert_eq!(some.len(), 2);
         assert_eq!(
             first_lit(&list, some.len()),
@@ -732,7 +724,7 @@ mod tests {
         let lit = step(step(None, 2, true, &list), 2, true, &list);
         assert_eq!(lit, Some(1));
         assert_eq!(
-            some[1].complete, "/home/operator/repos/",
+            some[1].complete, "/home/user/repos/",
             "Tab lists inside next"
         );
         assert_eq!(step(Some(0), 2, false, &list), None);

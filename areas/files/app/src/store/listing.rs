@@ -35,11 +35,11 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 }
 
 /// A copy's staging folder (docs/files.md, Bridge): the node keeps it
-/// beside the copy, but it is the node's bookkeeping, not the operator's.
+/// beside the copy, but it is the node's bookkeeping, not the user's.
 pub const STAGING: &str = ".ahjo-transfer-";
 
 /// What an editor keeps beside a file while it is open (vim's swap, an
-/// Emacs lock, a backup): never the operator's work, so neither the tree
+/// Emacs lock, a backup): never the user's work, so neither the tree
 /// nor the changes show it.
 pub fn editor_scratch(name: &str) -> bool {
     name.starts_with(".#")

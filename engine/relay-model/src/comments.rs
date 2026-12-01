@@ -327,7 +327,7 @@ resolves = true
     #[test]
     fn comments_refuse_bad_entries() {
         for (from, to) in [
-            ("author = \"agent:archon\"", "author = \"operator\""),
+            ("author = \"agent:archon\"", "author = \"user\""),
             ("id = \"rpl_2\"", "id = \"rpl_1\""),
             ("id = \"cmt_2\"", "id = \"rpl_1\""),
             (

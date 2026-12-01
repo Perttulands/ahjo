@@ -234,7 +234,7 @@ impl Coordinator {
 
     /// A restart is not a decision: reattach what the restart cut short, as
     /// `run resume` would. When the evidence is missing, the resume blocks the
-    /// run again and choices that discard work stay the operator's.
+    /// run again and choices that discard work stay the user's.
     fn resume_after_restart(&self, id: &str) {
         let request = ahjo_relay_model::ResumeRequest {
             actor: RESTART.into(),

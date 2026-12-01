@@ -509,7 +509,7 @@ async fn a_send_cut_short_by_a_restart_is_held_unconfirmed_not_sent_again() {
     );
     assert!(s.list().unwrap()[0].held.contains("unconfirmed"));
 
-    // The operator checks the agent and resumes it: it sends again.
+    // The user checks the agent and resumes it: it sends again.
     s.resume("tsk_cut", "op").await.unwrap();
     let prompt = s.get("tsk_cut").unwrap();
     assert!(prompt.held.is_empty() && prompt.sending.is_none());

@@ -26,7 +26,7 @@ pub struct RunSettings {
     /// Told each time a run blocks, with the run as it then stands and why.
     pub on_block: Option<OnBlock>,
 }
-/// What a node does when a run blocks: a run waiting on the operator is
+/// What a node does when a run blocks: a run waiting on the user is
 /// news on its node.
 #[derive(Clone)]
 pub struct OnBlock(pub Arc<Tell>);

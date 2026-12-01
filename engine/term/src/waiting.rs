@@ -1,4 +1,4 @@
-//! Whether a pane's screen shows a program asking the operator something
+//! Whether a pane's screen shows a program asking the user something
 //! (issue #18). Read from the screen the server already holds, after output,
 //! never on a timer.
 //!

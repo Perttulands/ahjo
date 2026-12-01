@@ -349,7 +349,7 @@ pub fn rendered(text: &str) -> String {
         .collect()
 }
 
-/// Whether a pointer can be pasted without overwriting an operator's input.
+/// Whether a pointer can be pasted without overwriting a user's input.
 pub fn input_clear(harness: Harness, screen: &Screen) -> bool {
     if !ready(harness, screen) || input(harness, screen).as_deref() != Some("") {
         return false;
@@ -357,7 +357,7 @@ pub fn input_clear(harness: Harness, screen: &Screen) -> bool {
     matches!(harness, Harness::Pi | Harness::Grok | Harness::Antigravity)
         || screen.cursor.column == 2
 }
-/// Whether a ready input is visible, even when it contains operator text.
+/// Whether a ready input is visible, even when it contains user text.
 pub fn ready(harness: Harness, screen: &Screen) -> bool {
     let rows = lines(screen);
     if harness == Harness::Pi {
@@ -465,8 +465,8 @@ mod tests {
             input(Harness::Codex, &screen("› old\n\nTrust this folder?")),
             None
         );
-        let pi = screen("answer\n────────\n operator text\n────────\n/work");
-        assert_eq!(input(Harness::Pi, &pi).as_deref(), Some("operatortext"));
+        let pi = screen("answer\n────────\n user text\n────────\n/work");
+        assert_eq!(input(Harness::Pi, &pi).as_deref(), Some("usertext"));
     }
     #[test]
     fn ready_and_working_follow_native_panes() {
@@ -610,7 +610,7 @@ mod tests {
         assert!(input_clear(Harness::Codex, &ended));
     }
     #[test]
-    fn trust_dialog_is_not_quoted_text_above_operator_input() {
+    fn trust_dialog_is_not_quoted_text_above_user_input() {
         let dialog = "Trust this folder?\n› 1. Trust and continue\n  2. Cancel";
         assert!(trust_dialog(Harness::Codex, &screen(dialog)));
         assert!(!trust_dialog(
@@ -664,7 +664,7 @@ mod tests {
         assert!(!working(Harness::Antigravity, &idle));
         assert_eq!(input(Harness::Antigravity, &idle).as_deref(), Some(""));
         assert!(input_clear(Harness::Antigravity, &idle));
-        // A new conversation: the grey placeholder is not operator text.
+        // A new conversation: the grey placeholder is not user text.
         let fresh = fixture("antigravity-fresh.txt");
         assert!(ready(Harness::Antigravity, &fresh));
         assert_eq!(input(Harness::Antigravity, &fresh).as_deref(), Some(""));

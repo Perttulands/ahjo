@@ -611,7 +611,7 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
     assert_eq!(store.read("writer").unwrap(), writer);
 }
 
-/// The form the operator's own saved agents take: an inline, empty notes list.
+/// The form the user's own saved agents take: an inline, empty notes list.
 #[test]
 fn an_inline_notes_list_becomes_an_inline_track_record() {
     let scratch = Scratch::new();

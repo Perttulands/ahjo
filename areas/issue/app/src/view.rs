@@ -31,7 +31,7 @@ pub(crate) enum Place {
     Panel,
 }
 
-/// A status as the operator needs to see it: under way, blocked, on hold
+/// A status as the user needs to see it: under way, blocked, on hold
 /// and done are said, to do is not.
 pub(crate) fn status_meta(t: &Theme, r: &Row) -> Option<(String, Hsla)> {
     let word = words::row_state(r).to_lowercase();
@@ -272,7 +272,7 @@ impl Issue {
                 .flex_1(),
             );
         }
-        // As wide as the operator dragged it, never more than most of
+        // As wide as the user dragged it, never more than most of
         // the room beside the facets; until dragged, a share of that room
         // (measured where the list starts, as last drawn), so a
         // full-screen window shows whole titles and leaves the item room

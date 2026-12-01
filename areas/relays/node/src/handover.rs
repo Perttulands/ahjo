@@ -1,4 +1,4 @@
-//! The operator's comments beside the intent, graph and next commands.
+//! The user's comments beside the intent, graph and next commands.
 
 use std::collections::BTreeSet;
 
@@ -115,7 +115,7 @@ pub fn handover(
                     let by: Vec<_> = deciders
                         .iter()
                         .map(|decider| match decider {
-                            Decider::You => "the operator",
+                            Decider::You => "the user",
                             Decider::Judge => "a judge",
                             Decider::Code => "a code check",
                         })
@@ -204,7 +204,7 @@ pub fn handover(
                 then: match limit.when_spent.as_str() {
                     "best" => "the best attempt goes on",
                     "fail" => "the run fails",
-                    _ => "the run waits for the operator",
+                    _ => "the run waits for the user",
                 }
                 .into(),
                 comments: on(comments, &anchors, &limit.id),
@@ -280,7 +280,7 @@ pub fn handover(
                 "ahjo relay resolve {slug} <comment-id> --text '<what you did about it>' --author <your-name>"
             ),
             format!(
-                "ahjo relay annotate {slug} --on <id-or-title> --text '<what you want the operator to see>' --author <your-name>"
+                "ahjo relay annotate {slug} --on <id-or-title> --text '<what you want the user to see>' --author <your-name>"
             ),
             format!("ahjo relay show {slug} --full --json"),
         ],
@@ -426,7 +426,7 @@ fn or_nothing(words: Vec<String>) -> String {
     }
 }
 
-/// A step as the operator numbers it: `3 Draft`.
+/// A step as the user numbers it: `3 Draft`.
 fn step_words(flow: &flow::Flow, relay: &Relay, id: &str) -> String {
     match flow.numbers.get(id) {
         Some(n) => format!("{n} {}", relay.card_name(id)),

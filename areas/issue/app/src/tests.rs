@@ -1,7 +1,7 @@
-//! The Issue page as the operator drives it: one project's open work as a
+//! The Issue page as the user drives it: one project's open work as a
 //! tree, the keys, a search across every store, choosing the project, an id
 //! in the text and Back, a view command's item, and a new snapshot keeping
-//! what the operator was doing. The page runs in a test window with no
+//! what the user was doing. The page runs in a test window with no
 //! shell; every snapshot it gets is one a test hands it.
 
 use super::{Entry, Issue};

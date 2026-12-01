@@ -35,7 +35,7 @@ impl Terminals {
             .track_scroll(&self.tab_scroll);
         // The active tab is brought into view whenever it, the number of
         // tabs or the window's width changes; the strip otherwise stays where
-        // the operator scrolled it.
+        // the user scrolled it.
         let (active, count) = (
             self.settings.workspace.active,
             self.settings.workspace.shown_tabs().len(),

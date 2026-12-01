@@ -437,18 +437,18 @@ mod tests {
         let base = version(b"read by the editor");
         fs::write(&file, "an agent's change").unwrap();
         assert!(matches!(
-            save(&roots, s(&file), b"the operator's edit", Some(&base)),
+            save(&roots, s(&file), b"the user's edit", Some(&base)),
             Err(FilesError::Changed)
         ));
         assert_eq!(fs::read(&file).unwrap(), b"an agent's change");
         save(
             &roots,
             s(&file),
-            b"the operator's edit",
+            b"the user's edit",
             Some(&version(b"an agent's change")),
         )
         .unwrap();
-        assert_eq!(fs::read(&file).unwrap(), b"the operator's edit");
+        assert_eq!(fs::read(&file).unwrap(), b"the user's edit");
         fs::remove_file(&file).unwrap();
         assert!(matches!(
             save(&roots, s(&file), b"x", Some(&base)),
@@ -482,7 +482,7 @@ mod tests {
         let (_scratch, root, _roots) = setup();
         fs::write(root.join("a.txt"), "a").unwrap();
         // Made after any check a caller could do, as an agent racing the
-        // operator would.
+        // user would.
         fs::write(root.join("b.txt"), "agent").unwrap();
         let refused = rename_new(&root.join("a.txt"), &root.join("b.txt")).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);

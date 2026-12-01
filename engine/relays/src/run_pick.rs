@@ -1,7 +1,7 @@
 //! Best of N (Archon `run_pick.go`). A step whose own Limit card is spent
 //! has attempts its gate already judged. A card whose when_spent is best, or a
 //! resume with `--pick-best`, picks the best of them instead of stopping: the
-//! gate's judge chain compares them side by side, or the operator picks, and
+//! gate's judge chain compares them side by side, or the user picks, and
 //! the picked attempt goes on through the gate's pass route with its output,
 //! as if the gate had passed it.
 //!
@@ -11,7 +11,7 @@
 //! a `gate_verdict` pass whose `pick` names the attempt, the candidates, why
 //! and who picked. Between the two a judge chain runs, anchored at
 //! `pick_started`, or a `human_input_requested` with a `pick` waits for the
-//! operator. Replay finishes a pick the ledger started and did not end.
+//! user. Replay finishes a pick the ledger started and did not end.
 //!
 //! A gate fed by several steps picks the same way among their outputs, once
 //! each has one: its `pick_started` belongs to the gate, its trigger is
@@ -93,7 +93,7 @@ fn data(event: &RunEvent) -> &serde_json::Map<String, Value> {
 }
 
 /// Whether an event belongs to a pick: a pick's gate verdict, its human
-/// request, or the operator's pick.
+/// request, or the user's pick.
 pub(crate) fn is_pick(event: &RunEvent) -> bool {
     event.data.contains_key("pick")
 }
@@ -319,7 +319,7 @@ pub(crate) fn on_resume(
     }))
 }
 
-/// The picks the ledger started and neither ended nor put to the operator.
+/// The picks the ledger started and neither ended nor put to the user.
 pub(crate) fn unsettled(events: &[RunEvent]) -> Vec<&RunEvent> {
     (events.iter())
         .filter(|started| started.kind == PICK_STARTED)
@@ -640,7 +640,7 @@ fn gate_attempt(events: &[RunEvent], gate: &str) -> i64 {
 
 /// End a pick: a gate_verdict pass that carries the picked attempt's gate
 /// input down the gate's pass route, as the gate's pass would have. Replay
-/// delivers it. `answer` is the operator's recorded pick and the request it
+/// delivers it. `answer` is the user's recorded pick and the request it
 /// answers, if any.
 fn resolve(
     c: &Coordinator,
@@ -710,7 +710,7 @@ fn candidates_value(attempts: &[i64], steps: &[String]) -> Value {
         .collect()
 }
 
-/// Ask the operator to pick the best attempt, with the judge's pick as a
+/// Ask the user to pick the best attempt, with the judge's pick as a
 /// recommendation when the gate has a judge. Only this path waits for the
 /// pick; the run goes on with every other branch, as with a verdict. A
 /// gathered pick names no one step: its candidates name theirs.
@@ -755,7 +755,7 @@ pub(crate) enum PickAction {
 
 /// Go on with the first unsettled pick whose gate is not busy: the only
 /// candidate is taken without a picker; otherwise the gate's judge chain
-/// picks, on a thread, and a human gate asks the operator.
+/// picks, on a thread, and a human gate asks the user.
 pub(crate) fn advance(
     context: &crate::run_gate::GateContext<'_>,
     running: &std::collections::HashSet<String>,
@@ -1012,7 +1012,7 @@ impl Judging<'_> {
     }
 }
 
-/// Route the operator's recorded pick of a pending pick request.
+/// Route the user's recorded pick of a pending pick request.
 pub(crate) fn route_human(
     c: &Coordinator,
     id: &str,
@@ -1080,7 +1080,7 @@ pub(crate) fn request_candidates(request: &RunEvent) -> Option<Vec<(String, i64)
 }
 
 impl Coordinator {
-    /// Record the operator's pick on a gate's pending pick. Like a verdict it
+    /// Record the user's pick on a gate's pending pick. Like a verdict it
     /// routes nothing: the run's worker routes it, so a pick is accepted
     /// while other seats work, and on a blocked run it waits for the resume.
     pub fn record_pick(
@@ -1116,7 +1116,7 @@ impl Coordinator {
             ));
         }
         let actor = if pick.actor.is_empty() {
-            "human:operator".to_owned()
+            "human:ui".to_owned()
         } else {
             pick.actor.clone()
         };

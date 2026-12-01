@@ -298,7 +298,7 @@ pub fn ceiling(figure: Figure, points: &[(u64, f32)]) -> f32 {
     ((peak * 1.25 / 5.).ceil() * 5.).clamp(5., 100.)
 }
 
-/// When a figure needs the operator: memory nearly full, a disk nearly
+/// When a figure needs the user: memory nearly full, a disk nearly
 /// full or nearly out of room, the GPU's memory full or the card hot.
 const FULL_MEMORY: f32 = 90.;
 const FULL_DISK: f32 = 90.;
