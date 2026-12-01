@@ -301,11 +301,17 @@ fn a_seat_still_working_is_reattached_when_the_node_comes_back() {
     let c = node.start();
     assert_eq!(node.restart_resumes(&id), 1, "{}", node.ledger_text(&id));
     assert_eq!(c.run(&id).unwrap().status, "running");
-    assert_eq!(
-        *node.agent.may_ask_to_go_on.lock().unwrap(),
-        Some(false),
-        "a restart never asks a seat to go on"
-    );
+    // The seat is reattached on the coordinator's own thread, after start
+    // returns: wait for it to be asked before reading what it was asked.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let asked = loop {
+        if let Some(asked) = *node.agent.may_ask_to_go_on.lock().unwrap() {
+            break asked;
+        }
+        assert!(Instant::now() < deadline, "the seat was never reattached");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(!asked, "a restart never asks a seat to go on");
     not_asked_to_act(&c, &id);
     node.agent.finished.store(true, Ordering::Release);
     let run = node.settle(&c, &id);
