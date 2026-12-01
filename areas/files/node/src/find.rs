@@ -94,16 +94,18 @@ pub fn named(roots: &Roots, home: Option<&Path>, query: &str) -> Option<Matches>
             path.file_name()?.to_str()?.to_lowercase(),
         ),
     };
+    // A link is followed only once its name is wanted.
     let mut names: Vec<String> = fs::read_dir(&folder)
         .ok()?
         .flatten()
-        .filter(|e| {
+        .filter_map(|e| Some((e.file_name().to_str()?.to_owned(), e)))
+        .filter(|(name, _)| name.to_lowercase().contains(&start))
+        .filter(|(_, e)| {
             e.file_type().is_ok_and(|kind| {
-                kind.is_file() || kind.is_symlink() && linked_file(roots, &e.path())
+                kind.is_file() || kind.is_symlink() && linked_file(roots, &e.path()).is_some()
             })
         })
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        .filter(|name| name.to_lowercase().contains(&start))
+        .map(|(name, _)| name)
         .collect();
     if names.is_empty() {
         return None;
@@ -163,17 +165,22 @@ fn walk(
                 if !skipped(&name) && !mounts.contains(&path) {
                     pending.push((path, None));
                 }
-            } else if kind.is_file() || kind.is_symlink() && linked_file(roots, &path) {
-                collect(root, path, name, needle, content, &mut found);
+            } else if kind.is_file() {
+                collect(root, path, name, needle, content, None, &mut found);
+            } else if kind.is_symlink() {
+                collect(root, path, name, needle, content, Some(roots), &mut found);
             }
         }
     }
     Ok((found, false))
 }
 
-/// Whether `link` leads to a file under the roots, as the tree opens it.
-fn linked_file(roots: &Roots, link: &Path) -> bool {
-    fs::canonicalize(link).is_ok_and(|target| roots.contains(&target) && target.is_file())
+/// The file under the roots `link` leads to, as the tree opens it: what
+/// is read in its place, so a link changed after the look is not followed.
+fn linked_file(roots: &Roots, link: &Path) -> Option<PathBuf> {
+    fs::canonicalize(link)
+        .ok()
+        .filter(|target| roots.contains(target) && target.is_file())
 }
 
 /// A folder a walk never enters: hidden, or what a build generates.
@@ -211,10 +218,17 @@ fn collect(
     name: String,
     needle: &str,
     content: bool,
+    // For a link, the roots its file must be under; it is followed only
+    // when its name matches or its text is to be read.
+    link: Option<&Roots>,
     found: &mut Vec<Match>,
 ) {
     let Some(path_text) = path.to_str() else {
         return;
+    };
+    let read = || match link {
+        Some(roots) => linked_file(roots, &path),
+        None => Some(path.clone()),
     };
     if !content {
         let relative = path
@@ -222,7 +236,7 @@ fn collect(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        if relative.to_lowercase().contains(needle) {
+        if relative.to_lowercase().contains(needle) && read().is_some() {
             found.push(Match {
                 path: path_text.into(),
                 name,
@@ -230,8 +244,9 @@ fn collect(
                 text: None,
             });
         }
-    } else if fs::metadata(&path).is_ok_and(|m| m.len() <= FILE_LIMIT)
-        && let Ok(file) = fs::File::open(&path)
+    } else if let Some(read) = read()
+        && fs::metadata(&read).is_ok_and(|m| m.len() <= FILE_LIMIT)
+        && let Ok(file) = fs::File::open(&read)
         && let Some(text) = read_text(file)
         && !text.contains('\0')
     {
