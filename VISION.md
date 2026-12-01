@@ -88,9 +88,10 @@ These come after Swarm is finished:
 - Windows terminals;
 - missions across devices;
 - moving files between devices;
-- an agent arranging the operator's view;
-- ChatGPT through MCP;
-- the phone.
+- an agent arranging the operator's view.
+
+There is no phone app. Any MCP client in the inner ring (ChatGPT, Grok,
+Claude, Gemini on the user's own subscriptions) reaches every command now.
 
 The data model is built for a fleet of machines from the start. Every resource
 is named by its node and a local id. So these can be added without rebuilding
