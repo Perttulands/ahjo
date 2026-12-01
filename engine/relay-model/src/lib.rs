@@ -5,6 +5,7 @@
 //! (ARCHITECTURE.md, rule 3); the relay engine reads, writes, validates
 //! and runs it.
 
+mod actor;
 mod agent;
 mod authoring;
 mod branches;
@@ -24,6 +25,7 @@ mod run_projection;
 mod sessions;
 mod vocabulary;
 
+pub use actor::{USER, actor_from, is_user, valid_actor};
 pub use agent::{
     SAVED_AGENT_SCHEMA, SavedAgent, SavedAgentUsage, SavedAgentUse, TrackRecordEntry,
     UnreadableSavedAgent,
@@ -40,7 +42,7 @@ pub use cards::{
     RelayInput, RelayOutput, Seat, SeatSettings, Step, Wire,
 };
 pub use comments::{
-    COMMENTS_SCHEMA, Comment, Comments, MAX_REPLY_BYTES, ON_RELAY, Reply, anchor_card, valid_author,
+    COMMENTS_SCHEMA, Comment, Comments, MAX_REPLY_BYTES, ON_RELAY, Reply, anchor_card,
 };
 pub use examples::{EXAMPLES, Example, example};
 pub use finding::{Code, Finding, Report};

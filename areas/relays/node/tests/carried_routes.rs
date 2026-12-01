@@ -58,7 +58,7 @@ async fn commands_restore_a_deleted_step_and_fence_notes_and_layout() {
         .call("relay_list_comments", json!({"relay":"demo"}))
         .await
         .unwrap();
-    let comment = json!({"relay":"demo","author":"human:test","text":"Keep this","etag":comments["comments"]["etag"]});
+    let comment = json!({"relay":"demo","author":"user","text":"Keep this","etag":comments["comments"]["etag"]});
     node.call("relay_comment", comment.clone()).await.unwrap();
     assert_eq!(
         node.call("relay_comment", comment).await.unwrap_err().code,
@@ -106,7 +106,7 @@ async fn default_gate_is_human_and_a_code_check_requires_code_kind() {
         tag,
     )
     .await;
-    assert_eq!(saved["gate"]["kinds"], json!(["human"]));
+    assert_eq!(saved["gate"]["kinds"], json!(["user"]));
     node.stop().await;
 }
 
@@ -175,12 +175,12 @@ async fn command_patch_uses_the_same_schema_and_stages_a_batch() {
             .contains("change at index 1: create_end: unknown field bogus"),
         "{error}"
     );
-    let after = edit(&node, "batch", json!({"rev":1,"updated_by":"human:ui","changes":[{"create_step":{"title":"Work"}},{"title":"Changed"}]}), tag).await;
+    let after = edit(&node, "batch", json!({"rev":1,"updated_by":"user","changes":[{"create_step":{"title":"Work"}},{"title":"Changed"}]}), tag).await;
     assert_eq!(after["relay"]["rev"], 2);
     assert_eq!(after["relay"]["title"], "Changed");
     assert_eq!(after["relay"]["step"][0]["title"], "Work");
     assert_eq!(after["layout"]["relay_rev"], 2);
-    assert_eq!(after["relay"]["updated_by"], "human:ui");
+    assert_eq!(after["relay"]["updated_by"], "user");
     node.stop().await;
 }
 

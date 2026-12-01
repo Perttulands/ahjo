@@ -31,13 +31,13 @@ fn pre(edit: &ahjo_relay_model::Edit) -> Precondition {
 fn revision_and_etag_fence_changes_and_noop() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let created = store.create_relay("work", "Work", "human:ui").unwrap();
+    let created = store.create_relay("work", "Work", "user").unwrap();
     let noop = store
         .patch(
             "work",
             pre(&created),
             RelayChange::Title("Work".into()),
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert_eq!(noop.etag, created.etag);
@@ -47,7 +47,7 @@ fn revision_and_etag_fence_changes_and_noop() {
             "work",
             pre(&created),
             RelayChange::Title("Next".into()),
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert_eq!(changed.relay.rev, 2);
@@ -57,7 +57,7 @@ fn revision_and_etag_fence_changes_and_noop() {
                 "work",
                 pre(&created),
                 RelayChange::Title("Stale".into()),
-                "human:ui"
+                "user"
             )
             .unwrap_err()
             .code
@@ -72,7 +72,7 @@ fn edit_preserves_comments_and_the_relay_symlink() {
     use std::os::unix::fs::symlink;
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let created = store.create_relay("work", "Work", "human:ui").unwrap();
+    let created = store.create_relay("work", "Work", "user").unwrap();
     let link = dir.0.join("relays/work.relay.toml");
     let target = dir.0.join("target.toml");
     let text = std::fs::read_to_string(&link)
@@ -92,7 +92,7 @@ fn edit_preserves_comments_and_the_relay_symlink() {
             "work",
             pre(&before),
             RelayChange::Title("Next".into()),
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert!(
@@ -111,7 +111,7 @@ fn edit_preserves_comments_and_the_relay_symlink() {
 fn create_nodes_with_default_shapes() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let mut edit = store.create_relay("work", "Work", "human:ui").unwrap();
+    let mut edit = store.create_relay("work", "Work", "user").unwrap();
     edit = store
         .patch(
             "work",
@@ -124,7 +124,7 @@ fn create_nodes_with_default_shapes() {
                 x: 10,
                 y: 20,
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     edit = store
@@ -137,7 +137,7 @@ fn create_nodes_with_default_shapes() {
                 formation: ahjo_relay_model::Formation::Orchestrated,
                 title: String::new(),
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     edit = store
@@ -155,7 +155,7 @@ fn create_nodes_with_default_shapes() {
                 check_value: String::new(),
                 files: vec![],
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     edit = store
@@ -168,7 +168,7 @@ fn create_nodes_with_default_shapes() {
                 y: 80,
                 outcome: ahjo_relay_model::EndOutcome::Unset,
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert_eq!(edit.relay.steps[0].seats.len(), 3);
@@ -190,7 +190,7 @@ fn create_nodes_with_default_shapes() {
             RelayChange::DeleteStep {
                 id: step_id.clone(),
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert!(edit.relay.steps.is_empty());
@@ -209,7 +209,7 @@ fn create_nodes_with_default_shapes() {
 fn every_save_is_kept_and_a_deleted_relay_takes_its_history_along() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let made = store.create_relay("work", "Work", "human:ui").unwrap();
+    let made = store.create_relay("work", "Work", "user").unwrap();
     let edit = store
         .patch(
             "work",
@@ -229,9 +229,7 @@ fn every_save_is_kept_and_a_deleted_relay_takes_its_history_along() {
     assert_eq!(history[1].updated_by, "agent:planner");
     assert!(history[0].ends.is_empty() && history[1].ends.len() == 1);
     store.delete_relay("work", pre(&edit)).unwrap();
-    store
-        .create_relay("work", "Work again", "human:ui")
-        .unwrap();
+    store.create_relay("work", "Work again", "user").unwrap();
     let again = store.relay_history("work").unwrap();
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].title, "Work again");
@@ -241,7 +239,7 @@ fn every_save_is_kept_and_a_deleted_relay_takes_its_history_along() {
 fn delete_archives_relay_layout_and_its_own_comments() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let edit = store.create_relay("work", "Work", "human:ui").unwrap();
+    let edit = store.create_relay("work", "Work", "user").unwrap();
     let edit = store
         .patch(
             "work",
@@ -252,7 +250,7 @@ fn delete_archives_relay_layout_and_its_own_comments() {
                 x: 1,
                 y: 2,
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     let saved_comments = store
@@ -262,7 +260,7 @@ fn delete_archives_relay_layout_and_its_own_comments() {
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "preserved".into(),
             },
         )
@@ -395,7 +393,7 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "hello".into(),
             },
         )
@@ -409,7 +407,7 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             "*",
             CommentPatch::Delete {
                 comment_id: comment.clone(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: id.clone(),
             },
         )
@@ -433,7 +431,7 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             &created.etag,
             CommentPatch::Edit {
                 comment_id: comment.clone(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: id.clone(),
                 text: "hello".into(),
             },
@@ -447,7 +445,7 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
             &noop.etag,
             CommentPatch::Delete {
                 comment_id: comment.clone(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: id,
             },
         )
@@ -916,7 +914,7 @@ fn judge_and_limit_edits_use_the_same_revision_path() {
     assert!(edit.relay.wires.is_empty());
     assert_eq!(
         edit.relay.gates[0].kinds,
-        [ahjo_relay_model::GateKind::Human]
+        [ahjo_relay_model::GateKind::User]
     );
     edit = store
         .patch(
@@ -1069,7 +1067,7 @@ fn removing_code_kind_clears_check_and_relative_files_are_refused() {
             pre(&edit),
             RelayChange::UpdateGate(GateUpdate {
                 id: gate,
-                kinds: Some(vec![ahjo_relay_model::GateKind::Human]),
+                kinds: Some(vec![ahjo_relay_model::GateKind::User]),
                 ..Default::default()
             }),
             "",
@@ -1347,7 +1345,7 @@ fn each_node_kind_round_trips_through_delete_and_restore() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Check".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: "Confirm".into(),
                 check: String::new(),
                 check_version: String::new(),
@@ -1521,7 +1519,7 @@ fn gate_fail_feedback_can_share_an_occupied_input_without_a_join() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Review".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: String::new(),
                 check: String::new(),
                 check_version: String::new(),
@@ -1646,7 +1644,7 @@ fn comments_refuse_missing_targets_large_replies_and_old_relay_ids() {
     let patch = |target: &str, text: String| CommentPatch::Add {
         kind: ahjo_relay_model::CommentKind::Change,
         on: target.into(),
-        by: "human:ui".into(),
+        by: "user".into(),
         text,
     };
     assert_eq!(
@@ -1754,7 +1752,7 @@ fn restore_port_refusals_preserve_revision_and_etag() {
 fn step_title_and_brief_commit_atomically() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let created = store.create_relay("work", "Work", "human:ui").unwrap();
+    let created = store.create_relay("work", "Work", "user").unwrap();
     let created = store
         .patch(
             "work",
@@ -1765,7 +1763,7 @@ fn step_title_and_brief_commit_atomically() {
                 x: 0,
                 y: 0,
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     let id = created.relay.steps[0].id.clone();
@@ -1784,7 +1782,7 @@ fn step_title_and_brief_commit_atomically() {
                     title: "New".into(),
                     brief: Some(bad)
                 },
-                "human:ui"
+                "user"
             )
             .is_err()
     );
@@ -1802,7 +1800,7 @@ fn step_title_and_brief_commit_atomically() {
                 title: "New".into(),
                 brief: Some(brief.clone()),
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     assert_eq!(changed.relay.rev, created.relay.rev + 1);
@@ -1891,7 +1889,7 @@ fn swapping_staffing_is_one_revision_and_reversible_across_steps() {
 fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let original = store.create_relay("work", "Original", "human:ui").unwrap();
+    let original = store.create_relay("work", "Original", "user").unwrap();
     let original = store
         .patch(
             "work",
@@ -1902,7 +1900,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
                 x: 10,
                 y: 20,
             },
-            "human:ui",
+            "user",
         )
         .unwrap();
     store
@@ -1912,7 +1910,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "original comments".into(),
             },
         )
@@ -1920,9 +1918,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
     std::fs::create_dir_all(dir.0.join("runs")).unwrap();
     std::fs::write(dir.0.join("runs/run_1.ndjson"), "retained history").unwrap();
     let deleted = store.delete_relay("work", pre(&original)).unwrap();
-    let current = store
-        .create_relay("work", "Replacement", "human:ui")
-        .unwrap();
+    let current = store.create_relay("work", "Replacement", "user").unwrap();
     store
         .patch_comments(
             "work",
@@ -1930,7 +1926,7 @@ fn deleted_relay_archives_can_be_listed_and_removed_without_touching_reused_slug
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "replacement comments".into(),
             },
         )
@@ -2060,7 +2056,7 @@ fn removing_an_archived_symlink_does_not_touch_its_target() {
 fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let original = store.create_relay("work", "Original", "human:ui").unwrap();
+    let original = store.create_relay("work", "Original", "user").unwrap();
     store
         .patch_comments(
             "work",
@@ -2068,7 +2064,7 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "legacy comment".into(),
             },
         )
@@ -2087,9 +2083,7 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
     assert_eq!(archived.len(), 1);
     assert!(archived[0].relay && archived[0].retained_comments && !archived[0].comments);
     // A replacement with a different relay ID does not own the old comments.
-    let replacement = store
-        .create_relay("work", "Replacement", "human:ui")
-        .unwrap();
+    let replacement = store.create_relay("work", "Replacement", "user").unwrap();
     assert!(store.relay_archives().unwrap()[0].retained_comments);
     let purged = store
         .remove_relay_archive("work", &removed.archive_id)
@@ -2106,7 +2100,7 @@ fn legacy_retained_comments_are_listed_only_for_the_matching_archived_relay() {
 fn legacy_comments_are_not_claimed_when_ownership_is_ambiguous_or_live() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let original = store.create_relay("work", "Original", "human:ui").unwrap();
+    let original = store.create_relay("work", "Original", "user").unwrap();
     store
         .patch_comments(
             "work",
@@ -2114,7 +2108,7 @@ fn legacy_comments_are_not_claimed_when_ownership_is_ambiguous_or_live() {
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "comments".into(),
             },
         )
@@ -2182,7 +2176,7 @@ fn orphaned_comment_archives_are_listed_and_removed() {
 fn deleting_refuses_unreadable_notes_without_archiving_the_relay() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let original = store.create_relay("work", "Original", "human:ui").unwrap();
+    let original = store.create_relay("work", "Original", "user").unwrap();
     std::fs::create_dir_all(dir.0.join("comments")).unwrap();
     let path = dir.0.join("comments/work.comments.toml");
     std::fs::write(&path, "not a valid comment file").unwrap();
@@ -2203,7 +2197,7 @@ fn deleting_refuses_unreadable_notes_without_archiving_the_relay() {
 fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_comments() {
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let old = store.create_relay("work", "Old", "human:ui").unwrap();
+    let old = store.create_relay("work", "Old", "user").unwrap();
     store
         .patch_comments(
             "work",
@@ -2211,7 +2205,7 @@ fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_comments() 
             CommentPatch::Add {
                 kind: ahjo_relay_model::CommentKind::Change,
                 on: "relay".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "older comments".into(),
             },
         )
@@ -2226,9 +2220,7 @@ fn deleting_a_replacement_does_not_archive_or_remove_older_unrelated_comments() 
         &live_comments,
     )
     .unwrap();
-    let replacement = store
-        .create_relay("work", "Replacement", "human:ui")
-        .unwrap();
+    let replacement = store.create_relay("work", "Replacement", "user").unwrap();
     let replacement_archive = store.delete_relay("work", pre(&replacement)).unwrap();
     assert!(live_comments.exists());
     let archives = store.relay_archives().unwrap();

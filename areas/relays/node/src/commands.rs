@@ -477,11 +477,7 @@ fn write(
 }
 
 fn comment_author(author: Option<&str>) -> String {
-    match author.unwrap_or_default().trim() {
-        "" => "agent:ahjo".into(),
-        name if name.starts_with("agent:") || name.starts_with("human:") => name.into(),
-        name => format!("agent:{name}"),
-    }
+    ahjo_relays_contract::actor_from(author.unwrap_or_default())
 }
 
 fn edit_layout(m: &Relays, args: LayoutEdit) -> Result<LayoutShown, Error> {

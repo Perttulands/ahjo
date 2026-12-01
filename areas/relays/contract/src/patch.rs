@@ -354,15 +354,15 @@ mod tests {
     #[test]
     fn a_single_edit_decodes_with_metadata_at_either_level() {
         for body in [
-            json!({"expected_rev":7,"updated_by":"human:ui","create_gate":{"title":"Review"}}),
-            json!({"create_gate":{"expected_rev":7,"updated_by":"human:ui","title":"Review"}}),
+            json!({"expected_rev":7,"updated_by":"user","create_gate":{"title":"Review"}}),
+            json!({"create_gate":{"expected_rev":7,"updated_by":"user","title":"Review"}}),
         ] {
             assert!(
                 matches!(decode(&body).unwrap(), RelayChange::CreateGate { title, .. } if title == "Review")
             );
             let request = decode_request(&body).unwrap();
             assert_eq!(request.rev, Some(7));
-            assert_eq!(request.updated_by, "human:ui");
+            assert_eq!(request.updated_by, "user");
             assert!(
                 matches!(request.changes, Changes::Single(change) if matches!(change.as_ref(), RelayChange::CreateGate { title, .. } if title == "Review"))
             );
@@ -422,13 +422,13 @@ mod tests {
         assert!(decode(&json!({"create_wire":{"join_if_occupied":"yes"}})).is_err());
     }
     #[test]
-    fn gate_without_kinds_defaults_to_human() {
+    fn gate_without_kinds_defaults_to_user() {
         let RelayChange::CreateGate { kinds, .. } =
             decode(&json!({"create_gate":{"title":"Signoff"}})).unwrap()
         else {
             panic!("expected gate")
         };
-        assert_eq!(kinds, [crate::GateKind::Human]);
+        assert_eq!(kinds, [crate::GateKind::User]);
     }
     #[test]
     fn restore_step_reads_the_stored_shape() {

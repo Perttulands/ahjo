@@ -336,7 +336,7 @@ pub struct Terminals {
     pub peek_left: Option<(Key, Point<Pixels>)>,
     pub launchers: Vec<Entity<Launcher>>,
     pub rail_search: Entity<TextField>,
-    pub send_note: Entity<TextField>,
+    pub send_message: Entity<TextField>,
     /// Send's list of sessions to send to.
     pub send_finder: Entity<ahjo_app_kit::widgets::finder::Finder>,
     /// The sessions Send sends to, in the order they were chosen.
@@ -446,7 +446,7 @@ impl Terminals {
         };
         let field = |cx: &mut Context<Self>, p: &str| cx.new(|cx| TextField::new(cx, p));
         let rail_search = field(cx, "Sessions…");
-        let send_note = cx.new(|cx| {
+        let send_message = cx.new(|cx| {
             TextField::new(cx, "Message to send")
                 .multiline()
                 .attachments()
@@ -512,7 +512,7 @@ impl Terminals {
             peek_left: None,
             launchers,
             rail_search,
-            send_note,
+            send_message,
             send_finder,
             send_targets: vec![],
             send: Default::default(),
@@ -592,7 +592,7 @@ impl Terminals {
         )
         .detach();
         cx.subscribe_in(
-            &self.send_note.clone(),
+            &self.send_message.clone(),
             window,
             |s, _, ev, window, cx| match ev {
                 FieldEvent::Submit => s.send_now(true, window, cx),
@@ -605,7 +605,7 @@ impl Terminals {
         )
         .detach();
         cx.subscribe_in(
-            &self.send_note.clone(),
+            &self.send_message.clone(),
             window,
             |s, _, ev: &field::AttachmentEvent, _, cx| {
                 s.send_clipboard(ev.0.clone(), cx);
@@ -1220,7 +1220,7 @@ impl Terminals {
             _ if self.send_targets.is_empty() && !self.send.new_agent => {
                 self.send_finder.read(cx).query.focus_handle(cx)
             }
-            _ => self.send_note.focus_handle(cx),
+            _ => self.send_message.focus_handle(cx),
         };
         let view = surface::view(self.me.clone(), name, cx);
         self.host

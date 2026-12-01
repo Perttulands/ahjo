@@ -2,24 +2,24 @@
 //! the drawer hands over, what the user is told became of it, and how
 //! wide it stands. A surface opens the drawer with a reference, the one line
 //! naming the object it was looking at; the reference is shown, not edited,
-//! because an edited reference names nothing. The note under it is the
+//! because an edited reference names nothing. The message under it is the
 //! user's. Files attached land on the target's node first, and their
-//! paths follow the note.
+//! paths follow the message.
 
 use crate::store::sessions::Key;
 use crate::store::sessions::Running;
 use ahjo_terminals_contract::{Outcome, Session};
 
-/// The message as the session receives it: the reference, the note, then
+/// What the session receives: the reference, the message, then
 /// the attached files' paths there, as CHROTE composes it.
-pub fn message(reference: Option<&str>, note: &str, files: &[String]) -> String {
+pub fn message(reference: Option<&str>, text: &str, files: &[String]) -> String {
     let mut parts = vec![];
     if let Some(line) = reference.map(str::trim).filter(|l| !l.is_empty()) {
         parts.push(line.to_string());
     }
-    let note = note.trim_end_matches('\n');
-    if !note.is_empty() {
-        parts.push(note.to_string());
+    let text = text.trim_end_matches('\n');
+    if !text.is_empty() {
+        parts.push(text.to_string());
     }
     if !files.is_empty() {
         let list: Vec<String> = files.iter().map(|p| format!("- {p}")).collect();
@@ -30,7 +30,7 @@ pub fn message(reference: Option<&str>, note: &str, files: &[String]) -> String 
 
 /// The reference as `target` receives it. A session handed over is named
 /// by a line (`session_reference`) for the agent that reads it; a shell
-/// would run that line as a command, so a shell gets the note alone. Any
+/// would run that line as a command, so a shell gets the message alone. Any
 /// other reference is the thing sent, and goes as it is.
 ///
 /// `anyway` is the user's Send anyway: the line goes to a shell too.
@@ -49,7 +49,7 @@ fn at_prompt(target: Option<&Session>) -> bool {
     target.is_some_and(|s| crate::store::sessions::running(s) == Running::Nothing)
 }
 
-/// The targets that would get the note without the line naming a session
+/// The targets that would get the message without the line naming a session
 /// (`reference_for`), by name.
 pub fn left_out(
     names_a_session: bool,
@@ -148,7 +148,7 @@ pub enum Landed {
 
 /// The drawer awaits `awaited` (node, request); `node` answered request
 /// `id` with `ok` and `session`, the new session's id (then a NUL and any
-/// note).
+/// message).
 pub fn landed(
     awaited: Option<&(String, u32)>,
     node: &str,
@@ -267,13 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn the_reference_comes_first_then_the_note_then_the_files() {
+    fn the_reference_comes_first_then_the_message_then_the_files() {
         assert_eq!(
             message(Some("path /srv/x.rs"), "look at this\n", &[]),
             "path /srv/x.rs\n\nlook at this"
         );
         assert_eq!(message(Some("library a/b"), "", &[]), "library a/b");
-        assert_eq!(message(None, "just a note", &[]), "just a note");
+        assert_eq!(message(None, "just a line", &[]), "just a line");
         assert_eq!(
             message(
                 Some("  "),
@@ -287,7 +287,7 @@ mod tests {
     /// A shell ran `session shell-one on landmass/wsl` as a command: the
     /// line naming a session goes to what reads it, never to a shell.
     #[test]
-    fn a_shell_gets_the_note_without_the_line_naming_a_session() {
+    fn a_shell_gets_the_message_without_the_line_naming_a_session() {
         let with = |command: &str| Session {
             command: Some(command.into()),
             ..Default::default()

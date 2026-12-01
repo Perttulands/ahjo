@@ -25,7 +25,7 @@ fn responses_read_back_with_their_empty_fields_left_out() {
         "context_paths": [], "inputs": [{"name": "brief", "kind": "text", "value": "hi"}],
         "outputs": [{"name": "plan", "kind": "text", "value": "done", "card_id": "fmn_a",
                      "port_id": "out", "attempt": 1}],
-        "event_count": 2, "started_by": "human:ui",
+        "event_count": 2, "started_by": "user",
         "started_at": "2026-11-11T00:00:00Z", "updated_at": "2026-11-11T00:00:01Z",
         "waiting_gates": [{"gate_id": "gte_a", "requested_seq": 2,
                           "requested_at": "2026-11-11T00:00:01Z"}],
@@ -42,7 +42,7 @@ fn responses_read_back_with_their_empty_fields_left_out() {
         "run_id": "run_a", "number": 1, "status": "blocked", "final": false,
         "relay_slug": "hello", "relay_id": "msn_a", "relay_rev": 2,
         "input_card_id": "inp_a", "issue": "", "event_count": 3, "resume_allowed": true,
-        "block_code": "limit_spent", "started_by": "human:ui",
+        "block_code": "limit_spent", "started_by": "user",
         "started_at": "2026-11-11T00:00:00Z", "updated_at": "2026-11-11T00:00:01Z",
         "input_excerpt": "hi", "outputs": [],
         "sessions": [{"session_name": "ahjo-a", "step_id": "fmn_a", "seat_id": "w1"}]
@@ -87,22 +87,22 @@ fn requests_read_back_whole() {
     let start = reads_back::<RunStart>(json!({
         "relay": "hello", "input_card_id": "inp_a", "step_id": "",
         "expected_rev": 2, "expected_etag": "abc", "cwd": "/work", "repository": "",
-        "base": "", "context_paths": [], "issue": "", "actor": "human:ui",
+        "base": "", "context_paths": [], "issue": "", "actor": "user",
         "inputs": {"brief": "hi"}, "request_id": "req_1"
     }));
     assert_eq!(start.known_machines, None);
     let resume = reads_back::<ResumeRequest>(json!({
         "mode": "redispatch", "take_fail": false, "grant": true, "pick_best": false,
-        "reason": "one more round", "actor": "human:ui"
+        "reason": "one more round", "actor": "user"
     }));
     assert_eq!(resume.mode, ResumeMode::Redispatch);
     let verdict = reads_back::<HumanVerdict>(json!({
         "requested_seq": 2, "verdict": "pass", "reason": "fine", "relayed_by": "",
-        "actor": "human:ui"
+        "actor": "user"
     }));
     assert_eq!(verdict.reason, "fine");
     reads_back::<HumanPick>(json!({
         "requested_seq": 2, "attempt": 1, "reason": "best", "relayed_by": "w1",
-        "actor": "human:ui"
+        "actor": "user"
     }));
 }

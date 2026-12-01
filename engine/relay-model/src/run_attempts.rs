@@ -215,7 +215,7 @@ pub struct AttemptOutput {
 }
 
 /// One gate evaluation of the attempt's output and the verdict it reached,
-/// or `pending` while it waits. `superseded` marks a human request a later
+/// or `pending` while it waits. `superseded` marks a user request a later
 /// evaluation replaced before anyone answered it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(rename_all = "snake_case")]

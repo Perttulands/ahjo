@@ -1888,7 +1888,7 @@ fn answerer(
                 .child(">_ check"),
         );
     }
-    if g.is_some_and(|g| g.kinds.contains(&GateKind::Human)) {
+    if g.is_some_and(|g| g.kinds.contains(&GateKind::User)) {
         who = who.child(
             div()
                 .flex()
@@ -2011,7 +2011,7 @@ fn gate_face(
     let wiring = gate_art::Wiring {
         pass: wired("pass"),
         fail: wired("fail"),
-        human: g.kinds.contains(&GateKind::Human),
+        user: g.kinds.contains(&GateKind::User),
     };
     let ink = gate_art::Ink {
         bg: rgb(t.bg),
@@ -2216,7 +2216,7 @@ pub(super) fn asks_you(relay: &Relay) -> bool {
     relay
         .gates
         .iter()
-        .any(|gate| gate.kinds.contains(&GateKind::Human))
+        .any(|gate| gate.kinds.contains(&GateKind::User))
 }
 
 impl RelaysPage {
@@ -2511,7 +2511,7 @@ fn new_step(kind: Formation, title: &str, x: i64, y: i64) -> RelayChange {
 fn new_gate(title: &str, x: i64, y: i64) -> RelayChange {
     RelayChange::CreateGate {
         title: title.into(),
-        kinds: vec![GateKind::Human],
+        kinds: vec![GateKind::User],
         criterion: String::new(),
         check: String::new(),
         check_version: String::new(),
@@ -2602,7 +2602,7 @@ mod tests {
     fn a_gate_counts_the_tries_of_the_step_it_sends_back_to() {
         let relay: Relay = serde_json::from_value(serde_json::json!({
             "step": [{"id": "fix", "input": [{"id": "in"}], "output": [{"id": "out"}]}],
-            "gate": [{"id": "review", "kinds": ["human"]}, {"id": "ship", "kinds": ["human"]}],
+            "gate": [{"id": "review", "kinds": ["user"]}, {"id": "ship", "kinds": ["user"]}],
             "end": [{"id": "held", "outcome": "rejected"}],
             "limit": [{"id": "three", "scope": "fix", "attempts": 3, "when_spent": "fail"}],
             "wire": [

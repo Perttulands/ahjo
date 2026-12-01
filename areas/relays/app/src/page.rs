@@ -1069,7 +1069,7 @@ impl RelaysPage {
             .unwrap_or("relay");
         let sent_text = text.clone();
         let sent_id = self.reply_id.clone();
-        let author = Some("human:ui".to_owned());
+        let author = Some(ahjo_relays_contract::USER.to_owned());
         let etag = Some(
             self.comments_etag
                 .clone()
@@ -1977,7 +1977,7 @@ impl RelaysPage {
                             let id = reply.id.clone();
                             let selected = id.clone();
                             let text = reply.text.clone();
-                            if reply.author == "human:ui" {
+                            if ahjo_relays_contract::is_user(&reply.author) {
                                 d = d.child(left(
                                     kit::button(
                                         &t,

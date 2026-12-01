@@ -312,7 +312,7 @@ fn designs_a_multi_gate_relay_and_shows_findings_on_the_canvas(cx: &mut TestAppC
         });
     }
     let doc = read();
-    assert_eq!(doc["gate"][1]["kinds"][0], "human");
+    assert_eq!(doc["gate"][1]["kinds"][0], "user");
     let selector = format!("validation-card-{}", doc["step"][0]["id"].as_str().unwrap());
     until(cx, "finding on a step card", |cx| has(cx, &selector));
 }

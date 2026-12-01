@@ -98,7 +98,7 @@ fn route_gaps(relay: &Relay, gate: &Gate) -> Vec<String> {
                     "a judge chain wired from its judge port through a step and back".to_owned(),
                 );
             }
-            GateKind::Judge | GateKind::Human => {}
+            GateKind::Judge | GateKind::User => {}
         }
     }
     gaps
@@ -248,7 +248,7 @@ pub fn input_card_findings(relay: &Relay) -> Vec<Finding> {
     findings
 }
 
-/// Human gates reached from a session-channel Input card cannot be served.
+/// User gates reached from a session-channel Input card cannot be served.
 pub fn unsupported_human_channels(relay: &Relay) -> Vec<Finding> {
     let reached: std::collections::HashSet<String> = relay
         .input_cards
@@ -256,8 +256,8 @@ pub fn unsupported_human_channels(relay: &Relay) -> Vec<Finding> {
         .filter(|card| card.human_channel == HumanChannel::Session)
         .flat_map(|card| graph::reachable(relay, &card.id))
         .collect();
-    relay.gates.iter().filter(|gate| reached.contains(&gate.id) && gate.kinds.contains(&GateKind::Human))
-        .map(|gate| Finding::new(Code::UnsupportedHumanChannel, &gate.id, format!("human gate {:?} uses a session channel, which is not supported; set the Input card channel to notify", gate.id)))
+    relay.gates.iter().filter(|gate| reached.contains(&gate.id) && gate.kinds.contains(&GateKind::User))
+        .map(|gate| Finding::new(Code::UnsupportedHumanChannel, &gate.id, format!("user gate {:?} uses a session channel, which is not supported; set the Input card channel to notify", gate.id)))
         .collect()
 }
 
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn several_steps_may_feed_a_gate_that_a_judge_or_you_decide() {
         let gathered = [("a:out", "gate:in"), ("b:out", "gate:in")];
-        let human = relay(vec![GateKind::Human], &gathered);
+        let human = relay(vec![GateKind::User], &gathered);
         assert!(wire_findings(&human).is_empty());
         assert!(route_gaps(&human, &human.gates[0]).is_empty());
         let code = relay(vec![GateKind::Code], &gathered);
@@ -357,7 +357,7 @@ mod tests {
             [("a:out", "gate:in"), ("other:pass", "gate:in")],
             [("a:out", "b:in"), ("other:pass", "b:in")],
         ] {
-            let findings = wire_findings(&relay(vec![GateKind::Human], &mixed));
+            let findings = wire_findings(&relay(vec![GateKind::User], &mixed));
             assert_eq!(findings.len(), 1, "{mixed:?}");
             assert_eq!(findings[0].code, Code::DuplicateInputProducer);
         }

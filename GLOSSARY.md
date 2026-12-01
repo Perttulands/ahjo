@@ -36,9 +36,9 @@ The seat whose agent leads the others in an orchestrated step.
 _Avoid_: controller
 
 **Gate kind**:
-Who decides a gate: the user (`human`), a judge (`judge`) or a code check
+Who decides a gate: the user (`user`), a judge (`judge`) or a code check
 (`code`). Only the user or a judge can pick.
-_Avoid_: step (as a gate kind)
+_Avoid_: step, human (as a gate kind)
 
 **Limit**:
 A card that caps a step's or a whole run's attempts, seconds or tokens.
@@ -123,6 +123,6 @@ switch away. It loads only from the folder it was opened in.
 _Avoid_: preview, prototype view
 
 **Send**:
-Send to Session: handing a reference and a note to one or more sessions, from
-the panel.
+Send to Session: handing a reference, a message and attached files to one or
+more sessions, from the panel.
 _Avoid_: drawer, Send drawer

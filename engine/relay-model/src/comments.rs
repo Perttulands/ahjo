@@ -16,7 +16,7 @@ use ahjo_core::Error;
 
 use crate::CommentKind;
 
-pub const COMMENTS_SCHEMA: i64 = 5;
+pub const COMMENTS_SCHEMA: i64 = 6;
 /// What a remark on the relay itself is on.
 pub const ON_RELAY: &str = "relay";
 /// The most one reply may say.
@@ -53,7 +53,7 @@ pub struct Comment {
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub struct Reply {
     pub id: String,
-    /// `human:<name>` or `agent:<name>`.
+    /// `user` or `agent:<name>`.
     pub author: String,
     #[serde(deserialize_with = "timestamp")]
     pub created_at: String,
@@ -121,9 +121,9 @@ impl Comments {
                         reply.id
                     )));
                 }
-                if !valid_author(&reply.author) {
+                if !crate::valid_actor(&reply.author) {
                     return Err(invalid(format!(
-                        "reply {:?} is by {:?}, which is not human:<name> or agent:<name>",
+                        "reply {:?} is by {:?}, which is not user or agent:<name>",
                         reply.id, reply.author
                     )));
                 }
@@ -217,19 +217,6 @@ pub fn anchor_card(on: &str) -> &str {
     on.split_once(':').map_or(on, |(card, _)| card)
 }
 
-/// `human:` or `agent:`, then a letter or digit and letters, digits or `._@-`.
-pub fn valid_author(author: &str) -> bool {
-    let Some(name) = author
-        .strip_prefix("human:")
-        .or_else(|| author.strip_prefix("agent:"))
-    else {
-        return false;
-    };
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && chars.all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
-}
-
 /// An RFC 3339 time with an offset, written as a TOML datetime or a string.
 fn timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     #[derive(Deserialize)]
@@ -262,7 +249,7 @@ fn optional_timestamp<'de, D: Deserializer<'de>>(
 mod tests {
     use super::*;
 
-    const COMMENTS: &str = r#"schema = 5
+    const COMMENTS: &str = r#"schema = 6
 relay_id = "rel_a"
 rev = 1
 updated_at = "2026-09-09T00:00:00Z"
@@ -285,7 +272,7 @@ on = "stp_plan"
 
 [[comment.reply]]
 id = "rpl_2"
-author = "human:ui"
+author = "user"
 created_at = 2026-09-10T08:00:00+03:00
 edited_at = 2026-09-10T09:00:00Z
 text = "This step"
@@ -297,7 +284,7 @@ on = "stp_plan"
 
 [[comment.reply]]
 id = "rpl_3"
-author = "human:ui"
+author = "user"
 created_at = 2026-09-10T08:00:00+03:00
 text = "Also this"
 
@@ -327,14 +314,14 @@ resolves = true
     #[test]
     fn comments_refuse_bad_entries() {
         for (from, to) in [
-            ("author = \"agent:archon\"", "author = \"user\""),
+            ("author = \"agent:archon\"", "author = \"human:ui\""),
             ("id = \"rpl_2\"", "id = \"rpl_1\""),
             ("id = \"cmt_2\"", "id = \"rpl_1\""),
             (
                 "created_at = 2026-09-10T08:10:00+03:00",
                 "created_at = \"yesterday\"",
             ),
-            ("schema = 5", "schema = 4"),
+            ("schema = 6", "schema = 5"),
             (
                 "kind = \"change\"\non = \"stp_plan\"",
                 "kind = \"thread\"\non = \"stp_plan\"",

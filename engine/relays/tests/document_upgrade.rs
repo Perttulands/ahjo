@@ -96,6 +96,43 @@ fn backup(path: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn the_user_and_their_gates_are_named_user_from_schema_8() {
+    let (root, store) = fixture();
+    let path = root.join("relays/old.relay.toml");
+    let saved = r#"schema = 7
+id = "msn_old"
+slug = "old"
+title = "Old"
+rev = 3
+updated_by = "human:ui" # who saved it
+
+[[gate]]
+id = "gate_review"
+title = "Review"
+kinds = ["code", "human"] # both
+"#;
+    std::fs::write(&path, saved).unwrap();
+    let relay = store.read_relay("old").unwrap();
+    assert_eq!(relay.updated_by, "user");
+    assert_eq!(
+        relay.gates[0].kinds,
+        [
+            ahjo_relay_model::GateKind::Code,
+            ahjo_relay_model::GateKind::User
+        ]
+    );
+    let upgraded = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        upgraded.contains("updated_by = \"user\" # who saved it"),
+        "{upgraded}"
+    );
+    assert!(
+        upgraded.contains("kinds = [\"code\", \"user\"] # both"),
+        "{upgraded}"
+    );
+}
+
+#[test]
 fn removes_obsolete_fresh_setting_from_saved_relays() {
     let (root, store) = fixture();
     let path = root.join("relays/old.relay.toml");
@@ -131,7 +168,7 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
     let relay = store.relay_edit("old").unwrap();
     let layout = store.layout_edit("old").unwrap();
     let notes = store.comments_edit("old").unwrap();
-    assert_eq!(relay.relay.schema, 7);
+    assert_eq!(relay.relay.schema, 8);
     assert_eq!(
         relay.relay.input_cards[0].input_hint,
         "The inputCard text is a value"
@@ -141,15 +178,18 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
     assert_eq!(
         relay.relay.gates[0].kinds,
         [
-            ahjo_relay_model::GateKind::Human,
+            ahjo_relay_model::GateKind::User,
             ahjo_relay_model::GateKind::Judge
         ]
     );
     assert_eq!(relay.relay.limits[0].warn_seconds, Some(10));
     assert_eq!(layout.layout.schema, 4);
     assert_eq!(layout.layout.cards[0].x, 42);
-    assert_eq!(notes.comments.schema, 5);
+    assert_eq!(relay.relay.updated_by, "agent:alice");
+    assert_eq!(notes.comments.schema, 6);
+    assert_eq!(notes.comments.updated_by, "user");
     let comment = &notes.comments.comments[0];
+    assert_eq!(comment.replies[0].author, "user");
     assert_eq!(
         (comment.kind, comment.on.as_str()),
         (CommentKind::Change, "fmn_work")
@@ -252,7 +292,7 @@ connection = [{ id = "edge", from = "fmn_work:out", to = "end_done:in" }]
     std::fs::write(&marker, hex::encode(Sha256::digest(RELAY.as_bytes()))).unwrap();
 
     let relay = store.relay_edit("old").unwrap();
-    assert_eq!(relay.relay.schema, 7);
+    assert_eq!(relay.relay.schema, 8);
     assert_eq!(relay.relay.steps[0].id, "fmn_work");
     assert_eq!(
         relay.relay.steps[0].formation,
@@ -266,7 +306,7 @@ connection = [{ id = "edge", from = "fmn_work:out", to = "end_done:in" }]
     assert_eq!(
         relay.relay.gates[0].kinds,
         [
-            ahjo_relay_model::GateKind::Human,
+            ahjo_relay_model::GateKind::User,
             ahjo_relay_model::GateKind::Judge
         ]
     );
@@ -309,7 +349,7 @@ fn concurrent_readers_upgrade_once_and_keep_the_original_backup() {
         }
         for worker in workers {
             let relay = worker.join().unwrap();
-            assert_eq!(relay.schema, 7);
+            assert_eq!(relay.schema, 8);
             assert_eq!(relay.id, "msn_old");
         }
     });
@@ -317,7 +357,7 @@ fn concurrent_readers_upgrade_once_and_keep_the_original_backup() {
     assert!(
         std::fs::read_to_string(path)
             .unwrap()
-            .contains("schema = 7")
+            .contains("schema = 8")
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -549,7 +589,7 @@ rounds = 3
     std::fs::write(&path, old).unwrap();
 
     let relay = store.read_relay("old").unwrap();
-    assert_eq!(relay.schema, 7);
+    assert_eq!(relay.schema, 8);
     assert_eq!(relay.steps[0].node, "builder/linux");
     assert_eq!(relay.limits[0].attempts, Some(3));
     assert_eq!(relay.limits[0].scope, "fmn_work");

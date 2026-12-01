@@ -1,4 +1,4 @@
-//! Validate human requests and their recorded decisions before routing.
+//! Validate user requests and their recorded decisions before routing.
 use crate::RunEvent;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -32,7 +32,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "human verdict does not answer the pending request",
+                        "user verdict does not answer the pending request",
                     ));
                 }
             }
@@ -48,7 +48,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                 if !routed.insert(seq) || seq >= event.seq {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "human request was routed more than once or out of order",
+                        "user request was routed more than once or out of order",
                     ));
                 }
                 let request = events
@@ -61,7 +61,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                     .ok_or_else(|| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
-                            "human verdict names an invalid request",
+                            "user verdict names an invalid request",
                         )
                     })?;
                 let answer = events
@@ -80,7 +80,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                     .ok_or_else(|| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
-                            "human gate route has no recorded decision",
+                            "user gate route has no recorded decision",
                         )
                     })?;
                 // A pick carries the picked attempt's input, not the request's.
@@ -91,7 +91,7 @@ pub(crate) fn validate(events: &[RunEvent]) -> io::Result<()> {
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "human gate route contradicts its recorded request or decision",
+                        "user gate route contradicts its recorded request or decision",
                     ));
                 }
             }
@@ -129,7 +129,7 @@ pub(crate) fn route(
             continue;
         };
         if crate::run_pick::is_pick(request) {
-            crate::run_pick::route_human(c, id, control, relay, events, request, answer)?;
+            crate::run_pick::route_user(c, id, control, relay, events, request, answer)?;
             return Ok(true);
         }
         let verdict = answer
@@ -169,7 +169,7 @@ pub(crate) fn route(
                 }
             }
         }
-        per_kind.insert("human".into(), verdict.into());
+        per_kind.insert("user".into(), verdict.into());
         data["per_kind"] = per_kind.into();
         data["routed_edges"] = crate::graph::outgoing_from_port(relay, &answer.gate_id, verdict)
             .map(|edge| edge.id.clone())

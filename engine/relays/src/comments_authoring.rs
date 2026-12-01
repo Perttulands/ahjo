@@ -71,7 +71,7 @@ impl Store {
             | CommentPatch::Edit { text, .. } => text.trim().is_empty(),
             CommentPatch::Delete { .. } => false,
         };
-        if !ahjo_relay_model::valid_author(by) || blank {
+        if !ahjo_relay_model::valid_actor(by) || blank {
             return Err(Error::new(
                 "invalid_comment_patch",
                 "invalid author or empty text",

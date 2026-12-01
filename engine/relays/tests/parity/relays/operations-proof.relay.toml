@@ -1,6 +1,6 @@
 # Historical archon-2fb proving relay from 2026-09-06. Its briefs target that task.
 # For current Archon operation use docs/CONTRACT.md; adapt before running.
-schema = 7
+schema = 8
 id = "brd_operations_proof"
 slug = "operations-proof"
 title = "Standalone operations proof"
@@ -58,7 +58,7 @@ id = "fmn_integrator"
 formation = "solo"
 title = "Integrator"
 [step.brief]
-goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Integrate the preceding reviewer findings into docs/standalone-operations.md, the only source file you may edit. Check the final guide against the coordinator and CLI source. Fix concrete errors; preserve useful concise instructions. Do not execute example commands that create sessions or alter runtime state. In your routed output give a short file-level receipt and say which reviewer findings changed the guide, and whether this handoff earned its overhead. The parent will independently verify the file before the human gate."
+goal = "You are a bounded seat in the archon-2fb proving relay. The parent owns the Bead. Read the owning Bead and repository instructions. No Git operations, tmux operations, service changes, new agents, or changes outside your named file. Source documentation must be host-neutral, with no actual local paths, socket values, credentials, native session IDs, or run data. Follow the output and completion contract below. Keep your work bounded to this turn. Integrate the preceding reviewer findings into docs/standalone-operations.md, the only source file you may edit. Check the final guide against the coordinator and CLI source. Fix concrete errors; preserve useful concise instructions. Do not execute example commands that create sessions or alter runtime state. In your routed output give a short file-level receipt and say which reviewer findings changed the guide, and whether this handoff earned its overhead. The parent will independently verify the file before the user gate."
 issue = "archon-2fb"
 [[step.input]]
 id = "port_integrator_in"
@@ -77,7 +77,7 @@ effort = "medium"
 [[gate]]
 id = "gate_user"
 title = "User verdict"
-kinds = ["human"]
+kinds = ["user"]
 criterion = "The operations guide is usable and this producer-reviewer-integrator handoff is worth keeping. The user must enter pass or fail after inspecting the guide and relay evidence."
 
 [[end]]

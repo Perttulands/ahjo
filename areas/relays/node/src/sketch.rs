@@ -127,11 +127,7 @@ fn sketch(m: &Relays, id: &str, steps: &[String], about: &str, actor: &str) -> R
             CommentPatch::Add {
                 kind: CommentKind::Annotation,
                 on: wire::ON_RELAY.into(),
-                by: if actor.starts_with("human:") {
-                    "human:ui".into()
-                } else {
-                    actor.into()
-                },
+                by: ahjo_relays_contract::actor_from(actor),
                 text: about.trim_end().into(),
             },
         )?;

@@ -69,7 +69,7 @@ relay_enum! {
     pub enum GateKind {
         Code => "code",
         Judge => "judge",
-        Human => "human",
+        User => "user",
     }
 }
 

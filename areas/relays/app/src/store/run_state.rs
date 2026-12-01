@@ -242,7 +242,7 @@ pub fn project(events: &[RunEvent]) -> Projection {
 
 /// The gates waiting for a verdict, oldest first: a request waits until a
 /// verdict on its gate, a newer evaluation of it, or the run's end.
-pub fn open_human_gates(events: &[RunEvent]) -> Vec<String> {
+pub fn open_user_gates(events: &[RunEvent]) -> Vec<String> {
     let mut open: Vec<String> = vec![];
     for e in sorted(events) {
         let gate = if e.gate_id.is_empty() {
@@ -320,7 +320,7 @@ pub fn points(run: &Run) -> Vec<Point> {
             .unwrap_or_default()
     };
     let waiting_ids: Vec<String> = if run.waiting_gates.is_empty() {
-        open_human_gates(&run.events)
+        open_user_gates(&run.events)
     } else {
         run.waiting_gates
             .iter()
@@ -418,7 +418,7 @@ pub fn points(run: &Run) -> Vec<Point> {
                 .filter(|e| e.kind != "run_canceled")
                 .cloned()
                 .collect();
-            let node = open_human_gates(&before)
+            let node = open_user_gates(&before)
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| latest(CardState::Canceled));
@@ -610,7 +610,7 @@ mod tests {
             gate(1, "human_input_requested", "g"),
             gate(2, "human_verdict_recorded", "g"),
         ];
-        assert!(open_human_gates(&events).is_empty());
+        assert!(open_user_gates(&events).is_empty());
         let mut run = test_run("canceled");
         run.events = vec![
             ev(1, "card_started", "a"),

@@ -16,7 +16,7 @@ fn relay() -> String {
         )
         .replace("to = \"end_done:in\"", "to = \"gate_review:in\"");
     format!(
-        "{source}\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"human\"]\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_feedback\"\nfrom = \"gate_review:fail\"\nto = \"fmn_work:port_in\"\n"
+        "{source}\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_feedback\"\nfrom = \"gate_review:fail\"\nto = \"fmn_work:port_in\"\n"
     )
 }
 fn start() -> Served<()> {

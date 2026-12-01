@@ -1,7 +1,7 @@
 # The shape of the user's review-before-desk relay (ahjo-biq dogfood,
 # 2026-11-20), rebuilt with command steps: no step has a seat. The tests
 # put fakes of ui-check and desk in the run's folder.
-schema = 7
+schema = 8
 id = "rel_review_before_desk"
 slug = "review-before-desk"
 title = "Review before desk"

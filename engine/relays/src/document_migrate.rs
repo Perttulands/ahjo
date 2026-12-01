@@ -112,6 +112,15 @@ pub(crate) fn upgrade_document(
                 upgrade_to_comments(document.as_table_mut(), relay_created)?;
                 5
             }
+            (DocumentKind::Relay, 7) => {
+                rename_gate_kind(document.as_table_mut(), "human", "user")?;
+                name_the_user(document.as_table_mut(), "updated_by");
+                8
+            }
+            (DocumentKind::Comments, 5) => {
+                upgrade_comment_authors(document.as_table_mut())?;
+                6
+            }
             _ => {
                 return Err(Error::new(
                     "unsupported_schema",
@@ -428,6 +437,37 @@ fn upgrade_to_comments(
         notes.insert("comment", Item::ArrayOfTables(array));
     }
     Ok(())
+}
+
+/// The user was `human:<name>` until relay schema 8 and comments schema 6.
+pub(crate) fn is_old_user(actor: &str) -> bool {
+    actor.starts_with("human:")
+}
+
+/// Names the user `user` in `field`, where it named them the old way.
+fn name_the_user(table: &mut dyn TableLike, field: &str) {
+    if let Some(value) = table.get_mut(field).and_then(Item::as_value_mut)
+        && value.as_str().is_some_and(is_old_user)
+    {
+        replace_keeping_format(value, ahjo_relay_model::USER);
+    }
+}
+
+/// Every reply the user wrote, and the last change they made, name them `user`.
+fn upgrade_comment_authors(comments: &mut dyn TableLike) -> Result<(), Error> {
+    name_the_user(comments, "updated_by");
+    let Some(all) = comments.get_mut("comment") else {
+        return Ok(());
+    };
+    for_table_array(all, &mut |comment| {
+        if let Some(replies) = comment.get_mut("reply") {
+            for_table_array(replies, &mut |reply| {
+                name_the_user(reply, "author");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
 }
 
 /// Renames a gate kind in every gate, refusing a gate that names both.

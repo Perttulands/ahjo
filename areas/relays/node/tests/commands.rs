@@ -290,7 +290,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
     let change = &command_schema("relay_edit")["properties"]["change"];
     let vocabulary: &[(&str, &[&str])] = &[
         ("formation", &["", "solo", "peer", "orchestrated"]),
-        ("kinds", &["code", "judge", "human"]),
+        ("kinds", &["code", "judge", "user"]),
         ("outcome", &["", "done", "rejected"]),
         ("kind", &["", "text", "file", "folder"]),
         ("human_channel", &["", "notify", "session"]),
@@ -791,14 +791,25 @@ async fn gate_and_abort_commands_act_on_pending_runs() {
             );
         }
     }
-    let ledger = Ledger::new(node.dir().join("relays/runs/run_abort.ndjson"), "run_abort");
-    ledger.create(event("run_started")).unwrap();
-    assert_eq!(
-        node.call("run_abort", json!({"run":"run_abort"}))
-            .await
-            .unwrap()["run"]["status"],
-        "canceled"
-    );
+    // An abort records whoever aborted, and no reason it was not given.
+    for (id, actor, expected) in [
+        ("run_abort", None, "agent:ahjo"),
+        ("run_abort_agent", Some("writer"), "agent:writer"),
+        ("run_abort_user", Some("user"), "user"),
+    ] {
+        let ledger = Ledger::new(node.dir().join(format!("relays/runs/{id}.ndjson")), id);
+        ledger.create(event("run_started")).unwrap();
+        assert_eq!(
+            node.call("run_abort", json!({"run":id, "actor":actor}))
+                .await
+                .unwrap()["run"]["status"],
+            "canceled"
+        );
+        let events = ledger.read().unwrap();
+        let canceled = events.iter().find(|e| e.kind == "run_canceled").unwrap();
+        assert_eq!(canceled.actor, expected);
+        assert_eq!(canceled.data["reason"], "");
+    }
     node.stop().await;
 }
 
@@ -1063,15 +1074,15 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
     )
     .await
     .unwrap();
-    let notes = node.dir().join("relays/comments/archived.comments.toml");
-    assert!(!notes.exists());
+    let comments = node.dir().join("relays/comments/archived.comments.toml");
+    assert!(!comments.exists());
     node.call(
         "relay_comment",
         json!({"relay":"archived","text":"Replacement comment"}),
     )
     .await
     .unwrap();
-    assert!(notes.exists());
+    assert!(comments.exists());
     let run_dir = node.dir().join("relays/runs");
     std::fs::create_dir_all(&run_dir).unwrap();
     std::fs::write(run_dir.join("keep-history"), "unrelated run").unwrap();
@@ -1090,7 +1101,7 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
         "Replacement"
     );
     assert!(
-        std::fs::read_to_string(&notes)
+        std::fs::read_to_string(&comments)
             .unwrap()
             .contains("Replacement comment")
     );
@@ -1115,7 +1126,8 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     )
     .await
     .unwrap();
-    let on = |target: &str, text: &str| json!({"relay":"ship","on":target,"text":text,"author":"human:ui"});
+    let on =
+        |target: &str, text: &str| json!({"relay":"ship","on":target,"text":text,"author":"user"});
     node.call("relay_annotate", on("", "Ship it\nby Friday"))
         .await
         .unwrap();
@@ -1164,7 +1176,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     assert_eq!(read["wires"][0]["wire"], "Plan -> Build");
     assert_eq!(
         read["wires"][0]["comments"][0]["replies"][0]["author"],
-        "human:ui"
+        "user"
     );
 
     // Two comments on one step: a reply keeps the first open, resolving
@@ -1207,7 +1219,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     // A later reply opens it again.
     node.call(
         "relay_reply",
-        json!({"relay":"ship","comment_id":tests,"text":"One more thing","author":"human:ui"}),
+        json!({"relay":"ship","comment_id":tests,"text":"One more thing","author":"user"}),
     )
     .await
     .unwrap();

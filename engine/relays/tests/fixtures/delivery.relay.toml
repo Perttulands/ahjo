@@ -1,5 +1,5 @@
 # Import the companion delivery.notes.toml into .archon/notes/.
-schema = 7
+schema = 8
 id = "brd_delivery"
 slug = "delivery"
 title = "Delivery"

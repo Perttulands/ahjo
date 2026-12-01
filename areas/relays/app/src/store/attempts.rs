@@ -279,7 +279,7 @@ pub fn verdict_headline(v: &AttemptVerdict, waiting: &HashSet<String>) -> String
         "fail" => outcome_word(Outcome::Fail),
         other => other,
     };
-    let decider = if v.decided_by.starts_with("human:") {
+    let decider = if ahjo_relays_contract::is_user(&v.decided_by) {
         "you"
     } else {
         ""
@@ -297,7 +297,7 @@ pub fn picker_words(decided_by: &str, title_of: impl Fn(&str) -> String) -> Stri
     match decided_by {
         "" => String::new(),
         "ahjo" => "the only candidate".into(),
-        d if d.starts_with("human:") => "you".into(),
+        d if ahjo_relays_contract::is_user(d) => "you".into(),
         d => match title_of(d) {
             t if t.is_empty() || t == d => "the judge".into(),
             t => t,
@@ -373,10 +373,10 @@ mod tests {
         .unwrap()
     }
     fn verdict(gate: &str, verdict: &str, pending: bool) -> AttemptVerdict {
-        serde_json::from_value(serde_json::json!({"gate_id":gate,"gate_title":"Review","evaluation_seq":1,"verdict":verdict,"decided_by":"human:ui","pending":pending,"reason":{"text":"","bytes":0},"evidence":[]})).unwrap()
+        serde_json::from_value(serde_json::json!({"gate_id":gate,"gate_title":"Review","evaluation_seq":1,"verdict":verdict,"decided_by":"user","pending":pending,"reason":{"text":"","bytes":0},"evidence":[]})).unwrap()
     }
     fn make_pick() -> AttemptPick {
-        serde_json::from_value(serde_json::json!({"gate_id":"gate","seq":1,"reason":{"text":"","bytes":0},"decided_by":"human:ui","candidates":[],"trigger":""})).unwrap()
+        serde_json::from_value(serde_json::json!({"gate_id":"gate","seq":1,"reason":{"text":"","bytes":0},"decided_by":"user","candidates":[],"trigger":""})).unwrap()
     }
     fn attempt(n: i64, status: &str, v: &str) -> StepAttempt {
         serde_json::from_value(serde_json::json!({"attempt":n,"status":status,"started_seq":1,"started_at":"","outputs":[output()],"verdicts": if v.is_empty() { vec![] } else { vec![verdict("gate",v,false)] }})).unwrap()

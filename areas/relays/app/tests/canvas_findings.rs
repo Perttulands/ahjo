@@ -20,7 +20,7 @@ fn start() -> Served<()> {
             .replace("Clean delivery", "Delivery with findings")
             .replace("agent = \"builder\"", "agent = \"\"")
             .replace("harness = \"openai-codex\"", "harness = \"\"")
-            .replace("kinds = [\"human\"]", "kinds = [\"code\"]")
+            .replace("kinds = [\"user\"]", "kinds = [\"code\"]")
             + "\n[[wire]]\nid = \"edge_duplicate\"\nfrom = \"inp_start:out\"\nto = \"gate_review:in\"\n[[wire]]\nid = \"edge_dangling\"\nfrom = \"step_work:out\"\nto = \"missing:in\"\n";
         std::fs::write(folder.join("findings.relay.toml"), invalid).unwrap();
         Started::new(node, ())

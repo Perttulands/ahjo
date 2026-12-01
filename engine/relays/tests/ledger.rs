@@ -58,7 +58,7 @@ fn a_truncated_or_wrong_identity_ledger_is_never_projected() {
 }
 
 #[test]
-fn projection_sanitizes_private_data_and_tracks_human_requests() {
+fn projection_sanitizes_private_data_and_tracks_user_requests() {
     let path = scratch();
     let ledger = Ledger::new(&path, "run_test");
     let mut start = event("run_started");

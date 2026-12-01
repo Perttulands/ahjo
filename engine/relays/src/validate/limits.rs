@@ -101,7 +101,7 @@ fn card_name(relay: &Relay, id: &str) -> String {
 }
 
 /// Why a card cannot do what its when_spent asks: best needs a step whose
-/// selecting gate a judge or a human decides, so someone can pick.
+/// selecting gate a judge or the user decides, so someone can pick.
 fn when_spent_problem(relay: &Relay, limit: &Limit, name: &str) -> Option<String> {
     if limit.when_spent != WhenSpent::Best {
         return None;

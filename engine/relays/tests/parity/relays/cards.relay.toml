@@ -1,5 +1,5 @@
 # Parity fixture: several Input cards, human channels and reference files.
-schema = 7
+schema = 8
 id = "msn_cards"
 slug = "cards"
 title = "Cards"
@@ -35,7 +35,7 @@ effort = "low"
 [[gate]]
 id = "gate_h"
 title = "Sign-off"
-kinds = ["human"]
+kinds = ["user"]
 files = ["/nonexistent/ahjo-64/criteria.md"]
 
 [[end]]

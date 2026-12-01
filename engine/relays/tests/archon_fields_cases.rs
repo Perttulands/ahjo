@@ -161,12 +161,12 @@ fn gate_rejects_bad_kinds_and_checks_without_mutation() {
     let path = dir.0.join("relays/gate.relay.toml");
     let before = std::fs::read(&path).unwrap();
     let error = serde_json::from_value::<ahjo_relay_model::GateUpdate>(serde_json::json!({
-        "id": id, "kinds": ["human", "robot"]
+        "id": id, "kinds": ["user", "robot"]
     }))
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("robot") && error.contains("code") && error.contains("human"),
+        error.contains("robot") && error.contains("code") && error.contains("user"),
         "{error}"
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -182,7 +182,7 @@ fn gate_rejects_bad_kinds_and_checks_without_mutation() {
         (
             ahjo_relay_model::GateUpdate {
                 id: id.clone(),
-                kinds: Some(vec![ahjo_relay_model::GateKind::Human]),
+                kinds: Some(vec![ahjo_relay_model::GateKind::User]),
                 check: Some("output_contains".into()),
                 ..Default::default()
             },
@@ -388,7 +388,7 @@ fn repeated_node_type_port_and_judge_edits_keep_bytes_and_check_etags() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Gate".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: "".into(),
                 check: "".into(),
                 check_version: "".into(),

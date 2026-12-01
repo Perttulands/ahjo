@@ -60,9 +60,9 @@ struct Walk<'a> {
     steps: Vec<StepAttempts>,
     index: HashMap<String, usize>,
     /// Each gate's latest evaluation still waiting on its verdict, and
-    /// whether it asked a human.
+    /// whether it asked the user.
     open: HashMap<String, (At, bool)>,
-    /// Each human request's evaluation, by request seq.
+    /// Each user request's evaluation, by request seq.
     asked: HashMap<u64, At>,
     /// Steps a pick settled: a resume carries none of their attempts on.
     picking: HashMap<String, bool>,
@@ -353,7 +353,7 @@ impl Walk<'_> {
         self.open.insert(gate, (at, false));
     }
 
-    fn human_answer(&mut self, event: &RunEvent) {
+    fn user_answer(&mut self, event: &RunEvent) {
         let requested = event.data.get("requested_seq").and_then(Value::as_u64);
         let Some(at) = requested.and_then(|seq| self.asked.get(&seq)).cloned() else {
             return;
@@ -532,7 +532,7 @@ pub fn project_attempts(
                         walk.asked.insert(event.seq, at.clone());
                     }
                 }
-                "human_verdict_recorded" => walk.human_answer(event),
+                "human_verdict_recorded" => walk.user_answer(event),
                 "pick_started" => walk.pick_started(event),
                 "gate_verdict" => walk.gate_verdict(event),
                 "run_blocked" | "run_failed" | "run_canceled" => walk.stopped(event),

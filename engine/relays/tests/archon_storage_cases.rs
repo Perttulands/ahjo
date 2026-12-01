@@ -215,7 +215,7 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
         text: text.into(),
     };
     let one = store
-        .patch_comments("remarks", "*", add("human:one", "First"))
+        .patch_comments("remarks", "*", add("user", "First"))
         .unwrap()
         .edit;
     let two = store
@@ -226,7 +226,7 @@ fn comments_append_in_order_and_stale_writers_do_not_clobber() {
     let before = std::fs::read(&path).unwrap();
     assert_eq!(
         store
-            .patch_comments("remarks", &one.etag, add("human:one", "Stale"))
+            .patch_comments("remarks", &one.etag, add("user", "Stale"))
             .unwrap_err()
             .code
             .as_str(),
@@ -284,7 +284,7 @@ fn invalid_layout_blocks_every_paired_node_create_and_delete() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Review".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: "".into(),
                 check: "".into(),
                 check_version: "".into(),
@@ -321,7 +321,7 @@ fn invalid_layout_blocks_every_paired_node_create_and_delete() {
         },
         RelayChange::CreateGate {
             title: "New".into(),
-            kinds: vec![ahjo_relay_model::GateKind::Human],
+            kinds: vec![ahjo_relay_model::GateKind::User],
             criterion: "".into(),
             check: "".into(),
             check_version: "".into(),
@@ -375,7 +375,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             CommentPatch::Add {
                 kind: CommentKind::Change,
                 on: target.clone(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 text: "Map first".into(),
             },
         )
@@ -450,7 +450,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
             &deleted.etag,
             CommentPatch::Delete {
                 comment_id: comment,
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: human,
             },
         )
@@ -528,7 +528,7 @@ fn empty_and_populated_inline_node_arrays_are_editable() {
     store.create_relay("inline", "Inline", "").unwrap();
     let path = dir.0.join("relays/inline.relay.toml");
     let raw = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, format!("{raw}step = []\ngate = [{{ id = 'gate_existing', title = 'Review', kinds = ['human'] }}]\nwire = []\n")).unwrap();
+    std::fs::write(&path, format!("{raw}step = []\ngate = [{{ id = 'gate_existing', title = 'Review', kinds = ['user'] }}]\nwire = []\n")).unwrap();
     let edit = store.relay_edit("inline").unwrap();
     let edit = store
         .patch(
@@ -676,7 +676,7 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
             &comments.etag,
             CommentPatch::Edit {
                 comment_id: "cmt_a".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: "nte_a".into(),
                 text: "After".into(),
             },
@@ -690,7 +690,7 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
             &comments.etag,
             CommentPatch::Delete {
                 comment_id: "cmt_a".into(),
-                by: "human:ui".into(),
+                by: "user".into(),
                 reply_id: "nte_a".into(),
             },
         )

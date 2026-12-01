@@ -373,10 +373,7 @@ fn pick(m: &Relays, args: RunPick) -> Result<DecisionRecorded, Error> {
 }
 
 fn decision_actor(actor: Option<String>) -> String {
-    match actor.as_deref().unwrap_or_default().trim() {
-        "" => "agent:ahjo".into(),
-        actor => actor.into(),
-    }
+    ahjo_relays_contract::actor_from(actor.as_deref().unwrap_or_default())
 }
 
 fn resume(m: &Relays, args: RunResume) -> Result<RunChanged, Error> {
@@ -389,7 +386,7 @@ fn resume(m: &Relays, args: RunResume) -> Result<RunChanged, Error> {
             grant: args.grant,
             pick_best: args.pick_best,
             reason: args.reason.unwrap_or_default(),
-            actor: args.actor.unwrap_or_default(),
+            actor: decision_actor(args.actor),
         },
     )?;
     Ok(RunChanged {
@@ -400,9 +397,9 @@ fn resume(m: &Relays, args: RunResume) -> Result<RunChanged, Error> {
 
 fn abort(m: &Relays, args: RunAbort) -> Result<RunChanged, Error> {
     let id = required(&args.run, "run")?;
-    let actor = args.actor.as_deref().unwrap_or("agent:ahjo");
-    let reason = args.reason.as_deref().unwrap_or("user abort");
-    let run = m.coordinator.abort(id, actor, reason)?;
+    let actor = decision_actor(args.actor);
+    let reason = args.reason.as_deref().unwrap_or_default();
+    let run = m.coordinator.abort(id, &actor, reason)?;
     Ok(RunChanged {
         node: m.node.clone(),
         run: state(&run),

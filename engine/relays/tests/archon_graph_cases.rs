@@ -450,7 +450,7 @@ fn changing_gate_kinds_detaches_judge_without_touching_layout() {
                 id: gate.clone(),
                 kinds: Some(vec![
                     ahjo_relay_model::GateKind::Code,
-                    ahjo_relay_model::GateKind::Human,
+                    ahjo_relay_model::GateKind::User,
                 ]),
                 ..Default::default()
             }),
@@ -470,7 +470,7 @@ fn changing_gate_kinds_detaches_judge_without_touching_layout() {
             RelayChange::UpdateGate(ahjo_relay_model::GateUpdate {
                 id: gate,
                 kinds: Some(vec![
-                    ahjo_relay_model::GateKind::Human,
+                    ahjo_relay_model::GateKind::User,
                     ahjo_relay_model::GateKind::Judge,
                 ]),
                 ..Default::default()
@@ -512,7 +512,7 @@ fn join_feeds_a_gates_one_input_from_steps_only_and_rejects_stale_writes() {
                 pre(&edit),
                 RelayChange::CreateGate {
                     title: title.into(),
-                    kinds: vec![ahjo_relay_model::GateKind::Human],
+                    kinds: vec![ahjo_relay_model::GateKind::User],
                     criterion: "".into(),
                     check: "".into(),
                     check_version: "".into(),
@@ -597,7 +597,7 @@ fn feedback_rewire_and_join_undo_preserve_pushback_exception() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Review".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: "".into(),
                 check: "".into(),
                 check_version: "".into(),
@@ -816,7 +816,7 @@ fn restore_refuses_missing_foreign_and_occupied_wires_and_bad_nodes() {
         (
             RestoredCard::Gate(Gate {
                 id: "gate_new".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 check_value: "PASS".into(),
                 ..Default::default()
             }),
@@ -894,7 +894,7 @@ fn judge_chain_extends_its_return_and_refuses_occupied_inputs() {
             pre(&edit),
             RelayChange::CreateGate {
                 title: "Review".into(),
-                kinds: vec![ahjo_relay_model::GateKind::Human],
+                kinds: vec![ahjo_relay_model::GateKind::User],
                 criterion: "".into(),
                 check: "".into(),
                 check_version: "".into(),

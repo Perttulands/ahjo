@@ -755,7 +755,7 @@ pub(crate) enum PickAction {
 
 /// Go on with the first unsettled pick whose gate is not busy: the only
 /// candidate is taken without a picker; otherwise the gate's judge chain
-/// picks, on a thread, and a human gate asks the user.
+/// picks, on a thread, and a user gate asks the user.
 pub(crate) fn advance(
     context: &crate::run_gate::GateContext<'_>,
     running: &std::collections::HashSet<String>,
@@ -802,9 +802,9 @@ pub(crate) fn advance(
             spawn_judges(context, gate.clone(), started.clone(), input, keys);
             return Ok(PickAction::Judging(gate.id.clone()));
         }
-        if !gate.kinds.contains(&ahjo_relay_model::GateKind::Human) {
+        if !gate.kinds.contains(&ahjo_relay_model::GateKind::User) {
             return Err(invalid(&format!(
-                "gate {:?} has no judge or human to pick",
+                "gate {:?} has no judge or user to pick",
                 gate.id
             )));
         }
@@ -983,7 +983,7 @@ impl Judging<'_> {
         match parse_pick(&final_text, attempts, steps) {
             Ok(mut choice) => {
                 choice.decided_by = judge;
-                if gate.kinds.contains(&ahjo_relay_model::GateKind::Human) {
+                if gate.kinds.contains(&ahjo_relay_model::GateKind::User) {
                     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
                     let details = details(c, id, &events, started)?;
                     let input = pick_input(id, relay, gate, started, &details);
@@ -1013,7 +1013,7 @@ impl Judging<'_> {
 }
 
 /// Route the user's recorded pick of a pending pick request.
-pub(crate) fn route_human(
+pub(crate) fn route_user(
     c: &Coordinator,
     id: &str,
     control: &Control,
@@ -1060,7 +1060,7 @@ pub(crate) fn route_human(
     )
 }
 
-/// The candidates a pending human pick request asks among, each as its step
+/// The candidates a pending user pick request asks among, each as its step
 /// and attempt; `None` when the request asks for a verdict.
 pub(crate) fn request_candidates(request: &RunEvent) -> Option<Vec<(String, i64)>> {
     let pick = request.data.get("pick")?;
@@ -1116,7 +1116,7 @@ impl Coordinator {
             ));
         }
         let actor = if pick.actor.is_empty() {
-            "human:ui".to_owned()
+            crate::DEFAULT_ACTOR.to_owned()
         } else {
             pick.actor.clone()
         };
@@ -1145,12 +1145,12 @@ impl Coordinator {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
-                    "human gate request is no longer pending",
+                    "user gate request is no longer pending",
                 ));
             }
             let request = (events.iter())
                 .find(|e| e.seq == pick.requested_seq)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "human gate request"))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "user gate request"))?;
             let Some(candidates) = request_candidates(request) else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

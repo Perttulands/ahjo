@@ -8,7 +8,7 @@ on Windows, and putting main on the user's machine.
 Work that runs in parallel goes to lanes: one agent owns one outcome end to
 end. A lane's brief stands on its own and names:
 
-- the outcome and why, in the user's words where he gave them;
+- the outcome and why, in the user's words where they gave them;
 - what is known (files, commits, beads) and what is ruled out;
 - the kit elements to use, so the lane extends the kit rather than its page;
 - the stop conditions (`AGENTS.md`, Stop before building), and that a lane
@@ -37,9 +37,9 @@ It builds the commit's node (in `~/.cache/ahjo-dev/try`) and Windows apps
 (in `C:\Users\pertt\ahjo-try`), never the deploy builds, starts a scratch
 node on a free port from 7350 with its own tmux server (sessions `shell`,
 `agent`, `build`, `protos`), files and brain, and a fake desk, then Swarm, Desk and
-Brain on his desktop with settings, logs and caches in a scratch
-`%APPDATA%` and `%LOCALAPPDATA%` (his theme and size are copied, nothing of
-his is written). Each `--page` is what `ahjo view open` takes, a `--path`
+Brain on the user's desktop with settings, logs and caches in a scratch
+`%APPDATA%` and `%LOCALAPPDATA%` (their theme and size are copied, nothing of
+theirs is written). Each `--page` is what `ahjo view open` takes, a `--path`
 relative to the scratch files; `--app` limits the apps. The screenshots,
 `swarm-<page>.png`, `desk.png` and `brain.png`, go to the folder it prints,
 with the build and node logs. It stops only what it started, by process
@@ -50,7 +50,7 @@ A journey is walked with `--step`s, run in Swarm in order after the
 pages: `open` (as `--page`), `click <x> <y>` at the pixels of the last
 screenshot, `type <text>`, `key enter|escape|tab|...` and `shot <name>`
 (`swarm-<name>.png`). Clicks and keys are posted to the scratch window
-alone, never through his keyboard or mouse. They carry no Alt or Ctrl, so
+alone, never through their keyboard or mouse. They carry no Alt or Ctrl, so
 a chord runs from the Keys panel: click Keys at the tab bar's right, then
 its row. Take a first try's screenshot to find the coordinates:
 
@@ -95,9 +95,9 @@ on its own. After Open in its Windows app, `launched <name>` finds the
 program that took the newest copy (by its command line, by what holds the
 copy open, an Explorer window on it, or else a packaged app or Windows'
 Open with started since the copy was made) and says whether the copy is
-as large as the file. It closes nothing: he works on this desktop, so the
+as large as the file. It closes nothing: the user works on this desktop, so the
 handler (name, pid, start time) is only reported and stays open. A
-packaged app such as Media Player gets no path, and while his session is
+packaged app such as Media Player gets no path, and while their session is
 locked shows no window. The apps' copies go to the run's own
 `TEMP`:
 
@@ -106,9 +106,9 @@ skills/change-ahjo/try-windows <commit> --app swarm --page 'files --path media/o
   --step 'wait 2' --step 'click 652 224' --step 'launched odd.avi'
 ```
 
-His desktop sees little: each window shows on his main screen for about
+Their desktop sees little: each window shows on their main screen for about
 30 ms before it is moved right of every screen, without taking focus, and
-has a taskbar button while the try runs. A second Swarm beside his is
+has a taskbar button while the try runs. A second Swarm beside theirs is
 fine: the apps hold no lock or single-instance check.
 
 ## Upgrade the user's node
@@ -195,7 +195,7 @@ menu and a taskbar pin start the same app the same way. `install.json` beside th
 (`http://127.0.0.1:7310/`), so they update themselves like the laptop's: after
 an upgrade with `--windows-apps`, each app shows Update in its top bar when the
 node hands out another build, and the user presses it. Do not copy builds
-over them or close his windows to deploy. Their settings are in `%APPDATA%\Ahjo`: `app.json`
+over them or close their windows to deploy. Their settings are in `%APPDATA%\Ahjo`: `app.json`
 (Swarm, naming the node `http://127.0.0.1:7310`) and `desk.json` (Desk) and `brain.json` (Brain, which kept them in
 `%APPDATA%\ahjo-brain\settings.json` until ahjo-ctz: its first start, or
 the install script, carries that file over and removes it once the new one is
@@ -207,7 +207,7 @@ place and backtrace; the `.pdb` files in `C:\Users\pertt\ahjo-build\target\relea
 Windows programs are not on this host's `PATH`; `W=/mnt/c/Windows/System32`.
 
 WSL runs in Windows session 0, where a started window never shows. To start
-an app on his desktop (only when he asks), use a one-off scheduled task, then delete it:
+an app on the user's desktop (only when they ask), use a one-off scheduled task, then delete it:
 
 ```sh
 $W/schtasks.exe /Create /F /TN ahjo-swarm-start /SC ONCE /ST 23:59 /IT /TR "C:\Users\pertt\AppData\Local\Ahjo\ahjo-swarm.exe"

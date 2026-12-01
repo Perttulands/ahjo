@@ -246,7 +246,7 @@ fn picked(step: &str) -> Vec<(String, i64, bool, bool)> {
 
 #[test]
 fn you_pick_one_of_two_sibling_drafts_and_only_it_reaches_the_run_branch() {
-    let race = Race::start("[\"human\"]", true, "");
+    let race = Race::start("[\"user\"]", true, "");
     let waiting = race.settle();
     let gate = &waiting.waiting_gates[0];
     assert_eq!(gate.gate_id, "gate_pick", "{}", race.ledger());
@@ -313,7 +313,7 @@ fn a_judge_picks_among_sibling_drafts_by_step() {
 
 #[test]
 fn a_folder_run_publishes_only_the_picked_siblings_files() {
-    let race = Race::start("[\"human\"]", false, "");
+    let race = Race::start("[\"user\"]", false, "");
     let waiting = race.settle();
     let gate = &waiting.waiting_gates[0];
     assert_eq!(race.draft(), "original", "{}", race.ledger());

@@ -2749,7 +2749,7 @@ fn pasted_attachment_reaches_the_node_and_session(cx: &mut TestAppContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
     cx.update(|window, cx| {
         page.update(cx, |p, cx| {
-            ahjo_app_kit::widgets::field::focus(&p.send_note, window, cx);
+            ahjo_app_kit::widgets::field::focus(&p.send_message, window, cx);
         })
     });
     cx.simulate_keystrokes("ctrl-v");
@@ -3473,19 +3473,20 @@ fn a_terminal_clicked_beside_send_takes_the_keys_and_send_keeps_its_draft(cx: &m
     };
     let (_shell, cx, settings) = open_with_alpha(&running, "send-beside", cx);
     let page = PAGE.with(|p| p.borrow().clone()).unwrap();
-    let note =
-        |cx: &mut VisualTestContext| page.read_with(cx, |p, cx| p.send_note.read(cx).text.clone());
+    let typed = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, cx| p.send_message.read(cx).text.clone())
+    };
     click(cx, "window-send-0".into());
     until(cx, "the Send drawer", |cx| {
         cx.debug_bounds("send-go").is_some()
     });
     cx.update(|window, cx| {
         page.update(cx, |p, cx| {
-            ahjo_app_kit::widgets::field::focus(&p.send_note, window, cx)
+            ahjo_app_kit::widgets::field::focus(&p.send_message, window, cx)
         })
     });
     cx.simulate_input("half a thought");
-    assert_eq!(note(cx), "half a thought");
+    assert_eq!(typed(cx), "half a thought");
     let body = page
         .read_with(cx, |p, _| p.geo.borrow()[0].body)
         .expect("alpha's window");
@@ -3501,11 +3502,11 @@ fn a_terminal_clicked_beside_send_takes_the_keys_and_send_keeps_its_draft(cx: &m
         cx.debug_bounds("send-go").is_some(),
         "Escape in the terminal is the program's: Send stays open"
     );
-    assert_eq!(note(cx), "half a thought", "the draft is kept");
+    assert_eq!(typed(cx), "half a thought", "the draft is kept");
     let blank = send_blank(cx);
     cx.simulate_click(blank, Modifiers::none());
     cx.simulate_input(", finished");
-    assert_eq!(note(cx), "half a thought, finished");
+    assert_eq!(typed(cx), "half a thought, finished");
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
@@ -3914,7 +3915,7 @@ fn send_goes_to_every_session_marked(cx: &mut TestAppContext) {
         })
     };
     until(cx, "aimed at alpha", |cx| aimed(cx) == ["alpha"]);
-    // The note has the keyboard; Tab goes to the finder.
+    // The message has the keyboard; Tab goes to the finder.
     cx.simulate_keystrokes("tab");
     cx.simulate_input("bta");
     cx.simulate_keystrokes("tab");
@@ -4139,7 +4140,9 @@ fn alt_enter_sends_anyway_from_the_message(cx: &mut TestAppContext) {
         cx.debug_bounds("send-anyway").is_some()
     });
     let typing = |cx: &mut VisualTestContext| {
-        page.update_in(cx, |p, window, cx| p.send_note.read(cx).is_focused(window))
+        page.update_in(cx, |p, window, cx| {
+            p.send_message.read(cx).is_focused(window)
+        })
     };
     assert!(typing(cx), "the message has the keyboard");
     cx.simulate_keystrokes("alt-enter");

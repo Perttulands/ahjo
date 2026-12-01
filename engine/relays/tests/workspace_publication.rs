@@ -187,7 +187,7 @@ fn blocked_or_canceled_attempts_preserve_their_work_and_only_canceled_removes_th
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(5));
             }
-            c.abort(&id, "human:test", "stop").unwrap();
+            c.abort(&id, "user", "stop").unwrap();
         }
         let p = wait(&c, &id);
         assert_eq!(
@@ -270,12 +270,12 @@ impl Executor for Locking {
     }
 }
 #[test]
-fn failed_publication_does_not_request_a_human_verdict() {
+fn failed_publication_does_not_request_a_user_verdict() {
     let root = Scratch::new();
     let settings = setup(&root);
     std::fs::write(
         root.0.join("relays/hello.relay.toml"),
-        gated_relay("kinds = [\"human\"]"),
+        gated_relay("kinds = [\"user\"]"),
     )
     .unwrap();
     let c = Coordinator::open(&root.0, settings, Box::new(Locking)).unwrap();
@@ -307,7 +307,7 @@ fn failed_publication_does_not_request_a_human_verdict() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(turns(&root, &id).len(), 1);
-    c.abort(&id, "human:test", "stop").unwrap();
+    c.abort(&id, "user", "stop").unwrap();
     assert!(turns(&root, &id).is_empty());
 }
 

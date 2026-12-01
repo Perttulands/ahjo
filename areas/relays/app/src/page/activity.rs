@@ -24,8 +24,10 @@ pub(super) struct ActivityUi {
 
 /// Who wrote or changed something, as the panel names them.
 fn who(author: &str) -> String {
+    if ahjo_relays_contract::is_user(author) {
+        return "You".into();
+    }
     match author.split_once(':') {
-        Some(("human", "ui")) => "You".into(),
         Some((_, name)) if !name.is_empty() => name.replace(['-', '_'], " "),
         _ if author.is_empty() => "Someone".into(),
         _ => author.into(),

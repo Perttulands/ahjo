@@ -3,8 +3,9 @@ use crate::{Effort, Harness};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Schema 2 renamed `notes` to `track_record`; the upgrade rewrites older files.
-pub const SAVED_AGENT_SCHEMA: i64 = 2;
+/// Schema 2 renamed `notes` to `track_record`; schema 3 names the user `user`
+/// in it. The upgrade rewrites older files.
+pub const SAVED_AGENT_SCHEMA: i64 = 3;
 
 /// A saved agent: an agent setup kept for reuse.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -26,6 +27,7 @@ pub struct SavedAgent {
 #[serde(default, deny_unknown_fields)]
 pub struct TrackRecordEntry {
     pub at: String,
+    /// `user` or `agent:<name>`.
     pub by: String,
     pub text: String,
 }

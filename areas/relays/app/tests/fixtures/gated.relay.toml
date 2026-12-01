@@ -1,4 +1,4 @@
-schema = 7
+schema = 8
 id = "msn_gated"
 slug = "gated"
 title = "Gated"
@@ -31,7 +31,7 @@ effort = "medium"
 [[gate]]
 id = "gate_review"
 title = "Review"
-kinds = ["human"]
+kinds = ["user"]
 [[end]]
 id = "end_done"
 title = "Done"

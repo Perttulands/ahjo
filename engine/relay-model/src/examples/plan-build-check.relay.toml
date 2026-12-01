@@ -1,4 +1,4 @@
-schema = 7
+schema = 8
 id = "rel_example"
 slug = "plan-build-check"
 title = "Plan, build, check"

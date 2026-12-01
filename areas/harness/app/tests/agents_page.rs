@@ -46,8 +46,8 @@ fn start() -> Running {
                 node.call(
                     "agent_edit",
                     json!({"agent":"custom", "etag":created["etag"], "track_record":[
-                        {"at":"2026-11-19T12:00:00Z", "by":"human:ui", "text":"Older note"},
-                        {"at":"2026-11-20T12:00:00Z", "by":"human:ui", "text":"Newer note"}
+                        {"at":"2026-11-19T12:00:00Z", "by":"user", "text":"Older note"},
+                        {"at":"2026-11-20T12:00:00Z", "by":"user", "text":"Newer note"}
                     ]}),
                 )
                 .await

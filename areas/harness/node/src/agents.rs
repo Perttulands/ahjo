@@ -98,11 +98,7 @@ impl Service {
     }
 
     fn record(&self, input: RecordSavedAgent, node: String) -> Result<EditedSavedAgent, Error> {
-        let by = match input.by.unwrap_or_default().trim() {
-            "" => "agent:ahjo".to_owned(),
-            name if name.starts_with("agent:") || name.starts_with("human:") => name.to_owned(),
-            name => format!("agent:{name}"),
-        };
+        let by = ahjo_relay_model::actor_from(&input.by.unwrap_or_default());
         let edit = self.store.record(&input.agent, &by, &input.text)?;
         Ok(EditedSavedAgent {
             node,

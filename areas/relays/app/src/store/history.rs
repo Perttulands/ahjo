@@ -223,7 +223,7 @@ pub fn diff(before: &Relay, after: &Relay) -> Vec<Line> {
                     let who = |k: &[GateKind]| {
                         k.iter()
                             .map(|k| match k {
-                                GateKind::Human => "you",
+                                GateKind::User => "you",
                                 GateKind::Judge => "a judge",
                                 GateKind::Code => "code",
                             })
@@ -360,7 +360,7 @@ mod tests {
     }
 
     const BEFORE: &str = r#"
-schema = 7
+schema = 8
 id = "msn_x"
 slug = "x"
 title = "X"
@@ -413,9 +413,9 @@ title = "Ship"
                 &format!("rev = {rev}\nupdated_by = \"{by}\"\nupdated_at = \"{when}\""),
             ))
         };
-        let mut second = at(2, "human:ui", "2026-11-18T09:05:00Z");
+        let mut second = at(2, "user", "2026-11-18T09:05:00Z");
         second.steps[0].seats[0].effort = ahjo_relays_contract::Effort::High;
-        let mut third = at(3, "human:ui", "2026-11-18T09:09:00Z");
+        let mut third = at(3, "user", "2026-11-18T09:09:00Z");
         third.steps[0].seats[0].effort = ahjo_relays_contract::Effort::Low;
         let all = changes(&[
             at(1, "agent:planner", "2026-11-18T09:00:00Z"),

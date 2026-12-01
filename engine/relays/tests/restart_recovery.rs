@@ -355,7 +355,7 @@ fn a_seat_gone_while_the_node_was_down_waits_for_the_user() {
     c.resume(
         &id,
         ResumeRequest {
-            actor: "human:ui".into(),
+            actor: "user".into(),
             ..Default::default()
         },
     )
@@ -422,7 +422,7 @@ fn a_block_the_restart_did_not_cause_still_waits_for_the_user() {
     ahjo_relay_engine::Ledger::new(node.root.0.join("runs").join(format!("{id}.ndjson")), &id)
         .append(RunEvent {
             kind: "run_resumed".into(),
-            actor: "human:ui".into(),
+            actor: "user".into(),
             timestamp: "2026-11-30T00:00:00Z".into(),
             data: json!({"resume_mode":"reattach"})
                 .as_object()
@@ -462,7 +462,7 @@ fn an_abort_the_node_stop_overtook_waits_for_the_user() {
     });
     let aborting = {
         let (c, id) = (c.clone(), id.clone());
-        std::thread::spawn(move || c.abort(&id, "human:ui", "not needed"))
+        std::thread::spawn(move || c.abort(&id, "user", "not needed"))
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     while !node.agent.aborting.load(Ordering::Acquire) {
@@ -480,7 +480,7 @@ fn an_abort_the_node_stop_overtook_waits_for_the_user() {
         .rev()
         .find(|e| e.kind == "run_blocked")
         .unwrap();
-    assert_eq!(block.data["aborted_by"], "human:ui");
+    assert_eq!(block.data["aborted_by"], "user");
 
     let c = node.start();
     std::thread::sleep(Duration::from_millis(200));
@@ -490,7 +490,7 @@ fn an_abort_the_node_stop_overtook_waits_for_the_user() {
         !c.notifications(&id).unwrap().is_empty(),
         "the user is told"
     );
-    c.abort(&id, "human:ui", "not needed").unwrap();
+    c.abort(&id, "user", "not needed").unwrap();
     assert_eq!(c.run(&id).unwrap().status, "canceled");
     assert_eq!(node.dispatches(&id), 1);
 }
@@ -513,7 +513,7 @@ fn a_run_an_older_node_stopped_waits_for_the_user() {
     ledger
         .append(RunEvent {
             kind: "run_resumed".into(),
-            actor: "human:ui".into(),
+            actor: "user".into(),
             timestamp: "2026-11-30T00:00:00Z".into(),
             data: json!({"resume_mode":"reattach"})
                 .as_object()

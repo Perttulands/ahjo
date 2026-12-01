@@ -14,7 +14,6 @@ const GAP: f32 = 6.;
 const STICKY_SMALL: f32 = 10.5;
 const PIN: f32 = 16.;
 const PIN_MIN: f32 = 16.;
-const AUTHOR: &str = "human:ui";
 
 #[derive(Default)]
 pub(super) struct CommentsUi {
@@ -71,21 +70,13 @@ fn byline(t: &Theme, reply: &Reply, done: bool) -> Div {
         )
         .child(when(reply))
 }
+/// Whether an agent wrote it, and the name its reply shows.
 fn author(value: &str) -> (bool, String) {
-    let (prefix, name) = value.split_once(':').unwrap_or((value, ""));
-    if prefix == "agent" {
-        (true, if name.is_empty() { "agent" } else { name }.into())
-    } else {
-        (
-            false,
-            if name.is_empty() || name == "ui" {
-                "you"
-            } else {
-                name
-            }
-            .into(),
-        )
+    if ahjo_relays_contract::is_user(value) {
+        return (false, "you".into());
     }
+    let name = value.strip_prefix("agent:").unwrap_or(value);
+    (true, if name.is_empty() { "agent" } else { name }.into())
 }
 fn when(reply: &Reply) -> String {
     let timestamp =
@@ -181,7 +172,7 @@ impl RelaysPage {
                 .items_center()
                 .gap(px(GAP))
                 .child(byline(t, reply, done).flex_1());
-            if reply.author == AUTHOR && !open {
+            if ahjo_relays_contract::is_user(&reply.author) && !open {
                 let (id, text) = (reply.id.clone(), reply.text.clone());
                 let selector = format!("flow-reply-edit-{}", reply.id);
                 head = head.child(
@@ -591,7 +582,7 @@ impl RelaysPage {
                 .border_color(row_edge)
                 .child(byline(t, reply, done).text_size(px(CARD_SMALL * z)))
                 .child(reply.text.clone());
-            if reply.author == AUTHOR {
+            if ahjo_relays_contract::is_user(&reply.author) {
                 let edit_selector = format!("canvas-reply-edit-{}", reply.id);
                 let delete_selector = format!("canvas-reply-delete-{}", reply.id);
                 row = row.child(div().flex()

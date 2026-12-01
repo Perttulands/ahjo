@@ -55,7 +55,7 @@ pub(crate) fn advance(
     } = context;
     for gate in &relay.gates {
         if stopped
-            && !(gate.kinds.len() == 1 && gate.kinds[0] == ahjo_relay_model::GateKind::Human)
+            && !(gate.kinds.len() == 1 && gate.kinds[0] == ahjo_relay_model::GateKind::User)
             && !(drain_gates.contains(&gate.id) && replay.evaluating.contains_key(&gate.id))
         {
             continue;
@@ -309,12 +309,12 @@ pub(crate) fn settle_gate(
         input,
         result,
     } = settlement;
-    let kind =
-        if result.verdict == "pass" && gate.kinds.contains(&ahjo_relay_model::GateKind::Human) {
-            "human_input_requested"
-        } else {
-            "gate_verdict"
-        };
+    let kind = if result.verdict == "pass" && gate.kinds.contains(&ahjo_relay_model::GateKind::User)
+    {
+        "human_input_requested"
+    } else {
+        "gate_verdict"
+    };
     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
     let anchor = events
         .iter()

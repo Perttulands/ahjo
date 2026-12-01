@@ -215,6 +215,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         changed |= rename_card_event(&mut event, "type")?;
         changed |= rename_relay_words(&mut event, "type")?;
         changed |= rename_saved_agent_codes(&mut event);
+        changed |= rename_user_words(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
     }
@@ -450,6 +451,76 @@ fn rename_saved_agent_codes(value: &mut Value) -> bool {
         Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
             rename_saved_agent_codes(item) | changed
         }),
+        _ => false,
+    }
+}
+
+/// Fields that name who acted.
+fn names_an_actor(key: &str) -> bool {
+    matches!(key, "actor" | "author" | "by") || key.ends_with("_by")
+}
+
+/// The words settled on 2026-12-01 (ahjo-biq.38.7): the user, recorded as
+/// `human:<name>` before, is `user`; the gate kind `human` is `user`; and an
+/// abort records no reason it was not given (it was "operator abort", then
+/// "user abort"). What a run was given or made (`inputs`, `outputs`,
+/// `payload`) stays as it was.
+fn rename_user_words(event: &mut Value) -> bool {
+    let canceled = event.get("type").and_then(Value::as_str) == Some("run_canceled");
+    let mut changed = name_the_user(event);
+    if canceled
+        && let Some(reason) = event.pointer_mut("/data/reason")
+        && matches!(reason.as_str(), Some("operator abort" | "user abort"))
+    {
+        *reason = Value::String(String::new());
+        changed = true;
+    }
+    changed
+}
+
+fn name_the_user(value: &mut Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            let mut changed = false;
+            for field in ["per_kind", "kind_result_seqs", "code_per_kind"] {
+                if let Some(kinds) = fields.get_mut(field).and_then(Value::as_object_mut)
+                    && let Some(previous) = kinds.remove("human")
+                {
+                    kinds.insert("user".into(), previous);
+                    changed = true;
+                }
+            }
+            for (key, value) in fields.iter_mut() {
+                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
+                    continue;
+                }
+                let old = |value: &Value| {
+                    value
+                        .as_str()
+                        .is_some_and(crate::document_migrate::is_old_user)
+                };
+                if names_an_actor(key) && old(value) {
+                    *value = Value::String(ahjo_relay_model::USER.into());
+                    changed = true;
+                } else if key == "kind" && value == "human" {
+                    *value = Value::String("user".into());
+                    changed = true;
+                } else if key == "kinds"
+                    && let Value::Array(kinds) = value
+                {
+                    for kind in kinds.iter_mut().filter(|kind| *kind == "human") {
+                        *kind = Value::String("user".into());
+                        changed = true;
+                    }
+                } else {
+                    changed |= name_the_user(value);
+                }
+            }
+            changed
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .fold(false, |changed, item| name_the_user(item) | changed),
         _ => false,
     }
 }
@@ -882,6 +953,43 @@ mod tests {
             "archived_saved_agent"
         );
         assert_eq!(events[2]["data"]["inputs"]["code"], "retired_persona");
+        assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_user_and_their_gates_are_named_user_once() {
+        let ledger = [
+            r#"{"type":"run_started","actor":"human:ui","data":{"started_by":"human:ui","inputs":{"by":"human:ui"}}}"#,
+            r#"{"type":"human_verdict_recorded","actor":"human:alice","data":{"decided_by":"human:ui","kinds":["code","human"],"per_kind":{"human":"pass"}}}"#,
+            r#"{"type":"gate_evaluating","data":{"kind":"human","payload":{"kind":"human"}}}"#,
+            r#"{"type":"run_canceled","actor":"human:ui","data":{"reason":"operator abort"}}"#,
+            r#"{"type":"run_canceled","actor":"agent:ahjo","data":{"reason":"user abort"}}"#,
+            r#"{"type":"run_canceled","actor":"agent:x","data":{"reason":"stop it"}}"#,
+        ]
+        .join("\n");
+        let upgraded = upgrade_ledger(&ledger).unwrap().unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events[0]["actor"], "user");
+        assert_eq!(events[0]["data"]["started_by"], "user");
+        assert_eq!(events[0]["data"]["inputs"]["by"], "human:ui");
+        assert_eq!(events[1]["actor"], "user");
+        assert_eq!(events[1]["data"]["decided_by"], "user");
+        assert_eq!(
+            events[1]["data"]["kinds"],
+            serde_json::json!(["code", "user"])
+        );
+        assert_eq!(
+            events[1]["data"]["per_kind"],
+            serde_json::json!({"user": "pass"})
+        );
+        assert_eq!(events[2]["data"]["kind"], "user");
+        assert_eq!(events[2]["data"]["payload"]["kind"], "human");
+        assert_eq!(events[3]["data"]["reason"], "");
+        assert_eq!(events[4]["data"]["reason"], "");
+        assert_eq!(events[5]["data"]["reason"], "stop it");
         assert!(upgrade_ledger(&upgraded).unwrap().is_none());
     }
 

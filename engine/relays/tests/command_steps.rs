@@ -18,7 +18,7 @@ use std::{
 /// One command step between the Input card and an End, with `extra` cards.
 fn relay(command: &str, step: &str, extra: &str) -> String {
     format!(
-        r#"schema = 7
+        r#"schema = 8
 id = "rel_cmd"
 slug = "cmd"
 title = "Command"
@@ -508,7 +508,7 @@ fn the_skills_command_step_example_runs() {
         .and_then(|s| s.split("```").next())
         .expect("the skill's command step example");
     let relay = format!(
-        r#"schema = 7
+        r#"schema = 8
 id = "rel_cmd"
 slug = "cmd"
 title = "Command"

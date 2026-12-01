@@ -43,7 +43,7 @@ pub enum Moment {
 pub struct Wiring {
     pub pass: bool,
     pub fail: bool,
-    pub human: bool,
+    pub user: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -409,7 +409,7 @@ fn gatehouse(
     }
     // The pennant, flown while the gate is decided.
     if moment == Moment::Deciding {
-        let colour = hex(if wiring.human { ink.needs } else { ink.running });
+        let colour = hex(if wiring.user { ink.needs } else { ink.running });
         let pole = cx + 24. * k;
         let top = y - ABOVE * k + 1.;
         let _ = write!(

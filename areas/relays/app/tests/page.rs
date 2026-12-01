@@ -194,7 +194,7 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
             json!({"set_gate_judge":{"gate_id":judge,"chain":[steps[2].0]}}),
         )
         .await;
-        let human = edit(u, json!({"create_gate":{"title":"Human gate"}})).await["gate"]["id"]
+        let human = edit(u, json!({"create_gate":{"title":"User gate"}})).await["gate"]["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -353,10 +353,10 @@ fn opens_a_relay_layout_comments_and_run_written_before_the_wire_upgrade(cx: &mu
     });
 
     for (path, schema, field) in [
-        ("relays/hello.relay.toml", 7, "input_card"),
+        ("relays/hello.relay.toml", 8, "input_card"),
         ("layout/hello.layout.toml", 4, "relay_id"),
-        ("comments/hello.comments.toml", 5, "kind = \"change\""),
-        ("runs/run_legacy.snapshot.toml", 7, "input_card"),
+        ("comments/hello.comments.toml", 6, "kind = \"change\""),
+        ("runs/run_legacy.snapshot.toml", 8, "input_card"),
         ("runs/run_legacy.bindings.toml", 7, "relay_id"),
     ] {
         // The layout and comments are upgraded as the app reads them, which

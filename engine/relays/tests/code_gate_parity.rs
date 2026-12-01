@@ -50,10 +50,10 @@ fn code_check_contains_matches_archon_ledger() {
 }
 
 #[test]
-fn a_tampered_code_result_cannot_accept_a_human_verdict() {
+fn a_tampered_code_result_cannot_accept_a_user_verdict() {
     let root = Scratch::new();
     let relay = gated_relay(
-        "kinds = [\"code\", \"human\"]\ncheck = \"output_contains\"\ncheck_version = \"1\"\ncheck_value = \"hello\"",
+        "kinds = [\"code\", \"user\"]\ncheck = \"output_contains\"\ncheck_version = \"1\"\ncheck_value = \"hello\"",
     );
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
     let c = Coordinator::open(&root.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -124,10 +124,10 @@ fn a_tampered_code_result_cannot_accept_a_human_verdict() {
 }
 
 #[test]
-fn mixed_code_and_human_gate_preserves_its_durable_code_result() {
+fn mixed_code_and_user_gate_preserves_its_durable_code_result() {
     let root = Scratch::new();
     let relay = gated_relay(
-        "kinds = [\"code\", \"human\"]\ncheck = \"output_contains\"\ncheck_version = \"1\"\ncheck_value = \"hello\"",
+        "kinds = [\"code\", \"user\"]\ncheck = \"output_contains\"\ncheck_version = \"1\"\ncheck_value = \"hello\"",
     );
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
     let c = Coordinator::open(&root.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -185,7 +185,7 @@ fn mixed_code_and_human_gate_preserves_its_durable_code_result() {
         .unwrap();
     assert_eq!(verdict["data"]["kind_result_seqs"]["code"], code["seq"]);
     assert_eq!(verdict["data"]["code_verdict"], "pass");
-    assert_eq!(verdict["data"]["per_kind"]["human"], "pass");
+    assert_eq!(verdict["data"]["per_kind"]["user"], "pass");
     assert_eq!(verdict["data"]["evidence"], code["data"]["evidence"]);
 }
 

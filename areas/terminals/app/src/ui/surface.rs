@@ -102,7 +102,7 @@ impl ahjo_app_kit::panel::PanelView for View {
             _ if page.send_targets.is_empty() && !page.send.new_agent => {
                 page.send_finder.read(cx).query.focus_handle(cx)
             }
-            _ => page.send_note.focus_handle(cx),
+            _ => page.send_message.focus_handle(cx),
         })
     }
 }

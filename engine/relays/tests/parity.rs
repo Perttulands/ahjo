@@ -94,7 +94,7 @@ fn findings_match_archons_on_every_parity_relay() {
                 ("outcome = \"  \"", "outcome = \"done\"", "rejected"),
                 ("when_spent = \"maybe\"", "when_spent = \"\"", "best"),
             ],
-            "wiring" => &[("\"vibes\", ", "", "human")],
+            "wiring" => &[("\"vibes\", ", "", "user")],
             _ => &[],
         };
         let sanitized = replacements

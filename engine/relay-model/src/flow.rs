@@ -259,7 +259,7 @@ pub fn build(m: &Relay) -> Flow {
                 };
                 FlowStepKind::Gate {
                     deciders: [
-                        (GateKind::Human, Decider::You),
+                        (GateKind::User, Decider::You),
                         (GateKind::Judge, Decider::Judge),
                         (GateKind::Code, Decider::Code),
                     ]

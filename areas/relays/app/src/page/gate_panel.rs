@@ -10,7 +10,7 @@ use gpui::SharedString;
 const DECIDERS: [(GateKind, &str); 3] = [
     (GateKind::Code, "A check"),
     (GateKind::Judge, "A judge"),
-    (GateKind::Human, "You"),
+    (GateKind::User, "You"),
 ];
 
 /// What happens once a loop's tries are spent, as the panel offers it.
@@ -251,7 +251,7 @@ impl RelaysPage {
                     .child("No judge yet: wire a step into the gate's judge port."),
             });
         }
-        if g.kinds.contains(&GateKind::Human) {
+        if g.kinds.contains(&GateKind::User) {
             part = part.child(
                 div()
                     .text_color(t.text2)

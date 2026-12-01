@@ -269,7 +269,7 @@ async fn agent_commands_keep_versions_and_usage_and_archive() {
             "agent_edit",
             json!({
                 "agent":"writer", "etag":etag, "instructions":"Revised",
-                "track_record":[{"at":"2026-11-20T12:00:00Z","by":"human:ui","text":"Keep context"}]
+                "track_record":[{"at":"2026-11-20T12:00:00Z","by":"user","text":"Keep context"}]
             }),
         )
         .await
@@ -417,7 +417,7 @@ summary = "Writes careful drafts"
 status = "active"
 [[note]]
 ts = "2026-11-20T12:00:00Z"
-actor = "human:ui"
+actor = "user"
 text = "Keep context"
 "#,
     )

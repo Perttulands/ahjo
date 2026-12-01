@@ -81,7 +81,7 @@ impl RelaysPage {
                 .map(|kind| match kind {
                     GateKind::Code => "A check",
                     GateKind::Judge => "A judge",
-                    GateKind::Human => "You",
+                    GateKind::User => "You",
                 })
                 .collect::<Vec<_>>()
                 .join(", ");

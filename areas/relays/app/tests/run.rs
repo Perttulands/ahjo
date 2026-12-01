@@ -465,7 +465,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     let relay_selector = Box::leak(format!("relay-{}-gated", running.id).into_boxed_str());
     let relay = cx.debug_bounds(relay_selector).unwrap();
     assert!(row.origin.y < relay.origin.y);
-    until(cx, "human gate", |cx| cx.debug_bounds("run-gate").is_some());
+    until(cx, "user gate", |cx| cx.debug_bounds("run-gate").is_some());
     assert!(cx.debug_bounds("run-relay-Gated").is_some());
     assert!(cx.debug_bounds("gate-title-Review").is_some());
     until(cx, "waiting sentence", |cx| {

@@ -1,5 +1,5 @@
 # Its comments are the companion comments/delivery.comments.toml.
-schema = 7
+schema = 8
 id = "brd_delivery"
 slug = "delivery"
 title = "Delivery"

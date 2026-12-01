@@ -20,14 +20,14 @@ records.
   - see what shapes each agent, and what work is open;
   - chain agents into relays.
 - **Ahjo Desk** is where an agent shows the user something real. The
-  user answers in his own words.
+  user answers in their own words.
 - **Ahjo Brain** is where we explore what we know and add to it.
 
 The three apps share one look and one kit. Each app also works on its own.
 
 Agents make things through the command line. A person uses the apps to
-understand what agents made, and to make small edits in the place where he
-reads.
+understand what agents made, and to make small edits in the place where they
+read.
 
 ## What they are made of
 
@@ -54,8 +54,8 @@ reads.
     is tried again.
   - When the run ends, it closes its sessions. It keeps them only if the
     user started it with the option to keep them.
-- A **comment** is a thought that the user or an agent puts on the wall: on a
-  relay, a card or a wire. It stays open until a reply resolves it. An
+- A **comment** is a thought that the user or an agent leaves on a relay, a
+  card or a wire. It stays open until a reply resolves it. An
   **annotation** explains the relay's shape and is never open.
 - A **desk ask** puts something real in front of the user, such as
   pictures, a clip, a page or a document. It carries the agent's reasoned view
@@ -78,15 +78,15 @@ A page that could be any page is not finished. The first screen answers its
 question without a click. The next step is one action away.
 
 **Understanding comes first.** A person sees at a glance what is in front of
-him: what a relay does, what changed, and what is being asked. Draw each
+them: what a relay does, what changed, and what is being asked. Draw each
 thing so it looks like what it is. A gate looks like a gate, a loop looks like
 a loop, and a choice looks chosen.
 
 **Everything earns its place.** Show a thing only if it does at least one of
 these jobs:
 
-1. **Informs**: it tells the user something he would not otherwise know.
-2. **Is acted on**: it is the thing he acts on.
+1. **Informs**: it tells the user something they would not otherwise know.
+2. **Is acted on**: it is the thing they act on.
 3. **Delights**: it has character, play or a beautiful detail. Delight is a
    reason on its own, not filler.
 
@@ -102,14 +102,14 @@ person's name. Show a choice through how the chosen thing looks, not with a
 tag beside it.
 
 **Understand change; approve nothing.** Show the user what changed and who
-changed it, as a difference he can read. Never ask him to sign off on edits.
-When a decision really is his, make it a part of the plan, in the place where
+changed it, as a difference they can read. Never ask them to sign off on edits.
+When a decision really is theirs, make it a part of the plan, in the place where
 that decision belongs.
 
-**Free expression.** The user answers in his own words and by marking what
-he sees. He throws a comment onto the wall without choosing where it belongs.
-Never force him into a form, a fixed set of options, or a structure he did not
-ask for.
+**Free expression.** The user answers in their own words and by marking what
+they see. A comment can go on the relay as a whole, so they never have to pick
+a card before they say something. Never force them into a form, a fixed set of
+options, or a structure they did not ask for.
 
 **Never disturb the work.** Anything that opens beside the work, such as the
 panel, follows these rules:
@@ -117,7 +117,7 @@ panel, follows these rules:
 - It makes room for itself: the windows get narrower.
 - It never covers the work and never moves anything.
 - It takes the keyboard only when the user opens it.
-- When it takes the keyboard, it puts the keyboard into what he came for.
+- When it takes the keyboard, it puts the keyboard into what they came for.
   Example: when Alt+L opens the list, the search gets the keyboard; when Alt+L
   reopens a page, the reader gets it.
 - It never holds on to the keyboard. A click on the work takes the keyboard
@@ -194,11 +194,12 @@ before it is sent.
 - The thing being asked about fills the screen.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one.
-- The user answers in his own words and with marks.
+- The user answers in their own words and with marks.
 
-**Brain**: a really good editor and note app over what we know.
+**Brain**: a really good editor over what we know, and the place to write a
+user's note.
 
-- A quick note goes in with no extra steps, and agents file it later.
+- A user's note goes in with no extra steps, and agents file it later.
 - Exploring the whole brain is a pleasure.
 
 ## When in doubt

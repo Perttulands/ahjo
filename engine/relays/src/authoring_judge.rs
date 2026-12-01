@@ -58,7 +58,7 @@ pub(crate) fn apply(
     } else {
         kinds.retain(|k| *k != GateKind::Judge);
         if kinds.is_empty() {
-            kinds.push(GateKind::Human);
+            kinds.push(GateKind::User);
         }
         if kinds == gate.kinds
             && !relay

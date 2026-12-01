@@ -1,4 +1,4 @@
-//! A pending human gate's request (Archon's `gate_request.go`): what the gate
+//! A pending user gate's request (Archon's `gate_request.go`): what the gate
 //! asks, and the output of the step that feeds it, so the answer window can
 //! quote it. Never refs, paths, prompts or session identities.
 use crate::{Coordinator, RunEvent};
@@ -19,7 +19,7 @@ fn request_io(error: io::Error) -> crate::Error {
     crate::Error::new(code, error.to_string())
 }
 
-/// The gate's latest human request while it is pending.
+/// The gate's latest user request while it is pending.
 pub fn pending_request(
     run: &str,
     gate: &str,
@@ -29,13 +29,13 @@ pub fn pending_request(
     let status = crate::project_run(events, run)?;
     let request = (events.iter().rev())
         .find(|e| e.kind == "human_input_requested" && e.gate_id == gate)
-        .ok_or_else(|| crate::Error::new("not_found", "human gate request not found"))?;
+        .ok_or_else(|| crate::Error::new("not_found", "user gate request not found"))?;
     let pending =
         (status.waiting_gates.iter()).any(|g| g.gate_id == gate && g.requested_seq == request.seq);
     if !pending {
         return Err(crate::Error::new(
             "not_pending",
-            "the human gate request is no longer pending",
+            "the user gate request is no longer pending",
         ));
     }
     let input = request.data.get("input_ref");
@@ -66,7 +66,7 @@ pub fn pending_request(
 }
 
 impl Coordinator {
-    /// A pending human gate's request on run `id`.
+    /// A pending user gate's request on run `id`.
     pub fn gate_request(&self, id: &str, gate: &str) -> Result<GateRequest, crate::Error> {
         let events = self.ledger(id).map_err(request_io)?.read()?;
         let relay = self.frozen_relay(id)?;

@@ -107,10 +107,11 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
         .document
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    // The marker holds the last upgrade done: 1 for the roles, 2 for the track record.
+    // The marker holds the last upgrade done: 1 for the roles, 2 for the track
+    // record, 3 for the user's name in it.
     let marker = dir.join(".migrated");
     match std::fs::read_to_string(&marker) {
-        Ok(done) if done.trim() == "2" => return Ok(()),
+        Ok(done) if done.trim() == "3" => return Ok(()),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => from_roles(dir, &root)?,
         Err(error) => return Err(crate::error::io(error)),
@@ -127,20 +128,49 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
             }
         }
     }
-    crate::write::atomic(&marker, b"2\n").map_err(crate::error::io)
+    crate::write::atomic(&marker, b"3\n").map_err(crate::error::io)
 }
 
-/// A schema 1 saved agent at schema 2, its `notes` renamed `track_record` and
-/// the rest kept as written; None when the source is not schema 1 TOML.
-/// Frozen run bindings hold schema 1 sources too, so reads go through this.
+/// An older saved agent at the current schema, the rest kept as written; None
+/// when the source is current or not TOML. Schema 2 renamed `notes` to
+/// `track_record`; schema 3 names the user `user` in it. Frozen run bindings
+/// hold older sources too, so reads go through this.
 pub(crate) fn track_record_source(source: &str) -> Option<String> {
     let mut document: toml_edit::DocumentMut = source.parse().ok()?;
-    if document.get("schema")?.as_integer()? != 1 {
+    let schema = document.get("schema")?.as_integer()?;
+    if !(1..SAVED_AGENT_SCHEMA).contains(&schema) {
         return None;
     }
     document["schema"] = toml_edit::value(SAVED_AGENT_SCHEMA);
     if let Some(notes) = document.remove("notes") {
         document.insert("track_record", notes);
+    }
+    let user = |by: &mut toml_edit::Value| {
+        if by
+            .as_str()
+            .is_some_and(crate::document_migrate::is_old_user)
+        {
+            let decor = by.decor().clone();
+            *by = ahjo_relay_model::USER.into();
+            *by.decor_mut() = decor;
+        }
+    };
+    match document.get_mut("track_record") {
+        Some(toml_edit::Item::ArrayOfTables(entries)) => {
+            for entry in entries.iter_mut() {
+                if let Some(by) = entry.get_mut("by").and_then(toml_edit::Item::as_value_mut) {
+                    user(by);
+                }
+            }
+        }
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(entries))) => {
+            for entry in entries.iter_mut() {
+                if let Some(by) = entry.as_inline_table_mut().and_then(|e| e.get_mut("by")) {
+                    user(by);
+                }
+            }
+        }
+        _ => {}
     }
     Some(document.to_string())
 }

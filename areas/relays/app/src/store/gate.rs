@@ -1,4 +1,4 @@
-//! Words for the routes a human gate may take.
+//! Words for the routes a user gate may take.
 use ahjo_relays_contract::flow::Target;
 
 /// What an answer does, in the user's words: the line under the

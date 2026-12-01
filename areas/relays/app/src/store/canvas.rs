@@ -1461,8 +1461,8 @@ mod tests {
                       "seat": [{"id": "s", "harness": "claude-code"}]}],
             "gate": [
                 {"id": "tests", "kinds": ["code"], "criterion": "Every test in the workspace passes, including the new one that reproduces the bug."},
-                {"id": "review", "kinds": ["human"], "criterion": "The change fixes the cause rather than the symptom, touches nothing it does not need, and its test would catch the bug coming back."},
-                {"id": "ship", "kinds": ["human"], "criterion": "You have read the diff and the review, and you are happy for this to go out today."}
+                {"id": "review", "kinds": ["user"], "criterion": "The change fixes the cause rather than the symptom, touches nothing it does not need, and its test would catch the bug coming back."},
+                {"id": "ship", "kinds": ["user"], "criterion": "You have read the diff and the review, and you are happy for this to go out today."}
             ],
             "end": [{"id": "shipped", "outcome": "done"}, {"id": "held", "outcome": "rejected"}],
             "limit": [{"id": "three", "scope": "fix", "attempts": 3, "when_spent": "fail"}],

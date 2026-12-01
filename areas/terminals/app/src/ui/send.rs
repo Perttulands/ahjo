@@ -8,13 +8,13 @@
 //! none is aimed at the focused window's session. A named session that is
 //! no longer listed leaves Send with no target, asking for one, never
 //! falling back to the focused session. The reference is shown, not
-//! edited, and the note under it is the user's. It sends to one session or several, found
+//! edited, and the message under it is the user's. It sends to one session or several, found
 //! and marked in the shared finder ([`ahjo_app_kit::widgets::finder`]):
-//! Enter takes the lit one, Tab marks another. Enter in the note sends
+//! Enter takes the lit one, Tab marks another. Enter in the message sends
 //! (paste and submit), Shift+Enter breaks the line, Ctrl+Enter or Paste
 //! only pastes. Files dropped on the drawer (from the computer, or from
 //! Files) or attached land on each target's node and their paths follow
-//! the note; a file already on that node goes as its own path. "New
+//! the message; a file already on that node goes as its own path. "New
 //! agent…" launches one and pastes the message into it without
 //! submitting, once the node finds it ready for a paste.
 //!
@@ -192,7 +192,7 @@ impl Terminals {
 
     /// Opens Send to Session with `reference`, the line naming what the
     /// user was looking at, aimed at `target`. A fresh opening is a
-    /// fresh message: the last note belonged to something else.
+    /// fresh message: the last message belonged to something else.
     pub fn open_send_with(
         &mut self,
         reference: Option<String>,
@@ -240,7 +240,7 @@ impl Terminals {
         self.send_targets = target.into_iter().collect();
         self.send_finder.update(cx, |f, cx| f.clear(cx));
         if !open {
-            self.send_note.update(cx, |f, cx| f.set("", false, cx));
+            self.send_message.update(cx, |f, cx| f.set("", false, cx));
         }
         self.show_in_panel(surface::SEND, window, cx);
     }
@@ -254,7 +254,7 @@ impl Terminals {
         if self.send_targets.is_empty() && !self.send.new_agent {
             finder::focus(&self.send_finder, window, cx);
         } else {
-            ahjo_app_kit::widgets::field::focus(&self.send_note, window, cx);
+            ahjo_app_kit::widgets::field::focus(&self.send_message, window, cx);
         }
     }
 
@@ -268,7 +268,7 @@ impl Terminals {
     ) {
         match ev {
             FinderEvent::Leave => {
-                ahjo_app_kit::widgets::field::focus(&self.send_note, window, cx);
+                ahjo_app_kit::widgets::field::focus(&self.send_message, window, cx);
                 return;
             }
             FinderEvent::Take(id) if id.as_ref() == NEW_AGENT => {
@@ -292,7 +292,7 @@ impl Terminals {
                     self.send_targets = vec![k];
                 }
                 self.send_finder.update(cx, |f, cx| f.clear(cx));
-                ahjo_app_kit::widgets::field::focus(&self.send_note, window, cx);
+                ahjo_app_kit::widgets::field::focus(&self.send_message, window, cx);
             }
             FinderEvent::Mark(_) | FinderEvent::MarkAll(_) => {
                 self.send.new_agent = false;
@@ -336,26 +336,26 @@ impl Terminals {
             return;
         }
         // The session Send came from is not told its own name: with no
-        // note or file, there is nothing for it.
+        // message or file, there is nothing for it.
         if !self.send_targets.iter().any(|k| self.has_words_for(k, cx)) {
             return;
         }
         self.deliver(self.send_targets.clone(), enter, false, cx);
     }
 
-    /// Target `k` gets something: a note, a file or the reference.
+    /// Target `k` gets something: a message, a file or the reference.
     fn has_words_for(&self, k: &Key, cx: &Context<Self>) -> bool {
-        let note = &self.send_note.read(cx).text;
+        let typed = &self.send_message.read(cx).text;
         !self.send.files.is_empty()
-            || !send::message(self.reference_to(k), note, &[])
+            || !send::message(self.reference_to(k), typed, &[])
                 .trim()
                 .is_empty()
     }
 
     fn draft_text(&self, cx: &Context<Self>) -> String {
-        let note = self.send_note.read(cx).text.clone();
+        let typed = self.send_message.read(cx).text.clone();
         let reference = self.send.reference.as_deref();
-        send::message(reference, &note, &[])
+        send::message(reference, &typed, &[])
     }
 
     /// The reference as target `k` gets it (`send::reference_for`); the
@@ -427,7 +427,7 @@ impl Terminals {
         files: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        let note = self.send_note.read(cx).text.clone();
+        let typed = self.send_message.read(cx).text.clone();
         let Some(s) = self.fleet.session(&k) else {
             let why = format!("{} is not running.", k.name);
             self.send.missed.push((k, why));
@@ -448,7 +448,7 @@ impl Terminals {
             true => self.send.reference.as_deref(),
             false => self.reference_to(&k),
         };
-        let text = send::message(reference, &note, &files);
+        let text = send::message(reference, &typed, &files);
         if text.trim().is_empty() {
             // Nothing for it (`has_words_for`): only the others are sent to.
             return;
@@ -482,7 +482,7 @@ impl Terminals {
                 return;
             }
             self.send.files.clear();
-            self.send_note.update(cx, |f, cx| f.set("", false, cx));
+            self.send_message.update(cx, |f, cx| f.set("", false, cx));
             self.host.close_panel(surface::SEND, cx);
             self.report(&send::arrived_all(&reached, enter), false, None);
             self.save(cx);
@@ -533,7 +533,7 @@ impl Terminals {
         match send::said(outcome, &k.name) {
             None if launched => {
                 self.send.files.clear();
-                self.send_note.update(cx, |f, cx| f.set("", false, cx));
+                self.send_message.update(cx, |f, cx| f.set("", false, cx));
                 self.host.close_panel(surface::SEND, cx);
                 self.report(&send::arrived(&k.name, launched, enter), false, None);
                 self.save(cx);
@@ -714,7 +714,7 @@ impl Terminals {
         body = body.child(div().mt(px(8.)).child(kit::label(&t, "Message")));
         body = body.children(self.render_send_reference(&t, cx));
         body = body
-            .child(self.send_note.clone())
+            .child(self.send_message.clone())
             .child(self.render_send_files(&t, cx));
         body = body.children(self.render_send_said(&t, cx));
         // Nothing goes until a target is chosen, and the button says which.

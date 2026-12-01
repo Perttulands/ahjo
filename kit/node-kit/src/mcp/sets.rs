@@ -320,7 +320,7 @@ mod tests {
             command(
                 "gate_approve",
                 Effect::Writes,
-                "Approve a pending human gate.",
+                "Approve a pending user gate.",
             ),
             command("relay_list", Effect::Reads, "List the relays."),
         ];

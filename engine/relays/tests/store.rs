@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use ahjo_relay_engine::{Error, Store};
 use ahjo_relay_model::Relay;
 
-const HELLO: &str = r#"schema = 7
+const HELLO: &str = r#"schema = 8
 id = "msn_hello"
 slug = "hello"
 title = "Hello"
@@ -112,11 +112,11 @@ fn a_relay_is_read_only_as_strict_toml_of_current_schema() {
     let wrong_type = HELLO.replace("rev = 1", "rev = \"1\"");
     assert_eq!(code(Relay::parse(&wrong_type)), "invalid_definition_source");
     assert_eq!(
-        code(Relay::parse(&HELLO.replace("schema = 7", "schema = 99"))),
+        code(Relay::parse(&HELLO.replace("schema = 8", "schema = 99"))),
         "unsupported_schema"
     );
     assert_eq!(
-        code(Relay::parse(&HELLO.replace("schema = 7\n", ""))),
+        code(Relay::parse(&HELLO.replace("schema = 8\n", ""))),
         "unsupported_schema"
     );
 }
@@ -125,7 +125,7 @@ fn a_relay_is_read_only_as_strict_toml_of_current_schema() {
 fn one_unreadable_relay_never_hides_the_rest() {
     let scratch = Scratch::new("broken");
     scratch.write("relays/hello.relay.toml", HELLO);
-    scratch.write("relays/bad.relay.toml", "schema = 7\nschema = 7\n");
+    scratch.write("relays/bad.relay.toml", "schema = 8\nschema = 8\n");
     scratch.write("relays/README.md", "not a relay");
     #[cfg(unix)]
     std::os::unix::fs::symlink(

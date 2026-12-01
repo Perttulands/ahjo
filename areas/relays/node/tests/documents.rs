@@ -115,7 +115,7 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_reports_assigned_ids_and_draft_errors_and_previews_without_writes() {
     let node = Node::start(AREAS, "").await.unwrap();
-    let document = r#"schema = 7
+    let document = r#"schema = 8
 slug = "draft"
 title = "Sample draft"
 step = [
@@ -186,7 +186,7 @@ step = [
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_keeps_a_card_while_any_comment_on_it_is_open() {
     let node = Node::start(AREAS, "").await.unwrap();
-    let document = r#"schema = 7
+    let document = r#"schema = 8
 id = "relay_notes"
 slug = "noted"
 title = "Noted"
@@ -213,7 +213,7 @@ title = "Old card"
     let first = write(&node, "relay_comment", "Check this ending").await;
     let second = write(&node, "relay_comment", "And its outcome").await;
     let removal =
-        "schema = 7\nid = \"relay_notes\"\nslug = \"noted\"\nrev = 1\ntitle = \"Noted\"\n";
+        "schema = 8\nid = \"relay_notes\"\nslug = \"noted\"\nrev = 1\ntitle = \"Noted\"\n";
     for open in [&first, &second] {
         let error = node
             .call("relay_apply", json!({"document":removal}))
@@ -257,7 +257,7 @@ title = "Old card"
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seat_or_port_takes_comments_and_stays_while_one_is_open() {
     let node = Node::start(AREAS, "").await.unwrap();
-    let document = r#"schema = 7
+    let document = r#"schema = 8
 id = "relay_parts"
 slug = "parts"
 title = "Parts"
@@ -336,7 +336,7 @@ label = "Planner"
 #[tokio::test(flavor = "multi_thread")]
 async fn repeat_port_labels_can_be_wired_by_exact_id() {
     let node = Node::start(AREAS, "").await.unwrap();
-    let document = r#"schema = 7
+    let document = r#"schema = 8
 slug = "ports"
 input_card = [{ id = "start", title = "Start" }]
 step = [
@@ -368,7 +368,7 @@ step = [
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_refuses_unknown_vocabulary_and_keeps_saved_ultra() {
     let node = Node::start(AREAS, "").await.unwrap();
-    let source = r#"schema = 7
+    let source = r#"schema = 8
 slug = "effort"
 rev = 0
 
@@ -401,7 +401,7 @@ effort = "ultra"
         .unwrap();
     assert_eq!(exported["document"], stored);
     let before = Relay::parse(&stored).unwrap();
-    assert_eq!(before.schema, 7);
+    assert_eq!(before.schema, 8);
     assert_eq!(
         before.steps[0].seats[0].effort,
         ahjo_relays_contract::Effort::Ultra

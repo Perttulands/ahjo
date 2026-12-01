@@ -816,7 +816,7 @@ fn aborting_a_blocked_run_ends_the_detached_seat() {
             Err(e) => panic!("open: {e}"),
         }
     };
-    let p = c.abort(&id, "human:test", "stop").unwrap();
+    let p = c.abort(&id, "user", "stop").unwrap();
     assert_eq!(p.status, "canceled");
     assert_eq!(*calls.lock().unwrap(), ["run_final"]);
     assert!(
@@ -1181,11 +1181,11 @@ fn two_runs_overlap_and_abort_waits_for_executor() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let p = c.abort(&a, "human:test", "stop").unwrap();
+    let p = c.abort(&a, "user", "stop").unwrap();
     assert_eq!(p.status, "canceled");
-    assert_eq!(p.ended_by, "human:test");
+    assert_eq!(p.ended_by, "user");
     assert_eq!(active.load(Ordering::SeqCst), 1);
-    c.abort(&b, "human:test", "stop").unwrap();
+    c.abort(&b, "user", "stop").unwrap();
     assert_eq!(active.load(Ordering::SeqCst), 0);
 }
 
@@ -1213,7 +1213,7 @@ fn lab_work_duration_can_be_aborted_without_a_result_event() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let p = c.abort(&id, "human:test", "stop").unwrap();
+    let p = c.abort(&id, "user", "stop").unwrap();
     assert_eq!(p.status, "canceled");
     assert!(
         !p.events
@@ -1354,7 +1354,7 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
     let snapshot = runs.join(format!("{id}.snapshot.toml"));
     let canonical = std::fs::read_to_string(&snapshot).unwrap();
     let old = canonical
-        .replace("schema = 7", "schema = 2")
+        .replace("schema = 8", "schema = 2")
         .replace("[[step.seat]]", "[[step.slot]]")
         .replace("\nagent = ", "\nagent_id = ")
         .replace("[[step", "[[formation")
@@ -1447,7 +1447,7 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
     assert!(
         std::fs::read_to_string(&snapshot)
             .unwrap()
-            .contains("schema = 7")
+            .contains("schema = 8")
     );
     let ledger = ahjo_relay_engine::Ledger::new(&ledger_path, &id)
         .read()
@@ -2030,7 +2030,7 @@ async fn wait_reports_a_human_gate_once_and_wakes_concurrent_drivers() {
     let dir = Scratch::new();
     let path = dir.0.join("relays/hello.relay.toml");
     let relay = std::fs::read_to_string(&path).unwrap()
-        .replace("[[end]]", "[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"human\"]\n\n[[end]]")
+        .replace("[[end]]", "[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n\n[[end]]")
         .replace("to = \"end_done:in\"", "to = \"gate_review:in\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"");
     let relay = format!(
         "{relay}\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n"

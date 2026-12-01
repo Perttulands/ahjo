@@ -11,20 +11,20 @@ fn round<T: Serialize + DeserializeOwned>(v: Value) {
 #[test]
 fn requests_and_responses_round_trip() {
     round::<RelayCreate>(
-        json!({"title":"Demo","slug":"demo","updated_by":"human:test","example":null,"steps":null,"about":null}),
+        json!({"title":"Demo","slug":"demo","updated_by":"user","example":null,"steps":null,"about":null}),
     );
     round::<RelayDelete>(json!({"relay":"demo","rev":2,"etag":"e"}));
     round::<RelayComment>(
-        json!({"relay":"demo","on":"relay","author":"human:test","text":"hi","etag":"e"}),
+        json!({"relay":"demo","on":"relay","author":"user","text":"hi","etag":"e"}),
     );
     round::<RelayAnnotate>(
         json!({"relay":"demo","on":null,"author":null,"text":"why","etag":null}),
     );
     round::<RelayReply>(
-        json!({"relay":"demo","comment_id":"cmt_a","author":"human:test","text":"hi","reply_id":"rpl_a","delete":false,"etag":"e"}),
+        json!({"relay":"demo","comment_id":"cmt_a","author":"user","text":"hi","reply_id":"rpl_a","delete":false,"etag":"e"}),
     );
     round::<EditLayout>(json!({"cards":[{"id":"a","x":1,"y":2}]}));
-    round::<RunAbort>(json!({"run":"r","actor":"human:test","reason":"stop"}));
+    round::<RunAbort>(json!({"run":"r","actor":"user","reason":"stop"}));
     round::<RunLand>(json!({"run":"r","force":true}));
     round::<RunLanded>(json!({"node":"local","landed":true,"notes":["done"]}));
     round::<Vec<AgentSeat>>(
@@ -34,7 +34,7 @@ fn requests_and_responses_round_trip() {
         json!({"node":"local","valid":true,"summary":"valid","relay_rev":1,"relay_etag":"e","errors":[],"warnings":[],"next":"run"}),
     );
     round::<RelayCommentsListed>(
-        json!({"node":"local","comments":{"relay_id":"m","rev":1,"updated_at":"2026-01-01T00:00:00Z","comments":[{"id":"c","kind":"change","on":"relay","open":true,"replies":[{"id":"n","author":"human:test","created_at":"2026-01-01T00:00:00Z","text":"hello"}]}],"etag":"e"}}),
+        json!({"node":"local","comments":{"relay_id":"m","rev":1,"updated_at":"2026-01-01T00:00:00Z","comments":[{"id":"c","kind":"change","on":"relay","open":true,"replies":[{"id":"n","author":"user","created_at":"2026-01-01T00:00:00Z","text":"hello"}]}],"etag":"e"}}),
     );
 }
 
@@ -42,7 +42,7 @@ fn requests_and_responses_round_trip() {
 fn relay_layout_and_edit_responses_carry_the_stored_shapes() {
     let relay = Relay::parse(
         r#"
-schema = 7
+schema = 8
 id = "m"
 slug = "demo"
 rev = 2
@@ -112,7 +112,7 @@ y = 20
 #[test]
 fn patch_and_frames_round_trip() {
     let patch: patch::UniquePatch = serde_json::from_value(
-        json!({"expected_rev":2,"create_gate":{"title":"Review","kinds":["human"]}}),
+        json!({"expected_rev":2,"create_gate":{"title":"Review","kinds":["user"]}}),
     )
     .unwrap();
     assert!(matches!(
@@ -175,7 +175,7 @@ fn remaining_envelopes_and_queries_round_trip() {
 fn comments_on_one_thing_keep_their_order_and_say_which_are_open() {
     let reply = |id: &str, resolves: bool| Reply {
         id: id.into(),
-        author: "human:test".into(),
+        author: "user".into(),
         created_at: "2026-01-01T00:00:00Z".into(),
         text: id.into(),
         resolves,

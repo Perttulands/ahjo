@@ -942,14 +942,14 @@ fn a_best_card_picks_the_best_judged_attempt_and_goes_on() {
     assert_eq!(missing.code, "not_found");
 }
 
-/// A waiting human gate quotes the output that feeds it, and the attempts
+/// A waiting user gate quotes the output that feeds it, and the attempts
 /// show each verdict the user gave (#219).
 #[test]
 fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
     let lab = Scripted::new(three_failed_drafts(""));
     let run = Run::start(
         &pick_relay(
-            "[\"human\"]",
+            "[\"user\"]",
             "Draft.",
             &work_card("attempts = 2\nwhen_spent = \"best\""),
         ),
@@ -996,6 +996,7 @@ fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
                     requested_seq: seq,
                     verdict: "fail".into(),
                     reason: format!("not yet {n}"),
+                    actor: "user".into(),
                     ..Default::default()
                 },
             )
@@ -1015,7 +1016,7 @@ fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
                 requested_seq: p.waiting_gates[0].requested_seq,
                 attempt: 1,
                 reason: "the first reads better".into(),
-                actor: "human:ui".into(),
+                actor: "user".into(),
                 ..Default::default()
             },
         )
@@ -1044,12 +1045,12 @@ fn a_human_gate_quotes_its_input_and_the_attempts_keep_each_answer() {
     assert_eq!(
         answers,
         [
-            ("fail", "not yet 1", "human:ui", false),
-            ("fail", "not yet 2", "human:ui", false)
+            ("fail", "not yet 1", "user", false),
+            ("fail", "not yet 2", "user", false)
         ]
     );
     let pick = work.attempts[0].picked.as_ref().expect("the first picked");
-    assert_eq!(pick.decided_by, "human:ui");
+    assert_eq!(pick.decided_by, "user");
 }
 
 #[test]
@@ -1165,11 +1166,11 @@ fn an_attempt_the_limit_cut_is_never_a_candidate() {
 }
 
 #[test]
-fn a_user_picks_at_a_human_gate() {
+fn a_user_picks_at_a_user_gate() {
     let lab = Scripted::new(three_failed_drafts(""));
     let run = Run::start(
         &pick_relay(
-            "[\"human\"]",
+            "[\"user\"]",
             "Draft.",
             &work_card("attempts = 2\nwhen_spent = \"best\""),
         ),
@@ -1236,7 +1237,7 @@ fn a_user_picks_at_a_human_gate() {
                 requested_seq: seq,
                 attempt: 1,
                 reason: "the first reads better".into(),
-                actor: "human:ui".into(),
+                actor: "user".into(),
                 ..Default::default()
             },
         )
@@ -1244,7 +1245,7 @@ fn a_user_picks_at_a_human_gate() {
     assert_eq!(run.settle().status, "picked", "{}", run.ledger_text());
     let verdict = &run.pick_verdicts()[0];
     assert_eq!(verdict["data"]["requested_seq"].as_u64(), Some(seq));
-    assert_eq!(verdict["data"]["pick"]["decided_by"], "human:ui");
+    assert_eq!(verdict["data"]["pick"]["decided_by"], "user");
     assert_eq!(verdict["data"]["reason"], "the first reads better");
     assert_eq!(lab.calls_of("fmn_ship")[0].input, "draft one");
 }
@@ -1285,7 +1286,7 @@ fn a_malformed_judge_pick_blocks_and_a_resume_asks_again() {
 #[test]
 fn a_resume_field_the_node_does_not_know_is_refused() {
     let known: Result<ResumeRequest, _> = serde_json::from_str(
-        r#"{"grant":true,"pick_best":false,"reason":"one more","actor":"human:ui","mode":"reattach","take_fail":false}"#,
+        r#"{"grant":true,"pick_best":false,"reason":"one more","actor":"user","mode":"reattach","take_fail":false}"#,
     );
     assert!(known.is_ok());
     let unknown: Result<ResumeRequest, _> =

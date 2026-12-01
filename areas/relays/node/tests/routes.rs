@@ -39,7 +39,7 @@ async fn relay_commands_on_a_node_with_fake_sessions() {
         .await
         .unwrap();
     assert!(comments["comments"]["comments"].is_array());
-    let annotation = node.call("relay_annotate", json!({"relay":"example", "text":"intent", "author":"human:test", "etag":comments["comments"]["etag"]})).await.unwrap();
+    let annotation = node.call("relay_annotate", json!({"relay":"example", "text":"intent", "author":"user", "etag":comments["comments"]["etag"]})).await.unwrap();
     assert_eq!(annotation["comment"]["replies"][0]["text"], "intent");
     let validation = node
         .call("relay_validate", json!({"relay":"example"}))
@@ -184,7 +184,7 @@ async fn run_changes_arrive_on_the_socket_through_completion() {
     std::fs::create_dir_all(&folder).unwrap();
     let relay = include_str!("fixtures/solo-lab.relay.toml")
         .replace("to = \"end_done:in\"", "to = \"gate_review:in\"")
-        + "\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"human\"]\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n";
+        + "\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n";
     std::fs::write(folder.join("hello.relay.toml"), relay).unwrap();
     let client = NodeClient::new(Some(&format!("{}/", node.url()))).unwrap();
     std::fs::write(

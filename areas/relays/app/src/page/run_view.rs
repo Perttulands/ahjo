@@ -860,8 +860,7 @@ fn standing(
                 .iter()
                 .rfind(|e| e.kind == "run_canceled")
                 .map(|e| e.detail.trim())
-                // The default reason says nothing; before 2026-12-01 it was "operator abort".
-                .filter(|why| !why.is_empty() && !matches!(*why, "user abort" | "operator abort"))
+                .filter(|why| !why.is_empty())
                 .map(|why| (sentence(why).trim_end_matches('.').to_owned(), false));
             let reason = if run.status == "canceled" {
                 stopped_for
@@ -935,7 +934,7 @@ fn resume_offers(
         grant: false,
         pick_best: false,
         reason: None,
-        actor: Some("human:ui".into()),
+        actor: Some("user".into()),
     };
     let grant = (
         "run-grant",

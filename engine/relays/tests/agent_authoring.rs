@@ -581,14 +581,15 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
         writer.track_record,
         [TrackRecordEntry {
             at: "2026-11-20T12:00:00Z".into(),
-            by: "human:ui".into(),
+            by: "user".into(),
             text: "Keeps context".into()
         }]
     );
     for path in [dir.join("writer.toml"), dir.join("archive/old.toml")] {
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.starts_with("schema = 2\n"), "{saved}");
+        assert!(saved.starts_with("schema = 3\n"), "{saved}");
         assert!(saved.contains("[[track_record]]"), "{saved}");
+        assert!(saved.contains("by = \"user\""), "{saved}");
         assert!(!saved.contains("notes"), "{saved}");
         assert!(
             saved.contains("name = \"Writer\" # kept as written"),
@@ -597,7 +598,7 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
     }
     assert_eq!(
         std::fs::read_to_string(dir.join(".migrated")).unwrap(),
-        "2\n"
+        "3\n"
     );
 
     // Done once: a schema 1 file put back later is not touched by the store,
@@ -630,9 +631,10 @@ fn an_inline_notes_list_becomes_an_inline_track_record() {
     assert_eq!(
         scout,
         inline
-            .replace("schema = 1", "schema = 2")
+            .replace("schema = 1", "schema = 3")
             .replace("notes = []", "track_record = []")
     );
+    assert_eq!(store.read("judge").unwrap().track_record[0].by, "user");
     let judge = std::fs::read_to_string(dir.join("judge.toml")).unwrap();
     assert!(
         judge.contains("track_record = [{ at = \"2026-11-21\""),
@@ -658,7 +660,7 @@ fn an_interrupted_character_conversion_with_a_schema_1_file_finishes() {
     let written = finished.saved_agents().read("night").unwrap();
     let schema_1 = toml_edit::ser::to_string_pretty(&written)
         .unwrap()
-        .replace("schema = 2", "schema = 1")
+        .replace("schema = 3", "schema = 1")
         .replace("track_record = []", "notes = []");
     assert!(schema_1.contains("notes = []"), "{schema_1}");
     std::fs::write(dir.join("night.toml"), &schema_1).unwrap();
@@ -668,6 +670,6 @@ fn an_interrupted_character_conversion_with_a_schema_1_file_finishes() {
     assert!(scratch.0.join("roles/characters.json.bak").is_file());
     assert_eq!(
         std::fs::read_to_string(dir.join(".migrated")).unwrap(),
-        "2\n"
+        "3\n"
     );
 }

@@ -67,13 +67,13 @@ Declare inputs and outputs on the relay's Input card. With no declarations the r
 
 ## Gates
 
-Set a criterion and gate kinds in the relay file. A human-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1, or `exit_code` version 1 (`check_value` a whole number) after command steps only. Kinds execute in code, judge, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the user picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or a human, not a code check.
+Set a criterion and gate kinds in the relay file. A user-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1, or `exit_code` version 1 (`check_value` a whole number) after command steps only. Kinds execute in code, judge, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the user picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or the user, not a code check.
 
 The runtime supplies each seat its output contract; a judge also returns a fenced verdict block containing `verdict` (`pass` or `fail`), `reason`, and `evidence`. Do not direct a seat by typing into its session. Use `ahjo run show <run-id> --evidence --seats` if a result fails to route.
 
 ## Limits
 
-Runs have no automatic limits. Add a Limit card targeting a step id or the Input card id for the whole relay. Set a cap in attempts, seconds or tokens. Exhaustion blocks by default. With `when_spent = "fail"` the run fails. With `when_spent = "best"` a suitable send-back gate selects among judged attempts. A human pick or a grant needs the user's authority.
+Runs have no automatic limits. Add a Limit card targeting a step id or the Input card id for the whole relay. Set a cap in attempts, seconds or tokens. Exhaustion blocks by default. With `when_spent = "fail"` the run fails. With `when_spent = "best"` a suitable send-back gate selects among judged attempts. A user pick or a grant needs the user's authority.
 
 ## Run and watch
 
@@ -83,7 +83,7 @@ Drive with `ahjo run wait <run-id> --json`. The default `needs-you` returns when
 
 ## Decide
 
-For a human gate, `ahjo run show <run-id>` includes the criterion, inputs and possible routes under the pending ask. Decide only with the user's authority. Follow the suggested `ahjo run approve` or `ahjo run reject` command with its current `--seq`. Add `--reason` to send the user's words onward. When a gate asks for a pick, view `ahjo run show <run-id> --attempts` and follow the suggested `ahjo run pick` with `--attempt` and `--seq` (and `--step` when several steps feed the gate). If the sequence is stale, read the run again. Wait again after the decision.
+For a user gate, `ahjo run show <run-id>` includes the criterion, inputs and possible routes under the pending ask. Decide only with the user's authority. Follow the suggested `ahjo run approve` or `ahjo run reject` command with its current `--seq`. Add `--reason` to send the user's words onward. When a gate asks for a pick, view `ahjo run show <run-id> --attempts` and follow the suggested `ahjo run pick` with `--attempt` and `--seq` (and `--step` when several steps feed the gate). If the sequence is stale, read the run again. Wait again after the decision.
 
 ## Recover
 

@@ -1,5 +1,5 @@
 //! Public, sanitized views of a run: its projection, events, escalations
-//! and a pending human gate's request. The engine projects them from the
+//! and a pending user gate's request. The engine projects them from the
 //! run's private ledger.
 
 use schemars::JsonSchema;

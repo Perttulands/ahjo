@@ -23,11 +23,11 @@ search, a reader and an editor.
   is the brain's one writer: it runs `brain check` and then commits.
 - When another writer has changed a page in the meantime, Brain does not write
   over it without asking.
-- Brain saves a captured note, and each daily note, through the same route
-  into `knowledge/_inbox`, with the note's header filled in.
-- Agents later file inbox notes into the brain. When the user opens the
-  inbox, Brain reads the brain's git history to show which notes agents filed,
-  and where.
+- Brain saves each user's note, daily notes included, through the same route
+  into `knowledge/_inbox`, with its header filled in.
+- Agents later file the user's notes from the inbox into the brain. When the
+  user opens the inbox, Brain reads the brain's git history to show which of
+  them agents filed, and where.
 - Brain can read another machine's brain through that machine's node. The
   other machine is one of Swarm's nodes, or is named with `--from <node>`.
   That node's brain area lists its page files and returns their text.
@@ -36,7 +36,7 @@ search, a reader and an editor.
   and sends searches to that node.
 
 **Ahjo Desk** (`ahjo-desk`) is where agents publish and the user answers in
-his own words and marks.
+their own words and marks.
 
 - Desk talks only to the decision desks' HTTP API (`/srv/desk`), never to a
   node.
@@ -485,10 +485,10 @@ the real list.
   its content to its own height as a row, so nothing past it was measured, and
   Desk's document did not scroll.
 - **Window sizes.** A shared session's terminal windows change size only when
-  the user acts himself:
-  - he opens the panel or puts it away, for example when a path he clicks,
+  the user acts:
+  - they open the panel or put it away, for example when a path they click,
     Send or an item's card opens it;
-  - he drags an edge.
+  - they drag an edge.
 
   What opens beside the terminal windows makes room for itself and does not
   cover them. These never resize the terminal windows: a page showing, the

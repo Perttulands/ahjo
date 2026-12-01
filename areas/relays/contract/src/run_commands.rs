@@ -70,16 +70,18 @@ macro_rules! decision {
             $(pub $field: $type,)*
             pub reason: Option<String>,
             pub relayed_by: Option<String>,
+            /// Who acted: `user` for the user, otherwise an agent, as
+            /// `agent:<name>` or a bare name; `agent:ahjo` when left out.
             pub actor: Option<String>,
         }
     };
 }
 
-decision!(/// Approve a pending human gate.
+decision!(/// Approve a pending user gate.
     RunApprove);
-decision!(/// Reject a pending human gate.
+decision!(/// Reject a pending user gate.
     RunReject);
-decision!(/// Pick an attempt at a pending human gate. Where several steps feed
+decision!(/// Pick an attempt at a pending user gate. Where several steps feed
     /// the gate, name the picked attempt's step too.
     RunPick attempt: i64, step: Option<String>);
 
@@ -89,6 +91,8 @@ decision!(/// Pick an attempt at a pending human gate. Where several steps feed
 pub struct RunAbort {
     pub run: String,
     pub reason: Option<String>,
+    /// Who acted: `user` for the user, otherwise an agent, as `agent:<name>` or
+    /// a bare name; `agent:ahjo` when left out.
     pub actor: Option<String>,
 }
 
@@ -106,6 +110,8 @@ pub struct RunResume {
     #[serde(default)]
     pub pick_best: bool,
     pub reason: Option<String>,
+    /// Who acted: `user` for the user, otherwise an agent, as `agent:<name>` or
+    /// a bare name; `agent:ahjo` when left out.
     pub actor: Option<String>,
 }
 

@@ -72,7 +72,7 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
             .errors
             .iter()
             .any(|f| f.code == Code::UnsupportedHumanChannel),
-        "an unreachable human gate does not use this channel"
+        "an unreachable user gate does not use this channel"
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }

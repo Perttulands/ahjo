@@ -28,8 +28,8 @@ pub use page::ScheduledPage;
 /// The page's id in view control and settings, and the node area it needs.
 pub const NAME: &str = "scheduled";
 
-/// The actor the app writes as.
-pub const ACTOR: &str = "user:ahjo-swarm";
+/// The actor the app writes as: the user, who works the page.
+pub const ACTOR: &str = "user";
 
 /// Makes the page; the app lists this in its `PAGES`.
 pub fn build(host: ahjo_app_kit::Host, window: &mut gpui::Window, cx: &mut App) -> Mounted {

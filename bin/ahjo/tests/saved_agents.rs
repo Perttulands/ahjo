@@ -62,7 +62,7 @@ async fn record_adds_one_entry_and_edit_replaces_the_track_record() {
             "edit",
             "scout",
             "--track-record",
-            r#"{"at":"2026-12-01T09:00:00Z","by":"human:ui","text":"Only this"}"#,
+            r#"{"at":"2026-12-01T09:00:00Z","by":"user","text":"Only this"}"#,
         ],
     )
     .await;

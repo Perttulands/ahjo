@@ -1,4 +1,4 @@
-//! Atomic decisions on pending human gate requests.
+//! Atomic decisions on pending user gate requests.
 use crate::{Coordinator, RunEvent, run_storage::now};
 use ahjo_relay_model::{HumanVerdict, RunProjection};
 use serde_json::json;
@@ -38,7 +38,7 @@ impl Coordinator {
                 "run is final or aborting",
             ));
         }
-        let actor = if request.actor.is_empty() { "human:ui" } else { &request.actor };
+        let actor = if request.actor.is_empty() { crate::DEFAULT_ACTOR } else { &request.actor };
         let event = RunEvent {
             kind: "human_verdict_recorded".into(),
             gate_id: gate.into(),
@@ -60,7 +60,7 @@ impl Coordinator {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
-                    "human gate request is no longer pending",
+                    "user gate request is no longer pending",
                 ));
             }
             if events.iter().any(|event| {

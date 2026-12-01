@@ -113,7 +113,7 @@ The brain and the decision desk are separate apps, each with one purpose:
 - **Ahjo Brain** is for exploring what we know.
 - **Ahjo Desk** is the shared place where an agent publishes something, such
   as a picture, a video, a rendered page or a question. The user answers
-  freely, in his own words and by marking what he sees.
+  freely, in their own words and by marking what they see.
 
 Both apps look like Swarm, but you do not open them from Swarm.
 

@@ -249,13 +249,13 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     let store = Store::new(&root);
     let kept = store.relay_history("old").unwrap();
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].gates[0].kinds, [GateKind::Human, GateKind::Judge]);
+    assert_eq!(kept[0].gates[0].kinds, [GateKind::User, GateKind::Judge]);
     let relay = store.read_relay("old").unwrap();
-    assert_eq!(relay.schema, 7);
+    assert_eq!(relay.schema, 8);
     assert_eq!(relay.steps[0].node, "builder/linux");
     assert!(relay.steps[0].seats[0].lead);
     assert!(!relay.steps[0].seats[1].lead);
-    assert_eq!(relay.gates[0].kinds, [GateKind::Human, GateKind::Judge]);
+    assert_eq!(relay.gates[0].kinds, [GateKind::User, GateKind::Judge]);
     assert_eq!(relay.limits[0].attempts, Some(2));
     assert_eq!(relay.wires[0].id, "wire_first");
     let saved = std::fs::read_to_string(root.join("relays/old.relay.toml")).unwrap();
@@ -271,7 +271,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
             .is_file()
     );
     let comments = store.comments_edit("old").unwrap().comments;
-    assert_eq!(comments.schema, 5);
+    assert_eq!(comments.schema, 6);
     let purpose = &comments.comments[0];
     assert_eq!(
         (purpose.kind, purpose.on.as_str()),
@@ -512,7 +512,7 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
 
         let store = Store::new(&root);
         let comments = store.comments_edit("old").unwrap().comments;
-        assert_eq!((comments.schema, comments.rev), (5, 6));
+        assert_eq!((comments.schema, comments.rev), (6, 6));
         assert_eq!(comments.updated_by, "agent:claude-7");
         let shape: Vec<_> = (comments.comments.iter())
             .map(|c| {
@@ -523,6 +523,7 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
         assert_eq!(shape, expected, "first saved {first_saved:?}");
         assert_eq!(comments.open(), open);
         let ask = comments.comment("cmt_ask").unwrap();
+        assert_eq!(ask.replies[0].author, "user");
         let done = &ask.replies[1];
         assert_eq!(done.author, "agent:claude-7");
         assert_eq!(done.edited_at.as_deref(), Some("2026-11-20T09:31:00Z"));

@@ -1,4 +1,4 @@
-schema = 7
+schema = 8
 id = "msn_clean"
 slug = "clean"
 title = "Clean delivery"
@@ -28,7 +28,7 @@ effort = "medium"
 [[gate]]
 id = "gate_review"
 title = "Review"
-kinds = ["human"]
+kinds = ["user"]
 criterion = "Is the result ready?"
 [[end]]
 id = "done"

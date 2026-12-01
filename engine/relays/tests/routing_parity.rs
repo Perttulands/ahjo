@@ -361,6 +361,7 @@ fn restart_cuts_preserve_branch_and_human_gate_outcomes() {
                             "pass"
                         }
                         .into(),
+                        actor: "user".into(),
                         ..Default::default()
                     },
                 ) {
@@ -412,13 +413,13 @@ fn restart_cuts_preserve_branch_and_human_gate_outcomes() {
             );
         let mut relay = format!(
             "{}\n[[step]]{other}\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_other_end\"\nfrom = \"fmn_other:port_out\"\nto = \"end_done:in\"\n",
-            gated_relay("kinds = [\"human\"]")
+            gated_relay("kinds = [\"user\"]")
         );
         if retry || scenario == 2 {
             relay = relay.replace("to = \"end_rejected:in\"", "to = \"fmn_work:port_in\"");
         }
         if scenario == 2 {
-            relay = relay.replace("kinds = [\"human\"]", "kinds = [\"judge\"]");
+            relay = relay.replace("kinds = [\"user\"]", "kinds = [\"judge\"]");
             let judge = solo
                 .split("[[step]]")
                 .nth(1)
@@ -616,7 +617,7 @@ fn human_gate_records_and_routes_the_exact_request() {
     let solo = include_str!("parity/runs/relays/solo-lab.relay.toml");
     let relay = solo.replace("to = \"end_done:in\"", "to = \"gate_review:in\"");
     let relay = format!(
-        "{relay}\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"human\"]\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n"
+        "{relay}\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n"
     );
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
     let c = Coordinator::open(&root.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -692,7 +693,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
                 .replace("seat_work", "seat_other");
             let relay = format!(
                 "{}\n[[step]]{other}\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_other_done\"\nfrom = \"fmn_other:port_out\"\nto = \"end_done:in\"\n",
-                gated_relay("kinds = [\"human\"]")
+                gated_relay("kinds = [\"user\"]")
             );
             std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
             let control = BranchControl::default();
@@ -731,6 +732,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
                         "yes"
                     }
                     .into(),
+                    actor: "user".into(),
                     ..Default::default()
                 },
             )
@@ -775,7 +777,7 @@ fn human_answer_routes_while_another_branch_runs_and_rejection_waits() {
                 let last: Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
                 assert_eq!(last["data"]["code"], "path_rejected");
                 assert_eq!(last["data"]["reason"], "needs work");
-                assert_eq!(last["actor"], "human:ui");
+                assert_eq!(last["actor"], "user");
                 let end_ids = last["data"]["end_ids"].as_array().unwrap();
                 assert!(end_ids.contains(&"end_done".into()));
                 assert!(end_ids.contains(&"end_rejected".into()));
@@ -824,7 +826,7 @@ fn a_newer_human_request_makes_the_old_sequence_stale() {
             "Return a short result",
             "archon-lab-issue:400ms Return a short result",
         );
-    let base = gated_relay("kinds = [\"human\"]").replace(
+    let base = gated_relay("kinds = [\"user\"]").replace(
         "Return a short result",
         "archon-lab-issue:50ms Return a short result",
     );
@@ -918,8 +920,8 @@ fn separate_human_gates_can_be_answered_in_either_order() {
         .replace("fmn_work", "fmn_other")
         .replace("seat_work", "seat_other");
     let relay = format!(
-        "{}\n[[step]]{other}\n[[gate]]\nid = \"gate_other\"\ntitle = \"Other\"\nkinds = [\"human\"]\n\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_other_gate\"\nfrom = \"fmn_other:port_out\"\nto = \"gate_other:in\"\n[[wire]]\nid = \"edge_other_pass\"\nfrom = \"gate_other:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_other_fail\"\nfrom = \"gate_other:fail\"\nto = \"end_rejected:in\"\n",
-        gated_relay("kinds = [\"human\"]")
+        "{}\n[[step]]{other}\n[[gate]]\nid = \"gate_other\"\ntitle = \"Other\"\nkinds = [\"user\"]\n\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_other_gate\"\nfrom = \"fmn_other:port_out\"\nto = \"gate_other:in\"\n[[wire]]\nid = \"edge_other_pass\"\nfrom = \"gate_other:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_other_fail\"\nfrom = \"gate_other:fail\"\nto = \"end_rejected:in\"\n",
+        gated_relay("kinds = [\"user\"]")
     );
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
     let c = Coordinator::open(&root.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -991,7 +993,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             "archon-lab-issue:400ms Return a short result",
         );
     let relay = format!(
-        "{}\n[[step]]{judge}\n[[step]]{other}\n[[gate]]\nid = \"gate_human\"\ntitle = \"Human\"\nkinds = [\"human\"]\n",
+        "{}\n[[step]]{judge}\n[[step]]{other}\n[[gate]]\nid = \"gate_human\"\ntitle = \"Human\"\nkinds = [\"user\"]\n",
         gated_relay("kinds = [\"judge\"]")
     ) + "\n[[wire]]\nid = \"edge_judge\"\nfrom = \"gate_review:judge\"\nto = \"fmn_judge:port_in\"\n[[wire]]\nid = \"edge_return\"\nfrom = \"fmn_judge:port_out\"\nto = \"gate_review:judge\"\n[[wire]]\nid = \"edge_other\"\nfrom = \"inp_hello:out\"\nto = \"fmn_other:port_in\"\n[[wire]]\nid = \"edge_human\"\nfrom = \"fmn_other:port_out\"\nto = \"gate_human:in\"\n[[wire]]\nid = \"edge_human_pass\"\nfrom = \"gate_human:pass\"\nto = \"end_done:in\"\n[[wire]]\nid = \"edge_human_fail\"\nfrom = \"gate_human:fail\"\nto = \"end_rejected:in\"\n";
     std::fs::write(root.0.join("relays/hello.relay.toml"), relay).unwrap();
@@ -1038,7 +1040,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             &id,
             ahjo_relay_model::ResumeRequest {
                 take_fail: true,
-                actor: "human:ui".into(),
+                actor: "user".into(),
                 ..Default::default()
             },
         ) {
@@ -1089,7 +1091,7 @@ fn a_blocked_run_accepts_another_gates_verdict_and_routes_it_on_resume() {
             &id,
             ahjo_relay_model::ResumeRequest {
                 take_fail: true,
-                actor: "human:ui".into(),
+                actor: "user".into(),
                 ..Default::default()
             },
         ) {
@@ -1482,7 +1484,7 @@ fn human_response_is_delivered_with_its_original_input_like_archon() {
         .unwrap()
         .replace("fmn_work", "fmn_after")
         .replace("seat_work", "seat_after");
-    let relay = gated_relay("kinds = [\"human\"]")
+    let relay = gated_relay("kinds = [\"user\"]")
         .replace("to = \"end_done:in\"", "to = \"fmn_after:port_in\"")
         + &format!(
             "\n[[step]]{after}\n[[wire]]\nid = \"edge_after\"\nfrom = \"fmn_after:port_out\"\nto = \"end_done:in\"\n"
@@ -1514,6 +1516,7 @@ fn human_response_is_delivered_with_its_original_input_like_archon() {
             requested_seq: seq,
             verdict: "pass".into(),
             reason: "yes".into(),
+            actor: "user".into(),
             ..Default::default()
         },
     )

@@ -52,7 +52,7 @@ effort = "medium"
 [[gate]]
 id = "gate_review"
 title = "Review"
-kinds = ["human"]
+kinds = ["user"]
 criterion = "The change fixes the cause."
 
 [[limit]]
@@ -179,7 +179,7 @@ fn clicking_a_gate_opens_its_panel_where_its_tries_are_set(cx: &mut TestAppConte
     });
     click(cx, "relay-card-gate_review");
     until(cx, "the gate's panel", |cx| {
-        has(cx, "decider-human") && has(cx, "tries-more")
+        has(cx, "decider-user") && has(cx, "tries-more")
     });
     click(cx, "tries-more");
     until(cx, "four tries saved", |_| saved(&running, "attempts = 4"));
@@ -311,7 +311,7 @@ fn a_click_on_a_wire_opens_its_panel_where_it_comes_off(cx: &mut TestAppContext)
     assert!(has(cx, "wire-to"));
     // Each end opens its card's panel in its place.
     click(cx, "wire-from");
-    until(cx, "the gate's panel", |cx| has(cx, "decider-human"));
+    until(cx, "the gate's panel", |cx| has(cx, "decider-user"));
     let at = on_wire(cx);
     cx.simulate_click(at, gpui::Modifiers::none());
     until(cx, "the wire's panel again", |cx| has(cx, "wire-delete"));

@@ -163,7 +163,7 @@ mod tests {
         assert!(value.relays.is_empty());
         relays
             .store
-            .create_relay("example", "Example", "human:test")
+            .create_relay("example", "Example", "user")
             .unwrap();
         relays.changed();
         let next = socket.next().await;

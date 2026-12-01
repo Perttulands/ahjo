@@ -1,5 +1,5 @@
 # Parity fixture: wires, gates and routes.
-schema = 7
+schema = 8
 id = "msn_wiring"
 slug = "wiring"
 title = "Wiring"
@@ -79,7 +79,7 @@ check_version = "2"
 
 [[gate]]
 id = "gate_novalue"
-kinds = ["code", "human"]
+kinds = ["code", "user"]
 check = "output_absent"
 check_version = "1"
 

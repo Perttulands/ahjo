@@ -1,4 +1,4 @@
-//! Unread work and human or gate annotations carried by a step port.
+//! Unread work and user or gate annotations carried by a step port.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
