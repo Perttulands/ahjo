@@ -65,7 +65,11 @@ pub struct Options {
 /// silent before it is taken for gone.
 #[derive(Clone, Copy, Debug)]
 pub struct Liveness {
+    /// How long a connection may go without a ping from the node: one is
+    /// sent each time this passes.
     pub ping_every: Duration,
+    /// How long the client may say nothing, not even a pong, before the
+    /// node closes its connection.
     pub silent_for: Duration,
 }
 
