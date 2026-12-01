@@ -58,6 +58,7 @@ impl Server {
         // A launch needs the shell's bracketed-paste signal. Readline
         // takes this file even when bash skips its profile and rc files.
         std::fs::write(dir.join("inputrc"), "set enable-bracketed-paste on\n").unwrap();
+        std::fs::create_dir(dir.join(HOME)).unwrap();
         write_script(&dir.join(SHELL), PLAIN_SHELL);
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         Some(Server { name, dir })
@@ -86,6 +87,10 @@ impl Server {
             .arg("-S")
             .arg(self.socket_path())
             .env_remove("TMUX")
+            // A server keeps the environment it started with for every
+            // shell it runs: what one writes under `~`, such as its
+            // history, stays in this server's folder (ahjo-4c6).
+            .env("HOME", self.dir.join(HOME))
             .env("SHELL", self.dir.join(SHELL))
             .env("PATH", stubbed_path(&self.dir.join("no-harness")));
         command
@@ -310,6 +315,9 @@ fn exiting(error: &str) -> bool {
 /// The file name of the plain shell a test server starts sessions with.
 const SHELL: &str = "shell";
 
+/// The folder a test server's shells have as their home.
+const HOME: &str = "shell-home";
+
 /// tmux passes `-c` for a session command. A launch then starts this shell
 /// again with `-l`. Both invocations use the test's startup settings.
 const PLAIN_SHELL: &str = r#"#!/bin/sh
@@ -522,5 +530,37 @@ mod tests {
             format!("{}:/dev/null", home.join("inputrc").display())
         );
         assert!(!home.join("startup-read").exists());
+    }
+
+    /// A test may run its own shell in its server, as the launch tests do
+    /// with an interactive bash. Whatever that shell writes under `~` (its
+    /// history first of all) lands in the server's folder, never in the
+    /// home of the user running the tests (ahjo-4c6).
+    #[tokio::test]
+    async fn a_shell_in_a_test_server_has_the_server_s_home() {
+        let Some(server) = Server::start() else {
+            return;
+        };
+        let seen = server.dir().join("home-seen");
+        server.run(&[
+            "new-session",
+            "-d",
+            "-s",
+            "own",
+            &format!(
+                r#"printf '%s' "$HOME" > '{}'; exec sleep 30"#,
+                seen.display()
+            ),
+        ]);
+        let home = eventually("the shell's home", || {
+            std::fs::read_to_string(&seen)
+                .ok()
+                .filter(|contents| !contents.is_empty())
+        })
+        .await;
+        assert!(
+            Path::new(&home).starts_with(server.dir()),
+            "a test's shell has the home {home}"
+        );
     }
 }
