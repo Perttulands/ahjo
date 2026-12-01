@@ -49,6 +49,7 @@ impl LocalSeats {
     }
     /// A shorter wait before each reminder, for tests that follow a seat to
     /// where it is given up.
+    #[doc(hidden)]
     pub fn with_reminder_grace(mut self, grace: std::time::Duration) -> Self {
         self.reminder_grace = grace;
         self

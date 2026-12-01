@@ -128,7 +128,7 @@ async fn a_seat_that_stops_to_ask_blocks_with_its_question() {
             ..TranscriptRoots::default()
         },
     )
-    .with_reminder_grace(Duration::from_secs(1));
+    .with_reminder_grace(Duration::from_secs(3));
     let c = Coordinator::open(
         &root,
         RunSettings::default(),

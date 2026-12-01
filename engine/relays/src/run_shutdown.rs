@@ -209,7 +209,7 @@ mod tests {
         assert!(
             error
                 .message
-                .starts_with("the run stopped, but Ahjo could not record how it ended: "),
+                .starts_with("The run stopped, but Ahjo could not record how it ended: "),
             "{}",
             error.message
         );

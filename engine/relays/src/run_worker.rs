@@ -270,7 +270,7 @@ pub fn execute(
     if let Err(e) = written {
         eprintln!("ahjo: cannot record run {id} outcome: {e}");
         *control.unrecorded.lock().unwrap() = Some(format!(
-            "the run stopped, but Ahjo could not record how it ended: {e}"
+            "The run stopped, but Ahjo could not record how it ended: {e}"
         ));
     }
     *done = true;

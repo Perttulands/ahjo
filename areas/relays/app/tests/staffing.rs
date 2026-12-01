@@ -302,7 +302,16 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
     });
 
     // When the node refuses the places (another writer moved them), the pick
-    // is still saved on the same seat.
+    // is still saved on the same seat. An ordinary pick first clears the
+    // refused undo's notice, so the one seen after is this refusal's.
+    let (before, _) = read();
+    click(cx, "staffing-model-harness-default");
+    until(cx, "an ordinary pick clears the notice", |cx| {
+        let (now, seat) = read();
+        now == before + 1
+            && seat.model == ahjo_relays_contract::HARNESS_DEFAULT_MODEL
+            && cx.debug_bounds("relays-error").is_none()
+    });
     rt.block_on(common::call(
         &client,
         "layout_edit",
@@ -324,14 +333,14 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
         cx,
         &[
             Drag("relay-card-fmn_work", -45., -25.),
-            Click("staffing-model-harness-default"),
+            Click("staffing-model-default"),
         ],
     );
     until(cx, "pick saved after the refused move", |cx| {
         let (now, seat) = read();
         now == before + 1
             && seat.agent == "planner"
-            && seat.model == ahjo_relays_contract::HARNESS_DEFAULT_MODEL
+            && seat.model.is_empty()
             && cx.debug_bounds("relays-error").is_some()
     });
     assert_eq!(places(), moved_elsewhere, "the node refused the move");

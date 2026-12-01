@@ -118,8 +118,8 @@ fn a_turn_that_ended_without_the_done_line_keeps_the_agent_s_last_reply() {
         assert_eq!(turn.last_reply, "hello", "{id}");
     }
 
-    // A turn background work ended keeps the reply that ended the turn, not
-    // what was said as the work started.
+    // A turn that background work ended keeps the reply that ended the
+    // turn, not what was said as the work started.
     let temp = std::env::temp_dir().join(format!("ahjo-qgx-claude-{}", std::process::id()));
     fs::create_dir_all(&temp).unwrap();
     let path = temp.join("session.jsonl");
