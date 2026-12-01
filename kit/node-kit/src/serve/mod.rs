@@ -296,8 +296,9 @@ fn groups(areas: &[(Listing, Arc<dyn Area>)]) -> Result<Vec<Group>, Error> {
     Ok(all)
 }
 
-/// `GET /api/health`: this node answers, saying what it is and which areas
-/// it turned off. Installers and clients read it.
+/// `GET /api/health`: this node answers, saying what it is, which areas it
+/// turned off and its process id, by which an installer tells its own unit's
+/// node from another on the port. Installers and clients read it.
 async fn health(State(shared): State<Arc<Shared>>) -> Response {
     axum::Json(serde_json::json!({
         "status": "ok",
@@ -307,6 +308,7 @@ async fn health(State(shared): State<Arc<Shared>>) -> Response {
         "device": shared.node.device,
         "environment": shared.node.environment.name(),
         "off": shared.off,
+        "pid": std::process::id(),
         "timestamp": jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
     }))
     .into_response()

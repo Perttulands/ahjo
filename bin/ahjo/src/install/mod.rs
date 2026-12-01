@@ -348,9 +348,19 @@ fn health_url(listen: &str) -> String {
     format!("http://{address}/")
 }
 
+/// The unit's main process id as systemd says, 0 when it runs none.
+fn main_pid(service: &str) -> Option<u32> {
+    systemctl(&["show", "--property=MainPID", "--value", service])
+        .ok()?
+        .parse()
+        .ok()
+}
+
 /// Waits until the node on `listen` answers `/api/health` as `version`
-/// (any version when `None`). On timeout, says what it saw last and the
-/// unit's state.
+/// (any version when `None`) from the unit's own process, so another node
+/// holding the port is not taken for it. A build from before `/api/health`
+/// said its pid is taken on its version alone. On timeout, says what it saw
+/// last and the unit's state.
 async fn healthy(
     listen: &str,
     version: Option<&str>,
@@ -365,12 +375,21 @@ async fn healthy(
             Ok(Ok((health, _))) => {
                 let answered = health["version"].as_str().unwrap_or("none");
                 if health["status"] == "ok" && version.is_none_or(|v| v == answered) {
-                    return Ok(());
+                    let unit = main_pid(service);
+                    match health["pid"].as_u64() {
+                        None => return Ok(()),
+                        Some(pid) if Some(pid) == unit.map(u64::from) => return Ok(()),
+                        Some(pid) => format!(
+                            "another node answers on it, process {pid}, not {service}'s ({})",
+                            unit.map_or("unknown".into(), |p| p.to_string())
+                        ),
+                    }
+                } else {
+                    format!(
+                        "it answers as version {answered}, status {}",
+                        health["status"]
+                    )
                 }
-                format!(
-                    "it answers as version {answered}, status {}",
-                    health["status"]
-                )
             }
             Ok(Err(error)) => format!("{error:#}"),
             Err(_) => "/api/health did not answer within 2 s".into(),

@@ -709,7 +709,8 @@ signals only the node, and a tmux server the node started keeps running.
   1. copies the build, and the app if `--app` is given, to `<root>/bin`
      (`<root>` is `~/.local` by default);
   2. writes the unit, enables it and starts it;
-  3. waits until `/api/health` reports the build's version.
+  3. waits until `/api/health` reports the build's version from the unit's
+     own process (`pid`, systemd's `MainPID`), not another node on the port.
 
   Run again with nothing changed, install changes nothing. If the unit is
   already running another build, install refuses, because that is an upgrade.

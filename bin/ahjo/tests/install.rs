@@ -52,6 +52,7 @@ case $command in
   restart) stop; start ;;
   stop) stop ;;
   is-active) if running; then echo active; else echo inactive; exit 3; fi ;;
+  show) if running; then cat "$pidfile"; else echo 0; fi ;;
   *) echo "fake systemctl: no $command" >&2; exit 1 ;;
 esac
 "#;
@@ -212,6 +213,16 @@ impl Drop for Machine {
     }
 }
 
+/// A process the test started, stopped when the test ends however it ends.
+struct Stopped(std::process::Child);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn succeeded(out: &Output) -> Value {
     assert!(
         out.status.success(),
@@ -368,6 +379,7 @@ async fn install_is_idempotent_and_writes_the_expected_unit() {
             "--user daemon-reload".into(),
             format!("--user enable --quiet {service}"),
             format!("--user start {service}"),
+            format!("--user show --property=MainPID --value {service}"),
         ]
     );
     let pid = machine.node_pid().unwrap();
@@ -387,10 +399,11 @@ async fn install_is_idempotent_and_writes_the_expected_unit() {
         "a second install restarted it"
     );
     assert_eq!(
-        machine.calls()[4..],
+        machine.calls()[5..],
         [
             format!("--user is-active {service}"),
             format!("--user enable --quiet {service}"),
+            format!("--user show --property=MainPID --value {service}"),
         ]
     );
 
@@ -407,6 +420,55 @@ async fn install_is_idempotent_and_writes_the_expected_unit() {
     let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
     assert_eq!(error["error"]["code"], "install_running", "{error}");
     assert_eq!(machine.node_pid(), Some(pid));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn install_does_not_take_another_node_on_its_port_for_its_own() {
+    let Some(tmux) = Server::start_in("ahjo-squatter") else {
+        return;
+    };
+    let machine = Machine::new(&tmux);
+    let first = machine.build("first");
+    // A node of the same build, not the unit's, already serving the port.
+    let squatter = Command::new(&first)
+        .args(["serve", "--listen", &machine.listen(), "--config"])
+        .arg(machine.dir.join("config.toml"))
+        .env("HOME", machine.dir.join("home"))
+        .env("XDG_CONFIG_HOME", machine.dir.join("xdg"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let squatter = Stopped(squatter);
+    eventually("the other node serves", || {
+        std::net::TcpStream::connect(machine.listen).ok()
+    })
+    .await;
+
+    let root = machine.dir.join("root");
+    let config = machine.dir.join("config.toml");
+    let out = machine.ahjo(
+        &first,
+        "install",
+        &[
+            "--root",
+            root.to_str().unwrap(),
+            "--listen",
+            &machine.listen(),
+            "--config",
+            config.to_str().unwrap(),
+            "--timeout",
+            "3",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "install_unhealthy", "{error}");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("process {}", squatter.0.id())),
+        "{message}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
