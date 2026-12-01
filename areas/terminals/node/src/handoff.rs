@@ -389,8 +389,9 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
     let (session, warning) = ctx.hub.launch(&launcher, &launch).await?;
     let info = find(&ctx, &session)?;
     let pane = ctx.hub.active_pane(&session).await?;
-    // A launcher line may start the harness through a wrapper
-    // (`antigravity agy-account run auto -- agy`); its id still says which.
+    // A launcher line may start the harness through another command
+    // (`agy agy-account run auto -- agy`, which switches agy's account and
+    // then runs it); its id still says which.
     let kind = kind_of(&harness.command).or_else(|| kind_of(&harness.id));
 
     // The brief goes in once the agent is ready for a paste. A question on

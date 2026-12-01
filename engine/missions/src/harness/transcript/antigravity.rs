@@ -98,8 +98,8 @@ fn percent_decoded(text: &str) -> String {
 }
 
 /// The conversations `pid` and its descendants hold open: agy keeps
-/// `presence/<id>.lock` open for the conversation on its screen. A wrapper
-/// (`bwrap`, an account picker) may sit between the pane and agy.
+/// `presence/<id>.lock` open for the conversation on its screen. The pane's
+/// own process is usually the shell that started agy.
 #[cfg(target_os = "linux")]
 pub(crate) fn held(root: &Path, pid: u32) -> BTreeSet<String> {
     held_in(root, pid, Path::new("/proc"))
@@ -265,12 +265,12 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_pane_holds_the_conversation_its_agy_has_open_under_a_wrapper() {
+    fn a_pane_holds_the_conversation_its_agy_has_open_under_its_shell() {
         let dir = std::env::temp_dir().join(format!("ahjo-z81-held-{}", std::process::id()));
         let root = dir.join("agy");
         let proc = dir.join("proc");
         std::fs::create_dir_all(root.join("presence")).unwrap();
-        // The pane runs a wrapper (10), whose child (11) is agy.
+        // The pane runs a shell (10), whose child (11) is agy.
         for (pid, children) in [(10, "11 "), (11, "")] {
             let task = proc.join(format!("{pid}/task/{pid}"));
             std::fs::create_dir_all(&task).unwrap();
