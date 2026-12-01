@@ -4,23 +4,27 @@ The words Ahjo uses, for all three apps: Swarm, Brain and Desk. One word means
 one thing, everywhere: in a command, in a saved file and on the screen. Words
 under _Avoid_ are old names; do not use them.
 
-## Missions
+## Relays
 
-**Mission**:
+**Relay**:
 A plan of work for agents: steps, gates, limits and ends, saved as one file.
-_Avoid_: board, flow
+_Avoid_: mission, board, flow
 
 **Card**:
-Anything on a mission's board: an input, a step, a gate, a limit or an end.
+Anything on a relay's board: an input, a step, a gate, a limit or an end.
 _Avoid_: node
 
 **Step**:
-One piece of a mission's work. Agents sitting in its seats do it.
+One piece of a relay's work. Agents sitting in its seats do it.
 _Avoid_: formation (for the step itself), node
 
 **Seat**:
 A place in a step where one agent sits, with a harness, a model and an effort.
 _Avoid_: slot
+
+**Lead seat**:
+The seat whose agent leads the others in an orchestrated step.
+_Avoid_: controller
 
 **Formation**:
 How a step's seats work together: one agent alone (solo), agents side by side
@@ -32,11 +36,21 @@ A check between steps that passes or fails what a step made, or picks the
 best of what several steps made side by side. You, a judge agent or a code
 check decides; only you or a judge can pick.
 
+**Judge**:
+A gate kind: an agent that judges what a step made.
+_Avoid_: step (as a gate kind)
+
+**Wire**:
+A line on a relay's board that carries what one card makes to the next.
+_Avoid_: connection
+
 **Run**:
-One time a mission is carried out.
+One time a relay is carried out.
 
 **Attempt**:
-One try at a step within a run. A step that fails its gate can try again.
+One try at a step within a run. A step that fails its gate can try again;
+a limit caps how many attempts it gets.
+_Avoid_: round
 
 **Reason**:
 The words you give when you approve, pick, stop or resume something.
@@ -65,7 +79,8 @@ A machine running Ahjo. Nothing else is called a node.
 _Avoid_: device
 
 **Environment**:
-Where a step runs.
+Which system of a node a session runs in: Linux, WSL or Windows. A step
+names the node it runs on as `<node>/<environment>`.
 _Avoid_: device, place, home
 
 ## Work

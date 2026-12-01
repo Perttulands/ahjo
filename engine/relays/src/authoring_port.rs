@@ -1,0 +1,234 @@
+//! Edit step ports and restore their wire identities on undo.
+use crate::Error;
+use ahjo_relay_model::{Port, PortKind, Relay, RelayChange};
+use toml_edit::{DocumentMut, Item, Value, value};
+fn missing() -> Error {
+    Error::new("not_found", "step or port")
+}
+fn kind(direction: &str, kind: PortKind) -> Result<PortKind, Error> {
+    if direction == "input" && kind.effective() != PortKind::Text {
+        return Err(Error::new(
+            "invalid_port",
+            "only output ports carry file or folder kinds",
+        ));
+    }
+    Ok(if kind == PortKind::Text {
+        PortKind::Unset
+    } else {
+        kind
+    })
+}
+fn direction(s: &str) -> Result<&str, Error> {
+    if ["input", "output"].contains(&s) {
+        Ok(s)
+    } else {
+        Err(Error::new(
+            "invalid_port_direction",
+            "direction must be input or output",
+        ))
+    }
+}
+fn insert(
+    doc: &mut DocumentMut,
+    step_id: &str,
+    direction: &str,
+    port: &Port,
+    index: Option<usize>,
+) -> Result<(), Error> {
+    let step = crate::authoring_staff::step_table(doc, step_id)?;
+    let mut table = toml_edit::ser::to_document(port)
+        .map_err(|e| Error::new("invalid_port", e.to_string()))?
+        .into_table();
+    table.set_implicit(false);
+    let item = step
+        .entry(direction)
+        .or_insert_with(|| value(toml_edit::Array::new()));
+    if let Some(tables) = item.as_array_of_tables_mut() {
+        let i = index.unwrap_or(tables.len()).min(tables.len());
+        tables.insert(i, table);
+    } else if let Some(array) = item.as_array_mut() {
+        let i = index.unwrap_or(array.len()).min(array.len());
+        array.insert(i, table.into_inline_table());
+    } else {
+        return Err(missing());
+    }
+    Ok(())
+}
+pub(crate) fn apply(
+    doc: &mut DocumentMut,
+    relay: &Relay,
+    patch: RelayChange,
+) -> Result<bool, Error> {
+    match patch {
+        RelayChange::AddPort {
+            step_id,
+            direction: dir,
+            mut label,
+            kind: raw,
+        } => {
+            direction(&dir)?;
+            if relay.step(&step_id).is_none() {
+                return Err(missing());
+            }
+            if label.is_empty() {
+                label = if dir == "input" { "Input" } else { "Output" }.into();
+            }
+            let port = Port {
+                id: crate::authoring::id("port")?,
+                label,
+                kind: kind(&dir, raw)?,
+            };
+            insert(doc, &step_id, &dir, &port, None)?;
+        }
+        RelayChange::UpdatePort {
+            step_id,
+            port_id,
+            label,
+            kind: raw,
+        } => {
+            let step = relay.step(&step_id).ok_or_else(missing)?;
+            let (dir, old) = step
+                .inputs
+                .iter()
+                .find(|p| p.id == port_id)
+                .map(|p| ("input", p))
+                .or_else(|| {
+                    step.outputs
+                        .iter()
+                        .find(|p| p.id == port_id)
+                        .map(|p| ("output", p))
+                })
+                .ok_or_else(missing)?;
+            let label = label.map(|s| s.trim().to_owned());
+            if label.as_ref().is_some_and(String::is_empty) {
+                return Err(Error::new("invalid_port", "a port needs a label"));
+            }
+            let next_kind = raw.map(|s| kind(dir, s)).transpose()?;
+            if label.as_ref().is_none_or(|s| s == &old.label)
+                && next_kind.as_ref().is_none_or(|s| s == &old.kind)
+            {
+                return Ok(false);
+            }
+            let table = crate::authoring_staff::step_table(doc, &step_id)?;
+            let port = crate::authoring_staff::seat_table(
+                table.get_mut(dir).ok_or_else(missing)?,
+                &port_id,
+            )?;
+            if let Some(label) = label {
+                crate::authoring_staff::set(port, "label", &label);
+            }
+            if let Some(kind) = next_kind {
+                crate::authoring_staff::set(port, "kind", kind.as_str());
+            }
+        }
+        RelayChange::RemovePort { step_id, port_id } => {
+            let step = relay.step(&step_id).ok_or_else(missing)?;
+            let dir = if step.inputs.iter().any(|p| p.id == port_id) {
+                "input"
+            } else if step.outputs.iter().any(|p| p.id == port_id) {
+                "output"
+            } else {
+                return Err(missing());
+            };
+            let table = crate::authoring_staff::step_table(doc, &step_id)?;
+            let item = table.get_mut(dir).ok_or_else(missing)?;
+            match item {
+                Item::ArrayOfTables(a) => {
+                    let i = a
+                        .iter()
+                        .position(|t| t.get("id").and_then(Item::as_str) == Some(port_id.as_str()))
+                        .ok_or_else(missing)?;
+                    a.remove(i);
+                }
+                Item::Value(Value::Array(a)) => {
+                    let i = a
+                        .iter()
+                        .position(|t| {
+                            t.as_inline_table()
+                                .and_then(|t| t.get("id"))
+                                .and_then(Value::as_str)
+                                == Some(port_id.as_str())
+                        })
+                        .ok_or_else(missing)?;
+                    a.remove(i);
+                }
+                _ => return Err(missing()),
+            }
+            let endpoint = format!("{step_id}:{port_id}");
+            if let Some(wires) = doc.get_mut("wire").and_then(Item::as_array_of_tables_mut) {
+                let indices: Vec<_> = wires
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| {
+                        ["from", "to"]
+                            .iter()
+                            .any(|k| t.get(k).and_then(Item::as_str) == Some(endpoint.as_str()))
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                for i in indices.into_iter().rev() {
+                    wires.remove(i);
+                }
+            }
+        }
+        RelayChange::RestorePort {
+            step_id,
+            direction: dir,
+            mut port,
+            index,
+            wires,
+        } => {
+            direction(&dir)?;
+            let step = relay.step(&step_id).ok_or_else(missing)?;
+            if !crate::authoring_restore::valid_id(&port.id)
+                || step
+                    .inputs
+                    .iter()
+                    .chain(&step.outputs)
+                    .any(|p| p.id == port.id)
+            {
+                return Err(Error::new(
+                    "invalid_card_restore",
+                    "invalid or duplicate port",
+                ));
+            }
+            port.kind = kind(&dir, port.kind)?;
+            insert(doc, &step_id, &dir, &port, index)?;
+            let mut current = Relay::parse(&doc.to_string())?;
+            let endpoint = format!("{step_id}:{}", port.id);
+            for mut wire in wires {
+                if wire.from != endpoint && wire.to != endpoint {
+                    return Err(Error::new(
+                        "invalid_card_restore",
+                        "restored wire does not touch port",
+                    ));
+                }
+                if !crate::authoring_restore::valid_id(&wire.id)
+                    || current.wires.iter().any(|c| c.id == wire.id)
+                {
+                    wire.id = crate::authoring::id("edge")?;
+                }
+                crate::authoring_wire::apply(
+                    doc,
+                    &current,
+                    RelayChange::CreateWire {
+                        id: wire.id,
+                        from: wire.from,
+                        to: wire.to,
+                        join_if_occupied: false,
+                    },
+                )
+                .map_err(|e| {
+                    if ["not_found", "input_occupied"].contains(&e.code.as_str()) {
+                        Error::new("invalid_card_restore", e.to_string())
+                    } else {
+                        e
+                    }
+                })?;
+                current = Relay::parse(&doc.to_string())?;
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(true)
+}

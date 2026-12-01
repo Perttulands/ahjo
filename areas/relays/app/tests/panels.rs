@@ -1,0 +1,323 @@
+#![cfg(unix)]
+//! Every element on the board opens its panel in the window's edge panel:
+//! a gate's sets its loop's tries and, in a run, says which try the work
+//! is on; an end's says how a run ends there; an input's starts a run; a
+//! wire's names its two cards and takes it off the board. On a run's
+//! board each reads what the card did and is, and takes only answers.
+use ahjo_node_kit::{Built, Listing, Setup};
+use ahjo_testkit::app::{Served, Started, bounds, click, serve, until};
+use ahjo_testkit::{node::Node, sessions};
+use gpui::{TestAppContext, VisualTestContext, px, size};
+use serde_json::json;
+use std::path::PathBuf;
+
+fn lab(setup: &Setup) -> anyhow::Result<Built> {
+    ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
+}
+const RELAYS: Listing = Listing {
+    build: lab,
+    ..ahjo_relays::LISTING
+};
+
+/// A fix the operator reviews, sent back to the fixer up to three times.
+const RELAY: &str = r#"schema = 7
+id = "msn_fix"
+slug = "fix"
+title = "Fix"
+rev = 1
+
+[[input_card]]
+id = "inp_bug"
+title = "Bug"
+inputs = [{ name = "report", kind = "text", required = true }]
+
+[[step]]
+id = "fmn_fix"
+formation = "solo"
+title = "Fix"
+[step.brief]
+goal = "Fix the bug."
+[[step.input]]
+id = "port_in"
+label = "Report"
+[[step.output]]
+id = "port_out"
+label = "Change"
+[[step.seat]]
+id = "seat_fix"
+label = "Fixer"
+harness = "openai-codex"
+effort = "medium"
+
+[[gate]]
+id = "gate_review"
+title = "Review"
+kinds = ["human"]
+criterion = "The change fixes the cause."
+
+[[limit]]
+id = "lim_tries"
+title = "Tries"
+scope = "fmn_fix"
+attempts = 3
+when_spent = "fail"
+
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[wire]]
+id = "edge_bug"
+from = "inp_bug:out"
+to = "fmn_fix:port_in"
+
+[[wire]]
+id = "edge_fixed"
+from = "fmn_fix:port_out"
+to = "gate_review:in"
+
+[[wire]]
+id = "edge_again"
+from = "gate_review:fail"
+to = "fmn_fix:port_in"
+
+[[wire]]
+id = "edge_done"
+from = "gate_review:pass"
+to = "end_done:in"
+"#;
+
+struct Fixture {
+    relay: PathBuf,
+    settings: PathBuf,
+    run: Option<String>,
+}
+
+fn start(with_run: bool) -> Served<Fixture> {
+    serve(move || async move {
+        let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, RELAYS], "")
+            .await
+            .unwrap();
+        let dir = node.dir().join("relays/relays");
+        std::fs::create_dir_all(&dir).unwrap();
+        let relay = dir.join("fix.relay.toml");
+        std::fs::write(&relay, RELAY).unwrap();
+        let run = if with_run {
+            let answer = node
+                .call(
+                    "relay_run",
+                    json!({"relay": "fix", "input": "inp_bug", "inputs": {"report": "it breaks"}, "cwd": node.dir()}),
+                )
+                .await
+                .unwrap();
+            Some(answer["run_id"].as_str().unwrap().to_owned())
+        } else {
+            None
+        };
+        let settings = node.dir().join("app.json");
+        Started::new(
+            node,
+            Fixture {
+                relay,
+                settings,
+                run,
+            },
+        )
+    })
+}
+
+fn open<'a>(cx: &'a mut TestAppContext, running: &Served<Fixture>) -> &'a mut VisualTestContext {
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (url, settings) = (running.url.clone(), running.settings.clone());
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_relays_app::build],
+            Some(url),
+            Some(settings),
+            window,
+            cx,
+        )
+    });
+    // A laptop's width: the board, the side panel and a card's panel (480
+    // wide) all fit, as the cards the tests click must be on the page.
+    cx.simulate_resize(size(px(1366.), px(768.)));
+    cx
+}
+
+fn has(cx: &mut VisualTestContext, selector: &str) -> bool {
+    bounds(cx, selector).is_some()
+}
+
+/// Opens the fixture's relay on the board.
+fn open_relay(cx: &mut VisualTestContext, running: &Served<Fixture>) {
+    let title = format!("relay-{}-fix", running.id);
+    until(cx, "the relay listed", |cx| has(cx, &title));
+    click(cx, &title);
+    until(cx, "the board", |cx| has(cx, "relay-card-end_done"));
+}
+
+/// Whether the relay as saved holds `line`.
+fn saved(running: &Served<Fixture>, line: &str) -> bool {
+    std::fs::read_to_string(&running.relay)
+        .unwrap()
+        .lines()
+        .any(|l| l.trim() == line)
+}
+
+#[gpui::test]
+fn clicking_a_gate_opens_its_panel_where_its_tries_are_set(cx: &mut TestAppContext) {
+    let running = start(false);
+    let cx = open(cx, &running);
+    let title = format!("relay-{}-fix", running.id);
+    until(cx, "the relay listed", |cx| has(cx, &title));
+    click(cx, &title);
+    // The fail exit carries the loop it starts.
+    until(cx, "the gate's tries on the board", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ up to 3 tries")
+    });
+    click(cx, "relay-card-gate_review");
+    until(cx, "the gate's panel", |cx| {
+        has(cx, "decider-human") && has(cx, "tries-more")
+    });
+    click(cx, "tries-more");
+    until(cx, "four tries saved", |_| saved(&running, "attempts = 4"));
+    until(cx, "four tries on the board", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ up to 4 tries")
+    });
+    click(cx, "tries-less");
+    until(cx, "back to three", |_| saved(&running, "attempts = 3"));
+    click(cx, "spent-best");
+    until(cx, "the best goes on when they are spent", |_| {
+        saved(&running, r#"when_spent = "best""#)
+    });
+    // The panel is the window's edge panel; Escape from inside it puts it
+    // away, and so does its Close.
+    assert!(has(cx, "card-panel"), "the gate's panel stands at the edge");
+    click(cx, "step-title");
+    cx.simulate_keystrokes("escape");
+    until(cx, "Escape puts the panel away", |cx| {
+        !has(cx, "card-panel")
+    });
+    click(cx, "relay-card-gate_review");
+    until(cx, "the panel again", |cx| has(cx, "panel-close"));
+    click(cx, "panel-close");
+    until(cx, "Close puts it away", |cx| !has(cx, "card-panel"));
+}
+
+#[gpui::test]
+fn a_runs_gate_says_which_try_the_work_is_on(cx: &mut TestAppContext) {
+    let running = start(true);
+    let run = running.run.clone().unwrap();
+    let cx = open(cx, &running);
+    let row = format!("run-row-{run}");
+    until(cx, "the run listed", |cx| has(cx, &row));
+    click(cx, &row);
+    until(cx, "the run's view", |cx| has(cx, "run-graph"));
+    click(cx, "run-graph");
+    until(cx, "the first try waits on the operator", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ try 1 of 3")
+    });
+    // In a run the gate opens its panel too, with the operator's answer.
+    click(cx, "relay-card-gate_review");
+    until(cx, "send back on the gate's panel", |cx| {
+        has(cx, "panel-gate-fail")
+    });
+    // The run's panel reads the plan and takes only the operator's answer.
+    assert!(has(
+        cx,
+        "run-fact: Goes back to Fix, up to 3 tries; then the run fails"
+    ));
+    assert!(!has(cx, "tries-more") && !has(cx, "step-save"));
+    click(cx, "panel-gate-fail");
+    until(cx, "the second try", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ try 2 of 3")
+    });
+    // The input says what the run was given; the end, whether it ended there.
+    click(cx, "relay-card-inp_bug");
+    until(cx, "what the run was given", |cx| {
+        has(cx, "run-given-report: it breaks")
+    });
+    click(cx, "relay-card-end_done");
+    until(cx, "the end's panel", |cx| {
+        has(cx, "run-fact: Has not ended here")
+    });
+    click(cx, "panel-close");
+    until(cx, "put away", |cx| !has(cx, "card-panel"));
+}
+
+#[gpui::test]
+fn an_ends_panel_says_how_a_run_ends_there(cx: &mut TestAppContext) {
+    let running = start(false);
+    let cx = open(cx, &running);
+    open_relay(cx, &running);
+    click(cx, "relay-card-end_done");
+    until(cx, "the end's panel", |cx| has(cx, "outcome-rejected"));
+    assert!(
+        !has(cx, "step-goal"),
+        "an end has no words beyond its title"
+    );
+    click(cx, "outcome-rejected");
+    until(cx, "rejected saved", |_| {
+        saved(&running, r#"outcome = "rejected""#)
+    });
+}
+
+#[gpui::test]
+fn an_inputs_panel_starts_a_run(cx: &mut TestAppContext) {
+    let running = start(false);
+    let cx = open(cx, &running);
+    open_relay(cx, &running);
+    // The ▶ starts a run; the names under it open the card's panel.
+    click(cx, "canvas-start-inp_bug");
+    until(cx, "the input's panel", |cx| has(cx, "input-start"));
+    // What a run takes is the card's own: one more, named and saved.
+    assert!(has(cx, "run-input-0") && !has(cx, "run-input-1"));
+    click(cx, "add-input");
+    until(cx, "a blank input", |cx| has(cx, "input-name-1"));
+    click(cx, "input-name-1");
+    cx.simulate_input("severity");
+    click(cx, "step-save");
+    until(cx, "the input saved", |_| {
+        std::fs::read_to_string(&running.relay)
+            .unwrap()
+            .contains(r#"name = "severity""#)
+    });
+    // A notification, the default, is the only way to ask about a gate
+    // he decides: no choice is offered.
+    click(cx, "canvas-start-inp_bug");
+    until(cx, "the panel again", |cx| has(cx, "input-start"));
+    assert!(!has(cx, "channel-session"));
+    click(cx, "input-start");
+    until(cx, "the start form", |cx| has(cx, "run-start-actions"));
+}
+
+#[gpui::test]
+fn a_click_on_a_wire_opens_its_panel_where_it_comes_off(cx: &mut TestAppContext) {
+    let running = start(false);
+    let cx = open(cx, &running);
+    open_relay(cx, &running);
+    // Just short of the end's way in, on the wire from the gate's pass.
+    // The board moves when a panel opens beside it, so the wire is found
+    // again each time.
+    let on_wire = |cx: &mut VisualTestContext| {
+        let port = bounds(cx, "relay-port-end_done:in").unwrap();
+        gpui::point(port.left() - gpui::px(8.), port.center().y)
+    };
+    let at = on_wire(cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    until(cx, "the wire's panel", |cx| has(cx, "wire-from"));
+    assert!(has(cx, "wire-to"));
+    // Each end opens its card's panel in its place.
+    click(cx, "wire-from");
+    until(cx, "the gate's panel", |cx| has(cx, "decider-human"));
+    let at = on_wire(cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    until(cx, "the wire's panel again", |cx| has(cx, "wire-delete"));
+    click(cx, "wire-delete");
+    until(cx, "the wire gone", |_| {
+        !saved(&running, r#"id = "edge_done""#)
+    });
+    until(cx, "its panel put away", |cx| !has(cx, "card-panel"));
+}

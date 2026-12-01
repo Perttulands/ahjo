@@ -1,0 +1,52 @@
+schema = 7
+id = "msn_clean"
+slug = "clean"
+title = "Clean delivery"
+rev = 1
+[[input_card]]
+id = "inp_start"
+title = "Brief"
+goal = "Describe the task"
+[[step]]
+id = "step_work"
+formation = "solo"
+title = "Work"
+[step.brief]
+goal = "Prepare the result"
+[[step.input]]
+id = "in"
+label = "Input"
+[[step.output]]
+id = "out"
+label = "Result"
+[[step.seat]]
+id = "seat_work"
+label = "Worker"
+agent = "builder"
+harness = "openai-codex"
+effort = "medium"
+[[gate]]
+id = "gate_review"
+title = "Review"
+kinds = ["human"]
+criterion = "Is the result ready?"
+[[end]]
+id = "done"
+title = "Done"
+outcome = "done"
+[[wire]]
+id = "edge_start"
+from = "inp_start:out"
+to = "step_work:in"
+[[wire]]
+id = "edge_review"
+from = "step_work:out"
+to = "gate_review:in"
+[[wire]]
+id = "edge_pass"
+from = "gate_review:pass"
+to = "done:in"
+[[wire]]
+id = "edge_fail"
+from = "gate_review:fail"
+to = "step_work:in"

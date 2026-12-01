@@ -1,0 +1,64 @@
+//! A relay's data as it crosses the wire: the relay definition and its
+//! nodes, its layout and notes, authoring requests and results, run
+//! requests, a run's public projection, attempts and escalations, and
+//! validation findings. It is plain data, so an area's contract may use it
+//! (ARCHITECTURE.md, rule 3); the relay engine reads, writes, validates
+//! and runs it.
+
+mod agent;
+mod authoring;
+mod branches;
+mod cards;
+mod examples;
+mod finding;
+pub mod flow;
+mod harness_choices;
+mod layout;
+mod notes;
+mod relay;
+mod run;
+mod run_attempts;
+mod run_evidence;
+mod run_gates;
+mod run_projection;
+mod sessions;
+mod vocabulary;
+
+pub use agent::{AGENT_SCHEMA, Agent, AgentNote, AgentUsage, AgentUse, UnreadableAgent};
+pub use authoring::{
+    DocumentChanges, Edit, EndUpdate, GateUpdate, InputCardUpdate, LayoutEdit, LayoutPatch,
+    LimitUpdate, NotePatch, NotesEdit, Precondition, RelayChange, RelayDeletion, RestoredCard,
+};
+pub use branches::{kept_branch, run_branch, run_tag};
+pub use cards::{
+    Brief, END_IN, End, GATE_FAIL, GATE_IN, GATE_JUDGE, GATE_PASS, Gate, HARNESS_DEFAULT_MODEL,
+    INPUT_CARD_OUT, InputCard, Limit, Port, RelayInput, RelayOutput, Seat, SeatSettings, Step,
+    Wire,
+};
+pub use examples::{EXAMPLES, Example, example};
+pub use finding::{Code, Finding, Report};
+pub use harness_choices::{EffortPolicy, HarnessChoices, HarnessModel};
+pub use layout::{LAYOUT_SCHEMA, Layout, LayoutCard, LayoutEdge};
+pub use notes::{NOTES_SCHEMA, NoteEntry, Notes, RELAY_THREAD, valid_author};
+pub use relay::{RELAY_SCHEMA, Relay, RelayArchive, RelayListing};
+pub use run::{
+    HumanPick, HumanVerdict, ResumeMode, ResumeRequest, RunInput, RunOutput, RunSessionSummary,
+    RunStart, RunSummary,
+};
+pub use run_attempts::{
+    AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict, EvidenceItem,
+    EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
+};
+pub use run_evidence::{RunArtifact, RunBrief, RunEvidence, RunProblem, WrittenFile};
+pub use run_gates::{
+    DecisionInput, DecisionLimit, DecisionRoute, DecisionTarget, DecisionTargetKind, GateDecision,
+    GateState, RunGate,
+};
+pub use run_projection::{
+    Escalation, GateInput, GateRequest, PublicEvent, PublicInputRef, PublicOrigin, RunProjection,
+    RunSendBack, WaitingGate, plain_reason,
+};
+pub use sessions::valid_prefix;
+pub use vocabulary::{
+    Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind, WhenSpent,
+};

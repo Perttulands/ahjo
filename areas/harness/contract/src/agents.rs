@@ -1,7 +1,7 @@
 //! Commands shared by the CLI, MCP and app for the reusable agent library.
 
 use ahjo_core::TypedCommand;
-use ahjo_mission_model::{
+use ahjo_relay_model::{
     Agent, AgentNote, AgentUsage, Effort, EffortPolicy, Harness, HarnessChoices, UnreadableAgent,
 };
 use schemars::JsonSchema;
@@ -23,7 +23,7 @@ pub struct ListedAgents {
     pub effort_policy: Vec<EffortPolicy>,
 }
 
-/// Show an agent and the missions where it is used.
+/// Show an agent and the relays where it is used.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowAgent {

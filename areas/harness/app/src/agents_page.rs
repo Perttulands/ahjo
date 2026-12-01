@@ -1,4 +1,4 @@
-//! Reusable agents, their instructions and the missions that use them.
+//! Reusable agents, their instructions and the relays that use them.
 use std::collections::BTreeMap;
 
 use ahjo_app_kit::ask::Ask;
@@ -459,26 +459,23 @@ impl Render for AgentsPage {
             }
             body = body.child(pane::section(&t, "Used in"));
             if detail.usage.usage.is_empty() {
-                body = body.child(div().child("No missions use this agent."));
+                body = body.child(div().child("No relays use this agent."));
             }
             for usage in &detail.usage.usage {
-                let (node, mission, step) = (
+                let (node, relay, step) = (
                     self.selected.as_ref().map(|s| s.0.clone()),
-                    usage.mission_slug.clone(),
+                    usage.relay_slug.clone(),
                     usage.step_id.clone(),
                 );
                 let label = format!(
                     "{} · {} · {}",
-                    usage.mission_title, usage.step_title, usage.seat_label
+                    usage.relay_title, usage.step_title, usage.seat_label
                 );
-                let selector = format!("agents-usage-{mission}");
+                let selector = format!("agents-usage-{relay}");
                 body = body.child(
                     kit::button(
                         &t,
-                        SharedString::from(format!(
-                            "agents-use-{mission}-{step}-{}",
-                            usage.seat_id
-                        )),
+                        SharedString::from(format!("agents-use-{relay}-{step}-{}", usage.seat_id)),
                         label,
                         Kind::Quiet,
                     )
@@ -487,8 +484,8 @@ impl Render for AgentsPage {
                     .on_click(cx.listener(move |p, _, _, cx| {
                         let _ = p.host.ask(
                             Ask::Reveal {
-                                what: "mission".into(),
-                                id: mission.clone(),
+                                what: "relay".into(),
+                                id: relay.clone(),
                                 node: node.clone(),
                                 part: Some(step.clone()),
                                 beside: false,
@@ -502,7 +499,7 @@ impl Render for AgentsPage {
                 body = body.child(
                     div()
                         .text_color(t.dim)
-                        .child("Some missions could not be read; usage may be incomplete."),
+                        .child("Some relays could not be read; usage may be incomplete."),
                 );
             }
             body = body.child(pane::section(&t, "Notes"));

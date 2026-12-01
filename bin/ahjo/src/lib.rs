@@ -16,7 +16,7 @@ pub const AREAS: &[Listing] = &[
     ahjo_issue::LISTING,
     ahjo_brain::LISTING,
     ahjo_files::LISTING,
-    ahjo_missions::LISTING,
+    ahjo_relays::LISTING,
 ];
 
 /// The tool sets the node serves besides its areas' servers, each at
@@ -46,7 +46,7 @@ pub const CHATGPT: ToolSet = ToolSet {
         "swarm_run",
     ],
     instructions: "Ahjo Swarm runs coding agents (Codex, Claude Code) in terminal sessions \
-        and handles Beads and GitHub issues, missions and services. \
+        and handles Beads and GitHub issues, relays and services. \
         To hand work to an agent: project_search, then session_launch with a brief that stands \
         on its own; follow with session_show (wait long-polls) and answer with \
         session_reply. The company brain is the Context Citadel app, not this one. \
@@ -87,7 +87,7 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "swarm_run",
     ],
     instructions: "Ahjo Swarm runs coding agents (Claude Code, Grok Build, Codex) in terminal \
-        sessions, handles Beads and GitHub issues, missions and services, and holds the \
+        sessions, handles Beads and GitHub issues, relays and services, and holds the \
         company brain. To hand work to an agent: project_search, then session_launch with a \
         brief that stands on its own; follow with session_show (wait long-polls) and answer \
         with session_reply. swarm_search finds any other Swarm command; run it with \

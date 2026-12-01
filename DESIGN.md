@@ -18,7 +18,7 @@ records.
   - start agents in the folder where they belong;
   - see and reach every session;
   - see what shapes each agent, and what work is open;
-  - chain agents into missions.
+  - chain agents into relays.
 - **Ahjo Desk** is where an agent shows the operator something real. The
   operator answers in his own words.
 - **Ahjo Brain** is where we explore what we know and add to it.
@@ -31,7 +31,7 @@ reads.
 
 ## What they are made of
 
-- A **mission** is a plan of steps, gates and ends. An agent writes it as a
+- A **relay** is a plan of steps, gates and ends. An agent writes it as a
   document, and a person can understand it at a glance.
 - A **step** is one piece of the work. **Agents** sit in the step's seats and
   work on an **issue**.
@@ -46,7 +46,7 @@ reads.
   Only the chosen result goes on. The others are kept to look at.
 - An **agent** is a named setup you can reuse. It is made good and keeps
   getting better. What the agent has learned is written down beside it.
-- A **run** is one time a mission is carried out.
+- A **run** is one time a relay is carried out.
   - The run's agents work in ordinary sessions. The operator can talk to them
     while the run is going.
   - A step's seats share one workspace. They keep that workspace when the step
@@ -54,7 +54,7 @@ reads.
   - When the run ends, it closes its sessions. It keeps them only if the
     operator started it with the option to keep them.
 - A **note** is a thought that a person or an agent puts on the wall. A note
-  is about a mission or one of its steps.
+  is about a relay or one of its steps.
 - A **desk ask** puts something real in front of the operator, such as
   pictures, a clip, a page or a document. It carries the agent's reasoned view
   and waits for the operator's answer.
@@ -76,7 +76,7 @@ A page that could be any page is not finished. The first screen answers its
 question without a click. The next step is one action away.
 
 **Understanding comes first.** A person sees at a glance what is in front of
-him: what a mission does, what changed, and what is being asked. Draw each
+him: what a relay does, what changed, and what is being asked. Draw each
 thing so it looks like what it is. A gate looks like a gate, a loop looks like
 a loop, and a choice looks chosen.
 
@@ -179,8 +179,8 @@ before it is sent.
   where they come from, skills, hooks, settings and tools.
 - **Agents**: each reusable agent, where it is used, and how it has done.
 - **Issues**: what work is open across projects, and how it moves over time.
-- **Missions**: a mission understood at a glance, with its steps, who does
-  them, its gates and its loops. The page also shows the mission's notes and
+- **Relays**: a relay understood at a glance, with its steps, who does
+  them, its gates and its loops. The page also shows the relay's notes and
   what has changed in it. A run shows on the same board, with a way to talk to
   the run's agents.
 - **Scheduled**: what will run when, and how the last run went.

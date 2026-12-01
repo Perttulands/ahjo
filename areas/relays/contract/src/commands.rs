@@ -1,0 +1,549 @@
+//! The relay authoring, layout and start commands shared by the clients.
+
+use std::collections::BTreeMap;
+
+use ahjo_core::TypedCommand;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::document_commands::{AppliedRelay, ApplyRelay, ExportRelay, ExportedRelay};
+use crate::{
+    EditLayout, End, Finding, Gate, InputCard, Layout, Limit, Relay, RelayArchive, RelayDeletion,
+    RelayListing, Step, document::NotesDocument, patch::EditRequest,
+};
+
+/// List the relays on this node.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayList {}
+
+/// List configured repositories for relay runs.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayRepositories {}
+
+/// List relay archives, including partially removed archives.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayArchives {}
+
+/// Permanently remove one relay archive. Run history remains.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayPurge {
+    pub slug: String,
+    pub archive_id: String,
+}
+
+/// Create an empty relay, a rough sketch, or a copy of an example.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayCreate {
+    pub slug: String,
+    pub title: Option<String>,
+    /// Copy a staffed, wired example from relay list-examples.
+    pub example: Option<String>,
+    /// Rough steps, one per line or separated by semicolons, chained from Input to Done.
+    pub steps: Option<String>,
+    /// What the relay is for, kept as a note.
+    pub note: Option<String>,
+    pub updated_by: Option<String>,
+}
+
+/// List the examples a new relay can start from.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayExamples {}
+
+/// Read a relay's intent, steps in run order, staffing, and what stops a run.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayShow {
+    pub relay: String,
+    /// Read the whole definition with every port and seat id.
+    #[serde(default)]
+    pub full: bool,
+}
+
+/// Say whether a relay can run, with its errors, warnings and next command.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayValidate {
+    pub relay: String,
+}
+
+/// Apply one relay authoring operation or a batch in one revision.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayEdit {
+    pub relay: String,
+    pub change: EditRequest,
+    /// The relay revision as last read. A relay changed since is refused.
+    pub rev: Option<i64>,
+    pub etag: Option<String>,
+}
+
+/// Read every note thread, grouped by what it is on.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayNotes {
+    pub relay: String,
+}
+
+/// Read every saved revision of a relay, oldest first: what changed, when
+/// and by whom.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayHistory {
+    pub relay: String,
+}
+
+/// Write a note on a relay, card or wire, or change a note of your own.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayNote {
+    pub relay: String,
+    /// What the note says. It may span several lines.
+    pub text: Option<String>,
+    /// A card id or title, a wire as From->To, or the relay when omitted.
+    pub on: Option<String>,
+    /// Change the note with this id to --text.
+    pub edit: Option<String>,
+    /// Remove the note with this id.
+    pub delete: Option<String>,
+    /// Your name, e.g. claude-7 (agent:claude-7).
+    pub author: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Answer a note in its thread.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayReply {
+    pub relay: String,
+    pub note: String,
+    pub text: String,
+    pub author: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Close a note's thread with what you did about it. A later note reopens it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayResolve {
+    pub relay: String,
+    pub note: String,
+    pub text: String,
+    pub author: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Read a relay's canvas layout.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutShow {
+    pub relay: String,
+}
+
+/// Change or arrange a relay's canvas layout.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutEdit {
+    pub relay: String,
+    pub change: EditLayout,
+    pub etag: Option<String>,
+}
+
+/// Arrange the relay board from its flow.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayArrange {
+    pub relay: String,
+}
+
+/// Archive the definition, layout and notes. Run history remains.
+/// Use relay list-archives to see them and relay delete-archive to remove one.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayDelete {
+    pub relay: String,
+    pub rev: Option<i64>,
+    pub etag: Option<String>,
+}
+
+/// Start a relay at an Input card or at a particular step.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayRun {
+    pub relay: String,
+    /// Start at this step (id or unique title).
+    pub from: Option<String>,
+    /// Select an Input card by id or title. Use --inputs for values.
+    pub input: Option<String>,
+    /// The input values as JSON, e.g. '{"topic":"fog"}'.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// Run folder. Omit it for a fresh folder.
+    pub cwd: Option<String>,
+    pub issue: Option<String>,
+    /// A configured repository. The run works in its own branch and worktree.
+    pub repository: Option<String>,
+    /// The branch the run starts from.
+    pub base: Option<String>,
+    /// Leave this run's seat sessions and working directories after it ends.
+    #[serde(default)]
+    pub keep_sessions: bool,
+    #[serde(default)]
+    pub context_paths: Vec<String>,
+    pub actor: Option<String>,
+    /// Return the existing run when retrying this start with the same key.
+    pub request_id: Option<String>,
+    /// Start --from's step again as it started in this earlier run of a
+    /// repository: the input its first attempt got, from the commit it
+    /// started at, with that run's inputs, issue, repository, base and
+    /// context paths. The relay is as it is now, so change a seat, agent,
+    /// brief or formation first.
+    pub rerun_of: Option<String>,
+    pub expected_rev: Option<i64>,
+    pub expected_etag: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelaysListed {
+    pub node: String,
+    pub relays: Vec<RelayListing>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayRepositoriesListed {
+    pub node: String,
+    pub repositories: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayArchivesListed {
+    pub node: String,
+    pub archives: Vec<RelayArchive>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayPurged {
+    pub node: String,
+    pub removed: RelayArchive,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayCreated {
+    pub node: String,
+    pub created: String,
+    pub id: String,
+    pub title: String,
+    pub rev: i64,
+    pub steps: Vec<SketchStep>,
+    pub next: [String; 2],
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct SketchStep {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayExamplesListed {
+    pub node: String,
+    pub examples: Vec<RelayExample>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayExample {
+    pub name: String,
+    pub title: String,
+    pub about: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum RelayShown {
+    Full(Box<RelayDefinition>),
+    Summary(Box<RelayHandover>),
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayDefinition {
+    pub node: String,
+    pub relay: Relay,
+    pub etag: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayHandover {
+    pub relay: String,
+    pub title: String,
+    pub rev: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<String>,
+    pub notes: String,
+    pub about: Vec<HandoverNote>,
+    pub input: Vec<HandoverInput>,
+    pub steps: Vec<HandoverStep>,
+    pub limits: Vec<HandoverLimit>,
+    pub ends: Vec<HandoverEnd>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wires: Vec<HandoverWire>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<RemovedThread>,
+    pub runs: String,
+    pub problems: Vec<String>,
+    pub next: [String; 4],
+    pub node: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverNote {
+    pub id: String,
+    pub by: String,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolves: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverInput {
+    pub id: String,
+    pub title: String,
+    pub next: String,
+    pub asks: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gives: Option<String>,
+    pub goal: String,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverStep {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub n: Option<usize>,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreached: bool,
+    #[serde(flatten)]
+    pub detail: HandoverStepDetail,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HandoverStepDetail {
+    Step {
+        #[serde(flatten)]
+        worker: HandoverWorker,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alongside: Option<String>,
+    },
+    Gate {
+        gate: String,
+        decided: String,
+        pass: String,
+        fail: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        check: Option<String>,
+        checks: String,
+        judges: Vec<HandoverJudge>,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverWorker {
+    pub step: String,
+    pub who: String,
+    pub seats: Vec<HandoverSeat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverSeat {
+    pub id: String,
+    pub agent: String,
+    pub harness: crate::Harness,
+    pub model: String,
+    pub effort: crate::Effort,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverJudge {
+    pub id: String,
+    #[serde(flatten)]
+    pub worker: HandoverWorker,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverLimit {
+    pub id: String,
+    pub on: String,
+    pub caps: String,
+    pub then: String,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverEnd {
+    pub id: String,
+    pub end: String,
+    pub outcome: String,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverWire {
+    pub id: String,
+    pub wire: String,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RemovedThread {
+    pub on: String,
+    pub notes: Vec<HandoverNote>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayValidated {
+    pub node: String,
+    pub valid: bool,
+    pub summary: String,
+    pub relay_rev: i64,
+    pub relay_etag: String,
+    pub errors: Vec<Finding>,
+    pub warnings: Vec<Finding>,
+    pub next: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayEdited {
+    pub layout: Layout,
+    pub layout_etag: String,
+    #[serde(flatten)]
+    pub definition: RelayDefinition,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub added: Option<AddedCard>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AddedCard {
+    InputCard(InputCard),
+    Step(Step),
+    Gate(Gate),
+    End(End),
+    Limit(Limit),
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayNotesListed {
+    pub node: String,
+    pub notes: NotesDocument,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayHistoryListed {
+    pub node: String,
+    pub revisions: Vec<Relay>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayNoteReceipt {
+    pub node: String,
+    pub document: NotesDocument,
+    #[serde(flatten)]
+    pub change: NoteChange,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NoteChange {
+    Written {
+        note: String,
+        on: String,
+        resolved: bool,
+        thread: Vec<NoteRow>,
+    },
+    Changed {
+        notes: String,
+        rev: i64,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct NoteRow {
+    pub id: String,
+    pub by: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolves: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct LayoutShown {
+    pub node: String,
+    pub layout: Layout,
+    pub etag: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayDeleted {
+    pub node: String,
+    pub deletion: RelayDeletion,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RelayStarted {
+    pub node: String,
+    pub run_id: String,
+}
+
+// Match the command names used by the node, CLI and MCP.
+macro_rules! commands {
+    ($($request:ident => $name:literal, $output:ty;)*) => {
+        $(impl TypedCommand for $request {
+            const NAME: &'static str = $name;
+            type Output = $output;
+        })*
+
+        pub const NAMES: &[&str] = &[$($request::NAME,)* RelayRun::NAME];
+    };
+}
+
+commands! {
+    RelayList => "relay_list", RelaysListed;
+    RelayRepositories => "relay_list_repositories", RelayRepositoriesListed;
+    RelayArchives => "relay_list_archives", RelayArchivesListed;
+    RelayPurge => "relay_delete_archive", RelayPurged;
+    RelayShow => "relay_show", RelayShown;
+    RelayValidate => "relay_validate", RelayValidated;
+    RelayCreate => "relay_create", RelayCreated;
+    RelayExamples => "relay_list_examples", RelayExamplesListed;
+    ExportRelay => "relay_export", ExportedRelay;
+    ApplyRelay => "relay_apply", AppliedRelay;
+    RelayEdit => "relay_edit", RelayEdited;
+    RelayNotes => "relay_notes", RelayNotesListed;
+    RelayHistory => "relay_list_history", RelayHistoryListed;
+    RelayNote => "relay_note", RelayNoteReceipt;
+    RelayReply => "relay_reply", RelayNoteReceipt;
+    RelayResolve => "relay_resolve", RelayNoteReceipt;
+    LayoutShow => "layout_show", LayoutShown;
+    LayoutEdit => "layout_edit", LayoutShown;
+    RelayArrange => "relay_arrange", LayoutShown;
+    RelayDelete => "relay_delete", RelayDeleted;
+}
+
+impl TypedCommand for RelayRun {
+    const NAME: &'static str = "relay_run";
+    const TIMEOUT: Option<std::time::Duration> = Some(std::time::Duration::from_secs(60));
+    type Output = RelayStarted;
+}

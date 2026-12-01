@@ -1193,7 +1193,7 @@ mod tests {
 
     #[test]
     fn help_lists_each_nouns_commands_together() {
-        let tools: Vec<Value> = ["mission_list", "run_list", "mission_create", "run_wait"]
+        let tools: Vec<Value> = ["relay_list", "run_list", "relay_create", "run_wait"]
             .iter()
             .map(|n| json!({"name": n, "description": "Does it."}))
             .collect();
@@ -1207,8 +1207,8 @@ mod tests {
         assert_eq!(
             verbs,
             [
-                "ahjo mission list",
-                "ahjo mission create",
+                "ahjo relay list",
+                "ahjo relay create",
                 "ahjo run list",
                 "ahjo run wait"
             ]
@@ -1269,7 +1269,7 @@ mod tests {
     fn a_suggested_command_reaches_the_node_that_was_named() {
         let tools = [
             json!({"name": "session_list"}),
-            json!({"name": "mission_run"}),
+            json!({"name": "relay_run"}),
             json!({"name": "hook_add"}),
         ];
         let said = "no session named x; ahjo session list shows them";
@@ -1279,8 +1279,8 @@ mod tests {
             "no session named x; ahjo session list --node http://127.0.0.1:7399 shows them"
         );
         assert_eq!(
-            aimed("ahjo mission run demo --inputs '{}'", Some("lab"), &tools),
-            "ahjo mission run --node lab demo --inputs '{}'"
+            aimed("ahjo relay run demo --inputs '{}'", Some("lab"), &tools),
+            "ahjo relay run --node lab demo --inputs '{}'"
         );
         assert_eq!(
             aimed("`ahjo hook add` or ahjo session", Some("lab"), &tools),
@@ -1335,20 +1335,20 @@ mod tests {
     #[test]
     fn explicit_optional_positional_works_with_other_flags_and_required_arguments() {
         let export = json!({"type":"object","properties":{
-            "mission":{"type":["string","null"],"x-ahjo-cli-positional":true},
+            "relay":{"type":["string","null"],"x-ahjo-cli-positional":true},
             "example":{"type":["string","null"]}
         }});
         assert_eq!(
             parse(&export, &args(&["post"])).unwrap(),
-            json!({"mission":"post"})
+            json!({"relay":"post"})
         );
         assert_eq!(
             parse(&export, &args(&["--example", "write-and-review"])).unwrap(),
             json!({"example":"write-and-review"})
         );
         assert!(
-            usage("mission", "export", &json!({"inputSchema":export}))
-                .contains("[<mission>] [--example example]")
+            usage("relay", "export", &json!({"inputSchema":export}))
+                .contains("[<relay>] [--example example]")
         );
         let mixed = json!({"type":"object","properties":{
             "document":{"type":"string"},
@@ -1506,8 +1506,8 @@ mod tests {
     #[test]
     fn an_empty_list_says_none_and_a_count_of_seconds_is_a_time_too() {
         assert_eq!(
-            render(&json!({"node": "n", "missions": [], "inner": {"runs": []}})),
-            "node: n\nmissions: none\n"
+            render(&json!({"node": "n", "relays": [], "inner": {"runs": []}})),
+            "node: n\nrelays: none\n"
         );
         assert_eq!(render(&json!([])), "none\n");
         let seconds = 1_700_000_000_i64;

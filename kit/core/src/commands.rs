@@ -46,16 +46,16 @@ pub struct AppView {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewOpen {
-    /// sessions, files, harness, agents, issue, missions, scheduled, host or settings.
+    /// sessions, files, harness, agents, issue, relays, scheduled, host or settings.
     pub page: String,
     /// A file path to reveal.
     pub path: Option<String>,
     /// An issue to reveal.
     pub item: Option<String>,
-    /// A mission run to reveal.
+    /// A relay run to reveal.
     pub run: Option<String>,
-    /// A mission to reveal.
-    pub mission: Option<String>,
+    /// A relay to reveal.
+    pub relay: Option<String>,
     /// A session to reveal.
     pub session: Option<String>,
     /// A setting to reveal.

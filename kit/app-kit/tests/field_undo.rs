@@ -9,7 +9,7 @@ use gpui::{
     Entity, FocusHandle, KeyDownEvent, TestAppContext, VisualTestContext, Window, div, prelude::*,
 };
 
-/// A page with a field and an undo of its own, as Missions' board has.
+/// A page with a field and an undo of its own, as Relays' board has.
 struct Form {
     focus: FocusHandle,
     field: Entity<TextField>,

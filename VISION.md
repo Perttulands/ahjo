@@ -16,7 +16,7 @@ With Swarm you can:
 - see what every agent is doing;
 - see what shapes each agent;
 - see what work is open;
-- chain agents into missions.
+- chain agents into relays.
 
 The agents are command-line programs that run in tmux, and they stay in tmux.
 tmux lets you reach one session from many places, and it lets agents read each
@@ -76,18 +76,18 @@ Swarm must cover these areas:
   these where you see it.
 - **Scheduled and Host.** Scheduled prompts, services, health, settings, and
   install and upgrade. None of these ever stops a session.
-- **Missions.** A mission lets one operator get much more done. You define a
+- **Relays.** A relay lets one operator get much more done. You define a
   graph of work for several agents, set up what it needs, start it, and come
-  back to the result. A mission rarely waits for a person. When the operator is
-  needed, one mission ends with something for them to look at, and the next
-  mission starts from there.
+  back to the result. A relay rarely waits for a person. When the operator is
+  needed, one relay ends with something for them to look at, and the next
+  relay starts from there.
 
 ## After that
 
 These come after Swarm is finished:
 
 - Windows terminals;
-- missions across devices;
+- relays across devices;
 - moving files between devices;
 - an agent arranging the operator's view.
 

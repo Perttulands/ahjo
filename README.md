@@ -4,7 +4,7 @@ Ahjo is a family of three apps on one app kit: Ahjo Swarm, where you run your
 agents; Ahjo Brain, for exploring what we know; and Ahjo Desk, where agents
 publish and you answer.
 
-Ahjo Swarm holds sessions, files, work, host and missions in one Rust binary,
+Ahjo Swarm holds sessions, files, work, host and relays in one Rust binary,
 `ahjo`, with a native app for you and a CLI for your agent; the CLI reaches the
 brain too.
 

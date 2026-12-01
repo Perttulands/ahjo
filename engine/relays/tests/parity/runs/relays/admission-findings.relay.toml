@@ -1,0 +1,77 @@
+schema = 7
+id = "msn_bad"
+slug = "admission-findings"
+title = "Admission findings"
+rev = 1
+
+[[input_card]]
+id = "inp"
+title = "Start"
+inputs = [{ name = "topic", kind = "text", required = true }, { name = "sketch", kind = "file" }]
+
+[[step]]
+id = "empty"
+formation = "solo"
+title = "Empty"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+
+[[step]]
+id = "staff"
+formation = "peer"
+title = "Staff"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "open"
+[[step.seat]]
+id = "invalid"
+harness = "wrong"
+effort = "low"
+[[step.seat]]
+id = "unavailable"
+harness = "claude-code"
+effort = "low"
+agent = "unknown"
+[[step.seat]]
+id = "retired"
+harness = "claude-code"
+effort = "low"
+agent = "critic"
+
+[[step]]
+id = "orchestration"
+formation = "orchestrated"
+title = "Orchestration"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "worker"
+harness = "claude-code"
+effort = "low"
+
+[[end]]
+id = "end"
+outcome = "done"
+[[wire]]
+id = "a"
+from = "inp:out"
+to = "empty:in"
+[[wire]]
+id = "b"
+from = "empty:out"
+to = "staff:in"
+[[wire]]
+id = "c"
+from = "staff:out"
+to = "orchestration:in"
+[[wire]]
+id = "d"
+from = "orchestration:out"
+to = "end:in"

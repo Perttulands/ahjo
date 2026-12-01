@@ -1,5 +1,5 @@
 //! A tracker item's reference: which tracker holds it, where, and which item.
-//! The issue area resolves and reads them; the mission engine records them on
+//! The issue area resolves and reads them; the relay engine records them on
 //! runs and briefs, so the syntax lives in this engine crate that both use.
 //!
 //! - `bead:<node>:<folder>#<id>`: a Bead in the store of a project folder

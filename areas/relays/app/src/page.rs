@@ -1,0 +1,2436 @@
+mod activity;
+mod canvas;
+mod card_panel;
+mod editor_diff;
+mod edits;
+mod end_wire_panel;
+mod flow_view;
+mod gate_panel;
+mod manage;
+mod navigator;
+mod notes;
+mod run;
+mod run_panel;
+mod run_step;
+mod run_view;
+mod staffing;
+mod validation;
+use crate::store::{Frame, Store, canvas as board, undo};
+use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
+use ahjo_app_kit::{
+    Host, Page,
+    theme::{size, theme},
+    widgets::{
+        field::{FieldEvent, TextField},
+        kit::{self, Kind},
+        pane,
+    },
+};
+use ahjo_core::{Error, NodeId};
+use ahjo_relays_contract::commands::{
+    LayoutEdit, LayoutShow, RelayDefinition, RelayNote, RelayShow, RelayShown,
+};
+use ahjo_relays_contract::flow;
+use ahjo_relays_contract::{EditLayout, Formation, RelayChange, WATCH, WATCH_RUNS};
+use gpui::{
+    AppContext, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    MouseButton, Render, SystemNotification, Window, div, prelude::*, px,
+};
+
+const PAD: f32 = 12.;
+const START_FORM_MAX: f32 = 680.;
+const TAB_GAP: f32 = 6.;
+const EDGE: f32 = 2.;
+/// How long after the last keystroke the drawer applies an edit.
+const APPLY_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
+/// Flow, the relay in words, as a panel beside its board.
+const FLOW_W: f32 = 380.;
+/// The least a detail opens with Flow beside the board in: the board keeps
+/// room to show a relay's shape. Narrower, Flow waits behind its toggle.
+const FLOW_AT: f32 = FLOW_W + 680.;
+pub struct RelaysPage {
+    host: Host,
+    /// The open card's panel, made the first time a card opens, and
+    /// whether it is lent to the window's edge panel now.
+    card_panel: Option<Entity<card_panel::CardPanel>>,
+    is_panel_lent: bool,
+    focus: FocusHandle,
+    state: Store,
+    validation: crate::store::validation::Validation,
+    navigator: navigator::Navigator,
+    manage: manage::Manage,
+    canvas: canvas::View,
+    /// Flow beside the board, as the operator last left it; until then,
+    /// open when the detail is wide enough for both.
+    flow_open: Option<bool>,
+    /// The panel shows Flow, the relay in words, instead of Activity.
+    flow_words: bool,
+    activity: activity::ActivityUi,
+    /// The cards the change chosen in Activity touched, marked on the board.
+    activity_marks: Vec<String>,
+    /// The list of what a relay still lacks, under its board.
+    todo_open: bool,
+    /// The step chosen in Flow or on the board, marked on both.
+    flow_focus: Option<String>,
+    flow_scroll: gpui::ScrollHandle,
+    /// Where each step stood in Flow at the last draw, to scroll to it.
+    flow_places: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
+    /// The step editor shows what few steps need.
+    editor_more: bool,
+    note_paper: notes::NotesUi,
+    run: run::RunUi,
+    generation: u64,
+    editor: Option<Editor>,
+    title: Entity<TextField>,
+    goal: Entity<TextField>,
+    extra: Entity<TextField>,
+    repository: Entity<TextField>,
+    issue: Entity<TextField>,
+    files: Entity<TextField>,
+    links: Entity<TextField>,
+    check: Entity<TextField>,
+    check_version: Entity<TextField>,
+    check_value: Entity<TextField>,
+    history: undo::History,
+    writing: bool,
+    agents: Option<ahjo_harness_contract::agents::ListedAgents>,
+    /// The sessions the Sessions page hears, so an open seat's screen is
+    /// read while its session writes.
+    sessions: Option<Entity<ahjo_terminals_contract::SessionList>>,
+    /// The repositories the node's config names, for a step's Repository.
+    repositories: Option<Vec<String>>,
+    agent: Entity<TextField>,
+    harness: Entity<TextField>,
+    model: Entity<TextField>,
+    effort: Entity<TextField>,
+    seat: Option<String>,
+    note: Entity<TextField>,
+    notes: Option<ahjo_relays_contract::document::NotesDocument>,
+    port_label: Entity<TextField>,
+    port_kind: Entity<TextField>,
+    port: Option<String>,
+    limit: Option<String>,
+    limit_title: Entity<TextField>,
+    limit_attempts: Entity<TextField>,
+    limit_seconds: Entity<TextField>,
+    limit_warn: Entity<TextField>,
+    limit_tokens: Entity<TextField>,
+    limit_spent: Entity<TextField>,
+    note_id: Option<String>,
+    note_base: String,
+    note_etag: Option<String>,
+    note_saving: bool,
+    wanted: Option<Wanted>,
+    /// A run output on its way into the start form of the relay opening.
+    carry: Option<(String, String)>,
+    reveal_card: Option<String>,
+    /// A step or End being added: once it exists, wire it from this port
+    /// (if any); a step then opens in the editor.
+    new_step: Option<(board::Kind, Option<String>)>,
+    /// The operator asked to run this relay while it could not: what it
+    /// still lacks now reads as a problem rather than as a to-do.
+    run_tried: bool,
+    /// What was picked for each seat while another write was in flight, one
+    /// entry per seat, put on that seat in turn as writes end.
+    staff_pending: Vec<staffing::StaffPick>,
+    seen_run_snapshots: std::collections::BTreeSet<String>,
+}
+#[derive(Clone, Copy)]
+enum EditKind {
+    Step,
+    Input,
+    Gate,
+    End,
+}
+#[derive(Clone, Copy)]
+enum WriteMode {
+    Edit,
+    /// A staffing pick written after the write it waited for: the notice
+    /// that write left stays.
+    Queued,
+}
+/// A value each run supplies, as an input's panel edits it.
+struct InputDraft {
+    name: Entity<TextField>,
+    description: Entity<TextField>,
+    kind: Entity<TextField>,
+    required: bool,
+}
+struct OutputDraft {
+    name: Entity<TextField>,
+    description: Entity<TextField>,
+    kind: Entity<TextField>,
+    required: bool,
+    from: Entity<TextField>,
+}
+#[derive(Clone, Debug)]
+struct Wanted {
+    what: String,
+    id: String,
+    node: Option<NodeId>,
+    part: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EditorSnapshot {
+    fields: Vec<String>,
+    inputs: Vec<(String, String, String, bool)>,
+    outputs: Vec<(String, String, String, bool, String)>,
+}
+impl EditorSnapshot {
+    fn accept_fields(&mut self, submitted: &Self, range: std::ops::Range<usize>) {
+        self.fields[range.clone()].clone_from_slice(&submitted.fields[range]);
+    }
+}
+struct Editor {
+    kind: EditKind,
+    id: String,
+    rev: i64,
+    etag: String,
+    busy: bool,
+    error: Option<String>,
+    deleting: bool,
+    baseline: Option<EditorSnapshot>,
+    inputs: Vec<InputDraft>,
+    outputs: Vec<OutputDraft>,
+    /// The save under way applies an edit and leaves the drawer open.
+    keep_open: bool,
+    /// Counts edits, so only the last of a burst saves.
+    edits: u64,
+}
+impl RelaysPage {
+    pub fn new(host: Host, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let page = Self {
+            host,
+            card_panel: None,
+            is_panel_lent: false,
+            focus: cx.focus_handle(),
+            state: Store::default(),
+            validation: Default::default(),
+            navigator: navigator::Navigator::new(cx),
+            manage: manage::Manage::default(),
+            canvas: canvas::View::default(),
+            flow_open: None,
+            flow_words: false,
+            activity: activity::ActivityUi::default(),
+            activity_marks: vec![],
+            todo_open: false,
+            editor_more: false,
+            note_paper: notes::NotesUi::default(),
+            run: run::RunUi::new(cx),
+            generation: 0,
+            editor: None,
+            title: cx.new(|cx| TextField::new(cx, "Step title")),
+            goal: cx.new(|cx| TextField::new(cx, "Description").prose()),
+            extra: cx.new(|cx| TextField::new(cx, "Environment or outcome")),
+            repository: cx.new(|cx| TextField::new(cx, "Repository")),
+            issue: cx.new(|cx| TextField::new(cx, "Issue reference")),
+            files: cx.new(|cx| TextField::new(cx, "One file per line").prose()),
+            links: cx.new(|cx| TextField::new(cx, "One link per line").prose()),
+            check: cx.new(|cx| TextField::new(cx, "Check profile")),
+            check_version: cx.new(|cx| TextField::new(cx, "Profile version")),
+            check_value: cx.new(|cx| TextField::new(cx, "Check value")),
+            history: undo::History::default(),
+            writing: false,
+            agents: None,
+            sessions: None,
+            repositories: None,
+            agent: cx.new(|cx| TextField::new(cx, "Agent id")),
+            harness: cx.new(|cx| TextField::new(cx, "Harness")),
+            model: cx.new(|cx| TextField::new(cx, "Model")),
+            effort: cx.new(|cx| TextField::new(cx, "Effort")),
+            seat: None,
+            note: cx.new(|cx| TextField::new(cx, "Add a note").prose()),
+            notes: None,
+            port_label: cx.new(|cx| TextField::new(cx, "Port label")),
+            port_kind: cx.new(|cx| TextField::new(cx, "text, file, or folder")),
+            port: None,
+            limit: None,
+            limit_title: cx.new(|cx| TextField::new(cx, "Limit name")),
+            limit_attempts: cx.new(|cx| TextField::new(cx, "Attempts")),
+            limit_seconds: cx.new(|cx| TextField::new(cx, "Seconds")),
+            limit_warn: cx.new(|cx| TextField::new(cx, "Warn after seconds")),
+            limit_tokens: cx.new(|cx| TextField::new(cx, "Tokens")),
+            limit_spent: cx.new(|cx| TextField::new(cx, "stop, best, or fail")),
+            note_id: None,
+            note_base: String::new(),
+            note_etag: None,
+            note_saving: false,
+            wanted: None,
+            carry: None,
+            reveal_card: None,
+            flow_focus: None,
+            flow_scroll: Default::default(),
+            flow_places: Default::default(),
+            new_step: None,
+            run_tried: false,
+            staff_pending: Vec::new(),
+            seen_run_snapshots: Default::default(),
+        };
+        for field in [
+            &page.title,
+            &page.goal,
+            &page.extra,
+            &page.repository,
+            &page.issue,
+            &page.files,
+            &page.links,
+            &page.check,
+            &page.check_version,
+            &page.check_value,
+            &page.agent,
+            &page.harness,
+            &page.model,
+            &page.effort,
+            &page.port_label,
+            &page.port_kind,
+            &page.limit_title,
+            &page.limit_attempts,
+            &page.limit_seconds,
+            &page.limit_warn,
+            &page.limit_tokens,
+            &page.limit_spent,
+            &page.note,
+        ] {
+            Self::watch_editor_field(field, cx);
+        }
+        cx.subscribe(&page.note, |page, field, event: &FieldEvent, cx| {
+            // Ctrl+Enter keeps the note, as it sends everywhere else.
+            if matches!(event, FieldEvent::SubmitAlt) {
+                page.add_note(false, cx);
+                return;
+            }
+            if matches!(event, FieldEvent::Changed)
+                && page.note_etag.is_none()
+                && field.read(cx).text != page.note_base
+            {
+                page.note_etag = page.notes.as_ref().map(|notes| notes.etag.clone());
+            }
+        })
+        .detach();
+        page.host.channel(WATCH_RUNS, true, cx);
+        host_guard(&page.host, cx);
+        let mut page = page;
+        page.watch_sessions(cx);
+        page
+    }
+    fn report_new_asks(
+        &mut self,
+        node: &NodeId,
+        runs: &[ahjo_relays_contract::RunProjection],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = self.seen_run_snapshots.insert(node.to_string());
+        if initial {
+            return;
+        }
+        for run in runs {
+            let previous = self
+                .state
+                .nodes
+                .get(node.as_str())
+                .and_then(|feed| feed.runs.get(&run.run_id));
+            if previous.is_some_and(|old| old.event_count >= run.event_count) || run.r#final {
+                continue;
+            }
+            for gate in &run.waiting_gates {
+                if previous.is_some_and(|old| {
+                    old.waiting_gates
+                        .iter()
+                        .any(|g| g.gate_id == gate.gate_id && g.requested_seq == gate.requested_seq)
+                }) {
+                    continue;
+                }
+                if !window.is_window_active() {
+                    let page = cx.entity().downgrade();
+                    let run_id = run.run_id.clone();
+                    let run_node = node.clone();
+                    self.host.notify(
+                        SystemNotification {
+                            tag: format!("relay-{}-{}-{}", node, run.run_id, gate.requested_seq)
+                                .into(),
+                            title: format!("{} needs you", run.relay_slug).into(),
+                            body: format!("Gate {} is waiting for your answer", gate.gate_id)
+                                .into(),
+                            actions: vec![],
+                        },
+                        move |_, cx| {
+                            let _ = page.update(cx, |page, cx| {
+                                page.host.show(cx);
+                                page.wanted = Some(Wanted {
+                                    what: "run".into(),
+                                    id: run_id.clone(),
+                                    node: Some(run_node.clone()),
+                                    part: None,
+                                });
+                                page.resolve_wanted(cx);
+                            });
+                        },
+                        cx,
+                    );
+                }
+            }
+            let blocked_seq = |run: &ahjo_relays_contract::RunProjection| {
+                run.events
+                    .iter()
+                    .rev()
+                    .find(|event| event.kind == "run_blocked")
+                    .map(|event| event.seq)
+            };
+            if run.status == "blocked"
+                && previous.is_none_or(|old| {
+                    old.status != "blocked" || blocked_seq(old) != blocked_seq(run)
+                })
+                && !window.is_window_active()
+            {
+                let page = cx.entity().downgrade();
+                let run_id = run.run_id.clone();
+                let run_node = node.clone();
+                self.host.notify(
+                    SystemNotification {
+                        tag: format!("relay-{}-{}-blocked-{}", node, run.run_id, run.event_count)
+                            .into(),
+                        title: format!("{} needs you", run.relay_slug).into(),
+                        body: "Run is blocked".into(),
+                        actions: vec![],
+                    },
+                    move |_, cx| {
+                        let _ = page.update(cx, |page, cx| {
+                            page.host.show(cx);
+                            page.wanted = Some(Wanted {
+                                what: "run".into(),
+                                id: run_id.clone(),
+                                node: Some(run_node.clone()),
+                                part: None,
+                            });
+                            page.resolve_wanted(cx);
+                        });
+                    },
+                    cx,
+                );
+            }
+        }
+    }
+    fn watch_editor_field(field: &Entity<TextField>, cx: &mut Context<Self>) {
+        cx.subscribe(field, |page, field, event: &FieldEvent, cx| {
+            if matches!(event, FieldEvent::Changed) && page.wanted.is_some() {
+                page.resolve_wanted(cx);
+            }
+            if matches!(event, FieldEvent::Changed) && field != page.note {
+                page.apply_soon(cx);
+            }
+        })
+        .detach();
+    }
+    /// The drawer applies what is typed at once, as staffing does: shortly
+    /// after the last keystroke, without closing.
+    fn apply_soon(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.edits += 1;
+        let (id, edits) = (editor.id.clone(), editor.edits);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(APPLY_AFTER).await;
+            let _ = this.update(cx, |page, cx| page.apply_now(&id, edits, cx));
+        })
+        .detach();
+    }
+    fn apply_now(&mut self, id: &str, edits: u64, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        if editor.id != id || editor.edits != edits || editor.deleting {
+            return;
+        }
+        if editor.busy || self.writing {
+            // A save is under way; try again once it has had time to land.
+            self.apply_soon(cx);
+            return;
+        }
+        let dirty = editor
+            .baseline
+            .as_ref()
+            .is_some_and(|base| *base != self.editor_snapshot(editor, cx));
+        if dirty {
+            if let Some(editor) = &mut self.editor {
+                editor.keep_open = true;
+            }
+            self.save_editor_merged(cx);
+        }
+    }
+    fn unsaved(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(reason) = self.manage_unsaved(cx) {
+            return Some(reason);
+        }
+        if let Some(editor) = &self.editor
+            && editor
+                .baseline
+                .as_ref()
+                .is_some_and(|base| *base != self.editor_snapshot(editor, cx))
+        {
+            return Some(format!("Relay card {}", editor.id));
+        }
+        if self.note_saving {
+            return Some("Saving relay note".into());
+        }
+        if self.note.read(cx).text != self.note_base {
+            return Some("Relay note".into());
+        }
+        self.run_unsaved(cx)
+    }
+    fn editor_snapshot(&self, editor: &Editor, cx: &gpui::App) -> EditorSnapshot {
+        let fields = [
+            &self.title,
+            &self.goal,
+            &self.extra,
+            &self.repository,
+            &self.issue,
+            &self.files,
+            &self.links,
+            &self.check,
+            &self.check_version,
+            &self.check_value,
+            &self.agent,
+            &self.harness,
+            &self.model,
+            &self.effort,
+            &self.port_label,
+            &self.port_kind,
+            &self.limit_title,
+            &self.limit_attempts,
+            &self.limit_seconds,
+            &self.limit_warn,
+            &self.limit_tokens,
+            &self.limit_spent,
+        ]
+        .iter()
+        .map(|field| field.read(cx).text.clone())
+        .collect();
+        let outputs = editor
+            .outputs
+            .iter()
+            .map(|o| {
+                (
+                    o.name.read(cx).text.clone(),
+                    o.description.read(cx).text.clone(),
+                    o.kind.read(cx).text.clone(),
+                    o.required,
+                    o.from.read(cx).text.clone(),
+                )
+            })
+            .collect();
+        let inputs = editor
+            .inputs
+            .iter()
+            .map(|i| {
+                (
+                    i.name.read(cx).text.clone(),
+                    i.description.read(cx).text.clone(),
+                    i.kind.read(cx).text.clone(),
+                    i.required,
+                )
+            })
+            .collect();
+        EditorSnapshot {
+            fields,
+            inputs,
+            outputs,
+        }
+    }
+    fn resolve_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted.clone() else {
+            return;
+        };
+        if self.writing
+            || self.editor.as_ref().is_some_and(|e| e.busy)
+            || self.unsaved(cx).is_some()
+        {
+            self.state.error =
+                Some("Save or discard the current draft before opening the requested item.".into());
+            cx.notify();
+            return;
+        }
+        let live: Vec<String> = self
+            .host
+            .nodes(cx)
+            .into_iter()
+            .map(|n| n.id.to_string())
+            .collect();
+        let Some((node, slug)) = self.state.find_reveal(
+            &wanted.what,
+            &wanted.id,
+            wanted.node.as_ref().map(NodeId::as_str),
+            &live,
+        ) else {
+            return;
+        };
+        self.wanted = None;
+        self.open(node.clone(), slug.clone(), cx);
+        if self.state.selected.as_ref() != Some(&(node, slug)) {
+            self.wanted = Some(wanted);
+            return;
+        }
+        if wanted.what == "run" {
+            self.reveal_run(wanted.id, wanted.part, cx);
+        } else {
+            self.reveal_card = wanted.part;
+            cx.notify();
+        }
+    }
+    fn open(&mut self, node: String, slug: String, cx: &mut Context<Self>) {
+        if self.unsaved(cx).is_some() && !self.start_uncertain() {
+            self.state.error =
+                Some("Save or discard the current draft before opening another relay.".into());
+            cx.notify();
+            return;
+        }
+        if self.start_uncertain() {
+            self.run.error = Some("The start outcome is unknown. Retry it before leaving.".into());
+            cx.notify();
+            return;
+        }
+        if self.writing || self.editor.as_ref().is_some_and(|e| e.busy) {
+            return;
+        }
+        self.run = run::RunUi::new(cx);
+        if self.state.selected.as_ref() != Some(&(node.clone(), slug.clone())) {
+            self.canvas = canvas::View::default();
+            self.flow_focus = None;
+            self.run_tried = false;
+            self.todo_open = false;
+        }
+        self.reveal_card = None;
+        self.generation += 1;
+        let generation = self.generation;
+        self.state.selected = Some((node.clone(), slug.clone()));
+        self.agents = None;
+        self.read_agents(node.clone(), cx);
+        // Read now, so a form that offers them does not reflow as it opens.
+        self.read_repositories(node.clone(), cx);
+        self.state.relay = None;
+        self.state.relay_etag = None;
+        self.validation.clear();
+        self.state.clear_layout();
+        self.editor = None;
+        self.history = undo::History::default();
+        self.notes = None;
+        self.note_id = None;
+        self.note_base.clear();
+        self.note_etag = None;
+        self.note_paper = notes::NotesUi::default();
+        self.activity = activity::ActivityUi::default();
+        self.activity_marks.clear();
+        self.note.update(cx, |field, cx| field.set("", false, cx));
+        self.state.error = None;
+        self.load_canvas_notes(node.clone(), slug.clone(), cx);
+        self.load_history(node.clone(), slug.clone(), cx);
+        let relay = read_definition(&self.host, NodeId(node.clone()), slug.clone(), cx);
+        let layout = self.host.call(NodeId(node), LayoutShow { relay: slug }, cx);
+        cx.spawn(async move |this, cx| {
+            let relay = relay.await;
+            let _ = this.update(cx, |page, cx| {
+                if page.generation != generation {
+                    return;
+                }
+                match relay {
+                    Ok(v) => {
+                        page.state.relay_etag = Some(v.etag);
+                        page.state.relay = Some(v.relay);
+                        if let Some((value, folder)) = page.carry.take() {
+                            page.start_with(&value, &folder, cx);
+                        }
+                    }
+                    Err(error) => page.state.error = Some(error.message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let layout = layout.await;
+            let _ = this.update(cx, |page, cx| {
+                if page.generation != generation {
+                    return;
+                }
+                match layout {
+                    Ok(v) => page.state.set_layout(v.layout, v.etag, true),
+                    Err(error) => page.state.error = Some(error.message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    /// A newer version listed reloads the relay, unless a draft is open
+    /// over it: a rename being saved brings its own version back.
+    fn refresh_selected_if_newer(&mut self, cx: &mut Context<Self>) {
+        if self.editor.is_none()
+            && !self.writing
+            && self.unsaved(cx).is_none()
+            && !self.is_showing_run()
+            && let Some((node, slug)) = self.state.selected.clone()
+            && let Some(relay) = &self.state.relay
+            && let Some(listing) = self
+                .state
+                .nodes
+                .get(&node)
+                .and_then(|feed| feed.relays.as_ref())
+                .and_then(|list| list.iter().find(|item| item.slug == slug))
+            && ((!listing.id.is_empty() && listing.id != relay.id)
+                || listing.rev.is_some_and(|rev| rev > relay.rev))
+        {
+            self.open(node, slug, cx);
+        }
+    }
+    fn edit_step(&mut self, id: &str, cx: &mut Context<Self>) {
+        // The card being edited stays in view beside the editor, and is
+        // the one marked in Flow when the editor closes.
+        self.canvas.follow(Some(id.to_owned()));
+        self.flow_focus = Some(id.to_owned());
+        if self.writing || self.editor.as_ref().is_some_and(|e| e.busy) {
+            return;
+        }
+        if self.unsaved(cx).is_some() {
+            self.state.error = Some("Save or discard the current draft first.".into());
+            cx.notify();
+            return;
+        }
+        self.canvas.wire = None;
+        if self.note_paper.open.is_some() {
+            self.note_paper = notes::NotesUi::default();
+            self.note_id = None;
+            self.note_base.clear();
+            self.note_etag = None;
+            self.note.update(cx, |field, cx| field.set("", false, cx));
+        }
+        let Some(m) = &self.state.relay else {
+            return;
+        };
+        let Some(etag) = self.state.relay_etag.clone() else {
+            return;
+        };
+        let (kind, title, goal, extra, brief) = if let Some(f) = m.steps.iter().find(|f| f.id == id)
+        {
+            let brief = f.brief.clone().unwrap_or_default();
+            (
+                EditKind::Step,
+                f.title.clone(),
+                brief.goal.clone(),
+                f.node.clone(),
+                brief,
+            )
+        } else if let Some(c) = m.input_cards.iter().find(|c| c.id == id) {
+            (
+                EditKind::Input,
+                c.title.clone(),
+                c.goal.clone(),
+                // How a run asks the operator is chosen on the panel and
+                // saved as chosen; no field holds it.
+                String::new(),
+                Default::default(),
+            )
+        } else if let Some(g) = m.gates.iter().find(|g| g.id == id) {
+            (
+                EditKind::Gate,
+                g.title.clone(),
+                g.criterion.clone(),
+                // Who decides is chosen on the gate's panel and saved as
+                // chosen; no field holds it.
+                String::new(),
+                Default::default(),
+            )
+        } else if let Some(e) = m.ends.iter().find(|e| e.id == id) {
+            (
+                EditKind::End,
+                e.title.clone(),
+                String::new(),
+                // Done or rejected is chosen on the end's panel and saved
+                // as chosen; no field holds it.
+                String::new(),
+                Default::default(),
+            )
+        } else {
+            return;
+        };
+        self.title
+            .update(cx, |field, cx| field.set(&title, false, cx));
+        self.goal
+            .update(cx, |field, cx| field.set(&goal, false, cx));
+        self.extra
+            .update(cx, |field, cx| field.set(&extra, false, cx));
+        for (field, value) in [
+            (&self.repository, brief.repository.clone()),
+            (&self.issue, brief.issue.clone()),
+            (&self.files, brief.files.join("\n")),
+            (&self.links, brief.links.join("\n")),
+        ] {
+            field.update(cx, |f, cx| f.set(&value, false, cx));
+        }
+        if let Some(gate) = m.gates.iter().find(|g| g.id == id) {
+            for (field, value) in [
+                (&self.check, gate.check.clone()),
+                (&self.check_version, gate.check_version.clone()),
+                (&self.check_value, gate.check_value.clone()),
+                (&self.files, gate.files.join("\n")),
+            ] {
+                field.update(cx, |f, cx| f.set(&value, false, cx));
+            }
+        }
+        let inputs = m
+            .input_cards
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| {
+                c.inputs
+                    .iter()
+                    .map(|i| {
+                        let draft = Self::input_draft(cx);
+                        draft.name.update(cx, |f, cx| f.set(&i.name, false, cx));
+                        (draft.description).update(cx, |f, cx| f.set(&i.description, false, cx));
+                        (draft.kind).update(cx, |f, cx| f.set(i.kind.as_str(), false, cx));
+                        InputDraft {
+                            required: i.required,
+                            ..draft
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let outputs = m
+            .input_cards
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| {
+                c.outputs
+                    .iter()
+                    .map(|o| {
+                        let name = cx.new(|cx| {
+                            let mut f = TextField::new(cx, "Output name");
+                            f.set(&o.name, false, cx);
+                            f
+                        });
+                        let description = cx.new(|cx| {
+                            let mut f = TextField::new(cx, "Description");
+                            f.set(&o.description, false, cx);
+                            f
+                        });
+                        let kind = cx.new(|cx| {
+                            let mut f = TextField::new(cx, "text, file, or folder");
+                            f.set(o.kind.as_str(), false, cx);
+                            f
+                        });
+                        let from = cx.new(|cx| {
+                            let mut f = TextField::new(cx, "Source step:port");
+                            f.set(&o.from, false, cx);
+                            f
+                        });
+                        for field in [&name, &description, &kind, &from] {
+                            Self::watch_editor_field(field, cx);
+                        }
+                        OutputDraft {
+                            name,
+                            description,
+                            kind,
+                            required: o.required,
+                            from,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.editor = Some(Editor {
+            kind,
+            id: id.to_owned(),
+            rev: m.rev,
+            etag,
+            busy: false,
+            error: None,
+            deleting: false,
+            baseline: None,
+            inputs,
+            outputs,
+            keep_open: false,
+            edits: 0,
+        });
+        self.seat = m
+            .steps
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.seats.first())
+            .map(|s| s.id.clone());
+        if let Some(seat) = m
+            .steps
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.seats.first())
+        {
+            for (field, text) in [
+                (&self.agent, seat.agent.as_str()),
+                (&self.harness, seat.harness.as_str()),
+                (&self.model, seat.model.as_str()),
+                (&self.effort, seat.effort.as_str()),
+            ] {
+                field.update(cx, |field, cx| field.set(text, false, cx));
+            }
+        }
+        if matches!(kind, EditKind::Step)
+            && let Some((node, _)) = self.state.selected.clone()
+        {
+            self.read_agents(node.clone(), cx);
+            self.read_repositories(node, cx);
+        }
+        let snapshot = self
+            .editor
+            .as_ref()
+            .map(|editor| self.editor_snapshot(editor, cx));
+        if let Some(editor) = &mut self.editor {
+            editor.baseline = snapshot;
+        }
+        cx.notify();
+    }
+    fn write_board(&mut self, patch: RelayChange, mode: WriteMode, cx: &mut Context<Self>) {
+        if self.writing || self.editor.as_ref().is_some_and(|e| e.busy) {
+            return;
+        }
+        let Some((node, slug)) = self.state.selected.clone() else {
+            return;
+        };
+        let Some(relay) = self.state.relay.clone() else {
+            return;
+        };
+        let Some(etag) = self.state.relay_etag.clone() else {
+            return;
+        };
+        let layout = self
+            .state
+            .layout
+            .as_ref()
+            .map(|l| l.cards.as_slice())
+            .unwrap_or(&[]);
+        let reverse = undo::inverse_change(&relay, layout, &patch).unwrap_or_default();
+        let submitted = self.editor.as_ref().map(|ed| self.editor_snapshot(ed, cx));
+        let saved_fields = match &patch {
+            RelayChange::StaffSeat { .. } => Some(10..14),
+            RelayChange::UpdateStep { node: Some(_), .. } => Some(2..3),
+            RelayChange::AddPort { .. }
+            | RelayChange::UpdatePort { .. }
+            | RelayChange::RemovePort { .. } => Some(14..16),
+            RelayChange::UpdateLimit(_) | RelayChange::DeleteLimit { .. } => Some(16..22),
+            _ => None,
+        };
+        let deleted_card = match &patch {
+            RelayChange::DeleteStep { id }
+            | RelayChange::DeleteInputCard { id }
+            | RelayChange::DeleteGate { id }
+            | RelayChange::DeleteEnd { id } => Some(id.clone()),
+            _ => None,
+        };
+        self.writing = true;
+        let request = edits::board_edit(slug, patch.clone(), relay.rev, etag);
+        let asked = self.host.call(NodeId(node), request, cx);
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            let _ = this.update(cx, |page, cx| {
+                if generation != page.generation {
+                    return;
+                }
+                page.writing = false;
+                match result {
+                    Ok(v) => {
+                        let steps = if reverse.is_empty() {
+                            undo::answered(&patch, &relay, &v.definition.relay)
+                        } else {
+                            reverse
+                        };
+                        if steps.is_empty() {
+                            page.history = undo::History::default();
+                        }
+                        let entry = undo::Entry {
+                            label: "edit".into(),
+                            steps,
+                        };
+                        page.history.wrote(undo::Version {
+                            rev: v.definition.relay.rev,
+                            layout: Some(v.layout_etag.clone()),
+                        });
+                        match mode {
+                            WriteMode::Edit | WriteMode::Queued => page.history.record(entry),
+                        }
+                        if page
+                            .editor
+                            .as_ref()
+                            .is_some_and(|ed| deleted_card.as_deref() == Some(ed.id.as_str()))
+                        {
+                            page.editor = None;
+                        } else if let Some(ed) = &mut page.editor {
+                            if let (Some(base), Some(sent), Some(range)) =
+                                (&mut ed.baseline, &submitted, &saved_fields)
+                            {
+                                base.accept_fields(sent, range.clone());
+                            }
+                            ed.rev = v.definition.relay.rev;
+                            ed.etag.clone_from(&v.definition.etag);
+                        }
+                        page.state.relay_etag = Some(v.definition.etag);
+                        page.state.relay = Some(v.definition.relay);
+                        page.state.set_layout(v.layout, v.layout_etag, true);
+                        if matches!(mode, WriteMode::Edit) {
+                            page.state.error = None;
+                        }
+                        page.created_step(&relay, cx);
+                    }
+                    Err(e) => page.state.error = Some(format!("{}: {}", e.code, e.message)),
+                }
+                page.staff_picked_meanwhile(cx);
+                page.refresh_selected_if_newer(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    /// Choose a step where Flow and the board stand side by side: marked
+    /// on both, and brought into view on the other one: chosen on the
+    /// board, Flow scrolls to it; chosen in Flow, the board shows it.
+    fn choose_in_flow(&mut self, id: &str, from_board: bool, cx: &mut Context<Self>) {
+        self.flow_focus = Some(id.to_owned());
+        if from_board {
+            let top = self.flow_places.borrow().get(id).copied();
+            if let Some(top) = top {
+                let view = self.flow_scroll.bounds();
+                let offset = self.flow_scroll.offset();
+                let content = top - f32::from(view.origin.y) - f32::from(offset.y);
+                let most = f32::from(self.flow_scroll.max_offset().y);
+                let y = (content - size::PAD).clamp(0., most.max(0.));
+                self.flow_scroll.set_offset(gpui::point(offset.x, px(-y)));
+            }
+        } else if let Some(m) = self.state.relay.as_ref() {
+            let board = self.shown_board(m, false);
+            if let Some(card) = board.cards.iter().find(|c| c.id == id) {
+                self.canvas.show((card.x, card.y, card.w, card.h));
+            }
+        }
+        cx.notify();
+    }
+    fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        self.step_history(redo, cx);
+    }
+    fn select_note(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        if self.note_saving || self.note.read(cx).text != self.note_base {
+            self.state.error = Some("Save or discard the current note draft first.".into());
+            cx.notify();
+            return;
+        }
+        self.note_id = Some(id.to_owned());
+        self.note_base = text.to_owned();
+        self.note_etag = self.notes.as_ref().map(|notes| notes.etag.clone());
+        self.note.update(cx, |f, cx| f.set(text, false, cx));
+        cx.notify();
+    }
+    fn discard_note(&mut self, cx: &mut Context<Self>) {
+        if self.note_saving {
+            return;
+        }
+        self.note_id = None;
+        self.note_base.clear();
+        self.note_etag = None;
+        self.note.update(cx, |f, cx| f.set("", false, cx));
+        self.resolve_wanted(cx);
+        cx.notify();
+    }
+    fn add_note(&mut self, delete: bool, cx: &mut Context<Self>) {
+        if self.note_saving {
+            return;
+        }
+        let (Some((node, slug)), Some(notes)) = (self.state.selected.clone(), self.notes.as_ref())
+        else {
+            return;
+        };
+        let text = self.note.read(cx).text.clone();
+        if text.trim().is_empty() && !delete {
+            return;
+        }
+        let target = self
+            .note_paper
+            .open
+            .as_deref()
+            .or_else(|| self.editor.as_ref().map(|e| e.id.as_str()))
+            .unwrap_or("relay");
+        let sent_text = text.clone();
+        let sent_id = self.note_id.clone();
+        let request = RelayNote {
+            relay: slug,
+            text: (!delete).then_some(text),
+            on: self.note_id.is_none().then(|| target.to_owned()),
+            edit: (!delete).then(|| self.note_id.clone()).flatten(),
+            delete: delete.then(|| self.note_id.clone()).flatten(),
+            author: Some("human:ui".into()),
+            etag: Some(self.note_etag.clone().unwrap_or_else(|| notes.etag.clone())),
+        };
+        self.note_saving = true;
+        let asked = self.host.call(NodeId(node), request, cx);
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            let _ = this.update(cx, |page, cx| {
+                if generation != page.generation {
+                    return;
+                }
+                page.note_saving = false;
+                match result {
+                    Ok(n) => {
+                        let next_etag = n.document.etag.clone();
+                        page.notes = Some(n.document);
+                        if page.note.read(cx).text == sent_text {
+                            page.note_id = None;
+                            page.note_base.clear();
+                            page.note_etag = None;
+                            page.note.update(cx, |f, cx| f.set("", false, cx));
+                            // In Flow a note kept is read in place;
+                            // the field goes. The board keeps its
+                            // thread open.
+                            if page.note_paper.in_flow {
+                                page.note_paper.open = None;
+                            }
+                        } else if sent_id.is_some() && !delete {
+                            page.note_id = sent_id;
+                            page.note_base = sent_text;
+                            page.note_etag = Some(next_etag.clone());
+                        } else {
+                            page.note_id = None;
+                            page.note_base.clear();
+                            page.note_etag = Some(next_etag);
+                        }
+                        page.resolve_wanted(cx);
+                    }
+                    Err(e) => page.state.error = Some(format!("{}: {}", e.code, e.message)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn group_is_dirty(&self, range: std::ops::Range<usize>, cx: &gpui::App) -> bool {
+        let Some(ed) = &self.editor else {
+            return false;
+        };
+        let Some(base) = &ed.baseline else {
+            return false;
+        };
+        let now = self.editor_snapshot(ed, cx);
+        range.into_iter().any(|i| base.fields[i] != now.fields[i])
+    }
+    fn accept_group(&mut self, range: std::ops::Range<usize>, cx: &gpui::App) {
+        let current = self.editor.as_ref().map(|ed| self.editor_snapshot(ed, cx));
+        if let (Some(ed), Some(current)) = (&mut self.editor, current)
+            && let Some(base) = &mut ed.baseline
+        {
+            base.accept_fields(&current, range);
+        }
+    }
+    fn select_port(&mut self, id: &str, label: &str, kind: &str, cx: &mut Context<Self>) {
+        if self.group_is_dirty(14..16, cx) {
+            if let Some(ed) = &mut self.editor {
+                ed.error = Some("Save the port draft before selecting another port.".into());
+            }
+            cx.notify();
+            return;
+        }
+        self.port = Some(id.to_owned());
+        self.port_label.update(cx, |f, cx| f.set(label, false, cx));
+        self.port_kind.update(cx, |f, cx| f.set(kind, false, cx));
+        self.accept_group(14..16, cx);
+        cx.notify();
+    }
+    fn select_seat(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.group_is_dirty(10..14, cx) {
+            if let Some(ed) = &mut self.editor {
+                ed.error = Some("Save this agent's staffing before choosing another.".into());
+            }
+            cx.notify();
+            return;
+        }
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        let Some(seat) = self
+            .state
+            .relay
+            .as_ref()
+            .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+            .and_then(|f| f.seats.iter().find(|s| s.id == id))
+        else {
+            return;
+        };
+        for (field, text) in [
+            (&self.agent, seat.agent.as_str()),
+            (&self.harness, seat.harness.as_str()),
+            (&self.model, seat.model.as_str()),
+            (&self.effort, seat.effort.as_str()),
+        ] {
+            field.update(cx, |field, cx| field.set(text, false, cx));
+        }
+        self.seat = Some(id.to_owned());
+        self.accept_group(10..14, cx);
+        cx.notify();
+    }
+    fn port_edit(&mut self, op: &str, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        match edits::port_patch(
+            op,
+            &ed.id,
+            self.port.as_deref(),
+            &self.port_label.read(cx).text,
+            &self.port_kind.read(cx).text,
+        ) {
+            Ok(Some(patch)) => self.write_board(patch, WriteMode::Edit, cx),
+            Ok(None) => {}
+            Err(error) => {
+                self.state.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+    fn select_limit(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.group_is_dirty(16..22, cx) {
+            if let Some(ed) = &mut self.editor {
+                ed.error = Some("Save the limit draft before selecting another limit.".into());
+            }
+            cx.notify();
+            return;
+        }
+        let Some(limit) = self
+            .state
+            .relay
+            .as_ref()
+            .and_then(|m| m.limits.iter().find(|l| l.id == id))
+        else {
+            return;
+        };
+        let value = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
+        for (field, text) in [
+            (&self.limit_title, limit.title.clone()),
+            (&self.limit_attempts, value(limit.attempts)),
+            (&self.limit_seconds, value(limit.seconds)),
+            (&self.limit_warn, value(limit.warn_seconds)),
+            (&self.limit_tokens, value(limit.tokens)),
+            (&self.limit_spent, limit.when_spent.as_str().to_owned()),
+        ] {
+            field.update(cx, |f, cx| f.set(&text, false, cx));
+        }
+        self.limit = Some(id.to_owned());
+        self.accept_group(16..22, cx);
+        cx.notify();
+    }
+    fn limit_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        if action == "create" {
+            self.write_board(edits::add_limit_patch(&ed.id), WriteMode::Edit, cx);
+            return;
+        }
+        let Some(id) = self.limit.clone() else {
+            return;
+        };
+        if action == "delete" {
+            self.write_board(edits::delete_limit_patch(&id), WriteMode::Edit, cx);
+            self.limit = None;
+            return;
+        }
+        let patch = edits::update_limit_patch(
+            &id,
+            &self.limit_title.read(cx).text,
+            &self.limit_spent.read(cx).text,
+            [
+                &self.limit_attempts.read(cx).text,
+                &self.limit_seconds.read(cx).text,
+                &self.limit_warn.read(cx).text,
+                &self.limit_tokens.read(cx).text,
+            ],
+        );
+        match patch {
+            Ok(patch) => self.write_board(patch, WriteMode::Edit, cx),
+            Err(error) => {
+                self.state.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+    /// A blank value a run supplies, its fields watched as the editor's.
+    fn input_draft(cx: &mut Context<Self>) -> InputDraft {
+        let name = cx.new(|cx| TextField::new(cx, "Name"));
+        let description = cx.new(|cx| TextField::new(cx, "What it is"));
+        let kind = cx.new(|cx| {
+            let mut f = TextField::new(cx, "text, file, or folder");
+            f.set("text", false, cx);
+            f
+        });
+        for field in [&name, &description, &kind] {
+            Self::watch_editor_field(field, cx);
+        }
+        InputDraft {
+            name,
+            description,
+            kind,
+            required: true,
+        }
+    }
+    fn add_input(&mut self, cx: &mut Context<Self>) {
+        let draft = Self::input_draft(cx);
+        if let Some(ed) = &mut self.editor {
+            ed.inputs.push(draft);
+        }
+        cx.notify();
+    }
+    fn add_output(&mut self, cx: &mut Context<Self>) {
+        let name = cx.new(|cx| TextField::new(cx, "Output name"));
+        let description = cx.new(|cx| TextField::new(cx, "Description"));
+        let kind = cx.new(|cx| {
+            let mut f = TextField::new(cx, "text, file, or folder");
+            f.set("text", false, cx);
+            f
+        });
+        let from = cx.new(|cx| TextField::new(cx, "Source step:port"));
+        for field in [&name, &description, &kind, &from] {
+            Self::watch_editor_field(field, cx);
+        }
+        if let Some(ed) = &mut self.editor {
+            ed.outputs.push(OutputDraft {
+                name,
+                description,
+                kind,
+                required: false,
+                from,
+            });
+        }
+        cx.notify();
+    }
+    fn set_formation(&mut self, kind: Formation, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        let patch =
+            edits::step_formation_patch(&ed.id, kind, self.seat.as_deref().unwrap_or_default());
+        self.write_board(patch, WriteMode::Edit, cx);
+    }
+    fn set_node(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        let patch = edits::node_patch(&ed.id, &self.extra.read(cx).text);
+        self.write_board(patch, WriteMode::Edit, cx);
+    }
+    /// Arrange: the places go back to Arrange's own, so the board lays its
+    /// cards out in reading rows for its room, in run order, each keeping
+    /// room for its notes, and keeps doing so as the relay grows, until a
+    /// card is placed by hand. Undone as a move is, and framed again.
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        if self.writing {
+            return;
+        }
+        let Some(m) = self.state.relay.clone() else {
+            return;
+        };
+        let before = self
+            .shown_board(&m, false)
+            .cards
+            .iter()
+            .map(|c| ahjo_relays_contract::LayoutCard {
+                id: c.id.clone(),
+                x: c.x.round() as i64,
+                y: c.y.round() as i64,
+            })
+            .collect();
+        self.canvas_layout(
+            EditLayout {
+                arrange: Some(true),
+                ..Default::default()
+            },
+            before,
+            true,
+            cx,
+        );
+    }
+    fn delete_card(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = &mut self.editor else {
+            return;
+        };
+        if !ed.deleting {
+            ed.deleting = true;
+            cx.notify();
+            return;
+        }
+        let patch = edits::delete_card_patch(ed.kind, &ed.id);
+        self.write_board(patch, WriteMode::Edit, cx);
+    }
+    /// The open card's panel, the page's column of the window's edge
+    /// panel: one header with its title, Delete, Done and Close.
+    /// The open card's head in the panel's header: what it is, Delete and
+    /// Done (the panel's Close beside them); a run's card or a wire says
+    /// its own.
+    pub(crate) fn editor_head(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if let Some(card) = self
+            .run
+            .inspect
+            .clone()
+            .filter(|_| self.selected_run().is_some())
+        {
+            return self.run_card_head(&card, cx);
+        }
+        if let Some(wire) = self.canvas.wire.clone() {
+            return self.wire_head(&wire, cx);
+        }
+        let t = theme(cx).clone();
+        let ed = self.editor.as_ref()?;
+        Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap(px(TAB_GAP))
+                .child(ahjo_app_kit::widgets::pane::title(
+                    &t,
+                    match ed.kind {
+                        EditKind::Step => "Step",
+                        EditKind::Input => "Input",
+                        EditKind::Gate => "Gate",
+                        EditKind::End => "End",
+                    },
+                ))
+                .when(!ed.deleting, |d| {
+                    d.child(
+                        kit::button(&t, "step-delete", "Delete", Kind::Quiet)
+                            .debug_selector(|| "step-delete".into())
+                            .on_click(cx.listener(|p, _, _, cx| p.delete_card(cx))),
+                    )
+                })
+                .child(
+                    kit::button(&t, "step-save", "Done", Kind::Primary)
+                        .debug_selector(|| "step-save".into())
+                        .on_click(cx.listener(|p, _, _, cx| p.save_step(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The open card's body in the panel, under its head.
+    pub(crate) fn editor_column(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if let Some(card) = self
+            .run
+            .inspect
+            .clone()
+            .filter(|_| self.selected_run().is_some())
+        {
+            return self.run_card_column(&card, cx);
+        }
+        if let Some(wire) = self.canvas.wire.clone() {
+            return self.wire_column(&wire, cx);
+        }
+        let t = theme(cx).clone();
+        let ed = self.editor.as_ref()?;
+        let body = pane::scroll("step-editor")
+            .flex_1()
+            .p(px(PAD))
+            .gap(px(TAB_GAP))
+            .when(ed.deleting, |d| {
+                d.child(
+                    div()
+                        .child("Delete this card? Its wires go with it; Undo brings both back.")
+                        .child(left(
+                            kit::button(&t, "delete-keep", "Keep", Kind::Quiet)
+                                .debug_selector(|| "delete-keep".into())
+                                .on_click(cx.listener(|p, _, _, cx| {
+                                    if let Some(ed) = &mut p.editor {
+                                        ed.deleting = false;
+                                    }
+                                    cx.notify();
+                                })),
+                        ))
+                        .child(left(
+                            kit::button(&t, "delete-yes", "Delete", Kind::Quiet)
+                                .debug_selector(|| "delete-yes".into())
+                                .on_click(cx.listener(|p, _, _, cx| p.delete_card(cx))),
+                        )),
+                )
+            })
+            // An input's panel starts a run from it, as its ▶ does.
+            .when(matches!(ed.kind, EditKind::Input), |d| {
+                let id = ed.id.clone();
+                let runnable = self.relay_input_runnable(&id);
+                d.child(left(
+                    kit::button(
+                        &t,
+                        "input-start",
+                        "Start",
+                        if runnable { Kind::Primary } else { Kind::Quiet },
+                    )
+                    .debug_selector(|| "input-start".into())
+                    .on_click(cx.listener(move |p, _, window, cx| {
+                        p.run.start_at = Some(Spot::here(window, cx));
+                        p.prepare_card_run(&id, cx)
+                    })),
+                ))
+            })
+            .when(matches!(ed.kind, EditKind::Step), |d| {
+                let id = ed.id.clone();
+                d.child(left(
+                    kit::button(&t, "run-step", "Run this step", Kind::Quiet).on_click(
+                        cx.listener(move |p, _, window, cx| {
+                            p.run.start_at = Some(Spot::here(window, cx));
+                            p.prepare_step_run(id.clone(), cx)
+                        }),
+                    ),
+                ))
+            })
+            .when(matches!(ed.kind, EditKind::Step), |mut d| {
+                if let Some((node, slug)) = &self.state.selected
+                    && let Some(feed) = self.state.nodes.get(node)
+                {
+                    for seat in feed
+                        .runs
+                        .values()
+                        .filter(|run| &run.relay_slug == slug)
+                        .flat_map(crate::store::seats::seats)
+                        .filter(|seat| {
+                            seat.step == ed.id && seat.state == crate::store::seats::State::Live
+                        })
+                    {
+                        d = d.children(self.seat_control(&t, seat, "step"));
+                    }
+                }
+                d
+            })
+            .children(
+                matches!(ed.kind, EditKind::Gate)
+                    .then(|| self.gate_run_part(&t, &ed.id, cx))
+                    .flatten(),
+            )
+            .child(kit::label(&t, "Title"))
+            .child(
+                div()
+                    .debug_selector(|| "step-title".into())
+                    .child(self.title.clone()),
+            )
+            // An end has no words of its own beyond its title.
+            .when(!matches!(ed.kind, EditKind::End), |d| {
+                d.child(kit::label(
+                    &t,
+                    match ed.kind {
+                        EditKind::Input => "Goal",
+                        EditKind::Gate => "Lets through when",
+                        _ => "Brief",
+                    },
+                ))
+                .child(
+                    div()
+                        .debug_selector(|| "step-goal".into())
+                        .child(self.goal.clone()),
+                )
+            })
+            .children(
+                matches!(ed.kind, EditKind::End)
+                    .then(|| self.end_outcome_part(&t, &ed.id, cx))
+                    .flatten(),
+            )
+            // What a run takes: the names under the ▶ on the board.
+            .when(matches!(ed.kind, EditKind::Input), |mut d| {
+                d = d.child(kit::label(&t, "A run takes"));
+                for (i, input) in ed.inputs.iter().enumerate() {
+                    d = d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(TAB_GAP))
+                            .pb(px(TAB_GAP))
+                            .debug_selector(move || format!("run-input-{i}"))
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("input-name-{i}"))
+                                    .child(input.name.clone()),
+                            )
+                            .child(div().child(input.description.clone()))
+                            .child(div().child(input.kind.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(TAB_GAP))
+                                    .child(
+                                        kit::button(
+                                            &t,
+                                            ("input-required", i),
+                                            if input.required {
+                                                "Required"
+                                            } else {
+                                                "Optional"
+                                            },
+                                            Kind::Quiet,
+                                        )
+                                        .debug_selector(move || format!("input-required-{i}"))
+                                        .on_click(
+                                            cx.listener(move |p, _, _, cx| {
+                                                if let Some(e) = &mut p.editor
+                                                    && let Some(input) = e.inputs.get_mut(i)
+                                                {
+                                                    input.required = !input.required;
+                                                }
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        kit::button(&t, ("input-remove", i), "Remove", Kind::Quiet)
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                if let Some(e) = &mut p.editor
+                                                    && i < e.inputs.len()
+                                                {
+                                                    e.inputs.remove(i);
+                                                }
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    );
+                }
+                d.child(left(
+                    kit::button(&t, "add-input", "Add an input", Kind::Quiet)
+                        .debug_selector(|| "add-input".into())
+                        .on_click(cx.listener(|p, _, _, cx| p.add_input(cx))),
+                ))
+            })
+            .children(
+                matches!(ed.kind, EditKind::Gate)
+                    .then(|| self.gate_decider_part(&t, &ed.id, cx))
+                    .flatten(),
+            )
+            .children(
+                matches!(ed.kind, EditKind::Gate)
+                    .then(|| self.gate_fail_part(&t, &ed.id, cx))
+                    .flatten(),
+            )
+            // Who does the step comes first: it is what a new step lacks.
+            .when(matches!(ed.kind, EditKind::Step), |mut d| {
+                if let Some(f) = self
+                    .state
+                    .relay
+                    .as_ref()
+                    .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                {
+                    d = d.child(kit::label(&t, "Agents"));
+                    for seat in &f.seats {
+                        let id = seat.id.clone();
+                        let selected = id.clone();
+                        let selector = format!("seat-{id}");
+                        d = d.child(left(
+                            kit::button(
+                                &t,
+                                gpui::SharedString::from(format!("seat-{id}")),
+                                crate::store::words::seat_label(seat),
+                                Kind::Quiet,
+                            )
+                            .debug_selector(move || selector.clone())
+                            .on_click(cx.listener(move |p, _, _, cx| p.select_seat(&selected, cx))),
+                        ));
+                    }
+                }
+                d
+            })
+            .when(
+                matches!(ed.kind, EditKind::Step) && self.seat.is_some(),
+                |d| d.child(self.seat_pickers(&t, cx)),
+            )
+            .when(
+                matches!(ed.kind, EditKind::Step) && !self.editor_more,
+                |d| {
+                    d.child(left(
+                        kit::button(&t, "step-more", "More…", Kind::Quiet)
+                            .debug_selector(|| "step-more".into())
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.editor_more = true;
+                                cx.notify();
+                            })),
+                    ))
+                },
+            )
+            .when(matches!(ed.kind, EditKind::Step) && self.editor_more, |d| {
+                d.child(kit::label(&t, "Team"))
+                    .child({
+                        let current = self
+                            .state
+                            .relay
+                            .as_ref()
+                            .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                            .map(|f| f.formation);
+                        let pick = |id: &'static str, text: &'static str, ty: Formation| {
+                            kit::button(
+                                &t,
+                                id,
+                                text,
+                                if current == Some(ty) {
+                                    Kind::Plain
+                                } else {
+                                    Kind::Quiet
+                                },
+                            )
+                            .on_click(cx.listener(move |p, _, _, cx| p.set_formation(ty, cx)))
+                        };
+                        div()
+                            .flex()
+                            .gap(px(TAB_GAP))
+                            .child(pick("formation-solo", "Solo", Formation::Solo))
+                            .child(pick("formation-peer", "Peer", Formation::Peer))
+                            .child(pick(
+                                "formation-orchestrated",
+                                "Orchestrated",
+                                Formation::Orchestrated,
+                            ))
+                    })
+                    .child(kit::label(&t, "Environment"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(TAB_GAP))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .debug_selector(|| "step-node".into())
+                                    .child(self.extra.clone()),
+                            )
+                            .child(left(
+                                kit::button(&t, "set-node", "Set node", Kind::Quiet)
+                                    .on_click(cx.listener(|p, _, _, cx| p.set_node(cx))),
+                            )),
+                    )
+            })
+            .when(matches!(ed.kind, EditKind::Step) && self.editor_more, |d| {
+                d.child(kit::label(&t, "Repository"))
+                    .child(self.repository_picker(&t, &self.repository, "repository", cx))
+                    .child(kit::label(&t, "Issue"))
+                    .child(div().child(self.issue.clone()))
+                    .child(kit::label(&t, "Files"))
+                    .child(div().child(self.files.clone()))
+                    .child(kit::label(&t, "Links"))
+                    .child(div().child(self.links.clone()))
+            })
+            .children(
+                matches!(ed.kind, EditKind::Input)
+                    .then(|| self.input_channel_part(&t, &ed.id, cx))
+                    .flatten(),
+            )
+            .when(
+                matches!(ed.kind, EditKind::Step) && self.editor_more,
+                |mut d| {
+                    if let Some(f) = self
+                        .state
+                        .relay
+                        .as_ref()
+                        .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                    {
+                        d = d.child(kit::label(&t, "Ports"));
+                        for (dir, port) in f
+                            .inputs
+                            .iter()
+                            .map(|p| ("in", p))
+                            .chain(f.outputs.iter().map(|p| ("out", p)))
+                        {
+                            let id = port.id.clone();
+                            let selected = id.clone();
+                            let label = port.label.clone();
+                            let kind = port.kind;
+                            let selector = format!("port-{id}");
+                            d = d.child(left(
+                                kit::button(
+                                    &t,
+                                    gpui::SharedString::from(format!("port-{id}")),
+                                    format!(
+                                        "{dir} · {}",
+                                        if port.label.trim().is_empty() {
+                                            &id
+                                        } else {
+                                            &port.label
+                                        }
+                                    ),
+                                    Kind::Quiet,
+                                )
+                                .debug_selector(move || selector.clone())
+                                .on_click(cx.listener(
+                                    move |p, _, _, cx| {
+                                        p.select_port(&selected, &label, kind.as_str(), cx);
+                                    },
+                                )),
+                            ));
+                        }
+                        d = d
+                            .child(div().child(self.port_label.clone()))
+                            .child(div().child(self.port_kind.clone()))
+                            .child(left(
+                                kit::button(&t, "port-add-in", "+ Input port", Kind::Quiet)
+                                    .on_click(cx.listener(|p, _, _, cx| p.port_edit("input", cx))),
+                            ))
+                            .child(left(
+                                kit::button(&t, "port-add-out", "+ Output port", Kind::Quiet)
+                                    .on_click(cx.listener(|p, _, _, cx| p.port_edit("output", cx))),
+                            ))
+                            .when(self.port.is_some(), |d| {
+                                d.child(left(
+                                    kit::button(&t, "port-update", "Rename port", Kind::Quiet)
+                                        .on_click(
+                                            cx.listener(|p, _, _, cx| p.port_edit("update", cx)),
+                                        ),
+                                ))
+                                .child(left(
+                                    kit::button(&t, "port-remove", "Remove port", Kind::Quiet)
+                                        .debug_selector(|| "port-remove".into())
+                                        .on_click(
+                                            cx.listener(|p, _, _, cx| p.port_edit("remove", cx)),
+                                        ),
+                                ))
+                            });
+                    }
+                    d
+                },
+            )
+            .when(
+                matches!(ed.kind, EditKind::Input)
+                    || (matches!(ed.kind, EditKind::Step) && self.editor_more),
+                |mut d| {
+                    d = d.child(kit::label(&t, "Limits"));
+                    if let Some(relay) = &self.state.relay {
+                        for limit in relay.limits.iter().filter(|l| l.scope == ed.id) {
+                            let id = limit.id.clone();
+                            let selected = id.clone();
+                            d = d.child(left(
+                                kit::button(
+                                    &t,
+                                    gpui::SharedString::from(format!("limit-{id}")),
+                                    limit.title.clone(),
+                                    Kind::Quiet,
+                                )
+                                .on_click(
+                                    cx.listener(move |p, _, _, cx| p.select_limit(&selected, cx)),
+                                ),
+                            ));
+                        }
+                    }
+                    d = d.child(left(
+                        kit::button(&t, "create-limit", "Add limit", Kind::Quiet)
+                            .on_click(cx.listener(|p, _, _, cx| p.limit_action("create", cx))),
+                    ));
+                    d.when(self.limit.is_some(), |d| {
+                        d.child(div().child(self.limit_title.clone()))
+                            .child(div().child(self.limit_attempts.clone()))
+                            .child(div().child(self.limit_seconds.clone()))
+                            .child(div().child(self.limit_warn.clone()))
+                            .child(div().child(self.limit_tokens.clone()))
+                            .child(div().child(self.limit_spent.clone()))
+                            .child(left(
+                                kit::button(&t, "save-limit", "Save limit", Kind::Quiet).on_click(
+                                    cx.listener(|p, _, _, cx| p.limit_action("save", cx)),
+                                ),
+                            ))
+                            .child(left(
+                                kit::button(&t, "delete-limit", "Delete limit", Kind::Quiet)
+                                    .on_click(
+                                        cx.listener(|p, _, _, cx| p.limit_action("delete", cx)),
+                                    ),
+                            ))
+                    })
+                },
+            )
+            .when(matches!(ed.kind, EditKind::Input), |mut d| {
+                d = d.child(kit::label(&t, "Outputs"));
+                for (i, output) in ed.outputs.iter().enumerate() {
+                    d = d
+                        .child(div().child(output.name.clone()))
+                        .child(div().child(output.description.clone()))
+                        .child(left(
+                            kit::button(
+                                &t,
+                                ("required", i),
+                                if output.required {
+                                    "Required"
+                                } else {
+                                    "Optional"
+                                },
+                                Kind::Quiet,
+                            )
+                            .on_click(cx.listener(
+                                move |p, _, _, cx| {
+                                    if let Some(e) = &mut p.editor
+                                        && let Some(o) = e.outputs.get_mut(i)
+                                    {
+                                        o.required = !o.required;
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        ))
+                        .child(left(
+                            kit::button(&t, ("remove-output", i), "Remove output", Kind::Quiet)
+                                .on_click(cx.listener(move |p, _, _, cx| {
+                                    if let Some(e) = &mut p.editor
+                                        && i < e.outputs.len()
+                                    {
+                                        e.outputs.remove(i);
+                                    }
+                                    cx.notify();
+                                })),
+                        ))
+                        .child(div().child(output.kind.clone()))
+                        .child(div().child(output.from.clone()));
+                }
+                d.child(left(
+                    kit::button(&t, "add-output", "Add output", Kind::Quiet)
+                        .on_click(cx.listener(|p, _, _, cx| p.add_output(cx))),
+                ))
+            })
+            .when_some(
+                self.notes
+                    .as_ref()
+                    .filter(|_| self.editor_more || !matches!(ed.kind, EditKind::Step)),
+                |mut d, notes| {
+                    d = d.child(kit::label(&t, "Notes"));
+                    if let Some(thread) = notes.elements.iter().find(|n| n.card_id == ed.id) {
+                        for note in &thread.entries {
+                            let id = note.id.clone();
+                            let selected = id.clone();
+                            let text = note.text.clone();
+                            if note.author == "human:ui" {
+                                d = d.child(left(
+                                    kit::button(
+                                        &t,
+                                        gpui::SharedString::from(format!("note-{id}")),
+                                        note.text.clone(),
+                                        Kind::Quiet,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |p, _, _, cx| {
+                                            p.select_note(&selected, &text, cx);
+                                        },
+                                    )),
+                                ));
+                            } else {
+                                d = d.child(div().child(note.text.clone()));
+                            }
+                        }
+                    }
+                    d.child(div().child(self.note.clone()))
+                        .child(left(
+                            kit::button(
+                                &t,
+                                "add-note",
+                                if self.note_id.is_some() {
+                                    "Save note"
+                                } else {
+                                    "Add note"
+                                },
+                                Kind::Quiet,
+                            )
+                            .on_click(cx.listener(|p, _, _, cx| p.add_note(false, cx))),
+                        ))
+                        .when(
+                            self.note_id.is_some() || self.note.read(cx).text != self.note_base,
+                            |d| {
+                                d.child(left(
+                                    kit::button(
+                                        &t,
+                                        "note-cancel",
+                                        "Discard note draft",
+                                        Kind::Quiet,
+                                    )
+                                    .on_click(cx.listener(|p, _, _, cx| p.discard_note(cx))),
+                                ))
+                            },
+                        )
+                        .when(self.note_id.is_some(), |d| {
+                            d.child(left(
+                                kit::button(&t, "delete-note", "Delete note", Kind::Quiet)
+                                    .on_click(cx.listener(|p, _, _, cx| p.add_note(true, cx))),
+                            ))
+                        })
+                },
+            )
+            .when_some(ed.error.clone(), |d, error| {
+                d.child(
+                    div()
+                        .debug_selector({
+                            let error = error.clone();
+                            move || format!("step-error-{error}")
+                        })
+                        .text_color(t.error)
+                        .child(crate::store::validation::plain_error(
+                            self.state.relay.as_ref(),
+                            &error,
+                        )),
+                )
+            });
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// Whether a card's or a wire's panel is open: an editor, a wire, or
+    /// a card on the run's board.
+    fn is_card_panel_open(&self) -> bool {
+        self.editor.is_some()
+            || self.canvas.wire.is_some()
+            || (self.run.inspect.is_some() && self.selected_run().is_some())
+    }
+
+    /// Shows the open card in the window's panel while a card is open, on
+    /// this page only, and takes it out after.
+    fn lend_card_panel(&mut self, cx: &mut Context<Self>) {
+        let is_open = self.is_card_panel_open();
+        if is_open == self.is_panel_lent {
+            return;
+        }
+        self.is_panel_lent = is_open;
+        let page = cx.entity();
+        let panel = self
+            .card_panel
+            .get_or_insert_with(|| cx.new(|cx| card_panel::CardPanel::new(&page, cx)))
+            .clone();
+        let host = self.host.clone();
+        cx.defer(move |cx| {
+            if is_open {
+                host.show_panel(
+                    ahjo_app_kit::panel::Panel::new(card_panel::CARD, panel).on_its_page(),
+                    cx,
+                );
+            } else {
+                host.close_panel(card_panel::CARD, cx);
+            }
+        });
+    }
+
+    /// Puts the open card's panel away, unless its draft is unsaved, and
+    /// gives the keyboard back to the board.
+    pub(crate) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unsaved(cx).is_none() {
+            self.editor = None;
+            self.canvas.wire = None;
+            self.run.inspect = None;
+            self.follow_seats(false, cx);
+            self.resolve_wanted(cx);
+            window.focus(&self.focus, cx);
+        } else {
+            self.state.error = Some("Save or discard the current draft first.".into());
+        }
+        cx.notify();
+    }
+    fn save_step(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.keep_open = false;
+        }
+        self.save_editor_merged(cx);
+    }
+}
+fn host_guard(host: &Host, cx: &mut Context<RelaysPage>) {
+    host.guard_close(&cx.entity(), |page: &RelaysPage, cx| page.unsaved(cx), cx);
+}
+fn read_definition(
+    host: &Host,
+    node: NodeId,
+    relay: String,
+    cx: &mut gpui::App,
+) -> gpui::Task<Result<RelayDefinition, Error>> {
+    let reading = host.call(node, RelayShow { relay, full: true }, cx);
+    cx.background_executor().spawn(async move {
+        match reading.await? {
+            RelayShown::Full(definition) => Ok(*definition),
+            RelayShown::Summary(_) => Err(Error::new(
+                "invalid_response",
+                "Expected a relay definition.",
+            )),
+        }
+    })
+}
+impl Page for RelaysPage {
+    const ID: &'static str = "relays";
+    const TITLE: &'static str = "Relays";
+    const KEY: Option<char> = Some('M');
+    const AREA: Option<&'static str> = Some("relays");
+    const KINDS: ahjo_core::frame::Kinds = ahjo_relays_contract::KINDS;
+    const CHANNELS: &'static [u8] = &[WATCH];
+    const ANSWERS: &'static [ahjo_app_kit::ask::Answers] = &[
+        ahjo_app_kit::ask::Answers::Reveal("relay"),
+        ahjo_app_kit::ask::Answers::Reveal("run"),
+    ];
+    fn answer(
+        &mut self,
+        ask: ahjo_app_kit::Ask,
+        _: &'static str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let ahjo_app_kit::Ask::Reveal {
+            what,
+            id,
+            node,
+            part,
+            ..
+        } = ask
+            && (what == "relay" || what == "run")
+        {
+            self.wanted = Some(Wanted {
+                what,
+                id,
+                node,
+                part,
+            });
+            self.resolve_wanted(cx);
+        }
+    }
+
+    fn focus(&self, _: &gpui::App) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
+
+    fn tabs(
+        &mut self,
+        shown: bool,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let t = theme(cx).clone();
+        let count = self
+            .state
+            .nodes
+            .values()
+            .flat_map(|feed| feed.runs.values())
+            .filter(|run| crate::store::words::needs_you(run))
+            .count();
+        let mut tab = kit::tab(&t, "relays-tab", shown, cx)
+            .debug_selector(|| "tab-relays".into())
+            .child(kit::tab_label(Self::TITLE));
+        if count > 0 {
+            tab = tab.child(
+                div()
+                    .debug_selector(move || format!("relays-count-{count}"))
+                    .child(count.to_string()),
+            );
+        }
+        Some(
+            tab.on_click(cx.listener(|page, _, _, cx| page.host.show(cx)))
+                .into_any_element(),
+        )
+    }
+
+    fn link(
+        &mut self,
+        node: &NodeId,
+        state: Option<ahjo_app_kit::link::client::LinkState>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if state != Some(ahjo_app_kit::link::client::LinkState::Open)
+            && self
+                .state
+                .selected
+                .as_ref()
+                .is_some_and(|(selected, _)| selected == node.as_str())
+        {
+            self.validation.clear();
+        }
+        if state.is_none() {
+            self.state.nodes.remove(node.as_str());
+            self.seen_run_snapshots.remove(node.as_str());
+            cx.notify();
+        }
+    }
+
+    fn frame(
+        &mut self,
+        node: &NodeId,
+        kind: u8,
+        body: &[u8],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(frame) = self.state.read_frame(node.as_str(), kind, body) else {
+            cx.notify();
+            return;
+        };
+        if let Frame::Runs(runs) = &frame {
+            self.report_new_asks(node, runs, window, cx);
+        }
+        self.state.apply_frame(node.as_str(), frame);
+        self.resolve_wanted(cx);
+        if kind == ahjo_relays_contract::RUNS_SNAPSHOT {
+            self.sync_gate(cx);
+        }
+        if kind == ahjo_relays_contract::SNAPSHOT
+            && self
+                .state
+                .selected
+                .as_ref()
+                .is_some_and(|(selected, _)| selected == node.as_str())
+        {
+            self.refresh_selected_if_newer(cx);
+        }
+        cx.notify();
+    }
+}
+impl Render for RelaysPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.setup_start_keys(window, cx);
+        self.sync_validation(cx);
+        let t = theme(cx).clone();
+        self.choose_first(cx);
+        self.lend_card_panel(cx);
+        let side = self.host.side_room(cx);
+        let room = f32::from(window.viewport_size().width) - side - size::LIST;
+        let list = self.render_navigator(&t, cx);
+        let mut errors = self
+            .state
+            .frame_errors()
+            .chain(self.state.error.iter())
+            .peekable();
+        let error = errors.peek().is_some().then(|| {
+            div()
+                .debug_selector(|| "relays-error".into())
+                .flex()
+                .flex_col()
+                .text_color(t.error)
+                .children(errors.map(|error| {
+                    div().child(crate::store::validation::plain_error(
+                        self.state.relay.as_ref(),
+                        error,
+                    ))
+                }))
+        });
+        let detail: Div = if let Some((head, body)) = self.run_detail(&t, cx) {
+            match self
+                .run
+                .graph
+                .then(|| self.run.frozen.clone().or_else(|| self.state.relay.clone()))
+                .flatten()
+            {
+                Some(m) => pane::detail_frame(
+                    head,
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            pane::scroll_both("relays-run-graph")
+                                .debug_selector(|| "relays-run-graph".into())
+                                .flex_1()
+                                .child(self.render_canvas(&t, &m, true, cx)),
+                        )
+                        .children(error),
+                ),
+                None => pane::detail(&t, "relays-run", head, body.children(error)),
+            }
+        } else if let Some(m) = self.state.relay.clone() {
+            // A relay opens on its board; Flow, the relay in words,
+            // stands beside it when there is room, or behind its toggle.
+            // One panel at a time: an open card's or wire's takes its place.
+            let empty = m.input_cards.is_empty() && m.steps.is_empty();
+            let flow_shown =
+                !self.is_card_panel_open() && self.flow_open.unwrap_or(room >= FLOW_AT && !empty);
+            let head = self.relay_head(&t, &m, flow_shown, cx);
+            let todo = self.todo_band(&t, &m).filter(|_| self.todo_open);
+            let board = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                // Below the board, so neither covers a card nor moves the
+                // board when it comes or goes.
+                .child(
+                    div()
+                        .id("relays-board")
+                        .debug_selector(|| "relays-board".into())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(self.render_canvas(&t, &m, false, cx)),
+                )
+                .children(error.map(|e| div().flex_none().px(px(PAD)).py(px(TAB_GAP)).child(e)))
+                .children(todo);
+            let flow = flow_shown.then(|| {
+                let body = if self.flow_words {
+                    self.relay_flow(&t, &m, cx)
+                } else {
+                    self.relay_activity(&t, &m, cx)
+                };
+                pane::scroll(gpui::SharedString::from(format!(
+                    "relays-detail-{}",
+                    m.slug
+                )))
+                .debug_selector(|| "relays-flow".into())
+                .track_scroll(&self.flow_scroll)
+                .flex_none()
+                .w(px(FLOW_W))
+                .h_full()
+                .border_l_1()
+                .border_color(t.divider)
+                .bg(t.surface)
+                .child(
+                    div()
+                        .p(px(size::PAD))
+                        .flex()
+                        .flex_col()
+                        .gap(px(size::SECTION_GAP))
+                        .child(body),
+                )
+            });
+            pane::detail_frame(head, div().size_full().flex().child(board).children(flow))
+        } else if let Some(error) = error {
+            let retry = self.state.selected.is_some().then(|| {
+                pane::act(&t, "retry-relay-definition", "Try again")
+                    .debug_selector(|| "retry-relay-definition".into())
+                    .on_click(cx.listener(|page, _, _, cx| {
+                        if let Some((node, slug)) = page.state.selected.clone() {
+                            page.open(node, slug, cx);
+                        }
+                    }))
+            });
+            pane::detail(
+                &t,
+                "relays-detail",
+                pane::head(&t),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(size::HEAD_GAP))
+                    .child(error)
+                    .children(retry),
+            )
+        } else if self.state.selected.is_some() {
+            pane::detail(
+                &t,
+                "relays-detail",
+                pane::head(&t),
+                pane::meta(&t, "Reading the relay…", None),
+            )
+        } else {
+            let none = !self.state.nodes.is_empty()
+                && self.state.nodes.values().all(|feed| {
+                    feed.relays.as_ref().is_some_and(Vec::is_empty) && feed.runs.is_empty()
+                });
+            pane::detail(
+                &t,
+                "relays-detail",
+                pane::head(&t),
+                if none {
+                    pane::vacant(
+                        &t,
+                        "No relays yet. A relay is steps that agents carry out, one after another.",
+                        Some(
+                            kit::button(&t, "landing-new-relay", "New relay", Kind::Primary)
+                                .on_click(
+                                    cx.listener(|p, _, window, cx| p.open_relay_create(window, cx)),
+                                )
+                                .into_any_element(),
+                        ),
+                    )
+                    .debug_selector(|| "relays-landing".into())
+                } else {
+                    pane::vacant(
+                        &t,
+                        "Choose a relay to change it, or a run to follow it.",
+                        None,
+                    )
+                    .debug_selector(|| "relays-landing".into())
+                },
+            )
+        };
+        pane::page(&t, list, detail)
+            .id("relays-root")
+            .track_focus(&self.focus)
+            .relative()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|page, _, window, cx| {
+                    if window.focused(cx).is_none() {
+                        window.focus(&page.focus, cx);
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if (key.modifiers.control || key.modifiers.platform)
+                    && (key.key == "z" || key.key == "y")
+                    && window.focused(cx).is_some_and(|focus| focus == page.focus)
+                {
+                    page.step_history(key.key == "y" || key.modifiers.shift, cx);
+                    cx.stop_propagation();
+                } else if let Some(zoom) = ahjo_app_kit::zoom::from_key(key).filter(|_| {
+                    page.state.relay.is_some()
+                        && window.focused(cx).is_some_and(|focus| focus == page.focus)
+                }) {
+                    // The canvas zooms as every surface does; Ctrl+0 goes
+                    // back to the view it opened at.
+                    match zoom {
+                        ahjo_app_kit::zoom::Zoom::In => page.canvas.step(true),
+                        ahjo_app_kit::zoom::Zoom::Out => page.canvas.step(false),
+                        ahjo_app_kit::zoom::Zoom::Reset => page.canvas.reopen(),
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if key.key == "escape" {
+                    // What is open in place on the page; what opened over
+                    // it is the shell's to close.
+                    if page.is_renaming() {
+                        page.cancel_rename(cx);
+                    } else if page.note_paper.open.is_some() {
+                        page.close_canvas_note(cx);
+                    } else if page.is_card_panel_open() {
+                        page.close_editor(window, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .text_color(t.text)
+    }
+}
+
+/// A control held at its own width on the left of the step editor.
+fn left(control: impl IntoElement) -> Div {
+    div().flex().child(control)
+}
+
+#[cfg(test)]
+pub(crate) fn assert_patch_decodes(patch: &impl serde::Serialize) {
+    let encoded = serde_json::to_vec(patch).unwrap();
+    let decoded: ahjo_relays_contract::patch::UniquePatch =
+        serde_json::from_slice(&encoded).unwrap();
+    ahjo_relays_contract::patch::decode(&decoded.0)
+        .unwrap_or_else(|error| panic!("{}: {error}", decoded.0));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn saving_staffing_keeps_other_and_later_drafts_unsaved() {
+        let mut baseline = super::EditorSnapshot {
+            fields: vec![String::new(); 22],
+            inputs: vec![],
+            outputs: vec![],
+        };
+        let mut submitted = baseline.clone();
+        submitted.fields[1] = "unsaved brief".into();
+        submitted.fields[11] = "saved harness".into();
+        let mut now = submitted.clone();
+        now.fields[11] = "newer harness".into();
+        baseline.accept_fields(&submitted, 10..14);
+        assert_eq!(baseline.fields[11], "saved harness");
+        assert_ne!(baseline.fields[11], now.fields[11]);
+        assert_ne!(baseline.fields[1], now.fields[1]);
+    }
+}

@@ -880,7 +880,7 @@ async fn launches_an_agent_in_any_folder() {
     node.stop().await;
 }
 
-/// A seat, as a mission runs its agents: created on the node's own server
+/// A seat, as a relay runs its agents: created on the node's own server
 /// with its environment, found by name, followed, typed into and read, its
 /// program's pid known, and killed only as the session that was created.
 #[tokio::test(flavor = "multi_thread")]

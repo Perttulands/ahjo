@@ -30,9 +30,9 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 `ahjo layout edit`, `ahjo layout show`.
 
-## mission
+## relay
 
-`ahjo mission apply`, `ahjo mission list-archives`, `ahjo mission arrange`, `ahjo mission create`, `ahjo mission delete`, `ahjo mission edit`, `ahjo mission list-examples`, `ahjo mission export`, `ahjo mission list-history`, `ahjo mission list`, `ahjo mission note`, `ahjo mission notes`, `ahjo mission delete-archive`, `ahjo mission reply`, `ahjo mission list-repositories`, `ahjo mission resolve`, `ahjo mission run`, `ahjo mission show`, `ahjo mission validate`.
+`ahjo relay apply`, `ahjo relay list-archives`, `ahjo relay arrange`, `ahjo relay create`, `ahjo relay delete`, `ahjo relay edit`, `ahjo relay list-examples`, `ahjo relay export`, `ahjo relay list-history`, `ahjo relay list`, `ahjo relay note`, `ahjo relay notes`, `ahjo relay delete-archive`, `ahjo relay reply`, `ahjo relay list-repositories`, `ahjo relay resolve`, `ahjo relay run`, `ahjo relay show`, `ahjo relay validate`.
 
 ## project
 

@@ -132,8 +132,8 @@ dependencies = [
  "ahjo-harness",
  "ahjo-host",
  "ahjo-issue",
- "ahjo-missions",
  "ahjo-node-kit",
+ "ahjo-relays",
  "ahjo-scheduled",
  "ahjo-terminals",
  "ahjo-testkit",
@@ -243,7 +243,7 @@ dependencies = [
  "ahjo-harness-app",
  "ahjo-host-app",
  "ahjo-issue-app",
- "ahjo-missions-app",
+ "ahjo-relays-app",
  "ahjo-scheduled-app",
  "ahjo-terminals-app",
  "async-channel",
@@ -382,9 +382,9 @@ version = "0.0.1"
 dependencies = [
  "ahjo-core",
  "ahjo-harness-contract",
- "ahjo-mission-engine",
- "ahjo-mission-model",
  "ahjo-node-kit",
+ "ahjo-relay-engine",
+ "ahjo-relay-model",
  "ahjo-term",
  "ahjo-terminals",
  "ahjo-testkit",
@@ -426,7 +426,7 @@ name = "ahjo-harness-contract"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",
- "ahjo-mission-model",
+ "ahjo-relay-model",
  "schemars",
  "serde",
  "serde_json",
@@ -557,109 +557,6 @@ name = "ahjo-issue-ref"
 version = "0.0.1"
 
 [[package]]
-name = "ahjo-mission-engine"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "ahjo-issue",
- "ahjo-issue-ref",
- "ahjo-mission-model",
- "ahjo-missions",
- "ahjo-node-kit",
- "ahjo-term",
- "ahjo-terminals",
- "ahjo-testkit",
- "anyhow",
- "getrandom 0.4.3",
- "hex",
- "libc",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "time",
- "tokio",
- "toml 1.2.1+spec-1.1.0",
- "toml_edit 0.25.19+spec-1.1.0",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "ahjo-mission-model"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "schemars",
- "serde",
- "serde_json",
- "toml 1.2.1+spec-1.1.0",
-]
-
-[[package]]
-name = "ahjo-missions"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "ahjo-harness",
- "ahjo-issue",
- "ahjo-issue-contract",
- "ahjo-mission-engine",
- "ahjo-missions-contract",
- "ahjo-node-kit",
- "ahjo-term",
- "ahjo-testkit",
- "anyhow",
- "axum",
- "futures-util",
- "schemars",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite 0.29.0",
- "tower",
-]
-
-[[package]]
-name = "ahjo-missions-app"
-version = "0.0.1"
-dependencies = [
- "ahjo-app-kit",
- "ahjo-app-shell",
- "ahjo-core",
- "ahjo-files",
- "ahjo-files-contract",
- "ahjo-harness-contract",
- "ahjo-issue",
- "ahjo-mission-engine",
- "ahjo-missions",
- "ahjo-missions-contract",
- "ahjo-node-kit",
- "ahjo-term",
- "ahjo-terminals-contract",
- "ahjo-testkit",
- "anyhow",
- "axum",
- "gpui-pre",
- "http",
- "log",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "ahjo-missions-contract"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "ahjo-mission-model",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ahjo-node-kit"
 version = "0.0.1"
 dependencies = [
@@ -679,6 +576,109 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "ahjo-relay-engine"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "ahjo-issue",
+ "ahjo-issue-ref",
+ "ahjo-node-kit",
+ "ahjo-relay-model",
+ "ahjo-relays",
+ "ahjo-term",
+ "ahjo-terminals",
+ "ahjo-testkit",
+ "anyhow",
+ "getrandom 0.4.3",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "time",
+ "tokio",
+ "toml 1.2.1+spec-1.1.0",
+ "toml_edit 0.25.19+spec-1.1.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ahjo-relay-model"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "ahjo-relays"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "ahjo-harness",
+ "ahjo-issue",
+ "ahjo-issue-contract",
+ "ahjo-node-kit",
+ "ahjo-relay-engine",
+ "ahjo-relays-contract",
+ "ahjo-term",
+ "ahjo-testkit",
+ "anyhow",
+ "axum",
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+ "tower",
+]
+
+[[package]]
+name = "ahjo-relays-app"
+version = "0.0.1"
+dependencies = [
+ "ahjo-app-kit",
+ "ahjo-app-shell",
+ "ahjo-core",
+ "ahjo-files",
+ "ahjo-files-contract",
+ "ahjo-harness-contract",
+ "ahjo-issue",
+ "ahjo-node-kit",
+ "ahjo-relay-engine",
+ "ahjo-relays",
+ "ahjo-relays-contract",
+ "ahjo-term",
+ "ahjo-terminals-contract",
+ "ahjo-testkit",
+ "anyhow",
+ "axum",
+ "gpui-pre",
+ "http",
+ "log",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ahjo-relays-contract"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "ahjo-relay-model",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

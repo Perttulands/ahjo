@@ -1,0 +1,58 @@
+schema = 7
+id = "msn_gated"
+slug = "gated"
+title = "Gated"
+rev = 1
+[[input_card]]
+id = "inp_start"
+title = "Input"
+goal = "Deliver the brief"
+[[input_card.outputs]]
+name = "result"
+kind = "text"
+from = "fmn_work:port_out"
+[[step]]
+id = "fmn_work"
+formation = "solo"
+title = "Work"
+[step.brief]
+goal = "Do the work"
+[[step.input]]
+id = "port_in"
+label = "Input"
+[[step.output]]
+id = "port_out"
+label = "Result"
+[[step.seat]]
+id = "seat_work"
+label = "Worker"
+harness = "openai-codex"
+effort = "medium"
+[[gate]]
+id = "gate_review"
+title = "Review"
+kinds = ["human"]
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+[[end]]
+id = "end_rejected"
+title = "Rejected"
+outcome = "rejected"
+[[wire]]
+id = "edge_start"
+from = "inp_start:out"
+to = "fmn_work:port_in"
+[[wire]]
+id = "edge_review"
+from = "fmn_work:port_out"
+to = "gate_review:in"
+[[wire]]
+id = "edge_pass"
+from = "gate_review:pass"
+to = "end_done:in"
+[[wire]]
+id = "edge_fail"
+from = "gate_review:fail"
+to = "end_rejected:in"

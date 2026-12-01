@@ -101,7 +101,7 @@ saved data, commands, help and skill text.**
 Everything the old shape supported still works. Leave no shim, alias or dead
 path behind.
 
-Why: moving the Missions page dropped interactions, which then had to be
+Why: moving the Relays page dropped interactions, which then had to be
 restored (ahjo-7n7.12, e2611364). Schema 6 left the `ahjo` skill still
 teaching schema 5 (ahjo-b7q, 1b3c2eb1).
 

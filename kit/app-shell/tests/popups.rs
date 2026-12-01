@@ -97,8 +97,8 @@ impl Pad {
         }
     }
 
-    /// A form taller than the window, drawn by the page as Missions' New
-    /// mission is.
+    /// A form taller than the window, drawn by the page as Relays' New
+    /// relay is.
     fn open_tall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = popup::drawn(
             &cx.entity(),

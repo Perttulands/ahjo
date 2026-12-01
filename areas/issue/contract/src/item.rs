@@ -1,4 +1,4 @@
-//! One work item in the shape every tracker shares: what Missions, Send,
+//! One work item in the shape every tracker shares: what Relays, Send,
 //! MCP and terminal links read through the issue reader, and what a
 //! Beads store's view lists.
 

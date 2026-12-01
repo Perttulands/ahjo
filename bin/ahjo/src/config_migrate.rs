@@ -9,7 +9,11 @@ use ahjo_core::Error;
 use ahjo_node_kit::Config;
 use toml_edit::DocumentMut;
 
-const RENAMES: &[(&str, &str)] = &[("agents", "harness"), ("work", "issue")];
+const RENAMES: &[(&str, &str)] = &[
+    ("agents", "harness"),
+    ("work", "issue"),
+    ("missions", "relays"),
+];
 
 pub struct ConfigRename {
     path: PathBuf,
@@ -131,7 +135,7 @@ mod tests {
     fn the_section_rename_preserves_settings_and_the_config_path() {
         let dir = ahjo_testkit::fresh_dir("renamed-config");
         let path = dir.join("custom.toml");
-        let before = "# Keep this comment\n[agents]\npath = [\"./tools\"]\n# Leave it off\nenabled = false\n\n[work]\nprojects = [\"beads ./project\"]\n";
+        let before = "# Keep this comment\n[agents]\npath = [\"./tools\"]\n# Leave it off\nenabled = false\n\n[work]\nprojects = [\"beads ./project\"]\n\n[missions]\nnotify_command = \"notify\"\n";
         std::fs::write(&path, before).unwrap();
 
         let (config, rename) = ConfigRename::load(&path).unwrap();
@@ -141,10 +145,14 @@ mod tests {
         assert_eq!(shown.sections["harness"]["path"][0], "./tools");
         let shown = config.show(Some("issue"), &["issue"]).unwrap();
         assert_eq!(shown.sections["issue"]["projects"][0], "beads ./project");
+        let shown = config.show(Some("relays"), &["relays"]).unwrap();
+        assert_eq!(shown.sections["relays"]["notify_command"], "notify");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         rename.unwrap().save().unwrap();
         let after = std::fs::read_to_string(&path).unwrap();
-        assert!(after.contains("[harness]") && after.contains("[issue]"));
+        assert!(
+            after.contains("[harness]") && after.contains("[issue]") && after.contains("[relays]")
+        );
         assert!(after.contains("# Keep this comment") && after.contains("# Leave it off"));
         assert!(ConfigRename::load(&path).unwrap().1.is_none());
         std::fs::remove_dir_all(dir).unwrap();

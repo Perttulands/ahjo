@@ -24,7 +24,7 @@ pub const HINT: &str = "Zoom: Ctrl+wheel over a terminal, code, a picture or a p
 
 /// The whole app's size, in percent of its own measures: the `size`
 /// setting. Terminals keep their text size through it; code, pictures and
-/// the mission canvas zoom on top of it.
+/// the relay canvas zoom on top of it.
 pub mod app {
     use super::Zoom;
 
@@ -75,7 +75,7 @@ thread_local! {
 }
 
 /// Put over a surface with a zoom of its own that reads Ctrl+wheel in its
-/// own scroll handler (a terminal, the mission canvas): the wheel there
+/// own scroll handler (a terminal, the relay canvas): the wheel there
 /// stays the surface's, and the app's zoom leaves it alone. `over` says
 /// whether a point in it is where the surface zooms (a terminal's body, not
 /// its head).

@@ -1,7 +1,7 @@
 //! The node's terminal sessions as other areas reach them (ARCHITECTURE.md,
 //! Provided interfaces): list them and follow their changes and renames,
 //! send text to one through the guarded path, start one, and run seats,
-//! sessions an area owns itself, as a mission's agents are. The area that
+//! sessions an area owns itself, as a relay's agents are. The area that
 //! follows the node's servers provides it; the rest name only this trait.
 //!
 //! Panes are named by their node-wide ids, as [`Sessions::list`] gives

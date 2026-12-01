@@ -286,11 +286,11 @@ async fn agent_commands_keep_versions_and_usage_and_archive() {
         .unwrap_err();
     assert_eq!(conflict.code, "conflict");
 
-    let state = ahjo_mission_engine::Store::root_in(node.dir());
-    let mission = state.join("missions/draft.mission.toml");
-    std::fs::create_dir_all(mission.parent().unwrap()).unwrap();
+    let state = ahjo_relay_engine::Store::root_in(node.dir());
+    let relay = state.join("relays/draft.relay.toml");
+    std::fs::create_dir_all(relay.parent().unwrap()).unwrap();
     std::fs::write(
-        &mission,
+        &relay,
         r#"schema = 3
 id = "mis_draft"
 slug = "draft"
@@ -318,7 +318,7 @@ agent = "writer"
     assert_eq!(
         shown["usage"]["usage"],
         json!([{
-            "mission_id":"mis_draft", "mission_slug":"draft", "mission_title":"Draft",
+            "relay_id":"mis_draft", "relay_slug":"draft", "relay_title":"Draft",
             "step_id":"step_write", "step_title":"Write",
             "seat_id":"seat_writer", "seat_label":"Writer"
         }])
@@ -337,8 +337,13 @@ agent = "writer"
         .await
         .unwrap();
     assert_eq!(deleted["agent"], "writer");
-    assert!(!state.join("agents/writer.toml").exists());
-    assert!(state.join("agents/archive/writer.toml").exists());
+    assert!(!state.with_file_name("agents").join("writer.toml").exists());
+    assert!(
+        state
+            .with_file_name("agents")
+            .join("archive/writer.toml")
+            .exists()
+    );
     assert_eq!(
         node.call("agent_show", json!({"agent":"writer"}))
             .await
@@ -347,8 +352,8 @@ agent = "writer"
         "not_found"
     );
     std::fs::rename(
-        state.join("agents/archive/writer.toml"),
-        state.join("agents/writer.toml"),
+        state.with_file_name("agents").join("archive/writer.toml"),
+        state.with_file_name("agents").join("writer.toml"),
     )
     .unwrap();
     assert_eq!(
@@ -398,7 +403,7 @@ async fn startup_upgrades_roles_and_characters_before_agent_list() {
     use ahjo_node_kit::{Config, Options};
 
     let dir = fresh_dir("ahjo-agent-upgrade-node");
-    let roles = dir.join("missions/roles");
+    let roles = dir.join("relays/roles");
     std::fs::create_dir_all(&roles).unwrap();
     std::fs::write(
         roles.join("writer.toml"),
@@ -486,7 +491,7 @@ status = "retired"
             .unwrap()
             .contains("Writes careful drafts")
     );
-    assert!(dir.join("missions/agents/archive/reviewer.toml").exists());
+    assert!(dir.join("agents/archive/reviewer.toml").exists());
     assert!(!roles.join("characters.json").exists());
     assert_eq!(
         std::fs::read_to_string(roles.join("characters.json.bak")).unwrap(),

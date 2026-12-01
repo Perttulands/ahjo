@@ -242,7 +242,7 @@ fn open_command(args: ViewOpen, node: &NodeId) -> Result<Value, Error> {
         ("path", args.path),
         ("item", args.item),
         ("run", args.run),
-        ("mission", args.mission),
+        ("relay", args.relay),
         ("session", args.session),
         ("setting", args.setting),
         ("service", args.service),

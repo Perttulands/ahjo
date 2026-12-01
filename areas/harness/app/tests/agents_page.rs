@@ -52,14 +52,14 @@ fn start() -> Running {
                 )
                 .await
                 .unwrap();
-                let root = node.dir().join("missions");
-                std::fs::create_dir_all(root.join("missions")).unwrap();
+                let root = node.dir().join("relays");
+                std::fs::create_dir_all(root.join("relays")).unwrap();
                 std::fs::write(
-                    root.join("missions/draft.mission.toml"),
-                    r#"schema = 6
+                    root.join("relays/draft.relay.toml"),
+                    r#"schema = 7
 id = "msn_draft"
 slug = "draft"
-title = "Draft mission"
+title = "Draft relay"
 rev = 1
 [[step]]
 id = "step_write"
@@ -73,7 +73,7 @@ agent = "custom"
                 )
                 .unwrap();
                 ready
-                    .send((node.url(), root.join("agents/custom.toml")))
+                    .send((node.url(), node.dir().join("agents/custom.toml")))
                     .unwrap();
                 while stopped.try_recv().is_err() {
                     while let Ok(reply) = requests.try_recv() {
@@ -189,6 +189,6 @@ fn agents_can_be_selected_and_edited_without_losing_their_details(cx: &mut TestA
     assert_eq!(shown.agent.notes[1].text, "Newer note");
     assert!(shown.usage.complete);
     assert_eq!(shown.usage.usage.len(), 1);
-    assert_eq!(shown.usage.usage[0].mission_title, "Draft mission");
+    assert_eq!(shown.usage.usage[0].relay_title, "Draft relay");
     std::fs::remove_dir_all(settings).unwrap();
 }

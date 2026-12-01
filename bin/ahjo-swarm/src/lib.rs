@@ -18,7 +18,7 @@ pub const PAGES: &[Build] = &[
     ahjo_harness_app::build_agents,
     ahjo_issue_app::build,
     ahjo_brain_app::build,
-    ahjo_missions_app::build,
+    ahjo_relays_app::build,
     ahjo_scheduled_app::build,
     ahjo_host_app::build,
 ];

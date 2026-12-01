@@ -172,7 +172,7 @@ fn command_names_use_the_vocabulary_and_each_noun_has_one_owner() {
                 found.push(format!("{area}: {command} has an invalid command name"));
             }
             let area_verb =
-                area == ahjo_missions::LISTING.name && ahjo_missions::NOTE_VERBS.contains(&verb);
+                area == ahjo_relays::LISTING.name && ahjo_relays::NOTE_VERBS.contains(&verb);
             if !VERBS.contains(&verb) && !area_verb {
                 found.push(format!("{area}: {command} uses an unlisted verb {verb}"));
             }
@@ -345,7 +345,7 @@ fn unsatisfiable(at: &str, schema: &Value, found: &mut Vec<String>) {
 
 /// Every tool the whole node serves, on `/mcp` and in each tool set, takes
 /// arguments a client can give and says whether it changes anything. A
-/// fresh node is the hard case: no other users, no folders, no missions.
+/// fresh node is the hard case: no other users, no folders, no relays.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {

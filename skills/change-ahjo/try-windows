@@ -13,7 +13,7 @@ usage: try-windows [<commit>] [--page <page>]... [--step <step>]... [--app swarm
 
   <commit>  any commit /srv/ahjo knows (default origin/main, fetched first)
   --page    a Swarm page to capture, as `ahjo view open` takes it: the page
-            (sessions, files, harness, agents, issue, missions, scheduled,
+            (sessions, files, harness, agents, issue, relays, scheduled,
             host, settings) and what to reveal on it, e.g.
             --page 'files --path README.md' (default 'sessions --session agent')
   --step    one step of a journey, run in order after the pages, in Swarm

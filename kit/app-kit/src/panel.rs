@@ -63,7 +63,7 @@ pub struct Panel {
     pub view: AnyView,
     /// Where it shows: on every page; on every page but its own, which
     /// shows the same (Files); or only on its own, being about what that
-    /// page has open (a mission's card).
+    /// page has open (a relay's card).
     pub on: SideOn,
     pub(crate) head: Head,
     pub(crate) can_go_back: Rc<dyn Fn(&App) -> bool>,

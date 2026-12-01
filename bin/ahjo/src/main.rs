@@ -194,7 +194,7 @@ async fn run(command: &str, args: &[String]) -> Result<i32> {
                 noun,
                 args,
                 &mut std::io::stdout(),
-                ahjo_missions::DOCUMENT_FILE_ARGUMENTS,
+                ahjo_relays::DOCUMENT_FILE_ARGUMENTS,
             )
             .await
         }

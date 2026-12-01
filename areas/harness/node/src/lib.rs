@@ -149,7 +149,8 @@ pub fn build(setup: &Setup) -> Result<Built> {
     if let (Some(home), Some(path)) = (&mut home, section.path) {
         home.path = path.iter().map(|p| setup.config.path(p)).collect();
     }
-    let root = ahjo_mission_engine::Store::root_in(&setup.dir);
+    ahjo_relay_engine::Store::upgrade_in(&setup.dir)?;
+    let root = ahjo_relay_engine::Store::root_in(&setup.dir);
     let agents = Arc::new(agents::Service::new(root, fixture_codex)?);
     let node = setup.node.id.to_string();
     let sync_state = Arc::new(SyncState::default());

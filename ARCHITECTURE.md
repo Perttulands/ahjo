@@ -65,7 +65,7 @@ bin/
     ahjo-swarm/  Swarm's native app: the shell in a window, and its list of pages
     ahjo-brain/  Ahjo Brain: the brain's sky, search and reader
     ahjo-desk/   Ahjo Desk: agents' asks answered in words and marks, over the desks' API
-engine/         terminal engine, session holder, issue references, mission model and engine
+engine/         terminal engine, session holder, issue references, relay model and engine
 ```
 
 Each directory under an area, `kit/`, `bin/` and `engine/` is one crate.
@@ -76,7 +76,7 @@ name of the brain area's node crate. The app's binary has the name the operator
 runs.
 
 The areas are terminals, files, issue, brain, host, scheduled, harness and
-missions. Fleet is planned as an area after the first release.
+relays. Fleet is planned as an area after the first release.
 
 - **Brain in Swarm.** The brain area appears in Swarm only as the Brain that
   Alt+L opens in the window's one panel, beside the terminals. A page without a
@@ -123,8 +123,8 @@ The build fails when code breaks one of these rules.
 3. **Dependencies point one way.**
    - `contract` depends on `core` and on two crates in `engine/`:
      - `issue-ref` is an issue's reference. It is plain data with no
-       dependencies, and the issue area and the mission engine share it.
-     - `mission-model` is the missions' wire data. The mission engine uses it.
+       dependencies, and the issue area and the relay engine share it.
+     - `relay-model` is the relays' wire data. The relay engine uses it.
        It depends only on `core`, serde's data formats and their schemas.
    - `node` depends on its own `contract` and on `node-kit`.
    - `app` depends on its own `contract` and on `app-kit`.
@@ -191,7 +191,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - The node's own commands are at `/mcp/node`.
   - `/mcp/a,b` serves several areas. `/mcp` serves every area.
   - A client connects only to the servers it needs, and carries only those
-    tools' schemas. For example, the missions area alone is about half of all
+    tools' schemas. For example, the relays area alone is about half of all
     tool schemas, and an agent that reads the brain does not need it.
   - When a client calls a tool on a server that lacks it, the server refuses.
     The error names the server that has the tool.
@@ -236,7 +236,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     replies within 5 s, it returns `timeout`. Its full form is:
 
     ```
-    ahjo view open --page <id> [--path|item|run|mission|session|setting|service|agent <id>] [--step]
+    ahjo view open --page <id> [--path|item|run|relay|session|setting|service|agent <id>] [--step]
     ```
 
     The app shows the page and passes the thing to it as an `Ask::Reveal`, on
@@ -260,7 +260,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
 
   There are two interfaces:
   - `Sessions` (in `engine/term`) lists sessions, follows them, delivers to
-    them, starts them and runs a mission's seats. The terminals area provides
+    them, starts them and runs a relay's seats. The terminals area provides
     it. It was the first.
   - `Resolver` (in `areas/issue/contract`) turns a written reference into the
     canonical one. It places a bare Bead id using the node's issue
@@ -363,7 +363,7 @@ the real list.
 
   The panel shows: a file (Files, in one column: its list or the file opened
   from it), an item's card, Issues' work (Alt+B), the Brain (Alt+L), Send, the
-  output search, a diagram, and a mission's open card.
+  output search, a diagram, and a relay's open card.
 
   A page shows content there with `Host::show_panel`. It passes a `PanelView`,
   which says what the head shows. The shell draws the panel's edge and its one
@@ -377,7 +377,7 @@ the real list.
 
   Content says on which pages it stands (`SideOn`). For example, Files does not
   open in the panel on the Files page, which already shows the same thing. A
-  mission's card stands in the panel only on Missions.
+  relay's card stands in the panel only on Relays.
 
   Four things put the panel away: its ×, Escape while the panel has the
   keyboard, Ctrl+B, and the content's own chord. Each works only when the
@@ -457,7 +457,7 @@ the real list.
     `popup::form`. Its fields scroll when the window is short. Its actions stay
     under the fields, always in view.
   - **In place.** What opens in place stays the page's own, such as a rename in
-    a head or a tab, a mission's note paper, or the files palette.
+    a head or a tab, a relay's note paper, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the
     close guard. This follows "Act where it is" in DESIGN.md.
   - **Layers.** Layers are the stack's other kind. They are Overview and Peek,
@@ -666,7 +666,7 @@ failure as the error shape on stderr: `{"error": {code, message}}`.
 Terminal sessions belong to the holder process, not to the node. Installing,
 upgrading or restarting Ahjo never stops a session.
 
-A mission run goes on across a restart too. Stopping the node leaves each
+A relay run goes on across a restart too. Stopping the node leaves each
 working seat in its session and blocks the run as `coordinator_shutdown`,
 marking the block with the `restart` resume policy when it names every seat
 left working. The next node reattaches to those seats without sending the work

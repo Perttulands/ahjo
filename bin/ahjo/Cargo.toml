@@ -27,7 +27,7 @@ ahjo-host = { path = "../../areas/host/node" }
 ahjo-issue = { path = "../../areas/issue/node" }
 ahjo-brain = { path = "../../areas/brain/node" }
 ahjo-files = { path = "../../areas/files/node" }
-ahjo-missions = { path = "../../areas/missions/node" }
+ahjo-relays = { path = "../../areas/relays/node" }
 
 [dev-dependencies]
 schemars.workspace = true

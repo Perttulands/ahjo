@@ -1,0 +1,149 @@
+# Parity fixture: wires, gates and routes.
+schema = 7
+id = "msn_wiring"
+slug = "wiring"
+title = "Wiring"
+rev = 1
+
+[[input_card]]
+id = "inp"
+title = "Start"
+goal = "Exercise wiring findings"
+
+[[step]]
+id = "fmn_a"
+formation = "solo"
+title = "Work"
+[step.brief]
+goal = "Work on {brief}."
+[[step.input]]
+id = "in"
+label = "Input"
+[[step.output]]
+id = "out"
+label = "Result"
+[[step.output]]
+id = "extra"
+label = "Extra"
+[[step.seat]]
+id = "a"
+harness = "claude-code"
+effort = "low"
+
+[[step]]
+id = "fmn_b"
+formation = "solo"
+title = "Second"
+[[step.input]]
+id = "in"
+label = "Input"
+[[step.output]]
+id = "out"
+label = "Result"
+[[step.seat]]
+id = "b"
+harness = "claude-code"
+effort = "low"
+
+[[step]]
+id = "fmn_island"
+formation = "solo"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "island"
+harness = "pi"
+effort = "high"
+
+[[gate]]
+id = "gate_nokind"
+title = "No kind"
+
+[[gate]]
+id = "gate_mixed"
+title = "Mixed"
+kinds = ["code", "judge", "vibes", "code"]
+
+[[gate]]
+id = "gate_check"
+kinds = ["code"]
+check = "output_contains"
+
+[[gate]]
+id = "gate_unknown"
+kinds = ["code"]
+check = "output_matches"
+check_version = "2"
+
+[[gate]]
+id = "gate_novalue"
+kinds = ["code", "human"]
+check = "output_absent"
+check_version = "1"
+
+[[gate]]
+id = "gate_versiononly"
+kinds = ["code"]
+check_version = "1"
+
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[end]]
+id = "end_lost"
+title = "Lost"
+outcome = "rejected"
+
+[[wire]]
+id = "edge_start"
+from = "inp:out"
+to = "fmn_a:in"
+
+[[wire]]
+id = "edge_second_feed"
+from = "inp:out"
+to = "fmn_a:in"
+
+[[wire]]
+id = "edge_ab"
+from = "fmn_a:out"
+to = "gate_mixed:in"
+
+[[wire]]
+id = "edge_pass"
+from = "gate_mixed:pass"
+to = "fmn_b:in"
+
+[[wire]]
+id = "edge_pushback"
+from = "gate_mixed:fail"
+to = "fmn_a:in"
+
+[[wire]]
+id = "edge_done"
+from = "fmn_b:out"
+to = "end_done:in"
+
+[[wire]]
+id = "edge_done_again"
+from = "gate_novalue:pass"
+to = "end_done:in"
+
+[[wire]]
+id = "edge_from_nowhere"
+from = "fmn_a:missing"
+to = "fmn_b:out"
+
+[[wire]]
+id = "edge_bad_endpoint"
+from = "inp"
+to = "ghost:in"
+
+[[wire]]
+id = "edge_wrong_way"
+from = "end_done:in"
+to = "inp:out"

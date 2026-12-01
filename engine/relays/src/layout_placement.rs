@@ -1,0 +1,93 @@
+//! Find an unoccupied grid position without moving saved cards.
+use crate::{Error, Store};
+use ahjo_relay_model::{Layout, LayoutCard, Relay};
+use std::collections::HashMap;
+
+pub fn free_layout_position(
+    relay: &Relay,
+    layout: Option<&Layout>,
+    desired_x: i64,
+    desired_y: i64,
+) -> Result<LayoutCard, Error> {
+    if layout.is_some_and(|layout| layout.relay_id != relay.id) {
+        return Err(Error::new("conflict", "layout belongs to another relay"));
+    }
+    let saved: HashMap<_, _> = layout
+        .into_iter()
+        .flat_map(|l| &l.cards)
+        .map(|n| (n.id.as_str(), n))
+        .collect();
+    let ids = relay
+        .input_cards
+        .iter()
+        .map(|n| &n.id)
+        .chain(relay.steps.iter().map(|n| &n.id))
+        .chain(relay.gates.iter().map(|n| &n.id))
+        .chain(relay.ends.iter().map(|n| &n.id))
+        .chain(relay.limits.iter().map(|n| &n.id));
+    let occupied: Vec<_> = ids
+        .enumerate()
+        .map(|(i, id)| {
+            saved
+                .get(id.as_str())
+                .map_or((140 + i as i64 * 308, 168 + (i % 2) as i64 * 196), |n| {
+                    (n.x, n.y)
+                })
+        })
+        .collect();
+    fn snap(n: i64) -> i64 {
+        (n.max(112).saturating_add(14) / 28) * 28
+    }
+    // Read rows left to right and then down from the desired place. The
+    // search has no ceiling: below the lowest card every row is free, so it
+    // ends however many cards a relay holds.
+    let (mut x, mut y) = (snap(desired_x), snap(desired_y));
+    loop {
+        if occupied
+            .iter()
+            .all(|(ox, oy)| ox.abs_diff(x) >= 308 || oy.abs_diff(y) >= 280)
+        {
+            return Ok(LayoutCard {
+                id: String::new(),
+                x,
+                y,
+            });
+        }
+        x = x.saturating_add(336);
+        if x > 1900 {
+            x = 112;
+            y = match y.checked_add(336) {
+                Some(y) => y,
+                None => {
+                    return Err(Error::new(
+                        "conflict",
+                        "no free layout position: saved cards fill the bottom of the canvas",
+                    ));
+                }
+            };
+        }
+    }
+}
+impl Store {
+    pub fn find_free_layout_position(
+        &self,
+        selector: &str,
+        x: i64,
+        y: i64,
+    ) -> Result<LayoutCard, Error> {
+        let scope = crate::write::locks(self.root(), "scope");
+        let _reference_guard = scope.references.read().unwrap_or_else(|e| e.into_inner());
+        let slug = self.resolve(selector)?;
+        let locks = crate::write::locks(self.root(), &format!("relay:{slug}"));
+        let _document_guard = locks.document.lock().unwrap_or_else(|e| e.into_inner());
+        if self.resolve(selector)? != slug {
+            return Err(Error::new("conflict", "relay selector changed"));
+        }
+        free_layout_position(
+            &self.read_relay(&slug)?,
+            self.read_layout(&slug)?.as_ref(),
+            x,
+            y,
+        )
+    }
+}

@@ -1,0 +1,69 @@
+# Parity fixture: several Input cards, human channels and reference files.
+schema = 7
+id = "msn_cards"
+slug = "cards"
+title = "Cards"
+rev = 1
+
+[[input_card]]
+id = "inp_one"
+title = "One"
+files = ["/", "notes.md", "/nonexistent/ahjo-64/rubric.md"]
+human_channel = "pager"
+
+[[input_card]]
+id = "inp_two"
+title = "Two"
+human_channel = "session"
+
+[[step]]
+id = "fmn_a"
+formation = "solo"
+title = "Analysis"
+[step.brief]
+goal = "Read the files."
+files = ["relative/brief.md", "/nonexistent/ahjo-64/brief.md"]
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "a"
+harness = "claude-code"
+effort = "low"
+
+[[gate]]
+id = "gate_h"
+title = "Sign-off"
+kinds = ["human"]
+files = ["/nonexistent/ahjo-64/criteria.md"]
+
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[end]]
+id = "end_no"
+title = "Rejected"
+outcome = "rejected"
+
+[[wire]]
+id = "e1"
+from = "inp_one:out"
+to = "fmn_a:in"
+
+[[wire]]
+id = "e2"
+from = "fmn_a:out"
+to = "gate_h:in"
+
+[[wire]]
+id = "e3"
+from = "gate_h:pass"
+to = "end_done:in"
+
+[[wire]]
+id = "e4"
+from = "gate_h:fail"
+to = "end_no:in"

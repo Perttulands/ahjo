@@ -1,0 +1,144 @@
+# Parity fixture: a Limit card that picks the best attempt, with and
+# without a gate that can pick.
+schema = 7
+id = "msn_best"
+slug = "best"
+title = "Best"
+rev = 1
+
+[[input_card]]
+id = "inp"
+title = "Start"
+
+[[step]]
+id = "fmn_draft"
+formation = "solo"
+title = "Draft"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "draft"
+harness = "claude-code"
+effort = "low"
+
+[[step]]
+id = "fmn_judge"
+formation = "solo"
+title = "Judge"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "judge"
+agent = "judge"
+harness = "claude-code"
+effort = "xhigh"
+
+[[step]]
+id = "fmn_twice"
+formation = "solo"
+title = "Twice judged"
+[[step.input]]
+id = "in"
+[[step.output]]
+id = "out"
+[[step.seat]]
+id = "twice"
+harness = "claude-code"
+effort = "low"
+
+[[gate]]
+id = "gate_judged"
+title = "Judged"
+kinds = ["judge"]
+
+[[gate]]
+id = "gate_one"
+title = "First"
+kinds = ["human"]
+
+[[gate]]
+id = "gate_two"
+title = "Second"
+kinds = ["human"]
+
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[limit]]
+id = "lim_ok"
+title = "Picks"
+scope = "fmn_draft"
+attempts = 3
+when_spent = "best"
+
+[[limit]]
+id = "lim_twice"
+scope = "fmn_twice"
+attempts = 3
+when_spent = "best"
+
+[[wire]]
+id = "e1"
+from = "inp:out"
+to = "fmn_draft:in"
+
+[[wire]]
+id = "e2"
+from = "fmn_draft:out"
+to = "gate_judged:in"
+
+[[wire]]
+id = "e3"
+from = "gate_judged:judge"
+to = "fmn_judge:in"
+
+[[wire]]
+id = "e4"
+from = "fmn_judge:out"
+to = "gate_judged:judge"
+
+[[wire]]
+id = "e5"
+from = "gate_judged:fail"
+to = "fmn_draft:in"
+
+[[wire]]
+id = "e6"
+from = "gate_judged:pass"
+to = "fmn_twice:in"
+
+[[wire]]
+id = "e7"
+from = "fmn_twice:out"
+to = "gate_one:in"
+
+[[wire]]
+id = "e8"
+from = "fmn_twice:out"
+to = "gate_two:in"
+
+[[wire]]
+id = "e9"
+from = "gate_one:fail"
+to = "fmn_twice:in"
+
+[[wire]]
+id = "e10"
+from = "gate_two:fail"
+to = "fmn_twice:in"
+
+[[wire]]
+id = "e11"
+from = "gate_one:pass"
+to = "end_done:in"
+
+[[wire]]
+id = "e12"
+from = "gate_two:pass"
+to = "end_done:in"

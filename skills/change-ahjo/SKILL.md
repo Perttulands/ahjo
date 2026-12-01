@@ -27,7 +27,7 @@ rules your change touches before you build, not after the review:
 | Node side: state, routes, commands (one definition is the CLI verb and the MCP tool), the area's `config.toml` section | `areas/<area>/node` |
 | App side: store, views, the page's settings | `areas/<area>/app` |
 | What every area plugs into | `kit/`; tell the other owners when you change its interface or a `contract` they use |
-| Terminal engine, session holder, mission model and engine | `engine/` |
+| Terminal engine, session holder, relay model and engine | `engine/` |
 | A new area | its directory, plus one line in `bin/ahjo`'s `AREAS`, one in `bin/ahjo-swarm`'s `PAGES` and a dependency line in each `Cargo.toml` |
 | `ahjo install`, `ahjo upgrade` and `ahjo uninstall` | `bin/ahjo/src/install` |
 | The binary's own words (`serve`, `help`, `version`), their help and the exit codes | `bin/ahjo/src/main.rs` |

@@ -30,7 +30,7 @@ and looks at every screenshot: Xvfb on Linux is not what the operator sees.
 
 ```sh
 skills/change-ahjo/try-windows <commit> --page 'sessions --session agent' \
-  --page 'files --path README.md' --page missions
+  --page 'files --path README.md' --page relays
 ```
 
 It builds the commit's node (in `~/.cache/ahjo-dev/try`) and Windows apps
@@ -163,7 +163,7 @@ Where the install lives:
   it with `deploy/ahjo-tunnel.service` and `deploy/ahjo-tunnel.yaml`.
 - Binaries in `~/.local/share/ahjo/bin`; `~/.local/bin/ahjo` links there.
 - State in `~/.config/ahjo`: `config.toml`, `launch.conf`, the node id in
-  `node`, missions, scheduled tasks, agent hooks and work reads, and beside
+  `node`, relays, scheduled tasks, agent hooks and work reads, and beside
   them the tunnel's `tunnel/ahjo.yaml` (a copy of the deploy file) and
   `tunnel.env` (its secrets, never in the repository). A `config.toml` edit
   takes effect at `systemctl --user restart ahjo`.

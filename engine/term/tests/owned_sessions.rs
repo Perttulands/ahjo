@@ -75,7 +75,7 @@ async fn owned_screen_pin_and_generation() {
     engine.stop().await;
 }
 
-/// A mission seat looks for its session before creating one; on a node
+/// A relay seat looks for its session before creating one; on a node
 /// whose tmux server has not started yet, or exited with its last session,
 /// there is none to find.
 #[tokio::test(flavor = "multi_thread")]

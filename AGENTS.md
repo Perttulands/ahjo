@@ -1,7 +1,7 @@
 # Ahjo
 
 Ahjo is three apps on one app kit. Ahjo Swarm is the operator's agent
-workspace: terminals, files, work, host and missions in one Rust binary, used
+workspace: terminals, files, work, host and relays in one Rust binary, used
 through a native app and the `ahjo` CLI, which also reaches the brain. Ahjo
 Brain and Ahjo Desk are standalone apps. `VISION.md` says what Swarm is for,
 `DESIGN.md` what good looks like in the app, `ARCHITECTURE.md` how it is built

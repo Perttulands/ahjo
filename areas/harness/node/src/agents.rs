@@ -1,4 +1,4 @@
-//! Agent commands use the mission engine's shared agent store.
+//! Agent commands use the relay engine's shared agent store.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -7,9 +7,9 @@ use ahjo_harness_contract::agents::{
     CreateAgent, DeleteAgent, DeletedAgent, EditAgent, EditedAgent, ListAgents, ListedAgents,
     ShowAgent, ShownAgent,
 };
-use ahjo_mission_engine::{AgentStore, Harnesses};
-use ahjo_mission_model::Agent;
 use ahjo_node_kit::{Command, Effect};
+use ahjo_relay_engine::{AgentStore, Harnesses};
+use ahjo_relay_model::Agent;
 
 pub struct Service {
     store: AgentStore,
@@ -18,7 +18,7 @@ pub struct Service {
 
 impl Service {
     pub fn new(root: PathBuf, codex_home: Option<PathBuf>) -> Result<Self, Error> {
-        let store = AgentStore::new(root.join("agents"));
+        let store = ahjo_relay_engine::Store::new(root).agents();
         store.upgrade()?;
         Ok(Self { store, codex_home })
     }

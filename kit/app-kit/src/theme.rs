@@ -5,7 +5,7 @@
 //! A colour carries one meaning, the same on every page: `accent` is what
 //! acts and what has focus; `running`, `done`, `needs` (waits for the
 //! operator) and `error` (failed) are states; `chart` draws data. A
-//! mission's wires have their own: `wire` carries work, `pass` and `fail`
+//! relay's wires have their own: `wire` carries work, `pass` and `fail`
 //! leave a gate. No colour stands for two of them. The operator picks the theme
 //! ([`Direction`], the `theme` setting); every direction fills every token.
 //!
@@ -379,7 +379,7 @@ pub struct Theme {
     pub needs: Hsla,
     /// Data drawn: a chart's line and fill.
     pub chart: Hsla,
-    /// A mission's wire that carries work from one card to the next, and
+    /// A relay's wire that carries work from one card to the next, and
     /// its ports.
     pub wire: Hsla,
     /// A gate's pass route and port.

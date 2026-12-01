@@ -32,7 +32,7 @@ ahjo-files-app = { path = "../../areas/files/app" }
 ahjo-host-app = { path = "../../areas/host/app" }
 ahjo-issue-app = { path = "../../areas/issue/app" }
 ahjo-brain-app = { path = "../../areas/brain/app" }
-ahjo-missions-app = { path = "../../areas/missions/app" }
+ahjo-relays-app = { path = "../../areas/relays/app" }
 
 # Linux builds are for testing on an invisible X display; the product is Windows.
 [target.'cfg(target_os = "linux")'.dependencies]

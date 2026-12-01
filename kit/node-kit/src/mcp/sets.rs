@@ -286,7 +286,7 @@ fn words(query: &str) -> Vec<String> {
     if long.is_empty() { all } else { long }
 }
 
-/// Whether `text` holds `word`, or its singular (`missions`, `mission`).
+/// Whether `text` holds `word`, or its singular (`relays`, `relay`).
 fn found(text: &str, word: &str) -> bool {
     text.contains(word)
         || (word.len() > 3
@@ -322,7 +322,7 @@ mod tests {
                 Effect::Writes,
                 "Approve a pending human gate.",
             ),
-            command("mission_list", Effect::Reads, "List the missions."),
+            command("relay_list", Effect::Reads, "List the relays."),
         ];
         let found = search(&every, json!({ "query": "approve a gate" }));
         let names: Vec<&str> = found["commands"]
@@ -335,13 +335,13 @@ mod tests {
         assert_eq!(found["commands"][0]["run_with"], "swarm_run");
         assert_eq!(found["commands"][1]["run_with"], "swarm_read");
         assert!(found["commands"][0].get("input_schema").is_none());
-        let full = search(&every, json!({ "query": "missions", "detail": "full" }));
-        assert_eq!(full["commands"][0]["name"], "mission_list");
+        let full = search(&every, json!({ "query": "relays", "detail": "full" }));
+        assert_eq!(full["commands"][0]["name"], "relay_list");
         assert_eq!(full["commands"][0]["input_schema"]["type"], "object");
         let all = search(&every, json!({}));
         assert_eq!(
             all["commands"],
-            json!(["run_status", "gate_approve", "mission_list"])
+            json!(["run_status", "gate_approve", "relay_list"])
         );
         assert!(serde_json::from_value::<SearchCommands>(json!({ "detail": "most" })).is_err());
     }

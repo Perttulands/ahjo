@@ -1072,7 +1072,7 @@ mod tests {
              /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-\n  \
              more/even-longer-directory-name/file.rs\n  \
              The file /home/person/.cache/ahjo-dev/agy-\n  \
-             harness/engine/missions/src/harness/transcript/agy.rs holds it.",
+             harness/engine/relays/src/harness/transcript/agy.rs holds it.",
         );
         let file = Some(Target::Path(
             "/srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-more/even-longer-directory-name/file.rs".into(),
@@ -1083,7 +1083,7 @@ mod tests {
             vec![file; 4]
         );
         let agy = Some(Target::Path(
-            "/home/person/.cache/ahjo-dev/agy-harness/engine/missions/src/harness/transcript/agy.rs"
+            "/home/person/.cache/ahjo-dev/agy-harness/engine/relays/src/harness/transcript/agy.rs"
                 .into(),
             None,
         ));
