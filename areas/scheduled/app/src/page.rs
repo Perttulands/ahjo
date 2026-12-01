@@ -80,6 +80,8 @@ pub struct ScheduledPage {
     pub(crate) reveal: bool,
     /// The week as last worked out, and what it was worked out from.
     pub(crate) week: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::week::Week>)>>,
+    /// The week's axis as last laid out, for where its words fit.
+    pub(crate) axis: crate::week::Measured,
     /// Itself, for its keys as the keys panel runs them.
     me: gpui::WeakEntity<Self>,
 }
@@ -199,6 +201,7 @@ impl ScheduledPage {
             scroll: ScrollHandle::new(),
             reveal: false,
             week: Default::default(),
+            axis: Default::default(),
             me: cx.weak_entity(),
         }
     }

@@ -615,55 +615,148 @@ impl ScheduledPage {
         let now = week.now.to_zoned(zone.clone());
         let today = now.date();
         let at = week.frac(week.now);
-        let midnights = week.midnights();
-        // Now's name stands after its line, or before it where the next
-        // day's name would be under it.
-        let crowded = midnights.iter().any(|m| {
-            let f = week.frac(m.timestamp());
-            f > at && f - at < WEEK_NOW_ROOM
-        });
+        let now_words = format!("now {}", now.strftime("%H:%M"));
+        let names: Vec<_> = week
+            .midnights()
+            .into_iter()
+            .map(|m| {
+                let name = match (m.date() - today).get_days() {
+                    0 => "Today".to_string(),
+                    1 => "Tomorrow".to_string(),
+                    _ => m.strftime("%a %-d").to_string(),
+                };
+                (week.frac(m.timestamp()), name)
+            })
+            .collect();
+        let placed = self.axis.borrow().as_ref().map(|r| place(at, &names, r));
+        let crowded = placed.as_ref().is_some_and(|p| p.crowded);
         let now_name = div()
             .absolute()
             .top(px(WEEK_AXIS_TOP))
             .px(px(WEEK_AXIS_PAD))
+            .whitespace_nowrap()
             .text_color(t.text)
             .font_weight(FontWeight::SEMIBOLD)
-            .child(format!("now {}", now.strftime("%H:%M")));
+            .child(now_words.clone());
         let mut d = div()
             .relative()
             .flex_1()
             .h(px(WEEK_LANE))
             .text_size(px(size::SMALL))
             .text_color(t.text2)
-            .child(if crowded {
-                now_name.right(relative(1. - at))
-            } else {
-                now_name.left(relative(at))
-            });
-        for m in midnights {
-            let f = week.frac(m.timestamp());
-            // A day's name just before now's would run into it, whichever
-            // side of its line now's name stands: it is left out.
-            let covered = f <= at && at - f < WEEK_NOW_ROOM;
-            if covered {
+            .child(measure(self.axis.clone(), now_words, &names));
+        // Until the axis is measured, its words wait a draw.
+        let Some(placed) = placed else {
+            return d;
+        };
+        d = d.child(if crowded {
+            now_name.right(relative(1. - at))
+        } else {
+            now_name.left(relative(at))
+        });
+        for (i, (f, name)) in names.into_iter().enumerate() {
+            if placed.covered.contains(&i) {
                 continue;
             }
-            let name = match (m.date() - today).get_days() {
-                0 => "Today".to_string(),
-                1 => "Tomorrow".to_string(),
-                _ => m.strftime("%a %-d").to_string(),
-            };
             d = d.child(
                 div()
                     .absolute()
                     .left(relative(f))
                     .top(px(WEEK_AXIS_TOP))
                     .pl(px(WEEK_AXIS_PAD))
+                    .whitespace_nowrap()
                     .child(name),
             );
         }
         d
     }
+}
+
+/// The week's axis as last laid out: its width and its words' widths, in
+/// pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxisRoom {
+    pub width: f32,
+    /// Now's name with its padding on both sides.
+    pub now: f32,
+    /// Each day's name with its padding, in the axis' order.
+    pub days: Vec<f32>,
+}
+
+pub type Measured = std::rc::Rc<std::cell::RefCell<Option<AxisRoom>>>;
+
+/// Where now's name goes and which days' names are left out.
+#[derive(Debug, PartialEq)]
+pub struct Placed {
+    /// Now's name stands before its line, not after it.
+    pub crowded: bool,
+    pub covered: Vec<usize>,
+}
+
+/// Now's name stands after its line, or before it where the next day's
+/// name would be under it. A day's name that would run into now's,
+/// whichever side of its line now's stands, is left out.
+pub fn place(at: f32, names: &[(f32, String)], room: &AxisRoom) -> Placed {
+    let pixels = |share: f32| share * room.width;
+    let crowded = names
+        .iter()
+        .any(|(f, _)| *f > at && pixels(f - at) < room.now);
+    let covered = names
+        .iter()
+        .enumerate()
+        .filter(|(i, (f, _))| {
+            let day = room.days.get(*i).copied().unwrap_or(0.);
+            let reach = if crowded { room.now + day } else { day };
+            *f <= at && pixels(at - f) < reach
+        })
+        .map(|(i, _)| i)
+        .collect();
+    Placed { crowded, covered }
+}
+
+/// Records the axis' width and its words' widths, as the axis draws them,
+/// and draws again when they changed.
+fn measure(room: Measured, now_words: String, names: &[(f32, String)]) -> impl IntoElement {
+    let names: Vec<String> = names.iter().map(|(_, n)| n.clone()).collect();
+    gpui::canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let width = |words: &str, weight: FontWeight| {
+                let mut font = style.font();
+                font.weight = weight;
+                let run = gpui::TextRun {
+                    len: words.len(),
+                    font,
+                    color: style.color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line =
+                    window
+                        .text_system()
+                        .shape_line(words.to_string().into(), size, &[run], None);
+                f32::from(line.width)
+            };
+            let measured = AxisRoom {
+                width: f32::from(bounds.size.width),
+                now: width(&now_words, FontWeight::SEMIBOLD) + 2. * WEEK_AXIS_PAD,
+                days: names
+                    .iter()
+                    .map(|n| width(n, style.font_weight) + WEEK_AXIS_PAD)
+                    .collect(),
+            };
+            if room.borrow().as_ref() != Some(&measured) {
+                *room.borrow_mut() = Some(measured);
+                // A refresh asked for while drawing is dropped, so ask after it.
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 fn lane(label: impl IntoElement, track: Div, on: bool, t: &Theme) -> Div {
@@ -797,5 +890,71 @@ mod tests {
         let c = &w.close[0];
         assert_eq!(c.count, 7, "every send of the daily prompt");
         assert_eq!(c.apart, None, "how far apart differs");
+    }
+
+    /// The axis at 21:06 of the second of eight days: Today, Tomorrow, Thu 3.
+    fn evening() -> (f32, Vec<(f32, String)>) {
+        let day = 1. / 8.;
+        let at = (1. + 21.1 / 24.) * day;
+        let names = ["Today", "Tomorrow", "Thu 3"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| ((i + 1) as f32 * day, n.to_string()))
+            .collect();
+        (at, names)
+    }
+
+    fn room(width: f32) -> AxisRoom {
+        AxisRoom {
+            width,
+            now: 75.,
+            days: vec![40., 62., 44.],
+        }
+    }
+
+    #[test]
+    fn now_before_its_line_leaves_out_a_today_it_would_run_into() {
+        // ahjo-7md: at 1600 px the axis is about 670 px wide, and Today
+        // ended under now's name.
+        let (at, names) = evening();
+        let placed = place(at, &names, &room(670.));
+        assert_eq!(
+            placed,
+            Placed {
+                crowded: true,
+                covered: vec![0]
+            }
+        );
+    }
+
+    #[test]
+    fn a_wide_axis_keeps_today_beside_now() {
+        let (at, names) = evening();
+        let placed = place(at, &names, &room(3000.));
+        assert_eq!(
+            placed,
+            Placed {
+                crowded: true,
+                covered: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn in_the_morning_now_stands_after_its_line_and_today_is_left_out_only_when_it_would_reach_it()
+    {
+        let day = 1. / 8.;
+        let (_, names) = evening();
+        let at = (1. + 8. / 24.) * day;
+        let placed = place(at, &names, &room(1000.));
+        assert_eq!(
+            placed,
+            Placed {
+                crowded: false,
+                covered: vec![]
+            }
+        );
+        let early = (1. + 1. / 24.) * day;
+        assert_eq!(place(early, &names, &room(1000.)).covered, vec![0]);
     }
 }

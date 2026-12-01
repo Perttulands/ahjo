@@ -18,8 +18,7 @@ pub const PROMPT_ROW: f32 = 44.;
 pub const SECOND_LINE_INDENT: f32 = 14.;
 /// The week (`week.rs`): a lane's height, its name's column, a send's mark
 /// and a steady band's height, now's line, and the axis' words: how far
-/// down and in from their line, and how much of the week now's own name
-/// takes.
+/// down and in from their line.
 pub const WEEK_LANE: f32 = 24.;
 pub const WEEK_LABEL_W: f32 = 200.;
 pub const WEEK_MARK_W: f32 = 3.;
@@ -29,4 +28,3 @@ pub const WEEK_STEADY: f32 = 4.;
 pub const WEEK_NOW_W: f32 = 2.;
 pub const WEEK_AXIS_TOP: f32 = 4.;
 pub const WEEK_AXIS_PAD: f32 = 4.;
-pub const WEEK_NOW_ROOM: f32 = 0.05;
