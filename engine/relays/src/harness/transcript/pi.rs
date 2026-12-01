@@ -65,6 +65,9 @@ pub(super) fn read_pi(rows: &[Value], pointer: &Pointer, sentinel: &str) -> io::
                             turn.model = model_name(s(msg, "provider"), s(msg, "model"));
                         }
                         let body = text(&msg["content"]);
+                        if !body.is_empty() {
+                            turn.last_reply.clone_from(&body);
+                        }
                         turn.state = match s(msg, "stopReason") {
                             "stop" if matches_sentinel(&body, sentinel) => {
                                 return Ok(Turn {

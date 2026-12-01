@@ -146,12 +146,7 @@ impl TurnWatch<'_> {
             match nudges.observe(idle, ended, activity, Instant::now()) {
                 None => (),
                 Some(super::state::Nudge::GiveUp) => {
-                    let said = screen.as_ref().map(super::state::screen_words).unwrap_or_default();
-                    return Err(format!(
-                        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {} reminders. Open its terminal to see where it stopped, then resume the run.{}",
-                        super::state::REMINDERS,
-                        if ended || said.is_empty() { String::new() } else { format!(" Its screen says: {said}") }
-                    ));
+                    return Err(super::state::idle_reason(ended, &turn.last_reply, screen.as_ref()));
                 }
                 Some(super::state::Nudge::Remind) => {
                     let instruction = format!(

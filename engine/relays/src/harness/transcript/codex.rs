@@ -88,6 +88,7 @@ pub(super) fn read_codex(rows: &[Value], pointer: &Pointer, sentinel: &str) -> i
                 turn.state = TurnState::Completed { text: answer };
                 return Ok(turn);
             }
+            turn.last_reply.clone_from(&answer);
             turn.state = TurnState::EndedWithoutSentinel;
         }
     }

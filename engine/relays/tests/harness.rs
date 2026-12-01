@@ -99,6 +99,108 @@ fn unfinished_and_foreign_sentinel_wait_and_model_switch_errors() {
         );
     }
 }
+/// A seat that stops to ask its user something has its question in the
+/// block, so its harness's record keeps the last reply (ahjo-qgx).
+#[test]
+fn a_turn_that_ended_without_the_done_line_keeps_the_agent_s_last_reply() {
+    for (adapter, id) in [
+        (&Claude as &dyn HarnessAdapter, "claude"),
+        (&Codex as &dyn HarnessAdapter, "codex"),
+    ] {
+        let p = pointer(
+            "nosentinel",
+            fixture(&format!("seats/{id}-no-sentinel.jsonl")),
+        );
+        let turn = adapter
+            .turn(&TranscriptRoots::default(), &p, "run_fixture")
+            .unwrap();
+        assert_eq!(turn.state, TurnState::EndedWithoutSentinel, "{id}");
+        assert_eq!(turn.last_reply, "hello", "{id}");
+    }
+
+    let question = "Should I free host memory, or will you?";
+    let temp = std::env::temp_dir().join(format!("ahjo-qgx-pi-{}", std::process::id()));
+    fs::create_dir_all(&temp).unwrap();
+    let path = temp.join("session.jsonl");
+    fs::write(
+        &path,
+        format!(
+            "{{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"/work\"}}\n{{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"pointer\"}}}}\n{{\"type\":\"message\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{question}\"}}],\"stopReason\":\"stop\"}}}}\n"
+        ),
+    )
+    .unwrap();
+    let p = Pointer {
+        text: "pointer".into(),
+        cwd: "/work".into(),
+        transcript: Some(path),
+        binding: Some(SeatBinding::default()),
+        ..Pointer::default()
+    };
+    let turn = Pi.turn(&TranscriptRoots::default(), &p, "run_1").unwrap();
+    assert_eq!(turn.state, TurnState::EndedWithoutSentinel);
+    assert_eq!(turn.last_reply, question);
+    fs::remove_dir_all(temp).unwrap();
+
+    let root = std::env::temp_dir().join(format!("ahjo-qgx-grok-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let session = root.join("sessions").join("%2Fwork").join("sess");
+    let rows = [
+        grok_row(
+            "user_message_chunk",
+            r#""content":{"type":"text","text":"pointer"},"_meta":{"modelId":"grok-4.7"}"#,
+        ),
+        grok_row(
+            "agent_message_chunk",
+            r#""content":{"type":"text","text":"Should I free host memory, "}"#,
+        ),
+        grok_row(
+            "agent_message_chunk",
+            r#""content":{"type":"text","text":"or will you?"}"#,
+        ),
+        grok_row(
+            "turn_completed",
+            r#""stop_reason":"end_turn","usage":{"inputTokens":1,"outputTokens":1}"#,
+        ),
+    ];
+    grok_session(
+        &session,
+        "/work",
+        "low",
+        "grok-4.7",
+        &(rows.join("\n") + "\n"),
+    );
+    let p = Pointer {
+        text: "pointer".into(),
+        cwd: "/work".into(),
+        transcript: Some(session.join("updates.jsonl")),
+        binding: Some(SeatBinding {
+            model: "grok-4.7".into(),
+            effort: "low".into(),
+        }),
+        ..Pointer::default()
+    };
+    let turn = Grok.turn(&TranscriptRoots::default(), &p, "run_1").unwrap();
+    assert_eq!(turn.state, TurnState::EndedWithoutSentinel);
+    assert_eq!(turn.last_reply, question);
+    fs::remove_dir_all(root).unwrap();
+
+    // Another run's done line does not end this one; it is what was said.
+    let (root, path) = antigravity_root("qgx", 14, &[]);
+    let turn = Antigravity
+        .turn(
+            &TranscriptRoots::default(),
+            &antigravity_pointer(ANTIGRAVITY_BRIEF, Some(path)),
+            "run_other",
+        )
+        .unwrap();
+    assert_eq!(turn.state, TurnState::EndedWithoutSentinel);
+    assert!(
+        turn.last_reply
+            .ends_with("<<<AHJO-DONE run-id=run_z81 status=ok>>>"),
+        "{turn:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
 #[test]
 fn token_readers_count_the_recorded_transcripts() {
     let mut p = pointer("unused", fixture("tokens/claude-subagent-session.jsonl"));

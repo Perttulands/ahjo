@@ -226,6 +226,9 @@ pub(super) fn read_antigravity(
                     .as_array()
                     .is_some_and(|calls| !calls.is_empty());
                 let said = s(row, "content");
+                if !said.is_empty() {
+                    said.clone_into(&mut turn.last_reply);
+                }
                 turn.state = if calls_tools || said.is_empty() {
                     TurnState::Pending
                 } else if matches_sentinel(said, sentinel) {

@@ -134,6 +134,7 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
         if body.is_empty() {
             continue;
         }
+        turn.last_reply.clone_from(&body);
         turn.state = TurnState::Pending;
         let stop = s(msg, "stop_reason");
         if matches_sentinel(&body, sentinel) && (stop.is_empty() || stop == "end_turn") {

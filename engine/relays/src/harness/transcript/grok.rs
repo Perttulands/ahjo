@@ -147,6 +147,9 @@ pub(super) fn read_grok(
                     };
                     return Ok(turn);
                 }
+                if !answer.is_empty() {
+                    turn.last_reply.clone_from(&answer);
+                }
                 turn.state = TurnState::EndedWithoutSentinel;
             }
             _ => {}

@@ -68,6 +68,37 @@ pub(super) fn stuck_reason(state: &str, screen: Option<&ahjo_term::Screen>) -> S
     }
 }
 
+/// How much of a seat's last reply a block carries.
+const REPLY_CHARS: usize = 500;
+/// Why a seat that stopped without its done line, even after the reminders,
+/// stopped the step.
+pub(super) fn idle_reason(
+    ended: bool,
+    last_reply: &str,
+    screen: Option<&ahjo_term::Screen>,
+) -> String {
+    let reply = last_reply.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = if ended && !reply.is_empty() {
+        // The end of a long reply, where a question usually is.
+        let count = reply.chars().count();
+        let words = if count > REPLY_CHARS {
+            let skip = reply.char_indices().nth(count - REPLY_CHARS).unwrap().0;
+            format!("…{}", &reply[skip..])
+        } else {
+            reply
+        };
+        format!(" It last said: {words}")
+    } else {
+        match screen.map(screen_words).unwrap_or_default() {
+            words if ended || words.is_empty() => String::new(),
+            words => format!(" Its screen says: {words}"),
+        }
+    };
+    format!(
+        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {REMINDERS} reminders. Open its terminal to see where it stopped, then resume the run.{said}"
+    )
+}
+
 /// The lines of a seat's screen that say what went wrong: the last one that
 /// reads as an error, or else its last few lines.
 pub(super) fn screen_words(screen: &ahjo_term::Screen) -> String {
@@ -294,6 +325,30 @@ mod tests {
         assert_eq!(
             stuck_reason("brief_not_taken", Some(&screen)),
             "seat_stuck: the agent did not take its brief. Its screen says: The model gpt-5.4-mini is no longer available"
+        );
+    }
+    #[test]
+    fn a_seat_that_stopped_to_ask_says_what_it_asked() {
+        let question = "I need about 6 GiB of host memory freed before the build can run.\n\nShould I stop the indexer, or will you free the memory?";
+        let reason = idle_reason(true, question, None);
+        assert!(
+            reason.starts_with("seat_idle_without_sentinel: "),
+            "{reason}"
+        );
+        assert!(
+            reason.ends_with(" It last said: I need about 6 GiB of host memory freed before the build can run. Should I stop the indexer, or will you free the memory?"),
+            "{reason}"
+        );
+        // A long reply keeps its end, where the question usually is.
+        let long = format!("{} Which one?", "word ".repeat(400));
+        let reason = idle_reason(true, &long, None);
+        assert!(reason.ends_with("word word Which one?"), "{reason}");
+        assert!(reason.contains(" It last said: …word"), "{reason}");
+        assert!(reason.chars().count() < 800, "{}", reason.chars().count());
+        // Nothing said: the reason is as before.
+        assert_eq!(
+            idle_reason(true, "  ", None),
+            "seat_idle_without_sentinel: the agent stopped without saying it was done, even after 2 reminders. Open its terminal to see where it stopped, then resume the run."
         );
     }
     #[test]

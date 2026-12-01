@@ -114,6 +114,9 @@ pub struct Turn {
     pub effort: String,
     pub user_turns: usize,
     pub transcript: Option<PathBuf>,
+    /// The agent's last reply in this turn, as its harness recorded it: what
+    /// it said, or asked, when it stopped without the done line.
+    pub last_reply: String,
 }
 impl Default for Turn {
     fn default() -> Self {
@@ -125,6 +128,7 @@ impl Default for Turn {
             effort: String::new(),
             user_turns: 0,
             transcript: None,
+            last_reply: String::new(),
         }
     }
 }
