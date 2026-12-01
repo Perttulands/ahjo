@@ -344,7 +344,7 @@ fn legacy_keys(value: &mut Value, renamed: &mut bool) -> Result<()> {
     Ok(())
 }
 
-/// A prompt holds prompts: readable by its owner only.
+/// A scheduled prompt's file holds its prompt text: readable by its owner only.
 fn write_private(path: &Path, raw: &[u8]) -> Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
@@ -446,6 +446,39 @@ mod tests {
         assert!(message.contains("tsk_mixed.json"), "{message}");
         assert!(message.contains("every_minutes"), "{message}");
         assert_eq!(std::fs::read_to_string(path).unwrap(), mixed);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A pending send written in snake_case while it was called an attempt
+    /// (`attempt` with `run_id`) reads as `sending` with `send_id`, so the
+    /// prompt is still held unconfirmed rather than sent again.
+    #[test]
+    fn a_pending_attempt_with_its_run_id_is_upgraded_to_sending() {
+        let dir = ahjo_testkit::fresh_dir("scheduled-pending-attempt");
+        let store = Store::new(dir.clone());
+        let path = dir.join("tsk_pending.json");
+        std::fs::write(
+            &path,
+            r#"{"id":"tsk_pending","name":"p","prompt":"nudge","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
+            "enabled":true,"paused":false,"next_run":"2026-11-30T10:05:00Z",
+            "created_at":"2026-11-30T09:00:00Z","updated_at":"2026-11-30T10:00:00Z",
+            "attempt":{"run_id":"run_mid","trigger":"scheduled","started_at":"2026-11-30T10:00:00Z"}}"#,
+        )
+        .unwrap();
+        let prompt = store.get("tsk_pending").unwrap().unwrap();
+        let sending = prompt.sending.as_ref().expect("the pending send survives");
+        assert_eq!(sending.send_id, "run_mid");
+        assert_eq!(sending.trigger, "scheduled");
+        assert_eq!(
+            prompt.next_send.unwrap().to_string(),
+            "2026-11-30T10:05:00Z"
+        );
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for older in ["\"attempt\"", "\"run_id\"", "\"next_run\""] {
+            assert!(!saved.contains(older), "{older} in {saved}");
+        }
+        assert!(saved.contains("\"send_id\""), "{saved}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -10,8 +10,8 @@ pub const DAY_W: f32 = 42.;
 /// Between the choices in a row of them: sessions, modes, days, zones.
 pub const TOGGLE_GAP: f32 = 6.;
 /// Recent sends' columns: when it started and what started it.
-pub const RUN_WHEN_W: f32 = 130.;
-pub const RUN_BY_W: f32 = 90.;
+pub const SEND_WHEN_W: f32 = 130.;
+pub const SEND_BY_W: f32 = 90.;
 /// A prompt's row: its name and when it sends next, then its cadence and how
 /// its last send went; the second line starts under the name.
 pub const PROMPT_ROW: f32 = 44.;

@@ -22,8 +22,8 @@ use crate::tokens::*;
 
 /// Recent sends: when, what started it, how it went.
 const SENDS: [Col; 3] = [
-    Col::fixed("When", RUN_WHEN_W),
-    Col::fixed("By", RUN_BY_W),
+    Col::fixed("When", SEND_WHEN_W),
+    Col::fixed("By", SEND_BY_W),
     Col::fill("Result"),
 ];
 

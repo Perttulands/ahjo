@@ -401,27 +401,28 @@ mod tests {
         let from = at("2026-06-27T12:00:00Z");
         let until = at("2026-07-04T12:00:00Z");
         // Weekdays at 09:00: Mon 29 to Fri 3, five of them.
-        let (runs, short) = sends_between(&sched("cron", "0 9 * * 1-5", 0), None, from, until, 100);
-        assert_eq!(runs.first(), Some(&at("2026-06-29T09:00:00Z")));
-        assert_eq!(runs.len(), 5);
+        let (sends, short) =
+            sends_between(&sched("cron", "0 9 * * 1-5", 0), None, from, until, 100);
+        assert_eq!(sends.first(), Some(&at("2026-06-29T09:00:00Z")));
+        assert_eq!(sends.len(), 5);
         assert!(!short);
         // An interval counts from the node's next send, not from now.
-        let (runs, _) = sends_between(
+        let (sends, _) = sends_between(
             &sched("interval", "", 60 * 24),
             Some(at("2026-06-27T18:30:00Z")),
             from,
             until,
             100,
         );
-        assert_eq!(runs.first(), Some(&at("2026-06-27T18:30:00Z")));
-        assert_eq!(runs.len(), 7);
+        assert_eq!(sends.first(), Some(&at("2026-06-27T18:30:00Z")));
+        assert_eq!(sends.len(), 7);
         // Every minute is cut short and says so.
-        let (runs, short) = sends_between(&sched("cron", "* * * * *", 0), None, from, until, 50);
-        assert_eq!(runs.len(), 50);
+        let (sends, short) = sends_between(&sched("cron", "* * * * *", 0), None, from, until, 50);
+        assert_eq!(sends.len(), 50);
         assert!(short);
         // A schedule that does not read fires never.
-        let (runs, _) = sends_between(&sched("cron", "61 * * * *", 0), None, from, until, 50);
-        assert!(runs.is_empty());
+        let (sends, _) = sends_between(&sched("cron", "61 * * * *", 0), None, from, until, 50);
+        assert!(sends.is_empty());
     }
 
     #[test]
@@ -429,7 +430,7 @@ mod tests {
         // Europe/Helsinki goes from +3 to +2 on 2026-10-25 at 04:00.
         let mut daily = sched("cron", "30 0 * * *", 0);
         daily.timezone = "Europe/Helsinki".into();
-        let (runs, _) = sends_between(
+        let (sends, _) = sends_between(
             &daily,
             None,
             at("2026-10-24T12:00:00Z"),
@@ -437,7 +438,7 @@ mod tests {
             10,
         );
         assert_eq!(
-            runs,
+            sends,
             vec![
                 at("2026-10-24T21:30:00Z"),
                 at("2026-10-25T22:30:00Z"),

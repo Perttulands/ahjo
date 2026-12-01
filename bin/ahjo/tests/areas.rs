@@ -94,6 +94,8 @@ const VERBS: &[&str] = &[
     "apply",
     "approve",
     "arrange",
+    // For swarm_change only (settled 2026-12-01, desk AH24): a command
+    // that changes something says how, with one of the verbs here.
     "change",
     "copy",
     "diff",

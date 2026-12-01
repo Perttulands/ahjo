@@ -470,6 +470,8 @@ impl Scheduled {
             u => u.to_string(),
         };
         let mut prompt = ScheduledPrompt {
+            // `tsk_` stays from before these were scheduled prompts: an id
+            // is opaque and names the prompt's file, so it never changes.
             id: new_id("tsk", now),
             name: r.name.trim().to_string(),
             prompt: r.prompt,
