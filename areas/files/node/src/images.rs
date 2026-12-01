@@ -126,8 +126,8 @@ pub fn read(roots: &Roots, node: &str, folder: &str, relative: &str) -> Result<F
     let named = folder;
     let folder = roots.existing(named)?;
     // The folder is under a root, so outside now means the path left it.
-    let file = roots
-        .in_folder(named, relative)
+    let (opened, file) = roots
+        .open_in_folder(named, relative)
         .map_err(|error| match error {
             FilesError::Outside => Error::new(
                 OUTSIDE_ROOTS,
@@ -138,7 +138,6 @@ pub fn read(roots: &Roots, node: &str, folder: &str, relative: &str) -> Result<F
             ),
             other => other.into(),
         })?;
-    let opened = fs::File::open(&file).map_err(FilesError::from)?;
     let meta = opened.metadata().map_err(FilesError::from)?;
     if !meta.is_file() {
         return Err(FilesError::NotFile.into());

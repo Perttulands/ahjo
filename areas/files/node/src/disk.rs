@@ -2,7 +2,7 @@
 //! callers run these off the async threads.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -18,17 +18,14 @@ pub use ahjo_files_contract::Listing;
 /// A folder's entries, by name. Names that are not UTF-8 are left out: the
 /// browser could not name them back.
 pub fn list(roots: &Roots, path: &str) -> Result<Listing, FilesError> {
-    let folder = roots.existing(path)?;
-    if !folder.is_dir() {
-        return Err(FilesError::NotFolder);
-    }
+    let (folder, opened) = roots.open_folder(path)?;
     let mut entries = Vec::new();
-    for item in fs::read_dir(&folder)? {
+    for item in opened.read_dir()? {
         let item = item?;
         let Ok(name) = item.file_name().into_string() else {
             continue;
         };
-        let Some(meta) = shown(roots, &item.path()) else {
+        let Some(meta) = shown(roots, &folder.join(&name)) else {
             continue;
         };
         entries.push(Entry {
@@ -72,15 +69,21 @@ fn shown(roots: &Roots, path: &Path) -> Option<fs::Metadata> {
 
 /// A file's bytes, refused above `limit`.
 pub fn read(roots: &Roots, path: &str, limit: u64) -> Result<Vec<u8>, FilesError> {
-    let file = roots.existing(path)?;
-    let meta = fs::metadata(&file)?;
+    let (file, _) = roots.open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(FilesError::NotFile);
     }
     if meta.len() > limit {
         return Err(FilesError::TooLarge);
     }
-    Ok(fs::read(&file)?)
+    // Read no more than the limit, whatever the file grew to since.
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(FilesError::TooLarge);
+    }
+    Ok(bytes)
 }
 
 /// What a file's bytes are, as an editor names the version it started

@@ -107,8 +107,7 @@ async fn read(State(files): Shared, Query(at): Query<At>) -> Result<Response, Fi
 /// run.
 async fn read_whole(State(files): Shared, Query(at): Query<At>) -> Result<Response, FilesError> {
     let (file, length) = blocking(&files, &at.node, move |f| {
-        let path = f.roots.existing(&at.path)?;
-        let file = std::fs::File::open(&path)?;
+        let (file, _) = f.roots.open(&at.path)?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(FilesError::NotFile);
@@ -143,8 +142,7 @@ async fn read_in_folder(
 ) -> Result<Response, FilesError> {
     let kind = served_type(&at.path);
     let (file, length) = blocking(&files, &at.node, move |f| {
-        let path = f.roots.in_folder(&at.folder, &at.path)?;
-        let file = std::fs::File::open(&path)?;
+        let (file, _) = f.roots.open_in_folder(&at.folder, &at.path)?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(FilesError::NotFile);
