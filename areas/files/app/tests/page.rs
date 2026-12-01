@@ -1131,6 +1131,51 @@ fn changes_on_disk_show_without_asking_and_never_replace_an_edit(cx: &mut TestAp
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Closing the window over an edit asks first; Keep editing, or Escape,
+/// puts the keyboard back in the editor, so typing goes on (ahjo-azn).
+#[gpui::test]
+fn after_the_close_guard_typing_goes_on_in_the_editor(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-close-guard");
+    std::fs::write(root.join("note.txt"), "first").unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[observed_files], Some(url), None, w, cx)
+    });
+    tree(cx, "file-row-note.txt");
+    let page = SEARCH_PAGE.with(|p| p.borrow().as_ref().unwrap().clone());
+    click(cx, "file-row-note.txt");
+    until(cx, "read", |cx| {
+        page.read_with(cx, |p, cx| p.code.read(cx).text() == "first")
+    });
+    click(cx, "files-edit");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("a");
+    let text =
+        |cx: &mut VisualTestContext| page.read_with(cx, |p, cx| p.code.read(cx).text().to_owned());
+    assert_eq!(text(cx), "a");
+    for (keep, typed, expected) in [("click", "b", "ab"), ("escape", "c", "abc")] {
+        assert!(!cx.simulate_close(), "the edit holds the window");
+        until(cx, "the close guard", |cx| {
+            cx.debug_bounds("close-guard").is_some()
+        });
+        match keep {
+            "click" => click(cx, "close-stay"),
+            _ => cx.simulate_keystrokes("escape"),
+        }
+        until(cx, "the guard gone", |cx| {
+            cx.debug_bounds("close-guard").is_none()
+        });
+        cx.simulate_input(typed);
+        cx.run_until_parked();
+        assert_eq!(text(cx), expected, "typed after {keep}");
+    }
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A long log reads whole and opens at its end; it is too large to edit
 /// here, and says so.
 #[gpui::test]

@@ -37,11 +37,13 @@ stays the page's. Only a decision about the whole window is centred.
 - **A press outside** either closes the popup or leaves it, as the popup
   declares (`Outside`). Either way it reaches nothing underneath. A popup may
   refuse to close (`may_close`).
-- **Focus** after popups close (`frame::settle`):
+- **Focus** after popups and layers close (`frame::settle`):
   - If a surface still on the stack takes the keyboard, it gets it.
-  - Otherwise, if the keyboard was in a closed popup (or nowhere) and the
-    popup's dismiss did not move it, it goes back where it was when the popup
-    opened. If that was only the window, it goes to the page.
+  - Otherwise, if the keyboard was in a closed surface (or nowhere) and its
+    dismiss did not move it, it goes back where it was when the surface
+    opened, such as an editor under the close guard. If that was only the
+    window, or a layer took the keyboard before it opened (Overview, Peek),
+    it goes to the page.
   - Otherwise, the keyboard stays where it already is.
 
 `ARCHITECTURE.md` (App pages, Popups) and the Kit table hold the details.

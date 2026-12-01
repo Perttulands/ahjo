@@ -119,6 +119,8 @@ pub struct Layer {
     pub keeps_escape: bool,
     /// Files dropped anywhere in its room, the card and beside it.
     pub drops: Option<Drops>,
+    /// What had the keyboard as it opened; set as the stack settles.
+    pub back: Option<gpui::WeakFocusHandle>,
 }
 
 /// What a layer does with files dropped in its room.
@@ -135,6 +137,7 @@ impl Layer {
             dismiss: None,
             keeps_escape: false,
             drops: None,
+            back: None,
         }
     }
 
@@ -229,6 +232,14 @@ impl Surface {
         match self {
             Surface::Popup(p) => p.has_keyboard(window, cx),
             Surface::Layer(l) => l.has_keyboard(window),
+        }
+    }
+
+    /// What had the keyboard as it opened.
+    pub fn back(&self) -> Option<&gpui::WeakFocusHandle> {
+        match self {
+            Surface::Popup(p) => p.back.as_ref(),
+            Surface::Layer(l) => l.back.as_ref(),
         }
     }
 
@@ -491,31 +502,40 @@ pub fn settle(
     cx: &mut App,
 ) {
     let before = window.focused(cx);
+    // The keyboard was in a surface that closed, or nowhere.
+    let lost = before.is_none() || closed.iter().any(|s| s.has_keyboard(window, cx));
+    // Where it was before the first of the closed surfaces opened.
+    let earlier = closed.iter().rev().find_map(Surface::back).cloned();
+    // What opened now goes back where the keyboard was: where a surface
+    // that closed as it opened (a finder that opened it) took it from.
+    let origin = match (&before, lost) {
+        (Some(_), true) => earlier.clone(),
+        (Some(f), false) => Some(f.downgrade()),
+        (None, _) => None,
+    }
+    .unwrap_or_else(|| window_focus.downgrade());
     frame.update(cx, |f, _| {
         for s in f.stack.iter_mut() {
-            if let Surface::Popup(p) = s
-                && p.back.is_none()
-            {
-                p.back = Some(
-                    before
-                        .as_ref()
-                        .map_or_else(|| window_focus.downgrade(), |f| f.downgrade()),
-                );
+            // One that took the keyboard before it opened hides where it
+            // was: it goes to the page, as a window-level press does.
+            let took =
+                matches!((&*s, &before), (Surface::Layer(l), Some(b)) if l.focus.as_ref() == Some(b));
+            let back = match s {
+                Surface::Popup(p) => &mut p.back,
+                Surface::Layer(l) => &mut l.back,
+            };
+            if back.is_none() {
+                *back = Some(match took {
+                    true => window_focus.downgrade(),
+                    false => origin.clone(),
+                });
             }
         }
     });
-    // The keyboard was in a surface that closed, or nowhere.
-    let lost = before.is_none() || closed.iter().any(|s| s.has_keyboard(window, cx));
-    // Where it was before the first of the closed popups opened. The
-    // window itself (a press on a bar leaves it there) is no place to go
-    // back to: the page takes it.
-    let back = closed
-        .iter()
-        .rev()
-        .find_map(|s| match s {
-            Surface::Popup(p) => p.back.as_ref().and_then(|b| b.upgrade()),
-            Surface::Layer(_) => None,
-        })
+    // The window itself (a press on a bar leaves it there) is no place to
+    // go back to: the page takes it.
+    let back = earlier
+        .and_then(|b| b.upgrade())
         .filter(|f| f != window_focus);
     for s in closed {
         if let Some(run) = s.dismiss() {
