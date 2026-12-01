@@ -1,4 +1,5 @@
-//! Bounded searches under one folder. Links are never traversed.
+//! Bounded searches under one folder. Links to folders are never
+//! traversed; a link to a file under the roots is found as the file is.
 use super::{error::FilesError, roots::Roots};
 use std::fs;
 use std::io::Read;
@@ -29,7 +30,7 @@ pub fn search(
     let (mut found, mut truncated) = if needle.is_empty() {
         (Vec::new(), false)
     } else {
-        walk(&root, &needle, content)?
+        walk(roots, &root, &needle, content)?
     };
     if !content {
         found.sort_by(|a, b| {
@@ -96,7 +97,11 @@ pub fn named(roots: &Roots, home: Option<&Path>, query: &str) -> Option<Matches>
     let mut names: Vec<String> = fs::read_dir(&folder)
         .ok()?
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|e| {
+            e.file_type().is_ok_and(|kind| {
+                kind.is_file() || kind.is_symlink() && linked_file(roots, &e.path())
+            })
+        })
         .filter_map(|e| e.file_name().to_str().map(str::to_owned))
         .filter(|name| name.to_lowercase().contains(&start))
         .collect();
@@ -120,7 +125,12 @@ pub fn named(roots: &Roots, home: Option<&Path>, query: &str) -> Option<Matches>
     })
 }
 
-fn walk(root: &Path, needle: &str, content: bool) -> Result<(Vec<Match>, bool), FilesError> {
+fn walk(
+    roots: &Roots,
+    root: &Path,
+    needle: &str,
+    content: bool,
+) -> Result<(Vec<Match>, bool), FilesError> {
     let mounts = mount_points();
     let mut found = Vec::new();
     let mut visited = 0;
@@ -153,12 +163,17 @@ fn walk(root: &Path, needle: &str, content: bool) -> Result<(Vec<Match>, bool), 
                 if !skipped(&name) && !mounts.contains(&path) {
                     pending.push((path, None));
                 }
-            } else if kind.is_file() {
+            } else if kind.is_file() || kind.is_symlink() && linked_file(roots, &path) {
                 collect(root, path, name, needle, content, &mut found);
             }
         }
     }
     Ok((found, false))
+}
+
+/// Whether `link` leads to a file under the roots, as the tree opens it.
+fn linked_file(roots: &Roots, link: &Path) -> bool {
+    fs::canonicalize(link).is_ok_and(|target| roots.contains(&target) && target.is_file())
 }
 
 /// A folder a walk never enters: hidden, or what a build generates.
@@ -264,6 +279,37 @@ mod tests {
         let contents = search(&roots, path, "world", true).unwrap();
         assert_eq!(contents.matches.len(), 1);
         assert_eq!(contents.matches[0].line, Some(2));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_under_the_roots_is_found_and_one_leading_out_is_not() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        fs::write(root.join("55-target.txt"), "linked words\n").unwrap();
+        std::os::unix::fs::symlink("55-target.txt", root.join("55-link.txt")).unwrap();
+        let outside = scratch.file("outside.txt", "outside words\n");
+        std::os::unix::fs::symlink(&outside, root.join("55-away.txt")).unwrap();
+        std::os::unix::fs::symlink(".", root.join("55-loop")).unwrap();
+        let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
+        let path = root.to_str().unwrap();
+        let names: Vec<_> = search(&roots, path, "55-", false)
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(names, ["55-link.txt", "55-target.txt"]);
+        let words = search(&roots, path, "words", true).unwrap().matches;
+        let found: Vec<_> = words.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(found, ["55-link.txt", "55-target.txt"]);
+        // A folder's files, as a typed path offers them, have the link too.
+        let offered: Vec<_> = named(&roots, None, path)
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(offered, ["55-link.txt", "55-target.txt"]);
     }
     #[test]
     fn a_typed_path_names_its_file_wherever_it_is() {
