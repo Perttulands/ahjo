@@ -69,7 +69,10 @@ pub fn execute(
                 })
             })
             .unwrap_or(false);
-        if !waiting {
+        // An abort the shutdown overtook is recorded even on a run that only
+        // waits on a gate, which would otherwise wait on after the restart.
+        let aborted_by = control.actor.lock().unwrap().clone();
+        if !waiting || !aborted_by.is_empty() {
             let open = events
                 .as_deref()
                 .map(crate::run_open_dispatch::unresolved)
@@ -77,7 +80,6 @@ pub fn execute(
             // The next node takes the run up again by itself (policy
             // `restart`) only when this block names every seat left working.
             // An abort the shutdown overtook stays the user's to finish.
-            let aborted_by = control.actor.lock().unwrap().clone();
             // A command the shutdown stopped may have done half its work, so
             // running it again is a person's call.
             let command = events
@@ -125,6 +127,7 @@ pub fn execute(
                 },
             ) {
                 eprintln!("ahjo: cannot record shutdown of run {id}: {e}");
+                *control.unrecorded.lock().unwrap() = Some(e.to_string());
             }
         }
         *done = true;
@@ -259,6 +262,7 @@ pub fn execute(
     };
     if let Err(e) = written {
         eprintln!("ahjo: cannot record run {id} outcome: {e}");
+        *control.unrecorded.lock().unwrap() = Some(e.to_string());
     }
     *done = true;
     control.finished.notify_all();

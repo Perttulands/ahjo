@@ -96,6 +96,110 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ahjo_relay_model::RunStart;
+
+    /// A run that waits on the user's gate, and its live control.
+    fn waiting_on_a_gate(label: &str) -> (std::path::PathBuf, Coordinator, String) {
+        let root = ahjo_testkit::fresh_dir(label).join("relays");
+        std::fs::create_dir_all(root.join("relays")).unwrap();
+        let solo = include_str!("../tests/parity/runs/relays/solo-lab.relay.toml")
+            .replace("to = \"end_done:in\"", "to = \"gate_review:in\"");
+        std::fs::write(
+            root.join("relays/hello.relay.toml"),
+            format!(
+                "{solo}\n[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n"
+            ),
+        )
+        .unwrap();
+        let c = Coordinator::open(
+            &root,
+            crate::RunSettings::default(),
+            Box::new(crate::LabExecutor),
+        )
+        .unwrap();
+        let id = c
+            .start_relay(RunStart {
+                relay: "hello".into(),
+                input_card_id: "inp_hello".into(),
+                expected_rev: 1,
+                inputs: [("brief".into(), "hello".into())].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+        while c.run(&id).unwrap().waiting_gates.is_empty() {
+            assert!(Instant::now() < deadline, "the run never reached its gate");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (root, c, id)
+    }
+
+    /// The node has begun to stop (the first thing `shutdown` does) and has
+    /// not yet woken the run's worker.
+    fn stop_begins(c: &Coordinator, id: &str) {
+        c.inner.shutting_down.store(true, Ordering::Release);
+        let control = c.inner.controls.lock().unwrap().get(id).cloned().unwrap();
+        control.stopping.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn an_abort_as_the_node_stops_a_run_waiting_on_a_gate_is_kept() {
+        let (root, c, id) = waiting_on_a_gate("shutdown-abort-gate");
+        stop_begins(&c, &id);
+        let run = c.abort(&id, "user", "not needed").unwrap();
+        assert_eq!(run.status, "blocked", "{run:?}");
+        assert_eq!(run.resume_policy, "explicit");
+        let block = c
+            .ledger(&id)
+            .unwrap()
+            .read()
+            .unwrap()
+            .into_iter()
+            .rev()
+            .find(|e| e.kind == "run_blocked")
+            .unwrap();
+        assert_eq!(block.data["aborted_by"], "user");
+        c.shutdown(Instant::now() + Duration::from_secs(10))
+            .unwrap();
+        drop(c);
+
+        // The next node leaves it to the person, who aborts it again.
+        let c = Coordinator::open(
+            &root,
+            crate::RunSettings::default(),
+            Box::new(crate::LabExecutor),
+        )
+        .unwrap();
+        let run = c.run(&id).unwrap();
+        assert_eq!(run.status, "blocked");
+        assert!(!run.events.iter().any(|e| e.kind == "run_resumed"));
+        assert_eq!(
+            c.abort(&id, "user", "not needed").unwrap().status,
+            "canceled"
+        );
+        drop(c);
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_abort_the_stopping_node_cannot_record_says_so() {
+        let (root, c, id) = waiting_on_a_gate("shutdown-abort-unrecorded");
+        stop_begins(&c, &id);
+        // The ledger cannot take another event.
+        let ledger = root.join("runs").join(format!("{id}.ndjson"));
+        std::fs::rename(&ledger, ledger.with_extension("aside")).unwrap();
+        std::fs::create_dir(&ledger).unwrap();
+        let error = c.abort(&id, "user", "not needed").unwrap_err();
+        assert!(
+            error.message.contains("the abort could not be recorded"),
+            "{}",
+            error.message
+        );
+        c.shutdown(Instant::now() + Duration::from_secs(10))
+            .unwrap();
+        drop(c);
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
     #[test]
     fn lock_acquisition_obeys_the_deadline() {
         let lock = Mutex::new(false);

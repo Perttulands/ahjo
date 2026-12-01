@@ -49,6 +49,7 @@ struct Agent {
 }
 
 type Aborted = Result<ahjo_relay_model::RunProjection, ahjo_relay_engine::Error>;
+/// Gives the abort and returns once it has answered or is recorded.
 type AbortAfterGrace = Box<dyn FnOnce() -> std::thread::JoinHandle<Aborted> + Send>;
 
 /// A seat executor that behaves as the real one does across a restart: on
@@ -111,15 +112,9 @@ impl Executor for Seat {
                         continue;
                     }
                     // The node gave up waiting; the person aborts now, and the
-                    // seat lets go once the abort has answered or is waiting
-                    // on the run.
+                    // seat lets go once the abort has answered or is recorded.
                     if let Some(abort) = self.0.abort_after_grace.lock().unwrap().take() {
-                        let given = abort();
-                        let until = Instant::now() + Duration::from_millis(200);
-                        while !given.is_finished() && Instant::now() < until {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        *self.0.abort_given.lock().unwrap() = Some(given);
+                        *self.0.abort_given.lock().unwrap() = Some(abort());
                     }
                 }
                 if canceled && !stopping && self.0.slow_to_end.load(Ordering::Acquire) {
@@ -198,6 +193,8 @@ impl Node {
     }
 
     /// Start the node; the previous one may still be letting go of its lock.
+    /// Opening it decides and records any resume after the restart before it
+    /// returns, so what it took up is in the ledger at once.
     fn start(&self) -> Coordinator {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -470,7 +467,6 @@ fn a_block_the_restart_did_not_cause_still_waits_for_the_user() {
 
     let before = node.ledger_text(&id);
     let c = node.start();
-    std::thread::sleep(Duration::from_millis(200));
     let run = c.run(&id).unwrap();
     assert_eq!(run.status, "blocked");
     assert_eq!(run.block_code, "seat_idle_without_sentinel");
@@ -510,7 +506,6 @@ fn an_abort_the_node_stop_overtook_waits_for_the_user() {
     assert_eq!(block.data["aborted_by"], "user");
 
     let c = node.start();
-    std::thread::sleep(Duration::from_millis(200));
     assert_eq!(c.run(&id).unwrap().status, "blocked");
     assert_eq!(node.restart_resumes(&id), 0, "{}", node.ledger_text(&id));
     assert!(
@@ -535,7 +530,18 @@ fn an_abort_after_the_node_stop_s_grace_is_kept() {
     let id = node.start_run(&c);
     *node.agent.abort_after_grace.lock().unwrap() = Some({
         let (c, id) = (c.clone(), id.clone());
-        Box::new(move || std::thread::spawn(move || c.abort(&id, "user", "not needed")))
+        Box::new(move || {
+            let given = {
+                let (c, id) = (c.clone(), id.clone());
+                std::thread::spawn(move || c.abort(&id, "user", "not needed"))
+            };
+            let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+            while !given.is_finished() && c.abort_recorded_by(&id).is_none() {
+                assert!(Instant::now() < deadline, "the abort never answered");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            given
+        })
     });
     c.shutdown(Instant::now() + Duration::from_secs(20))
         .unwrap();
@@ -550,23 +556,19 @@ fn an_abort_after_the_node_stop_s_grace_is_kept() {
         .unwrap();
     drop(c);
     let run = aborted.unwrap_or_else(|e| panic!("abort refused: {e}\n{}", node.ledger_text(&id)));
-    // Either the run is canceled, or it waits for the person with the abort
-    // named on its block.
-    if run.status != "canceled" {
-        assert_eq!(run.status, "blocked", "{}", node.ledger_text(&id));
-        let block = node
-            .events(&id)
-            .into_iter()
-            .rev()
-            .find(|e| e.kind == "run_blocked")
-            .unwrap();
-        assert_eq!(block.data["aborted_by"], "user");
-        assert_eq!(block.data["resume_policy"], "explicit");
-    }
+    // The run waits for the person, with the abort named on its block.
+    assert_eq!(run.status, "blocked", "{}", node.ledger_text(&id));
+    let block = node
+        .events(&id)
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "run_blocked")
+        .unwrap();
+    assert_eq!(block.data["aborted_by"], "user");
+    assert_eq!(block.data["resume_policy"], "explicit");
 
     let c = node.start();
-    std::thread::sleep(Duration::from_millis(200));
-    assert_ne!(c.run(&id).unwrap().status, "running");
+    assert_eq!(c.run(&id).unwrap().status, "blocked");
     assert_eq!(node.restart_resumes(&id), 0, "{}", node.ledger_text(&id));
     assert_eq!(node.dispatches(&id), 1);
 }
@@ -610,7 +612,6 @@ fn a_run_an_older_node_stopped_waits_for_the_user() {
 
     let before = node.ledger_text(&id);
     let c = node.start();
-    std::thread::sleep(Duration::from_millis(200));
     let run = c.run(&id).unwrap();
     assert_eq!(
         (run.status.as_str(), run.block_code.as_str()),
