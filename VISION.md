@@ -58,7 +58,8 @@ through the `ahjo` command and can do everything you can.
 Swarm is finished when both of these are true:
 
 1. The operator works in Swarm alone.
-2. CHROTE and Archon, the two tools Swarm replaces, are switched off.
+2. Archon is switched off, and CHROTE runs only for the phone, which Swarm
+   does not cover.
 
 Judge Swarm by what the operator can do and how it goes for them. They can do
 everything they did before, with the best experience and the simplest solution
