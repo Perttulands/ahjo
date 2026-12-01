@@ -1,5 +1,5 @@
-//! Where a step runs (#124, #231): a step's `environment` names an
-//! environment as `<device>/<environment>`, exactly as the node validates and
+//! Where a step runs (#124, #231): a step's `node` names a node and its
+//! environment as `<node>/<environment>`, exactly as the node validates and
 //! places it, and blank runs it on the run's coordinator.
 
 /// One environment the app knows of: a node and where it is.
@@ -15,7 +15,7 @@ pub struct Env {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub device: String,
-    /// Blank when the step names a device with several environments.
+    /// Blank when the step names a node with several environments.
     pub environment: String,
     /// The node, when the step's place is one the app knows.
     pub node: Option<String>,
@@ -41,7 +41,7 @@ impl Place {
     }
 }
 
-/// Where a step with this `environment` runs, for a run coordinated by `here`.
+/// Where a step with this `node` runs, for a run coordinated by `here`.
 pub fn resolve(environment: &str, here: &str, fleet: &[Env]) -> Place {
     let placement = environment.trim();
     if placement.is_empty() {
@@ -56,7 +56,7 @@ pub fn resolve(environment: &str, here: &str, fleet: &[Env]) -> Place {
             },
         };
     }
-    // The node's rule: exactly `<device>/<environment>`, as validation and
+    // The node's rule: exactly `<node>/<environment>`, as validation and
     // placement read it. Anything else is a place no node will take.
     let (name, environment) = placement.split_once('/').unwrap_or((placement, ""));
     match fleet

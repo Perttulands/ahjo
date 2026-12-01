@@ -20,8 +20,8 @@ pub struct RunSettings {
     pub codex_transcripts: Option<PathBuf>,
     pub pi_transcripts: Option<PathBuf>,
     pub notify_command: Option<PathBuf>,
-    /// This node's environment as a step's `device` names it,
-    /// `<device>/<environment>`; a step naming another runs there.
+    /// This node's environment as a step's `node` names it,
+    /// `<node>/<environment>`; a step naming another runs there.
     pub environment: String,
     /// Told each time a run blocks, with the run as it then stands and why.
     pub on_block: Option<OnBlock>,
@@ -539,7 +539,7 @@ impl Coordinator {
                     ahjo_relay_model::Code::UnknownNode,
                     &f.id,
                     format!(
-                        "step {:?} runs on {}, a node on an unknown device; use a fleet node or clear it",
+                        "step {:?} runs on {}, which no node in the fleet answers to; name a fleet node or clear it",
                         f.id, f.node
                     ),
                 )

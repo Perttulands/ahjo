@@ -1,6 +1,6 @@
 //! A node folder from the time relays were called missions is moved into
 //! place once, and what it held reads as before.
-use ahjo_relay_engine::{Coordinator, LabExecutor, RunSettings, Store};
+use ahjo_relay_engine::{Coordinator, LabExecutor, RunSettings, SeatRecords, Store};
 use ahjo_relay_model::{GateKind, RunStart};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -156,6 +156,7 @@ fn old_node(node: &Path) -> (String, serde_json::Value) {
         &root.join("relays/gone.mission.toml.deleted-archive_1"),
         OLD_RELAY,
     );
+    write(&root.join("history/old.000001.toml"), OLD_RELAY);
     write(&root.join("layout/old.layout.toml"), OLD_LAYOUT);
     write(&root.join("notes/old.notes.toml"), OLD_NOTES);
     std::fs::rename(root.join("relays"), root.join("missions")).unwrap();
@@ -167,6 +168,22 @@ fn old_node(node: &Path) -> (String, serde_json::Value) {
         "schema = 1\nid = \"writer\"\nname = \"Writer\"\ninstructions = \"Write.\"\nharness = \"claude-code\"\n",
     );
     write(&node.join("agents/hooks-off.json"), "{}");
+    // A seat that worked in the old folder, its record naming it.
+    let dispatch = serde_json::json!({
+        "dispatch": {
+            "id": "dsp_old", "run_id": id, "step_id": "fmn_work", "seat_id": "worker",
+            "harness": "pi", "model": "", "effort": "medium",
+            "cwd": format!("{old}workspaces/{id}"),
+            "brief": format!("Read {old}seats/dsp_old/brief.md first."),
+        },
+        "events": [],
+        "result": null,
+    });
+    write(
+        &root.join("seats/dsp_old/dispatch.json"),
+        &dispatch.to_string(),
+    );
+    write(&root.join("seats/dsp_old/lock"), "");
     std::fs::rename(&root, node.join("missions")).unwrap();
     (id, before)
 }
@@ -196,6 +213,13 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     for (path, text) in texts(&root.join("runs")) {
         assert!(!text.contains(&old), "{} still names {old}", path.display());
     }
+    let seat = SeatRecords::new(&root).dispatch("dsp_old").unwrap();
+    assert_eq!(seat.cwd, root.join(format!("workspaces/{id}")));
+    assert_eq!(
+        seat.brief,
+        format!("Read {}/seats/dsp_old/brief.md first.", root.display())
+    );
+    std::fs::remove_dir_all(root.join("seats/dsp_old")).unwrap();
 
     // The run replays as it was, its files now in relay words.
     let c = Coordinator::open(&root, RunSettings::default(), Box::new(LabExecutor)).unwrap();
@@ -211,6 +235,9 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
 
     // A saved relay, its board and its notes read in today's words.
     let store = Store::new(&root);
+    let kept = store.relay_history("old").unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].gates[0].kinds, [GateKind::Human, GateKind::Judge]);
     let relay = store.read_relay("old").unwrap();
     assert_eq!(relay.schema, 7);
     assert_eq!(relay.steps[0].node, "builder/linux");
@@ -248,5 +275,125 @@ fn an_old_folder_beside_a_new_one_is_left_for_the_operator() {
     assert_eq!(error.code, "upgrade_failed");
     assert!(node.join("missions/missions/a.mission.toml").is_file());
     assert!(!node.join("relays/relays/a.relay.toml").exists());
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+#[test]
+fn an_agent_in_both_places_stops_the_move_and_says_what_to_do() {
+    let node = ahjo_testkit::fresh_dir("state-upgrade-agent");
+    write(&node.join("missions/agents/writer.toml"), "old");
+    write(&node.join("agents/writer.toml"), "new");
+    write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
+    let error = Store::upgrade_in(&node).unwrap_err();
+    assert_eq!(error.code, "upgrade_failed");
+    assert!(error.message.contains("keep one of the two"), "{error}");
+    assert!(error.message.contains("start the node again"), "{error}");
+    assert!(node.join("missions/missions/a.mission.toml").is_file());
+    assert!(!node.join("relays").exists());
+
+    // Settled by the operator, the next start carries on.
+    std::fs::remove_file(node.join("missions/agents/writer.toml")).unwrap();
+    Store::upgrade_in(&node).unwrap();
+    assert!(node.join("relays/relays/a.relay.toml").is_file());
+    assert_eq!(
+        std::fs::read_to_string(node.join("agents/writer.toml")).unwrap(),
+        "new"
+    );
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+#[test]
+fn a_move_stopped_part_way_finishes_on_the_next_start() {
+    let node = ahjo_testkit::fresh_dir("state-upgrade-resume");
+    let old = node.join("missions");
+    // Agents half merged, the relay folder renamed and one file of two.
+    write(&node.join("agents/first.toml"), "first");
+    write(&old.join("agents/second.toml"), "second");
+    write(&old.join("relays/a.relay.toml"), OLD_RELAY);
+    write(&old.join("relays/b.mission.toml"), OLD_RELAY);
+    write(
+        &old.join("runs/run_x.ndjson"),
+        &format!(
+            "{{\"type\":\"run_started\",\"data\":{{\"source\":\"{}/relays/a.relay.toml\",\"cwd\":\"{}/workspaces/run_x\"}}}}\n",
+            node.join("relays").display(),
+            old.display()
+        ),
+    );
+    Store::upgrade_in(&node).unwrap();
+    assert!(!old.exists());
+    assert!(node.join("agents/first.toml").is_file());
+    assert!(node.join("agents/second.toml").is_file());
+    assert!(node.join("relays/relays/a.relay.toml").is_file());
+    assert!(node.join("relays/relays/b.relay.toml").is_file());
+    let ledger = std::fs::read_to_string(node.join("relays/runs/run_x.ndjson")).unwrap();
+    assert!(!ledger.contains("/missions/"), "{ledger}");
+    assert_eq!(
+        ledger
+            .matches(&format!("{}/", node.join("relays").display()))
+            .count(),
+        2,
+        "{ledger}"
+    );
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_run_worktree_is_repaired_and_one_that_will_not_stops_every_start() {
+    let node = ahjo_testkit::fresh_dir("state-upgrade-worktree");
+    let repo = node.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "start",
+        ],
+    );
+    let tree = node.join("missions/workspaces/run_x/fmn_work/1");
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+    );
+    write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
+
+    Store::upgrade_in(&node).unwrap();
+    let moved = node.join("relays/workspaces/run_x/fmn_work/1");
+    assert!(git(&repo, &["worktree", "list"]).contains(moved.to_str().unwrap()));
+    git(&moved, &["status", "--short"]);
+    assert!(!node.join("relays/worktree-repair.pending").exists());
+
+    // A worktree whose repository is gone cannot be repaired: the start
+    // stops, says what to run, and stops again until it is settled.
+    std::fs::rename(node.join("relays"), node.join("missions")).unwrap();
+    std::fs::remove_dir_all(&repo).unwrap();
+    for _ in 0..2 {
+        let error = Store::upgrade_in(&node).unwrap_err();
+        assert_eq!(error.code, "upgrade_failed");
+        assert!(error.message.contains("worktree repair"), "{error}");
+    }
+    assert!(node.join("relays/worktree-repair.pending").is_file());
+    std::fs::remove_dir_all(node.join("relays/workspaces/run_x")).unwrap();
+    std::fs::remove_file(node.join("relays/worktree-repair.pending")).unwrap();
+    Store::upgrade_in(&node).unwrap();
     std::fs::remove_dir_all(node).unwrap();
 }

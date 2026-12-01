@@ -67,7 +67,7 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
     let path = relay_path(&node, "post");
     assert_eq!(std::fs::read(&path).unwrap(), source.as_bytes());
     let model = Relay::parse(&source).unwrap();
-    assert_eq!(model.id, "msn_example");
+    assert_eq!(model.id, "rel_example");
     assert_eq!(model.steps[0].seats[0].id, "seat_write");
     let layout = stored_layout(&node, "post").await;
     assert!(layout.cards.iter().any(|n| n.id == "fmn_write"));
@@ -98,7 +98,7 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
         .await
         .unwrap();
     assert_eq!(updated["rev"], 2);
-    assert_eq!(updated["changed"]["changed"], json!(["msn_example"]));
+    assert_eq!(updated["changed"]["changed"], json!(["rel_example"]));
     let current = std::fs::read(&path).unwrap();
     for unversioned in [source.clone(), source.replace("rev = 1\n", "")] {
         let error = node
@@ -131,7 +131,7 @@ step = [
     assert_eq!(
         preview["assigned_ids"],
         json!([
-            "msn_sample_draft",
+            "rel_sample_draft",
             "fmn_first_draft",
             "port_brief",
             "fmn_first_draft_2"

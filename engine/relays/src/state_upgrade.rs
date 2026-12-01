@@ -9,6 +9,10 @@
 //!
 //! Every step can run again after a stop part way: the old folder is
 //! renamed last, so a folder still named `missions` is upgraded once more.
+//! The worktrees to repair are written down before that rename and crossed
+//! off once repaired, so a stop between the two still repairs them on the
+//! next start. A worktree that will not repair stops the start, saying what
+//! to run.
 
 use std::fs;
 use std::io;
@@ -20,6 +24,9 @@ use crate::Error;
 const OLD: &str = "missions";
 const OLD_SUFFIX: &str = ".mission.toml";
 const NEW_SUFFIX: &str = ".relay.toml";
+/// In the new folder: the worktrees still to repair, one path per line,
+/// relative to the folder.
+const PENDING_REPAIR: &str = "worktree-repair.pending";
 
 /// Moves an older node folder's relay state into place; nothing to do when
 /// there is none. Two areas call this as they start, so it runs once at a
@@ -30,7 +37,9 @@ pub(crate) fn upgrade(node_dir: &Path) -> Result<(), Error> {
     let old = node_dir.join(OLD);
     let new = node_dir.join("relays");
     match fs::symlink_metadata(&old) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return repair_pending(&new);
+        }
         Err(error) => return Err(crate::error::io(error)),
         Ok(_) => {}
     }
@@ -47,9 +56,14 @@ pub(crate) fn upgrade(node_dir: &Path) -> Result<(), Error> {
     move_folder(node_dir, &old, &new).map_err(|error| {
         Error::new(
             "upgrade_failed",
-            format!("moving {} to {}: {error}", old.display(), new.display()),
+            format!(
+                "moving {} to {}: {error}; settle that and start the node again, which carries on where this stopped",
+                old.display(),
+                new.display()
+            ),
         )
-    })
+    })?;
+    repair_pending(&new)
 }
 
 fn move_folder(node_dir: &Path, old: &Path, new: &Path) -> io::Result<()> {
@@ -65,7 +79,16 @@ fn move_folder(node_dir: &Path, old: &Path, new: &Path) -> io::Result<()> {
     if renamed.is_dir() {
         for entry in fs::read_dir(&renamed)? {
             let name = entry?.file_name();
-            let Some(name) = name.to_str() else { continue };
+            let Some(name) = name.to_str() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} in {} is not a UTF-8 name; rename or remove it",
+                        name.to_string_lossy(),
+                        renamed.display()
+                    ),
+                ));
+            };
             if name.contains(OLD_SUFFIX) {
                 let to = renamed.join(name.replacen(OLD_SUFFIX, NEW_SUFFIX, 1));
                 refuse_existing(&to)?;
@@ -81,13 +104,45 @@ fn move_folder(node_dir: &Path, old: &Path, new: &Path) -> io::Result<()> {
             crate::ledger_migrate::replace_private(&file, &updated)?;
         }
     }
-    let worktrees = git_worktrees(old)?;
+    let mut pending = String::new();
+    for tree in git_worktrees(old)? {
+        let relative = tree.strip_prefix(old).unwrap_or(&tree);
+        let Some(relative) = relative.to_str() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a UTF-8 path; rename it", tree.display()),
+            ));
+        };
+        pending.push_str(relative);
+        pending.push('\n');
+    }
+    if !pending.is_empty() {
+        crate::ledger_migrate::replace_private(&old.join(PENDING_REPAIR), &pending)?;
+    }
     fs::rename(old, new)?;
     #[cfg(unix)]
     fs::File::open(node_dir)?.sync_all()?;
-    for tree in worktrees {
-        let moved = new.join(tree.strip_prefix(old).unwrap_or(&tree));
-        repair_worktree(&moved);
+    Ok(())
+}
+
+/// Repairs the worktrees a move left to repair, crossing each off as it
+/// is done; the first that will not repair stops the start.
+fn repair_pending(new: &Path) -> Result<(), Error> {
+    let list = new.join(PENDING_REPAIR);
+    let text = match fs::read_to_string(&list) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(crate::error::io)?,
+    };
+    let mut left: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    while let Some(tree) = left.first() {
+        repair_worktree(&new.join(tree))?;
+        left.remove(0);
+        let rest: String = left.iter().map(|line| format!("{line}\n")).collect();
+        if rest.is_empty() {
+            fs::remove_file(&list).map_err(crate::error::io)?;
+        } else {
+            crate::ledger_migrate::replace_private(&list, &rest).map_err(crate::error::io)?;
+        }
     }
     Ok(())
 }
@@ -99,7 +154,14 @@ fn merge(from: &Path, to: &Path) -> io::Result<()> {
         return fs::rename(from, to);
     }
     if !from.is_dir() || !to.is_dir() || fs::symlink_metadata(from)?.is_symlink() {
-        return refuse_existing(to);
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} and {} are both there; keep one of the two, remove the other",
+                from.display(),
+                to.display()
+            ),
+        ));
     }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -113,7 +175,10 @@ fn refuse_existing(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         _ => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("{} is already there", path.display()),
+            format!(
+                "{} is already there; keep one of the two, remove the other",
+                path.display()
+            ),
         )),
     }
 }
@@ -218,27 +283,26 @@ fn git_worktrees(old: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Tells the repository where its worktree now is. A run whose worktree
-/// cannot be repaired is named in the node's log, and only that run's
-/// workspace is affected.
-fn repair_worktree(tree: &Path) {
+/// Tells the repository where its worktree now is.
+fn repair_worktree(tree: &Path) -> Result<(), Error> {
     let repaired = std::process::Command::new("git")
         .arg("-C")
         .arg(tree)
         .args(["worktree", "repair"])
         .output();
-    match repaired {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => eprintln!(
-            "ahjo: git worktree repair in {} failed: {}",
+    let why = match repaired {
+        Ok(output) if output.status.success() => return Ok(()),
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        Err(error) => error.to_string(),
+    };
+    Err(Error::new(
+        "upgrade_failed",
+        format!(
+            "git worktree repair in {} failed: {why}; run `git -C {} worktree repair`, or remove the worktree with `git worktree prune` in its repository and the folder, then start the node again",
             tree.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-        Err(error) => eprintln!(
-            "ahjo: git worktree repair in {} failed: {error}",
             tree.display()
         ),
-    }
+    ))
 }
 
 #[cfg(test)]

@@ -63,8 +63,8 @@ pub struct Step {
     /// How the seats work together.
     pub formation: Formation,
     pub title: String,
-    /// The node the step runs on, `<device>/<environment>`; blank runs it on
-    /// the coordinator.
+    /// Where the step runs, `<node>/<environment>`; blank runs it on the
+    /// coordinator.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub node: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -139,7 +139,7 @@ impl Store {
             Err(error) => return Err(crate::error::io(error)),
         }
         doc["schema"] = value(ahjo_relay_model::RELAY_SCHEMA);
-        doc["id"] = value(id("msn")?);
+        doc["id"] = value(id("rel")?);
         doc["slug"] = value(slug);
         doc["title"] = value(if title.trim().is_empty() {
             slug

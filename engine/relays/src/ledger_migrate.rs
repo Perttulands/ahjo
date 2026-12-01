@@ -404,20 +404,27 @@ pub(crate) fn rename_relay_words(event: &mut Value, kind_field: &str) -> io::Res
     if data.get("mission").is_some_and(Value::is_boolean) {
         changed |= rename_json_field(data, "mission", "relay")?;
     }
-    if kind == "gate_kind_result" && data.get("kind").is_some_and(|kind| kind == "step") {
-        data.insert("kind".into(), Value::String("judge".into()));
-        changed = true;
+    if kind == "gate_kind_result" {
+        changed |= swap_kind(data, "step", "judge");
     }
     for field in ["grant", "limit"] {
-        if let Some(limit) = data.get_mut(field).and_then(Value::as_object_mut)
-            && limit.get("kind").is_some_and(|kind| kind == "rounds")
-        {
-            limit.insert("kind".into(), Value::String("attempts".into()));
-            changed = true;
+        if let Some(limit) = data.get_mut(field).and_then(Value::as_object_mut) {
+            changed |= swap_kind(limit, "rounds", "attempts");
         }
     }
     changed |= rename_judge(&mut *data)?;
     Ok(changed)
+}
+
+/// Sets `kind` to `new` where it is `old`; whether it did.
+fn swap_kind(fields: &mut Map<String, Value>, old: &str, new: &str) -> bool {
+    match fields.get_mut("kind") {
+        Some(kind) if kind == old => {
+            *kind = Value::String(new.into());
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A judge was the gate kind `step`: in evidence, wherever it is carried,
@@ -435,10 +442,7 @@ fn rename_judge(fields: &mut Map<String, Value>) -> io::Result<bool> {
         match value {
             Value::Array(items) if field == "evidence" => {
                 for item in items.iter_mut().filter_map(Value::as_object_mut) {
-                    if item.get("kind").is_some_and(|kind| kind == "step") {
-                        item.insert("kind".into(), Value::String("judge".into()));
-                        changed = true;
-                    }
+                    changed |= swap_kind(item, "step", "judge");
                 }
             }
             Value::Array(items) => {

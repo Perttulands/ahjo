@@ -86,7 +86,7 @@ impl Store {
                 } else {
                     &incoming.title
                 };
-                new_id("msn", name, &mut taken)
+                new_id("rel", name, &mut taken)
             };
             crate::write::set(doc.as_table_mut(), "id", value(id.clone()));
             used.insert(id.clone());

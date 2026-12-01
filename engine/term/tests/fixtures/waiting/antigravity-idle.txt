@@ -23,7 +23,7 @@
 [1m[34m  /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-more/eve[0m
 [1m[34m  n-longer-directory-name/file.rs[0m
 [1m[34m  and then 'The file[0m
-[1m[34m  /home/person/.cache/ahjo-dev/agy-harness/engine/relays/src/harness/transcri[0m
+[1m[34m  /home/person/.cache/ahjo-dev/agy-harness/engine/missions/src/harness/transcri[0m
 [1m[34m  pt/agy.rs[0m
 [1m[34m  holds it.'[0m
 
@@ -31,7 +31,7 @@
   /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-
   more/even-longer-directory-name/file.rs
   The file /home/person/.cache/ahjo-dev/agy-
-  harness/engine/relays/src/harness/transcript/agy.rs holds it.
+  harness/engine/missions/src/harness/transcript/agy.rs holds it.
 
 [90m────────────────────────────────────────────────────────────────────────────────
 [94m>[39m

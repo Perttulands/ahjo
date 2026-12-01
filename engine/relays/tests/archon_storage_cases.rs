@@ -36,7 +36,7 @@ fn create_relay_defaults_title_and_refuses_duplicate_without_clobber() {
     let edit = store.create_relay("poems", "", "agent:test").unwrap();
     assert_eq!(edit.relay.title, "poems");
     assert_eq!(edit.relay.rev, 1);
-    assert!(edit.relay.id.starts_with("msn_"));
+    assert!(edit.relay.id.starts_with("rel_"));
     let path = dir.0.join("relays/poems.relay.toml");
     let before = std::fs::read(&path).unwrap();
     assert_eq!(

@@ -14,15 +14,15 @@ text:
     + 78 lines (^t to expand)                                                                                                                                                                           
  
 • Explored
-  └ Search relay_history|relay history|"Unknown typed command in app
+  └ Search mission_history|mission history|"Unknown typed command in app
     Search Command::new\( in tests
     Search key.*(file|brain)|"(files|texts|transfer|folders|launch-flags)" in cli.rs
     + Show details                                                                                                                                                                                      
  
 • Ran rg -n 'call|fetch|/api|::Output' areas/scheduled/app/src/{page,state}.rs | head -75 …
-  └ areas/relays/node/tests/journey.rs:296:    assert_eq!(timed["status"], "waiting_human");
-    areas/relays/node/tests/journey.rs:384:    assert_eq!(finished["status"], "succeeded", "{finished}");
-    areas/relays/node/tests/journey.rs:422:    assert_eq!(block["status"], "blocked");
+  └ areas/missions/node/tests/journey.rs:296:    assert_eq!(timed["status"], "waiting_human");
+    areas/missions/node/tests/journey.rs:384:    assert_eq!(finished["status"], "succeeded", "{finished}");
+    areas/missions/node/tests/journey.rs:422:    assert_eq!(block["status"], "blocked");
     + 181 lines (^t to expand)                                                                                                                                                                          
  
 • Explored · 1 nonzero exit

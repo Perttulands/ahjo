@@ -25,7 +25,7 @@ ahjo relay apply post.toml
 
 Give a new relay its own `slug` and `id`, or omit its `id` to assign one. Keep the exported `rev` when editing an existing relay. If apply reports a conflict, export again and merge your edits into that copy. Apply saves drafts and reports validation. Fix the errors before using its run command. Reply to open notes before removing their cards. Over MCP, give `relay_apply` the TOML text in `document`.
 
-Relay files use schema 6 and layout files use schema 3. Existing relay files are upgraded when the node loads them. The relay file uses `[[input_card]]`, `[[step]]`, `[[gate]]`, `[[end]]`, `[[limit]]`, and `[[wire]]`. Each step specifies its formation as `solo`, `peer`, or `orchestrated`. A step nests `input`, `output`, and `seat` tables. Use saved ids in `from` and `to` as `card:port`, and give every card you connect an id. `ahjo relay export --json` uses the same keys.
+Relay files use schema 7 and layout files use schema 4. Existing relay files are upgraded when the node loads them. The relay file uses `[[input_card]]`, `[[step]]`, `[[gate]]`, `[[end]]`, `[[limit]]`, and `[[wire]]`. Each step specifies its formation as `solo`, `peer`, or `orchestrated`. A step nests `input`, `output`, and `seat` tables. Use saved ids in `from` and `to` as `card:port`, and give every card you connect an id. `ahjo relay export --json` uses the same keys.
 
 ### Individual changes
 
@@ -43,7 +43,7 @@ Declare inputs and outputs on the relay's Input card. With no declarations the r
 
 ## Gates
 
-Set a criterion and gate kinds in the relay file. A human-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1. Kinds execute in code, step, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the operator picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or a human, not a code check.
+Set a criterion and gate kinds in the relay file. A human-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1. Kinds execute in code, judge, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the operator picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or a human, not a code check.
 
 The runtime supplies each seat its output contract; a judge also returns a fenced verdict block containing `verdict` (`pass` or `fail`), `reason`, and `evidence`. Do not direct a seat by typing into its session. Use `ahjo run show <run-id> --evidence --seats` if a result fails to route.
 

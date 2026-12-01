@@ -147,28 +147,7 @@ fn upgrade_steps(relay: &mut dyn TableLike) -> Result<(), Error> {
             rename_field(step, "type", "formation")
         })?;
     }
-    if let Some(gates) = relay.get_mut("gate") {
-        for_table_array(gates, &mut |gate| {
-            if let Some(kinds) = gate.get_mut("kinds").and_then(Item::as_array_mut) {
-                let has_old = kinds.iter().any(|kind| kind.as_str() == Some("formation"));
-                let has_new = kinds.iter().any(|kind| kind.as_str() == Some("step"));
-                if has_old && has_new {
-                    return Err(Error::new(
-                        "invalid_definition_source",
-                        "gate kinds contain both formation and step",
-                    ));
-                }
-                for value in kinds.iter_mut() {
-                    if value.as_str() == Some("formation") {
-                        let decor = value.decor().clone();
-                        *value = Value::from("step");
-                        *value.decor_mut() = decor;
-                    }
-                }
-            }
-            Ok(())
-        })?;
-    }
+    rename_gate_kind(relay, "formation", "step")?;
     rename_field(relay, "formation", "step")
 }
 
@@ -301,28 +280,7 @@ fn upgrade_issue(relay: &mut dyn TableLike) -> Result<(), Error> {
 /// The words settled when missions became relays: a wire, a judge, a lead
 /// seat, the node a step runs on and a limit's attempts.
 fn upgrade_relay_words(relay: &mut dyn TableLike) -> Result<(), Error> {
-    if let Some(gates) = relay.get_mut("gate") {
-        for_table_array(gates, &mut |gate| {
-            if let Some(kinds) = gate.get_mut("kinds").and_then(Item::as_array_mut) {
-                if kinds.iter().any(|kind| kind.as_str() == Some("judge"))
-                    && kinds.iter().any(|kind| kind.as_str() == Some("step"))
-                {
-                    return Err(Error::new(
-                        "invalid_definition_source",
-                        "gate kinds contain both step and judge",
-                    ));
-                }
-                for value in kinds.iter_mut() {
-                    if value.as_str() == Some("step") {
-                        let decor = value.decor().clone();
-                        *value = Value::from("judge");
-                        *value.decor_mut() = decor;
-                    }
-                }
-            }
-            Ok(())
-        })?;
-    }
+    rename_gate_kind(relay, "step", "judge")?;
     if let Some(steps) = relay.get_mut("step") {
         for_table_array(steps, &mut |step| {
             rename_field(step, "environment", "node")?;
@@ -350,14 +308,42 @@ fn upgrade_notes_words(notes: &mut dyn TableLike) -> Result<(), Error> {
             if let Some(target) = entry.get_mut("target").and_then(Item::as_value_mut)
                 && target.as_str() == Some("mission")
             {
-                let decor = target.decor().clone();
-                *target = Value::from("relay");
-                *target.decor_mut() = decor;
+                replace_keeping_format(target, "relay");
             }
             Ok(())
         })?;
     }
     Ok(())
+}
+
+/// Renames a gate kind in every gate, refusing a gate that names both.
+fn rename_gate_kind(relay: &mut dyn TableLike, old: &str, new: &str) -> Result<(), Error> {
+    let Some(gates) = relay.get_mut("gate") else {
+        return Ok(());
+    };
+    for_table_array(gates, &mut |gate| {
+        let Some(kinds) = gate.get_mut("kinds").and_then(Item::as_array_mut) else {
+            return Ok(());
+        };
+        let named = |word: &str| kinds.iter().any(|kind| kind.as_str() == Some(word));
+        if named(old) && named(new) {
+            return Err(Error::new(
+                "invalid_definition_source",
+                format!("gate kinds contain both {old} and {new}"),
+            ));
+        }
+        for value in kinds.iter_mut().filter(|kind| kind.as_str() == Some(old)) {
+            replace_keeping_format(value, new);
+        }
+        Ok(())
+    })
+}
+
+/// Replaces a string value, keeping the comments and spacing around it.
+fn replace_keeping_format(value: &mut Value, new: &str) {
+    let decor = value.decor().clone();
+    *value = Value::from(new);
+    *value.decor_mut() = decor;
 }
 
 fn for_table_array(

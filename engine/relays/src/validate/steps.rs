@@ -15,7 +15,7 @@ pub fn valid_seat_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Whether `node` names a device and an environment kind.
+/// Whether `node` names a node and its environment, `<node>/<environment>`.
 pub fn valid_node(node: &str) -> bool {
     node.split_once('/').is_some_and(|(name, environment)| {
         !name.is_empty()
@@ -24,7 +24,7 @@ pub fn valid_node(node: &str) -> bool {
     })
 }
 
-/// A step's node names its device and the environment kind.
+/// A step's node names the node and its environment.
 pub fn node_findings(relay: &Relay) -> Vec<Finding> {
     relay
         .steps
@@ -35,7 +35,7 @@ pub fn node_findings(relay: &Relay) -> Vec<Finding> {
                 Code::UnknownNode,
                 &step.id,
                 format!(
-                    "step {:?} runs on {:?}; name a node as <device>/<linux|wsl|windows>, or clear it to run on the coordinator",
+                    "step {:?} runs on {:?}; name it as <node>/<linux|wsl|windows>, or clear it to run on the coordinator",
                     step.id, step.node
                 ),
             )

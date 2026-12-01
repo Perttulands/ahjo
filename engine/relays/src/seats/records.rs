@@ -33,7 +33,7 @@ pub struct Dispatch {
     /// A run owns this seat between dispatches. Older dispatches carried only keep.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_owned: bool,
-    /// The environment the seat runs on, `<device>/<environment>`; blank is
+    /// The environment the seat runs on, `<node>/<environment>`; blank is
     /// the coordinator's own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
