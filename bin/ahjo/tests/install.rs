@@ -345,6 +345,77 @@ async fn a_build_that_fails_its_health_check_is_rolled_back() {
     shows(&machine, "alpha", "kept-42").await;
 }
 
+/// A rollback to a build from before `/api/health` said its process takes
+/// that build on its version alone, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_to_a_build_that_does_not_say_its_process_says_it_took_its_version() {
+    let Some(tmux) = Server::start_in("ahjo-pidless") else {
+        return;
+    };
+    let machine = Machine::new(&tmux);
+    let first = machine.build("first");
+    succeeded(&machine.install(&first));
+    // The installed build becomes an older one: its node answers health
+    // with its version and status alone. The unit's process only waits; the
+    // test answers for it.
+    let stopped = Command::new(machine.dir.join("fakebin/systemctl"))
+        .args(["--user", "stop", &format!("{UNIT}.service")])
+        .env("FAKE_SYSTEMD", machine.dir.join("systemd"))
+        .env("FAKE_SYSTEMD_UNITS", machine.dir.join("units"))
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    write_script(
+        &machine.installed(),
+        format!("#!/bin/sh\ncase \"$1\" in serve) exec sleep 60 ;; esac\nexec {AHJO} \"$@\"\n"),
+    );
+    let older = tokio::net::TcpListener::bind(machine.listen).await.unwrap();
+    let answering = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let (mut stream, _) = older.accept().await.unwrap();
+            let mut asked = [0; 4096];
+            let _ = stream.read(&mut asked).await;
+            let body = format!(
+                "{{\"status\":\"ok\",\"version\":\"{}\"}}",
+                ahjo_node_kit::VERSION
+            );
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+
+    // A new build that cannot serve: the older one is put back.
+    let broken = machine.dir.join("builds/broken");
+    std::fs::create_dir(&broken).unwrap();
+    let broken = broken.join("ahjo");
+    write_script(
+        &broken,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in serve) echo 'broken build' >&2; exit 3 ;; esac\nexec {AHJO} \"$@\"\n"
+        ),
+    );
+    let out = machine.ahjo(
+        &first,
+        "upgrade",
+        &["--from", broken.to_str().unwrap(), "--timeout", "2"],
+    );
+    answering.abort();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "upgrade_failed", "{error}");
+    let message = error["error"]["message"].as_str().unwrap();
+    // The new build was not taken on its version: it says why.
+    assert!(message.contains("without its process"), "{message}");
+    assert!(
+        message.contains("(taken on its version alone: that build does not say its process)"),
+        "{message}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn install_is_idempotent_and_writes_the_expected_unit() {
     let Some(tmux) = Server::start_in("ahjo-install") else {
