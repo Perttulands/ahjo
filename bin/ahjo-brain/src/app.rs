@@ -903,7 +903,7 @@ impl BrainApp {
         let today = time::OffsetDateTime::now_utc().date().to_julian_day();
         let mut fresh: Vec<usize> = (0..corpus.pages.len())
             .filter(|&p| {
-                !corpus.pages[p].is_evidence()
+                lists_as_written(&corpus.pages[p])
                     && corpus.pages[p]
                         .updated
                         .is_some_and(|u| today - u < motion::FRESH_DAYS)
@@ -915,7 +915,7 @@ impl BrainApp {
             hues: Data::hues(&corpus, &t),
             recent: {
                 let mut r: Vec<usize> = (0..corpus.pages.len())
-                    .filter(|&p| !corpus.pages[p].is_evidence())
+                    .filter(|&p| lists_as_written(&corpus.pages[p]))
                     .collect();
                 r.sort_by_key(|&p| std::cmp::Reverse(corpus.pages[p].modified));
                 r.truncate(search::RECENT);
@@ -2950,17 +2950,55 @@ fn window_bounds(cx: &App) -> gpui::Bounds<gpui::Pixels> {
     }
 }
 
+/// Whether a page counts among what was written lately (Recent, the new
+/// page's glow): understanding, and the user's own notes, which are records
+/// everywhere else but are what he just wrote.
+fn lists_as_written(page: &corpus::Page) -> bool {
+    !page.is_evidence() || page.kind == front::KIND
+}
+
 #[cfg(test)]
 mod journey;
 
 #[cfg(test)]
 mod tests {
     use super::scene::name_lines;
-    use super::{Foot, REPLAY, foot, rail_beside_orbit, words_width};
+    use super::{Foot, REPLAY, foot, lists_as_written, rail_beside_orbit, words_width};
     use crate::arrange;
     use crate::corpus::parse;
     use crate::sky::{Placement, Rect, layout};
     use crate::tokens::{chrome, search};
+
+    #[test]
+    fn the_users_notes_are_listed_as_written_and_other_records_are_not() {
+        let corpus = crate::corpus::Corpus::new(vec![
+            parse(
+                "knowledge/_inbox/said.md",
+                "---\nkind: user-note\n---\n# Said\n",
+            ),
+            parse(
+                "evidence/user-notes/kept.md",
+                "---\nkind: user-note\n---\n# Kept\n",
+            ),
+            parse("knowledge/sky/found.md", "---\nkind: note\n---\n# Found\n"),
+            parse("evidence/desk/a1.md", "---\nkind: note\n---\n# A1\n"),
+            parse("evidence/sources/sky/s.md", "---\nkind: source\n---\n# S\n"),
+        ]);
+        let listed: Vec<&str> = corpus
+            .pages
+            .iter()
+            .filter(|p| lists_as_written(p))
+            .map(|p| p.slug.as_str())
+            .collect();
+        assert_eq!(listed, ["kept", "said", "found"]);
+        // Still records for the orbit's filter.
+        assert!(
+            corpus
+                .pages
+                .iter()
+                .all(|p| p.slug == "found" || p.is_evidence())
+        );
+    }
 
     /// The orbit of a page read, with its results beside it, in a window
     /// `w` by `h`: its ring's radius.
