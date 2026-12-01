@@ -15,11 +15,15 @@ pub(crate) const CONFLICT: &str = "folder_workspace_conflict";
 
 /// Why publishing an attempt failed. A run folder changed under the attempt
 /// blocks the run until those changes are undone, so the reason says so.
+/// Another path in the way (`AlreadyExists`) is a conflict too, without
+/// that hint.
 fn publish_error(attempt: &str, error: &io::Error) -> io::Error {
-    if error.kind() == io::ErrorKind::AlreadyExists {
+    if crate::folder_snapshot::folder_changed(error) {
         io::Error::other(format!(
             "{CONFLICT}: publishing {attempt}: {error}. Put the run folder back as the attempt found it, then resume the run"
         ))
+    } else if error.kind() == io::ErrorKind::AlreadyExists {
+        io::Error::other(format!("{CONFLICT}: publishing {attempt}: {error}"))
     } else {
         io::Error::other(format!(
             "folder_workspace_publish_failed: publishing {attempt}: {error}"

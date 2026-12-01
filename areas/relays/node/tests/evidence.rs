@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 struct Scripted;
+/// A run folder the judge changes behind the attempts' backs, when a test
+/// sets one: someone else editing it while the run goes on.
+static INTRUDE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 impl Executor for Scripted {
     fn execute_step(
         &self,
@@ -21,6 +24,9 @@ impl Executor for Scripted {
             .as_ref()
             .is_some_and(|b| b.goal.contains("alwaysfail"));
         let mut result = LabExecutor.execute_step(request, sink)?;
+        if judge && let Some(folder) = INTRUDE.lock().unwrap().as_ref() {
+            std::fs::write(folder.join(format!("edited-{attempt}")), "by someone else").unwrap();
+        }
         if judge {
             let text = if pick {
                 "```ahjo-pick\n{\"attempt\":2,\"reason\":\"best\",\"evidence\":[]}\n```"
@@ -253,5 +259,29 @@ async fn show_puts_a_spent_limit_and_its_resume_command_first() {
     assert_eq!(resumed["run"]["run_id"], id);
     let finished = cli(&node, &["wait", &id, "--until", "final", "--timeout", "10"]).await;
     assert_eq!(finished["status"], "succeeded", "{finished}");
+    node.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_folder_changed_under_an_attempt_blocks_with_its_resume_command() {
+    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
+        .await
+        .unwrap();
+    *INTRUDE.lock().unwrap() = Some(node.dir().to_owned());
+    let id = start(&node, relay(false)).await;
+    let waiting = cli(&node, &["wait", &id, "--timeout", "10"]).await;
+    assert_eq!(waiting["status"], "blocked", "{waiting}");
+    let shown = cli(&node, &["show", &id]).await;
+    assert_eq!(shown["state"]["block_code"], "folder_workspace_conflict");
+    let why = shown["why"].as_str().unwrap();
+    assert!(why.contains("edited-"), "{why}");
+    assert!(why.contains("then resume the run"), "{why}");
+    let address = format!("{}/", node.url());
+    assert_eq!(
+        shown["next"],
+        json!([format!("ahjo run resume --node {address} {id}")]),
+        "{shown}"
+    );
+    assert_eq!(waiting["next"], shown["next"]);
     node.stop().await;
 }

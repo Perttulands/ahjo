@@ -43,7 +43,7 @@ pub(crate) fn prepare(
         let saved = scan(baseline, &[])?;
         let changed = differences(&saved, &original);
         if !changed.is_empty() {
-            return Err(changed_error(&changed));
+            return Err(changed_error(&changed, Some(&list_beside(baseline))));
         }
         copy_entry(baseline, attempt, Path::new(""), &[])
     })();
@@ -68,7 +68,7 @@ pub(crate) fn snapshot(source: &Path, destination: &Path, excluded: &[PathBuf]) 
         copy_entry(&source, destination, Path::new(""), &excluded)?;
         let changed = differences(&scan(destination, &[])?, &scan(&source, &excluded)?);
         if !changed.is_empty() {
-            return Err(changed_error(&changed));
+            return Err(changed_error(&changed, Some(&list_beside(destination))));
         }
         Ok(())
     })();
@@ -136,7 +136,7 @@ fn publish_inner(
     } else if strict {
         let changed = differences(&initial, &scan(&source, &excluded)?);
         if !changed.is_empty() {
-            return Err(changed_error(&changed));
+            return Err(changed_error(&changed, Some(&list_beside(baseline))));
         }
     }
     excluded.push(scratch_relative);
@@ -157,7 +157,7 @@ fn publish_inner(
     if strict {
         let changed = differences(&initial, &actual);
         if !changed.is_empty() {
-            return Err(changed_error(&changed));
+            return Err(changed_error(&changed, Some(&list_beside(baseline))));
         }
     }
     fs::create_dir(&journal)?;
@@ -182,20 +182,20 @@ fn publish_inner(
         if !changed_attempt.is_empty() {
             return Err(io::Error::other(format!(
                 "selected attempt changed while preparing publication: {}",
-                paths_text(&changed_attempt)
+                paths_text(&changed_attempt, None)
             )));
         }
         let actual = scan(&source, &excluded)?;
         if strict {
             let changed = differences(&initial, &actual);
             if !changed.is_empty() {
-                return Err(changed_error(&changed));
+                return Err(changed_error(&changed, Some(&list_beside(baseline))));
             }
         }
         fs::create_dir(scratch.join("backup"))?;
         for (index, path) in operations.iter().enumerate() {
             if !subtree_has_expected(&source, path, &initial)? {
-                return Err(changed_error(std::slice::from_ref(path)));
+                return Err(changed_error(std::slice::from_ref(path), None));
             }
             record_progress(&journal, index + 1)?;
             replace(&source, &staged, &scratch.join("backup"), path, &initial)?;
@@ -341,17 +341,11 @@ fn recover(
         let moved_new = has_new && !staged_exists && (old_exists || !had_old);
         if moved_new && target_exists {
             if !subtree_matches(source, path, chosen)? {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("run folder changed during publication: {}", path.display()),
-                ));
+                return Err(changed_at(path));
             }
             crate::kept_copy::remove_tree(&target)?;
         } else if old_exists && target_exists {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("run folder changed during publication: {}", path.display()),
-            ));
+            return Err(changed_at(path));
         }
         if old_exists {
             fs::rename(old, target)?;
@@ -451,13 +445,13 @@ fn replace(
     if had_old {
         fs::rename(&target, &old)?;
         if !subtree_has_expected(backup, path, initial)? {
-            return Err(changed_error(std::slice::from_ref(&path.to_owned())));
+            return Err(changed_error(std::slice::from_ref(&path.to_owned()), None));
         }
     }
     if has_new {
         rename_new(&new, &target).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
-                changed_error(std::slice::from_ref(&path.to_owned()))
+                changed_error(std::slice::from_ref(&path.to_owned()), None)
             } else {
                 error
             }
@@ -576,32 +570,84 @@ fn differences(a: &BTreeMap<PathBuf, Entry>, b: &BTreeMap<PathBuf, Entry>) -> Ve
         .collect()
 }
 
-fn changed_error(changed: &[PathBuf]) -> io::Error {
+/// The run folder no longer is as an attempt found it: someone else changed
+/// the paths it names. Told apart from the publication's own failures by
+/// [`folder_changed`].
+#[derive(Debug)]
+struct FolderChanged(String);
+
+impl std::fmt::Display for FolderChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolderChanged {}
+
+/// Whether `error` says the run folder was changed under an attempt.
+pub(crate) fn folder_changed(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<FolderChanged>())
+}
+
+/// The run folder changed at `changed`. When they are more than an error
+/// names, all of them are written to `list`.
+fn changed_error(changed: &[PathBuf], list: Option<&Path>) -> io::Error {
     io::Error::new(
         io::ErrorKind::AlreadyExists,
-        format!(
+        FolderChanged(format!(
             "run folder changed since the attempt started: {}",
-            paths_text(changed)
-        ),
+            paths_text(changed, list)
+        )),
     )
+}
+
+fn changed_at(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        FolderChanged(format!(
+            "run folder changed during publication: {}",
+            path.display()
+        )),
+    )
+}
+
+/// Where every changed path is listed, beside an attempt's `snapshot`.
+fn list_beside(snapshot: &Path) -> PathBuf {
+    let name = snapshot.file_name().unwrap_or_default().to_string_lossy();
+    snapshot.with_file_name(format!("{name}.changed"))
 }
 
 /// How many changed paths an error names; a reason stays readable when a
 /// run folder holds thousands of changed files.
 const NAMED_PATHS: usize = 10;
 
-fn paths_text(paths: &[PathBuf]) -> String {
+/// The first paths, and with more of them their count and the file `list`
+/// they are all written to, one per line.
+fn paths_text(paths: &[PathBuf], list: Option<&Path>) -> String {
     let named = paths
         .iter()
         .take(NAMED_PATHS)
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    match paths.len() {
-        count if count > NAMED_PATHS => {
-            format!("{count} paths, {named} and {} more", count - NAMED_PATHS)
-        }
-        _ => named,
+    let count = paths.len();
+    if count <= NAMED_PATHS {
+        return named;
+    }
+    let more = count - NAMED_PATHS;
+    let every: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
+    match list.map(|list| (list, fs::write(list, every))) {
+        Some((list, Ok(()))) => format!(
+            "{count} paths, {named} and {more} more (all of them in {})",
+            list.display()
+        ),
+        Some((list, Err(error))) => format!(
+            "{count} paths, {named} and {more} more (listing them in {} failed: {error})",
+            list.display()
+        ),
+        None => format!("{count} paths, {named} and {more} more"),
     }
 }
 
@@ -745,12 +791,21 @@ mod tests {
         for n in 0..25 {
             fs::write(workspace.join(format!("new{n:02}")), "outside").unwrap();
         }
-        let reason = publish(&workspace, &attempt, &base, &[])
-            .unwrap_err()
-            .to_string();
+        let error = publish(&workspace, &attempt, &base, &[]).unwrap_err();
+        assert!(folder_changed(&error), "{error}");
+        let reason = error.to_string();
         assert!(reason.contains("25 paths, new00, "), "{reason}");
         assert!(reason.contains("new09 and 15 more"), "{reason}");
         assert!(!reason.contains("new10"), "{reason}");
+        // The rest are in a file the reason names.
+        let list = root.join("base.changed");
+        assert!(
+            reason.contains(&format!("all of them in {}", list.display())),
+            "{reason}"
+        );
+        let listed = fs::read_to_string(&list).unwrap();
+        assert_eq!(listed.lines().count(), 25);
+        assert_eq!(listed.lines().last(), Some("new24"));
         crate::kept_copy::remove_tree(&root).unwrap();
     }
 
@@ -821,6 +876,10 @@ mod tests {
         fs::write(collision.join("keep"), "user data").unwrap();
         let error = publish(&workspace, &attempt, &baseline, &[]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(
+            !folder_changed(&error),
+            "the publication's own path: {error}"
+        );
         assert_eq!(
             fs::read_to_string(collision.join("keep")).unwrap(),
             "user data"
