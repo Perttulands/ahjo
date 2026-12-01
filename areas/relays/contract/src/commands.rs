@@ -206,7 +206,10 @@ pub struct RelayRun {
     /// The input values as JSON, e.g. '{"topic":"fog"}'.
     #[serde(default)]
     pub inputs: BTreeMap<String, String>,
-    /// Run folder. Omit it for a fresh folder.
+    /// Run folder. Each step works in a copy of it in the node's state; the
+    /// step's changes, everything it left there, land in the folder when
+    /// the step ends, or once a gate passes or picks the attempt. A judge's
+    /// own files never land. Omit it for a fresh folder.
     pub cwd: Option<String>,
     pub issue: Option<String>,
     /// A configured repository. The run works in its own branch and worktree.
