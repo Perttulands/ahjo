@@ -175,7 +175,7 @@ impl Config {
         let mut runs = self
             .harnesses
             .iter()
-            .filter(|h| !h.command.is_empty() && program(&h.command).eq_ignore_ascii_case(name));
+            .filter(|h| runs_program(h).is_some_and(|p| p.eq_ignore_ascii_case(name)));
         match (runs.next(), runs.next()) {
             (Some(harness), None) => Some(harness),
             _ => None,
@@ -210,6 +210,19 @@ impl Config {
         ));
         json
     }
+}
+
+/// The program a harness runs: its command's, or the one a wrapper starts
+/// after `--` (`agy-account run auto -- agy`, which picks agy's account).
+fn runs_program(harness: &Harness) -> Option<&str> {
+    if harness.command.is_empty() {
+        return None;
+    }
+    let mut words = harness.flags.split_whitespace();
+    Some(match words.position(|w| w == "--").and(words.next()) {
+        Some(inner) => program(inner),
+        None => program(&harness.command),
+    })
 }
 
 /// A command's program name: no folder, no `.exe`.
@@ -609,7 +622,8 @@ mod tests {
             "harness claude-code claude --dangerously-skip-permissions\n\
              harness codex /usr/local/bin/codex\n\
              harness grok-build grok --always-approve\n\
-             harness grok-fast grok --fast\n",
+             harness grok-fast grok --fast\n\
+             harness antigravity agy-account run auto -- agy --dangerously-skip-permissions\n",
         )
         .unwrap();
         let id = |name| config.harness(name).map(|h| h.id.as_str());
@@ -623,6 +637,9 @@ mod tests {
         assert_eq!(id("shell"), Some("shell"));
         assert_eq!(id(""), None);
         assert_eq!(id("gemini"), None);
+        // A wrapper that starts the harness answers to the program it starts.
+        assert_eq!(id("agy"), Some("antigravity"));
+        assert_eq!(id("agy-account"), None);
     }
 
     #[test]
