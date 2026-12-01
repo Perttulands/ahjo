@@ -49,8 +49,6 @@ impl Coordinator {
         ) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, refusal));
         }
-        // What the run folder changed at belongs to this block only.
-        crate::run_folder::forget_changes(self, id)?;
         if let Some(event) = crate::run_worker::pending_finalization(self, id)? {
             let actor = if request.actor.is_empty() { crate::DEFAULT_ACTOR } else { &request.actor };
             self.append(id, RunEvent {
@@ -60,6 +58,8 @@ impl Coordinator {
                 data: serde_json::json!({"resumed_from_seq":events.last().map(|event| event.seq)}).as_object().unwrap().clone(),
                 ..Default::default()
             })?;
+            // What the run folder changed at belonged to the block it left.
+            crate::run_folder::forget_changes(self, id)?;
             crate::run_worker::finalize(
                 self,
                 id,
@@ -143,6 +143,8 @@ impl Coordinator {
                 ..Default::default()
             },
         )?;
+        // What the run folder changed at belonged to the block it left.
+        crate::run_folder::forget_changes(self, id)?;
         let start = RunStart {
             relay: projection.relay_slug,
             input_card_id: projection.input_card_id,

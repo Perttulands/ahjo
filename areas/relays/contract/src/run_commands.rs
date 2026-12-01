@@ -33,6 +33,9 @@ pub struct RunShow {
     pub relay: bool,
     /// Limit attempts and evidence to a step id.
     pub step: Option<String>,
+    /// Every path the run folder changed at, not only the first ten.
+    #[serde(default)]
+    pub changed_paths: bool,
 }
 
 /// Wait for a run to need its driver, end, or change.
@@ -146,8 +149,12 @@ pub struct RunShown {
     pub sent_back: Option<RunSendBack>,
     pub next: Vec<String>,
     pub state: RunState,
-    /// Every path the run folder changed at under the attempt, relative to
-    /// the folder, while the run is blocked on that change.
+    /// How many paths the run folder changed at under the attempt, while
+    /// the run is blocked on that change.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub changed_count: usize,
+    /// The first ten of them, relative to the folder; every one with
+    /// `--changed-paths`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_paths: Vec<String>,
     pub outputs: Vec<RunOutput>,
@@ -290,4 +297,8 @@ commands! {
     RunAbort => "run_abort", RunChanged;
     RunLand => "run_land", RunLanded;
     RunDelete => "run_delete", RunDeleted;
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }

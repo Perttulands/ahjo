@@ -287,12 +287,20 @@ async fn a_run_folder_changed_under_an_attempt_blocks_with_its_resume_command() 
     let address = format!("{}/", node.url());
     assert!(
         why.contains(&format!(
-            "`ahjo run show --node {address} {id}` lists all of them"
+            "`ahjo run show --node {address} {id} --changed-paths` lists all of them"
         )),
         "{why}"
     );
-    let changed = shown["changed_paths"].as_array().unwrap();
-    assert_eq!(changed.len(), 24, "{shown}");
+    // run show counts them and names the first ten; the flag lists all.
+    assert_eq!(shown["changed_count"], 24, "{shown}");
+    assert_eq!(
+        shown["changed_paths"].as_array().unwrap().len(),
+        10,
+        "{shown}"
+    );
+    let every = cli(&node, &["show", &id, "--changed-paths"]).await;
+    let changed = every["changed_paths"].as_array().unwrap();
+    assert_eq!(changed.len(), 24, "{every}");
     assert!(
         changed
             .iter()

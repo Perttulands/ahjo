@@ -46,23 +46,27 @@ fn copied(c: &Coordinator, id: &str, result: io::Result<()>) -> io::Result<()> {
 /// the error names only some of them. Any other error forgets an earlier
 /// list.
 fn listed(c: &Coordinator, id: &str, error: &io::Error) -> String {
-    let list = changed_list(c, id);
     let Some(paths) = crate::folder_snapshot::changed_paths(error) else {
-        let _ = fs::remove_file(&list);
-        return String::new();
+        return match forget_changes(c, id) {
+            Ok(()) => String::new(),
+            Err(error) => {
+                format!(" (forgetting the paths an earlier block listed failed: {error})")
+            }
+        };
     };
     let every: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
-    let kept = fs::create_dir_all(run_dir(c, id)).and_then(|()| fs::write(&list, every));
+    let kept =
+        fs::create_dir_all(run_dir(c, id)).and_then(|()| fs::write(changed_list(c, id), every));
     match kept {
-        _ if paths.len() <= crate::folder_snapshot::NAMED_PATHS => String::new(),
-        Ok(()) => format!(" (`ahjo run show {id}` lists all of them)"),
-        Err(error) => format!(" (keeping the whole list failed: {error})"),
+        Err(error) => format!(" (keeping the list of changed paths failed: {error})"),
+        Ok(()) if paths.len() <= crate::folder_snapshot::NAMED_PATHS => String::new(),
+        Ok(()) => format!(" (`ahjo run show {id} --changed-paths` lists all of them)"),
     }
 }
 
 /// Where the paths a run folder last changed at are kept.
 fn changed_list(c: &Coordinator, id: &str) -> PathBuf {
-    run_dir(c, id).join("changed")
+    run_dir(c, id).join("changed_paths")
 }
 
 /// Forgets the paths a run folder changed at, as the run goes on.
@@ -76,10 +80,12 @@ pub(crate) fn forget_changes(c: &Coordinator, id: &str) -> io::Result<()> {
 impl Coordinator {
     /// Every path the run folder changed at under the attempt that blocked
     /// run `id`, relative to the folder; empty when none did.
-    pub fn changed_paths(&self, id: &str) -> Vec<String> {
-        fs::read_to_string(changed_list(self, id))
-            .map(|list| list.lines().map(str::to_owned).collect())
-            .unwrap_or_default()
+    pub fn changed_paths(&self, id: &str) -> io::Result<Vec<String>> {
+        match fs::read_to_string(changed_list(self, id)) {
+            Ok(list) => Ok(list.lines().map(str::to_owned).collect()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 }
 
