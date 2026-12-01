@@ -789,6 +789,8 @@ fn legend(t: &Theme, paused: bool) -> Div {
     let item = |c: Hsla, hollow: bool, w: &'static str| {
         div()
             .flex()
+            .flex_none()
+            .whitespace_nowrap()
             .items_center()
             .gap(px(WEEK_AXIS_PAD))
             .child(
@@ -806,9 +808,12 @@ fn legend(t: &Theme, paused: bool) -> Div {
             )
             .child(w)
     };
+    // Where the week is narrow its words go on below, never cut off.
     div()
         .flex()
-        .gap(px(size::PAD))
+        .flex_wrap()
+        .gap_x(px(size::PAD))
+        .gap_y(px(size::HEAD_GAP))
         .pt(px(size::HEAD_GAP))
         .pl(px(WEEK_LABEL_W))
         .text_size(px(size::SMALL))
