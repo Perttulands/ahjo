@@ -2609,7 +2609,7 @@ fn read_markdown_json_text_binary_and_permission_error(cx: &mut TestAppContext) 
 fn create_rename_delete_and_diff_in_the_files_page(cx: &mut TestAppContext) {
     let root = ahjo_testkit::fresh_dir("files-act-finish");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(&root)
             .args(args)
             .output()
@@ -2987,7 +2987,7 @@ fn the_side_switches_views_and_hides(cx: &mut TestAppContext) {
 fn moving_through_many_files_keeps_tabs_places_and_marks(cx: &mut TestAppContext) {
     let root = ahjo_testkit::fresh_dir("files-many");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(&root)
             .args(args)
             .output()
@@ -3227,7 +3227,7 @@ fn moving_through_many_files_keeps_tabs_places_and_marks(cx: &mut TestAppContext
 fn repository(name: &str, files: &[(&str, &str)], changed: &[(&str, &str)]) -> std::path::PathBuf {
     let root = ahjo_testkit::fresh_dir(name);
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(&root)
             .args(args)
             .output()
@@ -3413,7 +3413,7 @@ fn a_staged_rename_has_one_changes_row_and_both_paths_say_where_it_moved(cx: &mu
     let root = repository("files-renamed", &[("old/before.rs", "fn demo() {}\n")], &[]);
     let old = root.join("old/before.rs").to_string_lossy().into_owned();
     assert!(
-        std::process::Command::new("git")
+        ahjo_testkit::git()
             .current_dir(&root)
             .args(["mv", "old/before.rs", "after.rs"])
             .status()

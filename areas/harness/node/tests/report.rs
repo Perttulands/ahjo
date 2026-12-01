@@ -7,7 +7,6 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ahjo_harness::{Fetch, Home, gather};
@@ -27,7 +26,7 @@ impl Drop for Scratch {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = ahjo_testkit::git()
         .arg("-C")
         .arg(dir)
         .args(args)

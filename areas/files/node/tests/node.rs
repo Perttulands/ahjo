@@ -308,7 +308,7 @@ async fn file_diff_command_matches_cli_and_prints_unified_lines() {
     let repo = root.join("repo");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(&repo)
             .args(args)
             .output()

@@ -266,7 +266,7 @@ fn completed_dispatch_without_evidence_requires_reattach_or_redispatch() {
 #[test]
 fn failed_publication_at_startup_blocks_only_the_affected_run() {
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(dir)
             .args(args)
             .output()
@@ -343,7 +343,7 @@ fn shutdown_deadline_covers_a_stalled_git_publication() {
         let checkout = dir.join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = ahjo_testkit::git()
                 .current_dir(&checkout)
                 .args(args)
                 .output()
@@ -1802,7 +1802,7 @@ fn completion_for_another_run_never_completes_a_dispatch() {
 #[test]
 fn repository_runs_isolate_commit_and_land() {
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = ahjo_testkit::git()
             .current_dir(dir)
             .args(args)
             .output()
@@ -1930,7 +1930,7 @@ fn repository_runs_isolate_commit_and_land() {
 fn recovery_publishes_an_output_recorded_before_its_commit() {
     use sha2::{Digest, Sha256};
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
+        let out = ahjo_testkit::git()
             .current_dir(dir)
             .args(args)
             .output()

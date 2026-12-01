@@ -409,7 +409,7 @@ async fn says_what_is_missing() {
 
 /// Runs git in `dir` as the Librarian, who writes the corpus between edits.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = ahjo_testkit::git()
         .current_dir(dir)
         .args([
             "-c",

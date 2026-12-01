@@ -53,6 +53,29 @@ pub fn fresh_dir(label: &str) -> PathBuf {
     }
 }
 
+/// The XDG folders a test gives a home of its own, each under it.
+pub(crate) const XDG: [(&str, &str); 4] = [
+    ("XDG_CONFIG_HOME", ".config"),
+    ("XDG_DATA_HOME", ".local/share"),
+    ("XDG_STATE_HOME", ".local/state"),
+    ("XDG_CACHE_HOME", ".cache"),
+];
+
+/// `git` as a test runs it: reading no config of the user's or the
+/// machine's, and committing as a test author.
+pub fn git() -> std::process::Command {
+    let mut git = std::process::Command::new("git");
+    git.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ]);
+    git
+}
+
 /// Makes `home` the process's home: `HOME` (and `USERPROFILE`) and the XDG
 /// folders under it, made if missing, so whatever the test runs, in this
 /// process or a child, reads and writes there and never in the user's
@@ -60,12 +83,7 @@ pub fn fresh_dir(label: &str) -> PathBuf {
 /// may still compile. Each node a test starts calls it with its own home;
 /// the latest one started is the process's.
 pub fn home(home: &Path) {
-    let xdg = [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_STATE_HOME", ".local/state"),
-        ("XDG_CACHE_HOME", ".cache"),
-    ];
+    let xdg = XDG;
     for (_, dir) in xdg {
         std::fs::create_dir_all(home.join(dir))
             .unwrap_or_else(|error| panic!("making {}: {error}", home.join(dir).display()));
@@ -88,6 +106,8 @@ pub fn home(home: &Path) {
         }
         std::env::set_var("HOME", home);
         std::env::set_var("USERPROFILE", home);
+        // Git reads its global config from the home; not the machine's.
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         for (name, dir) in xdg {
             std::env::set_var(name, home.join(dir));
         }

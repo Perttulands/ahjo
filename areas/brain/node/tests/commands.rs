@@ -5,7 +5,7 @@ use serde_json::json;
 use std::path::Path;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = ahjo_testkit::git()
         .arg("-C")
         .arg(dir)
         .args(args)

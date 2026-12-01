@@ -60,6 +60,15 @@ impl Server {
         std::fs::write(dir.join("inputrc"), "set enable-bracketed-paste on\n").unwrap();
         std::fs::create_dir(dir.join(HOME)).unwrap();
         write_script(&dir.join(SHELL), PLAIN_SHELL);
+        // A node or engine this test starts may start the server itself,
+        // with the process's environment: that home is a test's own too.
+        let own = std::env::var_os("HOME").is_some_and(|home| {
+            let home = Path::new(&home);
+            home.starts_with(std::env::temp_dir()) && home.is_dir()
+        });
+        if !own {
+            crate::home(&dir.join("process-home"));
+        }
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         Some(Server { name, dir })
     }
@@ -88,11 +97,16 @@ impl Server {
             .arg(self.socket_path())
             .env_remove("TMUX")
             // A server keeps the environment it started with for every
-            // shell it runs: what one writes under `~`, such as its
-            // history, stays in this server's folder (ahjo-4c6).
+            // shell it runs: what one writes under `~` or the XDG folders,
+            // such as its history, stays in this server's folder
+            // (ahjo-4c6).
             .env("HOME", self.dir.join(HOME))
+            .env_remove("HISTFILE")
             .env("SHELL", self.dir.join(SHELL))
             .env("PATH", stubbed_path(&self.dir.join("no-harness")));
+        for (name, under) in crate::XDG {
+            command.env(name, self.dir.join(HOME).join(under));
+        }
         command
     }
 
@@ -210,6 +224,29 @@ impl Server {
     /// exited and nothing listens on its socket. The socket is in this test's
     /// private directory, so whatever answers there is this test's; it is
     /// stopped by its process id.
+    /// Whether its shells had a home of a test's own, whoever started it:
+    /// this server (its own folder) or a node the test started (the
+    /// process's test home, [`crate::home`]). A server started with the
+    /// home of the user running the tests fails the test (ahjo-4c6).
+    fn homed(&self) -> Result<(), String> {
+        let output = self
+            .command()
+            .args(["show-environment", "-g"])
+            .output()
+            .map_err(|e| format!("running tmux: {e}"))?;
+        let environment = String::from_utf8_lossy(&output.stdout);
+        let temp = std::env::temp_dir();
+        for (name, value) in environment.lines().filter_map(|l| l.split_once('=')) {
+            let checked = name == "HOME" || crate::XDG.iter().any(|(xdg, _)| *xdg == name);
+            if checked && !Path::new(value).starts_with(&temp) {
+                return Err(format!(
+                    "its shells had {name}={value}, outside the test's folders: start it with Server::command or after the node that sets the test's home"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn stop(&self) -> Result<(), String> {
         let deadline = Instant::now() + crate::timeout(Duration::from_secs(10));
         let pid = loop {
@@ -235,6 +272,7 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        let homed = self.homed();
         // SAFETY: kill(2) only sends a signal; the pid is this test's server.
         if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
             let error = std::io::Error::last_os_error();
@@ -267,7 +305,7 @@ impl Server {
                         Some(libc::ECONNREFUSED | libc::ENOENT)
                     ) =>
                 {
-                    return Ok(());
+                    return homed;
                 }
                 Err(error) => return Err(format!("reaching its socket: {error}")),
                 Ok(_) if Instant::now() > deadline => {
@@ -558,9 +596,6 @@ mod tests {
                 .filter(|contents| !contents.is_empty())
         })
         .await;
-        assert!(
-            Path::new(&home).starts_with(server.dir()),
-            "a test's shell has the home {home}"
-        );
+        assert_eq!(Path::new(&home), server.dir().join(HOME));
     }
 }

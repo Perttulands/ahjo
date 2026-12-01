@@ -31,7 +31,7 @@ impl Drop for Scratch {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = ahjo_testkit::git()
         .current_dir(dir)
         .args(args)
         .output()

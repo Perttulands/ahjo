@@ -3,7 +3,7 @@ use ahjo_node_kit::{NodeClient, NodeError};
 use ahjo_testkit::{fresh_dir, node::Node};
 use axum::{Json, http::Method, routing::post};
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 struct Corpus(PathBuf);
 impl Corpus {
@@ -21,7 +21,7 @@ impl Corpus {
         corpus
     }
     fn git(&self, args: &[&str]) {
-        let output = Command::new("git")
+        let output = ahjo_testkit::git()
             .arg("-C")
             .arg(&self.0)
             .args(args)

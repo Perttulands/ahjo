@@ -359,7 +359,7 @@ fn a_move_stopped_part_way_finishes_on_the_next_start() {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = ahjo_testkit::git()
         .arg("-C")
         .arg(dir)
         .args(args)

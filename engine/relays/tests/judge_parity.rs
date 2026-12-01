@@ -503,7 +503,7 @@ fn concurrent_judge_and_step_publish_only_their_own_files() {
         }
     }
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .current_dir(dir)
             .args(args)
             .output()

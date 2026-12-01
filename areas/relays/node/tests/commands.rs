@@ -817,7 +817,7 @@ async fn gate_and_abort_commands_act_on_pending_runs() {
 async fn a_repository_run_can_be_landed() {
     let root = ahjo_testkit::fresh_dir("relay-checkout");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = ahjo_testkit::git()
             .arg("-C")
             .arg(&root)
             .args(args)

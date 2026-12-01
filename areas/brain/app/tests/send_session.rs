@@ -30,7 +30,7 @@ fn start() -> Option<Served<()>> {
             &["add", "."],
             &["commit", "-qm", "Fixture"],
         ] {
-            let done = std::process::Command::new("git")
+            let done = ahjo_testkit::git()
                 .arg("-C")
                 .arg(&corpus)
                 .args(args)

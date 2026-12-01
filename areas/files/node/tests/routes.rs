@@ -367,13 +367,12 @@ async fn find_and_content_search_report_an_unreadable_chosen_folder() {
 
 #[tokio::test]
 async fn diff_reports_head_changes_no_repository_and_git_errors() {
-    use std::process::Command;
     let scratch = Scratch::new("diff");
     let repo = scratch.0.join("repo");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
         assert!(
-            Command::new("git")
+            ahjo_testkit::git()
                 .current_dir(&repo)
                 .args(args)
                 .status()
@@ -435,13 +434,12 @@ async fn diff_reports_head_changes_no_repository_and_git_errors() {
 
 #[tokio::test]
 async fn status_names_every_file_that_differs_from_head_and_a_whole_diff_has_every_line() {
-    use std::process::Command;
     let scratch = Scratch::new("status");
     let repo = scratch.0.join("repo");
     std::fs::create_dir_all(repo.join("docs")).unwrap();
     let git = |args: &[&str]| {
         assert!(
-            Command::new("git")
+            ahjo_testkit::git()
                 .current_dir(&repo)
                 .args(args)
                 .status()

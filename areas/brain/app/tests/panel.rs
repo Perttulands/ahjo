@@ -25,7 +25,7 @@ fn start() -> Served<()> {
         .unwrap();
         std::fs::write(corpus.join("notes/second.md"), "# Second\n\nLinked page.\n").unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = ahjo_testkit::git()
                 .arg("-C")
                 .arg(&corpus)
                 .args(args)

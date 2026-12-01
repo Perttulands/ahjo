@@ -2,7 +2,6 @@ use ahjo_relay_engine::Workspaces;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 struct Scratch(PathBuf);
@@ -46,7 +45,7 @@ impl Drop for Scratch {
     }
 }
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = ahjo_testkit::git()
         .current_dir(repo)
         .args(args)
         .output()
