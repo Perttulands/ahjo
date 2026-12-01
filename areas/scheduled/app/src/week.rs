@@ -695,22 +695,30 @@ pub struct Placed {
 
 /// Now's name stands after its line, or before it where the next day's
 /// name would be under it. A day's name that would run into now's,
-/// whichever side of its line now's stands, is left out.
+/// whichever side of its line now's stands, or into the day's name before
+/// it, is left out.
 pub fn place(at: f32, names: &[(f32, String)], room: &AxisRoom) -> Placed {
     let pixels = |share: f32| share * room.width;
     let crowded = names
         .iter()
         .any(|(f, _)| *f > at && pixels(f - at) < room.now);
-    let covered = names
-        .iter()
-        .enumerate()
-        .filter(|(i, (f, _))| {
-            let day = room.days.get(*i).copied().unwrap_or(0.);
-            let reach = if crowded { room.now + day } else { day };
-            *f <= at && pixels(at - f) < reach
-        })
-        .map(|(i, _)| i)
-        .collect();
+    let now_at = pixels(at);
+    let (now_from, now_to) = if crowded {
+        (now_at - room.now, now_at)
+    } else {
+        (now_at, now_at + room.now)
+    };
+    let mut covered = Vec::new();
+    let mut shown_to = f32::NEG_INFINITY;
+    for (i, (f, _)) in names.iter().enumerate() {
+        let from = pixels(*f);
+        let to = from + room.days.get(i).copied().unwrap_or(0.);
+        if (from < now_to && to > now_from) || from < shown_to {
+            covered.push(i);
+        } else {
+            shown_to = to;
+        }
+    }
     Placed { crowded, covered }
 }
 
@@ -956,5 +964,18 @@ mod tests {
         );
         let early = (1. + 1. / 24.) * day;
         assert_eq!(place(early, &names, &room(1000.)).covered, vec![0]);
+    }
+
+    #[test]
+    fn a_narrow_axis_leaves_out_the_days_names_that_would_run_into_the_one_before() {
+        let (at, names) = evening();
+        let placed = place(at, &names, &room(150.));
+        assert_eq!(
+            placed,
+            Placed {
+                crowded: true,
+                covered: vec![0, 2]
+            }
+        );
     }
 }
