@@ -72,13 +72,16 @@ pub fn working(harness: Harness, screen: &Screen) -> bool {
     if harness == Harness::Grok {
         return rows.iter().any(|line| working_line(Harness::Grok, line));
     }
-    // Antigravity says so in its footer, under the composer.
+    // Antigravity says so in its footer, under the composer's closing rule.
+    // A narrow pane may put the footer's right-hand label on a row of its own.
     if harness == Harness::Antigravity {
-        return rows
+        let footer = rows
             .iter()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .is_some_and(|line| working_line(Harness::Antigravity, line));
+            .rposition(|line| plain_rule(line))
+            .map_or(0, |i| i + 1);
+        return rows[footer..]
+            .iter()
+            .any(|line| working_line(Harness::Antigravity, line));
     }
     let status = prompt_row(harness, &rows)
         .and_then(|row| status_above(&rows, row))
@@ -566,6 +569,13 @@ mod tests {
         assert!(working(Harness::Antigravity, &busy));
         assert!(!ready(Harness::Antigravity, &busy));
         assert!(!input_clear(Harness::Antigravity, &busy));
+        // A narrow pane: the model label below the hint is not the status.
+        let rule = "─".repeat(40);
+        let narrow = screen(&format!(
+            "{rule}\n>\n{rule}\nesc to cancel\nauto · Gemini 4 Hydrogen · low"
+        ));
+        assert!(working(Harness::Antigravity, &narrow));
+        assert!(!ready(Harness::Antigravity, &narrow));
         let trust = fixture("antigravity-trust.txt");
         assert!(trust_dialog(Harness::Antigravity, &trust));
         assert!(!ready(Harness::Antigravity, &trust));
