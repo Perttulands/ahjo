@@ -84,6 +84,11 @@ fn other(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
 }
 
 static FAKE: Mutex<Option<Arc<FakeSessions>>> = Mutex::new(None);
+/// These tests share `FAKE`, `RELEASE`, `WATCHES` and `FAIL_GATE_READ`, so
+/// they take turns: under `cargo test` they run as threads of one process,
+/// and a second test would replace the first one's fakes and channel.
+/// (nextest gives each test its own process.)
+static TURN: Mutex<()> = Mutex::new(());
 static RELEASE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
 struct FakeSeatLab {
     runtime: tokio::runtime::Handle,
@@ -178,6 +183,7 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
 fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     cx: &mut TestAppContext,
 ) {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (release, receiver) = mpsc::channel();
     *RELEASE.lock().unwrap() = Some(receiver);
     let running = start(false);
@@ -675,6 +681,7 @@ fn assert_missing_input_visible(
 
 #[gpui::test]
 fn missing_start_inputs_are_visible_and_the_draft_survives(cx: &mut TestAppContext) {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (release, receiver) = mpsc::channel();
     *RELEASE.lock().unwrap() = Some(receiver);
     let running = start(true);
