@@ -1,0 +1,379 @@
+//! Reads each harness's quota from the harness's own sources, only when
+//! asked: Claude from its account's usage, Codex from the newest
+//! `rate_limits` its sessions wrote, agy from `agy-account list --json`,
+//! which keeps its own fifteen-minute cache. Nothing here runs on a timer.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime};
+
+use ahjo_harness_contract::quota::{Account, Quota, Quotas, Window};
+use serde::Deserialize;
+use serde_json::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+
+use crate::home::Home;
+use crate::run;
+
+/// The harnesses read when the node's config names none.
+pub const DEFAULT: [&str; 3] = ["claude", "codex", "agy"];
+
+/// Claude's account usage, as Claude Code's `/usage` reads it.
+const CLAUDE_USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
+const CLAUDE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A fresh agy reading starts agy once per account, half a minute each.
+const AGY_TIMEOUT: Duration = Duration::from_secs(240);
+/// How much of a Codex session's end is searched for its last reading.
+const CODEX_TAIL: u64 = 1 << 20;
+
+pub async fn read(home: &Home, harnesses: &[String]) -> Quotas {
+    // Few harnesses, and agy's reading outlasts the others together.
+    let mut read = Vec::with_capacity(harnesses.len());
+    for harness in harnesses {
+        let quota = match harness.as_str() {
+            "claude" => claude(home).await,
+            "codex" => codex(home, now()).await,
+            "agy" => agy(home).await,
+            other => Err(format!("no quota source for {other}")),
+        };
+        let mut quota = quota.unwrap_or_else(|error| Quota {
+            error: Some(error),
+            ..Quota::default()
+        });
+        quota.harness = harness.clone();
+        read.push(quota);
+    }
+    Quotas { harnesses: read }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn rfc3339(text: &str) -> Option<i64> {
+    OffsetDateTime::parse(text, &Rfc3339)
+        .ok()
+        .map(OffsetDateTime::unix_timestamp)
+}
+
+/// A window from the percent used, as Claude and Codex give it.
+fn used(percent: f64, resets_at: Option<i64>) -> Window {
+    Window {
+        left: (100.0 - percent).clamp(0.0, 100.0),
+        resets_at,
+    }
+}
+
+async fn claude(home: &Home) -> Result<Quota, String> {
+    let credentials = home.dir.join(".claude").join(".credentials.json");
+    let text = tokio::fs::read_to_string(&credentials)
+        .await
+        .map_err(|e| format!("no Claude sign-in at {}: {e}", home.show(&credentials)))?;
+    let token = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| {
+            v["claudeAiOauth"]["accessToken"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| format!("{} holds no Claude sign-in", home.show(&credentials)))?;
+    let curl = home
+        .which("curl")
+        .ok_or_else(|| "curl is not installed".to_string())?;
+    // The token goes in on stdin, never on the command line.
+    let config = format!(
+        "url = \"{CLAUDE_USAGE}\"\nheader = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\n"
+    );
+    let mut command = run::command(home, &curl);
+    command
+        .args(["--silent", "--show-error", "--config", "-"])
+        .stdin(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("curl: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(config.as_bytes())
+            .await
+            .map_err(|e| format!("curl: {e}"))?;
+    }
+    let output = tokio::time::timeout(CLAUDE_TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| "Claude's usage did not answer in 20 s".to_string())?
+        .map_err(|e| format!("curl: {e}"))?;
+    let body = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    claude_usage(&body, now())
+}
+
+fn claude_usage(body: &str, now: i64) -> Result<Quota, String> {
+    #[derive(Deserialize)]
+    struct Used {
+        utilization: f64,
+        resets_at: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Usage {
+        five_hour: Option<Used>,
+        seven_day: Option<Used>,
+    }
+    let usage: Usage = serde_json::from_str(body).map_err(|_| {
+        let short: String = body.chars().take(200).collect();
+        format!("Claude's usage did not read: {short}")
+    })?;
+    let window = |u: Used| used(u.utilization, u.resets_at.as_deref().and_then(rfc3339));
+    if usage.seven_day.is_none() {
+        let short: String = body.chars().take(200).collect();
+        return Err(format!("Claude's usage has no weekly window: {short}"));
+    }
+    Ok(Quota {
+        week: usage.seven_day.map(window),
+        five_hours: usage.five_hour.map(window),
+        read_at: Some(now),
+        ..Quota::default()
+    })
+}
+
+/// The newest reading any Codex session wrote. A window whose reset has
+/// passed since is full again.
+async fn codex(home: &Home, now: i64) -> Result<Quota, String> {
+    let sessions = home.dir.join(".codex").join("sessions");
+    let file = newest_session(&sessions)
+        .await
+        .ok_or_else(|| format!("no Codex sessions in {}", home.show(&sessions)))?;
+    let tail = read_tail(&file)
+        .await
+        .map_err(|e| format!("{}: {e}", home.show(&file)))?;
+    let line = tail
+        .lines()
+        .rev()
+        .filter(|line| line.contains("\"rate_limits\""))
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            v["payload"]["rate_limits"].is_object().then_some(v)
+        })
+        .ok_or_else(|| "Codex's newest session holds no quota reading".to_string())?;
+    let limits = &line["payload"]["rate_limits"];
+    let mut quota = Quota {
+        read_at: line["timestamp"].as_str().and_then(rfc3339),
+        ..Quota::default()
+    };
+    for key in ["primary", "secondary"] {
+        let w = &limits[key];
+        let (Some(percent), Some(minutes)) =
+            (w["used_percent"].as_f64(), w["window_minutes"].as_i64())
+        else {
+            continue;
+        };
+        let resets_at = w["resets_at"].as_i64();
+        let window = if resets_at.is_some_and(|at| at <= now) {
+            Window {
+                left: 100.0,
+                resets_at: None,
+            }
+        } else {
+            used(percent, resets_at)
+        };
+        if minutes >= 24 * 60 {
+            quota.week = Some(window);
+        } else {
+            quota.five_hours = Some(window);
+        }
+    }
+    Ok(quota)
+}
+
+/// The session file written last, in the two newest day folders
+/// (`sessions/<year>/<month>/<day>/*.jsonl`).
+async fn newest_session(root: &Path) -> Option<PathBuf> {
+    let mut days = Vec::new();
+    for year in sorted_dirs(root).await.into_iter().rev() {
+        for month in sorted_dirs(&year).await.into_iter().rev() {
+            for day in sorted_dirs(&month).await.into_iter().rev() {
+                days.push(day);
+                if days.len() == 2 {
+                    break;
+                }
+            }
+            if days.len() == 2 {
+                break;
+            }
+        }
+        if days.len() == 2 {
+            break;
+        }
+    }
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    for day in days {
+        let Ok(mut entries) = tokio::fs::read_dir(&day).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let Ok(modified) = entry.metadata().await.and_then(|m| m.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(at, _)| modified > *at) {
+                newest = Some((modified, path));
+            }
+        }
+    }
+    newest.map(|(_, path)| path)
+}
+
+async fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if entry.file_type().await.is_ok_and(|t| t.is_dir()) {
+                out.push(entry.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+async fn read_tail(file: &Path) -> std::io::Result<String> {
+    let mut f = tokio::fs::File::open(file).await?;
+    let len = f.metadata().await?.len();
+    let start = len.saturating_sub(CODEX_TAIL);
+    f.seek(std::io::SeekFrom::Start(start)).await?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).await?;
+    let text = String::from_utf8_lossy(&bytes);
+    // A tail cut mid-line starts at the next whole line.
+    Ok(if start > 0 {
+        text.split_once('\n')
+            .map_or("", |(_, rest)| rest)
+            .to_owned()
+    } else {
+        text.into_owned()
+    })
+}
+
+async fn agy(home: &Home) -> Result<Quota, String> {
+    let program = home
+        .which("agy-account")
+        .ok_or_else(|| "agy-account is not installed".to_string())?;
+    let mut command = run::command(home, &program);
+    command.args(["list", "--json"]);
+    let output = tokio::time::timeout(AGY_TIMEOUT, command.output())
+        .await
+        .map_err(|_| "agy-account did not answer in 4 min".to_string())?
+        .map_err(|e| format!("agy-account: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "agy-account: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    agy_accounts(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn agy_accounts(json: &str) -> Result<Quota, String> {
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+        left: Option<f64>,
+        reset: Option<String>,
+        at: Option<f64>,
+        #[serde(rename = "for")]
+        kept_for: Option<String>,
+        error: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct List {
+        accounts: Vec<Listed>,
+    }
+    let list: List =
+        serde_json::from_str(json).map_err(|e| format!("agy-account's list did not read: {e}"))?;
+    let mut quota = Quota::default();
+    let (mut sum, mut counted, mut first_reset, mut oldest) = (0.0, 0, None::<i64>, None::<i64>);
+    for listed in list.accounts {
+        let week = listed.left.map(|left| Window {
+            left,
+            resets_at: listed.reset.as_deref().and_then(rfc3339),
+        });
+        if let (Some(w), None) = (week, &listed.kept_for) {
+            sum += w.left;
+            counted += 1;
+            if let Some(at) = w.resets_at {
+                first_reset = Some(first_reset.map_or(at, |r| r.min(at)));
+            }
+            if let Some(at) = listed.at {
+                let at = at as i64;
+                oldest = Some(oldest.map_or(at, |o| o.min(at)));
+            }
+        }
+        quota.accounts.push(Account {
+            name: listed.name,
+            week,
+            kept_for: listed.kept_for,
+            error: listed.error,
+        });
+    }
+    if counted == 0 {
+        return Err("no agy account answered with its quota".into());
+    }
+    quota.week = Some(Window {
+        left: sum / counted as f64,
+        resets_at: first_reset,
+    });
+    quota.read_at = oldest;
+    Ok(quota)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_says_what_is_used_and_the_quota_is_what_is_left() {
+        let quota = claude_usage(
+            r#"{"five_hour":{"utilization":4.0,"resets_at":"2026-12-01T22:29:59.830988+00:00"},
+                "seven_day":{"utilization":92.0,"resets_at":"2026-12-02T16:59:59+00:00"},"other":null}"#,
+            7,
+        )
+        .unwrap();
+        assert_eq!(quota.week.unwrap().left, 8.0);
+        assert_eq!(quota.week.unwrap().resets_at, Some(1_796_230_799));
+        assert_eq!(quota.five_hours.unwrap().left, 96.0);
+        assert_eq!(quota.read_at, Some(7));
+    }
+
+    #[test]
+    fn claude_refusing_says_why() {
+        let error = claude_usage(r#"{"error":{"type":"authentication_error"}}"#, 0).unwrap_err();
+        assert!(error.contains("authentication_error"), "{error}");
+    }
+
+    #[test]
+    fn agy_counts_every_account_but_one_kept_for_another_use() {
+        let quota = agy_accounts(
+            r#"{"accounts":[
+              {"name":"main","left":51,"reset":"2026-12-08T11:36:24Z","at":100.5},
+              {"name":"tavern","left":50,"reset":"2026-12-08T12:42:51Z","at":90,"for":"tavern"},
+              {"name":"three","left":3,"reset":"2026-12-08T11:54:43Z","at":120},
+              {"name":"two","left":null,"error":"timed out","at":120}]}"#,
+        )
+        .unwrap();
+        let week = quota.week.unwrap();
+        assert_eq!(week.left, 27.0);
+        assert_eq!(week.resets_at, rfc3339("2026-12-08T11:36:24Z"));
+        assert_eq!(quota.read_at, Some(100));
+        assert_eq!(quota.accounts.len(), 4);
+        assert_eq!(quota.accounts[1].kept_for.as_deref(), Some("tavern"));
+        assert_eq!(quota.accounts[3].error.as_deref(), Some("timed out"));
+    }
+}

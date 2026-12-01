@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 pub mod agents;
 pub mod commands;
+pub mod quota;
 pub mod shape;
 
 pub const FAILED: &str = "harness_failed";

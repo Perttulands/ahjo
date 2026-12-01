@@ -362,7 +362,12 @@ the real list.
     (`Host::set_side_open`). The app keeps this in `app.json`.
   - Sessions lends its rail, on every page. On the Sessions page, the column is
     the rail the page always had. On other pages, the column makes the page
-    narrower.
+    narrower. At its foot the rail shows each harness's quota, read with the
+    harness area's `harness_show_quota` from the serving node when the app first
+    reaches it, and again when the pointer rests on it and the reading is
+    over 15 minutes old; nothing reads it on a timer. The node reads Claude's
+    account usage through `curl` (the token on stdin), Codex's newest session
+    and `agy-account list --json`; `[harness] quota` names the harnesses.
   - A lent section keeps its page's channels on while the column is open.
   - A lent section acts through its own page. For example, a session clicked
     there opens in Sessions. So each page's lists stay its own.

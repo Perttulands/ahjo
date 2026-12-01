@@ -159,6 +159,7 @@ const VERBS: &[&str] = &[
     "list_comments",
     "delete_archive",
     "show_shape",
+    "show_quota",
 ];
 
 #[test]

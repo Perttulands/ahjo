@@ -15,14 +15,6 @@ pub fn hhmm(ms: u64) -> String {
 /// A past moment beside `now`, both Unix ms: `hh:mm` on the same local
 /// day, else its day first (`12 Nov 23:48`), the year too when it differs.
 pub fn stamp(ms: u64, now: u64) -> String {
-    let local = |ms: u64| {
-        let utc = time::OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000).ok()?;
-        Some(
-            time::UtcOffset::local_offset_at(utc)
-                .map(|o| utc.to_offset(o))
-                .unwrap_or(utc),
-        )
-    };
     let (Some(at), Some(now)) = (local(ms), local(now)) else {
         return "--".into();
     };
@@ -41,6 +33,62 @@ fn day_and_time(at: time::OffsetDateTime, now: time::OffsetDateTime) -> String {
     }
 }
 
+/// A coming moment beside `now`, both Unix ms: `hh:mm` on the same local
+/// day, else its weekday and day first (`Wed 2 Dec 19:00`).
+pub fn ahead(ms: u64, now: u64) -> String {
+    let (Some(at), Some(now)) = (local(ms), local(now)) else {
+        return "--".into();
+    };
+    let clock = format!("{:02}:{:02}", at.hour(), at.minute());
+    if at.date() == now.date() {
+        clock
+    } else {
+        let weekday = &at.weekday().to_string()[..3];
+        let month = &at.month().to_string()[..3];
+        format!("{weekday} {} {month} {clock}", at.day())
+    }
+}
+
+/// The day of a coming moment, as short as says it: `hh:mm` today, the
+/// weekday within the week, else `8 Dec`.
+pub fn day(ms: u64, now: u64) -> String {
+    let (Some(at), Some(now)) = (local(ms), local(now)) else {
+        return "--".into();
+    };
+    if at.date() == now.date() {
+        format!("{:02}:{:02}", at.hour(), at.minute())
+    } else if (at.date() - now.date()).whole_days() < 7 {
+        at.weekday().to_string()[..3].to_string()
+    } else {
+        format!("{} {}", at.day(), &at.month().to_string()[..3])
+    }
+}
+
+/// How long ago something was, from its age in seconds: `just now`,
+/// `12 min ago`, `3 h ago`, `2 days ago`.
+pub fn ago(secs: i64) -> String {
+    if secs < 60 {
+        "just now".into()
+    } else if secs < 3600 {
+        format!("{} min ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{} h ago", secs / 3600)
+    } else if secs < 2 * 86_400 {
+        "1 day ago".into()
+    } else {
+        format!("{} days ago", secs / 86_400)
+    }
+}
+
+fn local(ms: u64) -> Option<time::OffsetDateTime> {
+    let utc = time::OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000).ok()?;
+    Some(
+        time::UtcOffset::local_offset_at(utc)
+            .map(|o| utc.to_offset(o))
+            .unwrap_or(utc),
+    )
+}
+
 /// `hh:mm` of a moment, local time.
 pub fn at(moment: SystemTime) -> String {
     format_local(time::OffsetDateTime::from(moment))
@@ -55,6 +103,15 @@ fn format_local(utc: time::OffsetDateTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_age_says_its_largest_unit() {
+        assert_eq!(super::ago(5), "just now");
+        assert_eq!(super::ago(12 * 60), "12 min ago");
+        assert_eq!(super::ago(3 * 3600 + 5), "3 h ago");
+        assert_eq!(super::ago(90_000), "1 day ago");
+        assert_eq!(super::ago(3 * 86_400), "3 days ago");
+    }
+
     use super::day_and_time;
     use time::{Date, Month, OffsetDateTime};
 

@@ -287,6 +287,8 @@ pub struct Terminals {
     pub nodes: BTreeMap<String, KnownNode>,
     /// The page is the one shown.
     pub shown: bool,
+    /// The quota at the rail's foot.
+    pub quota: super::quota::QuotaState,
     /// The diagram last shown in the window's panel, for its chip to take
     /// away again.
     pub diagram: Option<gpui::WeakEntity<super::diagram::DiagramView>>,
@@ -487,6 +489,7 @@ impl Terminals {
             settings,
             nodes,
             shown: false,
+            quota: Default::default(),
             diagram: None,
             send_area: cx.focus_handle(),
             naming: None,
@@ -711,6 +714,10 @@ impl Terminals {
         if state == Some(LinkState::Open) {
             // A look told while the link was down may not have arrived.
             self.seen_sent.clear();
+            // The quota is read once the serving node answers.
+            if first.as_deref() == Some(node.as_str()) {
+                self.read_quota(cx);
+            }
         }
         self.nodes = self.host.known_nodes(cx);
         for n in self.fleet.link(node.as_str(), state, first.as_deref()) {

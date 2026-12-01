@@ -1,0 +1,110 @@
+//! `harness_show_quota` on an isolated node whose home holds a Claude sign-in,
+//! a Codex session and fake `curl` and `agy-account`.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use ahjo_testkit::{fresh_dir, node::Node, sessions};
+use serde_json::json;
+
+fn program(dir: &Path, name: &str, body: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_harness_says_what_is_left_and_one_that_cannot_says_why() {
+    let home = fresh_dir("ahjo-harness-quota-home");
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"secret-token"}}"#,
+    )
+    .unwrap();
+    // curl gets the token on stdin, never in its arguments. Only shell
+    // builtins: the node's path holds nothing but these fakes.
+    program(
+        &bin,
+        "curl",
+        &format!(
+            "case \"$*\" in *secret-token*) echo token in args >&2; exit 2;; esac\n\
+             while IFS= read -r l; do case $l in *'Bearer secret-token'*) ok=1;; esac; done\n\
+             [ \"$ok\" = 1 ] || exit 3\n\
+             echo '{}'",
+            r#"{"five_hour":{"utilization":100.0,"resets_at":"2099-01-01T05:00:00+00:00"},"seven_day":{"utilization":92.0,"resets_at":"2099-01-03T17:00:00+00:00"}}"#
+        ),
+    );
+    program(
+        &bin,
+        "agy-account",
+        &format!(
+            "[ \"$*\" = 'list --json' ] || exit 4\necho '{}'",
+            r#"{"accounts":[{"name":"main","left":60,"reset":"2099-01-08T11:00:00Z","at":100},{"name":"kept","left":0,"reset":"2099-01-08T11:00:00Z","at":100,"for":"tavern"},{"name":"two","left":20,"reset":"2099-01-07T11:00:00Z","at":90}]}"#
+        ),
+    );
+    let day = home.join(".codex/sessions/2099/01/01");
+    std::fs::create_dir_all(&day).unwrap();
+    let reading = |used: f64| {
+        json!({"timestamp":"2099-01-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count",
+            "rate_limits":{"primary":{"used_percent":10.0,"window_minutes":300,"resets_at":1},
+                           "secondary":{"used_percent":used,"window_minutes":10080,"resets_at":4_100_000_000_i64}}}})
+        .to_string()
+    };
+    std::fs::write(
+        day.join("rollout-a.jsonl"),
+        format!(
+            "{}\n{{\"type\":\"other\"}}\n{}\n",
+            reading(30.0),
+            reading(44.0)
+        ),
+    )
+    .unwrap();
+
+    let config = format!(
+        "[harness]\nhome = {home:?}\npath = [{bin:?}]\nquota = [\"claude\", \"codex\", \"agy\"]\n"
+    );
+    let node = Node::start(&[sessions::LISTING, ahjo_harness::LISTING], &config)
+        .await
+        .unwrap();
+    let quotas = node.call("harness_show_quota", json!({})).await.unwrap();
+    let h = &quotas["harnesses"];
+    assert_eq!(h[0]["harness"], "claude", "{quotas}");
+    assert_eq!(h[0]["week"]["left"], 8.0, "{quotas}");
+    assert_eq!(h[0]["five_hours"]["left"], 0.0);
+    // Codex's last reading counts; a window reset since is full again.
+    assert_eq!(h[1]["harness"], "codex");
+    assert_eq!(h[1]["week"]["left"], 56.0);
+    assert_eq!(h[1]["five_hours"], json!({"left": 100.0}));
+    // agy: the accounts it counts, not the one kept for another use.
+    assert_eq!(h[2]["week"]["left"], 40.0, "{quotas}");
+    assert_eq!(h[2]["accounts"][1]["kept_for"], "tavern");
+    assert_eq!(h[2]["read_at"], 90);
+
+    std::fs::remove_file(home.join(".claude/.credentials.json")).unwrap();
+    let quotas = node.call("harness_show_quota", json!({})).await.unwrap();
+    let error = quotas["harnesses"][0]["error"].as_str().unwrap();
+    assert!(error.contains("no Claude sign-in"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_reads_only_the_harnesses_its_config_names() {
+    let home = fresh_dir("ahjo-harness-quota-named");
+    let config = format!("[harness]\nhome = {home:?}\npath = []\nquota = []\n");
+    let node = Node::start(&[sessions::LISTING, ahjo_harness::LISTING], &config)
+        .await
+        .unwrap();
+    let quotas = node.call("harness_show_quota", json!({})).await.unwrap();
+    assert_eq!(quotas, json!({"harnesses": []}));
+
+    let config = format!("[harness]\nhome = {home:?}\nquota = [\"grok\"]\n");
+    let refused = Node::start(&[sessions::LISTING, ahjo_harness::LISTING], &config).await;
+    let error = format!(
+        "{:#}",
+        refused.err().expect("an unknown harness is refused")
+    );
+    assert!(error.contains("quota names grok"), "{error}");
+}

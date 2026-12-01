@@ -75,6 +75,12 @@ How a saved agent has done, in plain entries that agents and the user write:
 when, by whom and what.
 _Avoid_: notes (for this)
 
+**Quota**:
+How much of a harness's plan is left in a window (the week, the five
+hours) and when the window fills again. The Sessions rail shows it at its
+foot; `harness show-quota` reads it.
+_Avoid_: usage limit
+
 **Session commands**:
 `session launch` starts a session, with a brief when an agent is to work in
 it; `session show` says where the agent in any session is; `session reply`

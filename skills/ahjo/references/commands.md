@@ -20,7 +20,7 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 ## harness
 
-`ahjo harness create-hook`, `ahjo harness delete-hook`, `ahjo harness edit-hook`, `ahjo harness switch-hook`, `ahjo harness link`, `ahjo harness read`, `ahjo harness edit-setting`, `ahjo harness show-shape`, `ahjo harness show`, `ahjo harness sync`, `ahjo harness write`.
+`ahjo harness create-hook`, `ahjo harness delete-hook`, `ahjo harness edit-hook`, `ahjo harness switch-hook`, `ahjo harness link`, `ahjo harness show-quota`, `ahjo harness read`, `ahjo harness edit-setting`, `ahjo harness show-shape`, `ahjo harness show`, `ahjo harness sync`, `ahjo harness write`.
 
 ## host
 

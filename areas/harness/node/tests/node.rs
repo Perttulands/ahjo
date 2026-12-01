@@ -96,6 +96,7 @@ async fn commands_and_channel_work_over_the_node() {
             "harness_show",
             "harness_sync",
             "harness_link",
+            "harness_show_quota",
             "harness_show_shape",
             "harness_read",
             "harness_write",

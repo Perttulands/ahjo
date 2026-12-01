@@ -4,6 +4,7 @@ mod agents;
 mod checkout;
 mod home;
 mod link;
+mod quota;
 mod report;
 mod run;
 pub mod shape;
@@ -13,6 +14,7 @@ mod tools;
 
 use ahjo_core::Error;
 use ahjo_harness_contract::commands::{AtNode, Link, Linked, LinksMade, Show, Sync, SyncStarted};
+use ahjo_harness_contract::quota::ShowQuota;
 use ahjo_harness_contract::{FAILED, FETCH_FAILED, LINK, LINKED, REPORT, SYNC, SYNCED, WATCH};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use ahjo_term::Sessions;
@@ -37,6 +39,7 @@ pub const LISTING: Listing = Listing {
         "harness_show",
         "harness_sync",
         "harness_link",
+        "harness_show_quota",
         "harness_show_shape",
         "harness_read",
         "harness_write",
@@ -62,6 +65,8 @@ struct HarnessArea {
     agents: Arc<agents::Service>,
     sync_state: Arc<SyncState>,
     shapes: Option<Arc<shape::Roots>>,
+    /// The harnesses whose quota the node reads, in order.
+    quota: Vec<String>,
 }
 
 struct SyncState {
@@ -126,16 +131,30 @@ impl SyncState {
     }
 }
 
-/// Overrides the probed home and executable path for a node environment.
+/// `[harness]`: overrides the probed home and executable path for a node
+/// environment; `quota` names the harnesses whose quota the node reads
+/// (`claude`, `codex`, `agy`; all three when left out), so a harness the
+/// user has no plan for stays off the Sessions rail.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Section {
     home: Option<PathBuf>,
     path: Option<Vec<PathBuf>>,
+    quota: Option<Vec<String>>,
 }
 
 pub fn build(setup: &Setup) -> Result<Built> {
     let section: Section = setup.config.section(NAME)?;
+    let quota = section
+        .quota
+        .clone()
+        .unwrap_or_else(|| quota::DEFAULT.map(String::from).to_vec());
+    if let Some(unknown) = quota.iter().find(|h| !quota::DEFAULT.contains(&h.as_str())) {
+        anyhow::bail!(
+            "[harness] quota names {unknown}; the node reads the quota of {}",
+            quota::DEFAULT.join(", ")
+        );
+    }
     let fixture_codex = section
         .home
         .as_ref()
@@ -160,6 +179,7 @@ pub fn build(setup: &Setup) -> Result<Built> {
         .map(|h| Arc::new(shape::Roots::new(h, &setup.dir)));
     Built::then(move |provided| {
         Ok(Arc::new(HarnessArea {
+            quota,
             shapes,
             home,
             node,
@@ -244,8 +264,18 @@ impl Area for HarnessArea {
                 Ok(LinksMade { node, linked })
             }
         });
-        // A sync fetches the checkout's remote.
-        let mut commands = vec![show, sync.open_world(), link];
+        let (home, harnesses) = (self.home.clone(), self.quota.clone());
+        let quota = Command::typed("harness_show_quota", Effect::Reads, move |_: ShowQuota| {
+            let (home, harnesses) = (home.clone(), harnesses.clone());
+            async move {
+                let home =
+                    home.ok_or_else(|| Error::new(FAILED, "this node has no home folder"))?;
+                Ok(quota::read(&home, &harnesses).await)
+            }
+        });
+        // A sync fetches the checkout's remote; Claude's quota is read
+        // from its account on the web.
+        let mut commands = vec![show, sync.open_world(), link, quota.open_world()];
         commands.extend(shape::commands::commands(
             self.shapes.clone(),
             self.node.clone(),

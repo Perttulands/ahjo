@@ -208,6 +208,7 @@ impl Terminals {
             .children(search)
             .children(tidy)
             .child(list)
+            .children(self.quota_foot(&t, cx))
             .into_any_element()
     }
 
