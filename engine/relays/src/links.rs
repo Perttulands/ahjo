@@ -21,8 +21,8 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
                 Some(crate::document_migrate::DocumentKind::Relay)
             } else if name.ends_with(".layout.toml") {
                 Some(crate::document_migrate::DocumentKind::Layout)
-            } else if name.ends_with(".notes.toml") {
-                Some(crate::document_migrate::DocumentKind::Notes)
+            } else if name.ends_with(".comments.toml") {
+                Some(crate::document_migrate::DocumentKind::Comments)
             } else {
                 None
             }

@@ -1,5 +1,5 @@
 //! Ahjo's relay engine. This crate holds the state directory that stores
-//! relays, notes, layouts, agents, the validation that
+//! relays, comments, layouts, agents, the validation that
 //! names what stops a run, and the runs. The data it reads, writes and
 //! answers with is `ahjo-relay-model`'s.
 //!
@@ -22,6 +22,7 @@ mod authoring_type;
 mod authoring_wire;
 mod code_binding;
 mod code_check;
+mod comments_authoring;
 mod contract_names;
 mod contract_outputs;
 mod contract_verdict;
@@ -44,7 +45,6 @@ mod ledger;
 mod ledger_migrate;
 mod limits;
 mod links;
-mod notes_authoring;
 mod notifications;
 mod output_refs;
 pub mod outputs;

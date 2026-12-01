@@ -19,6 +19,14 @@ fn start() -> Served<()> {
         Started::new(node, ())
     })
 }
+/// Every reply on `on` in a relay_list_comments answer, oldest comment
+/// first.
+fn replies_on(doc: &serde_json::Value, on: &str) -> Vec<serde_json::Value> {
+    (doc["comments"]["comments"].as_array().into_iter().flatten())
+        .filter(|comment| comment["on"] == on)
+        .flat_map(|comment| comment["replies"].as_array().cloned().unwrap_or_default())
+        .collect()
+}
 fn has(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
         .is_some()
@@ -81,22 +89,19 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
     let read = || {
         runtime.block_on(async {
             let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
-            common::call(&client, "relay_notes", serde_json::json!({"relay":"hello"}))
-                .await
-                .unwrap()
+            common::call(
+                &client,
+                "relay_list_comments",
+                serde_json::json!({"relay":"hello"}),
+            )
+            .await
+            .unwrap()
         })
     };
     let mut id = String::new();
     until(cx, "saved note", |_| {
         let doc = read();
-        if let Some(note) = doc["notes"]["elements"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|thread| thread["card_id"] == "fmn_work")
-            .and_then(|thread| thread["entries"].as_array())
-            .and_then(|entries| entries.first())
-        {
+        if let Some(note) = replies_on(&doc, "fmn_work").first() {
             id = note["id"].as_str().unwrap().into();
             note["text"] == "First note"
         } else {
@@ -115,7 +120,7 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
     assert!(has(cx, "canvas-note-field"), "dirty thread must stay open");
     click(cx, "canvas-note-save-fmn_work");
     until(cx, "edited note", |_| {
-        read()["notes"]["elements"][0]["entries"][0]["text"] == "Changed note"
+        replies_on(&read(), "fmn_work")[0]["text"] == "Changed note"
     });
     // The node has the note before the page has its answer, and until it
     // does the draft is unsaved and the thread refuses to close.
@@ -129,20 +134,14 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
     until(cx, "reopened thread", |cx| has(cx, &entry));
     click(cx, &format!("canvas-note-delete-{id}"));
     until(cx, "deleted note", |_| {
-        read()["notes"]["elements"]
-            .as_array()
-            .is_none_or(|threads| {
-                threads
-                    .iter()
-                    .all(|thread| thread["entries"].as_array().is_none_or(Vec::is_empty))
-            })
+        replies_on(&read(), "fmn_work").is_empty()
     });
     until(cx, "deleted entry removed", |cx| !has(cx, &entry));
     click(cx, "canvas-note-field");
     cx.simulate_input("Preserve this draft");
     runtime.block_on(async {
         let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
-        common::call(&client, "relay_note", serde_json::json!({"relay":"hello", "on":"fmn_work", "text":"Concurrent note", "author":"reviewer"})).await.unwrap();
+        common::call(&client, "relay_comment", serde_json::json!({"relay":"hello", "on":"fmn_work", "text":"Concurrent note", "author":"reviewer"})).await.unwrap();
     });
     click(cx, "canvas-note-save-fmn_work");
     until(cx, "stale note rejected", |cx| has(cx, "canvas-note-error"));
@@ -155,14 +154,7 @@ fn canvas_note_pin_opens_thread_and_preserves_edits(cx: &mut TestAppContext) {
         Some("Preserve this draft")
     );
     let doc = read();
-    let entries = doc["notes"]["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|thread| thread["card_id"] == "fmn_work")
-        .unwrap()["entries"]
-        .as_array()
-        .unwrap();
+    let entries = replies_on(&doc, "fmn_work");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["text"], "Concurrent note");
 }
@@ -206,14 +198,15 @@ fn a_note_is_written_in_flow_beside_its_step(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let doc = runtime.block_on(async {
         let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
-        common::call(&client, "relay_notes", serde_json::json!({"relay":"hello"}))
-            .await
-            .unwrap()
+        common::call(
+            &client,
+            "relay_list_comments",
+            serde_json::json!({"relay":"hello"}),
+        )
+        .await
+        .unwrap()
     });
-    assert_eq!(
-        doc["notes"]["elements"][0]["entries"][0]["text"],
-        "Keep it short"
-    );
+    assert_eq!(replies_on(&doc, "fmn_work")[0]["text"], "Keep it short");
 }
 
 /// A note an agent left on a wire is read in Activity, named by the cards
@@ -226,7 +219,7 @@ fn a_note_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppCon
     // As an agent leaves it: on the wire from the step to its end.
     let wrote = runtime.block_on(common::call(
         &client,
-        "relay_note",
+        "relay_annotate",
         serde_json::json!({
             "relay":"hello", "on":"edge_done", "text":"Only when it passed", "author":"test"
         }),
@@ -254,11 +247,11 @@ fn a_note_on_a_wire_shows_in_activity_and_opens_on_the_board(cx: &mut TestAppCon
     let doc = runtime
         .block_on(common::call(
             &client,
-            "relay_notes",
+            "relay_list_comments",
             serde_json::json!({"relay":"hello"}),
         ))
         .unwrap();
-    let id = doc["notes"]["elements"][0]["entries"][0]["id"]
+    let id = replies_on(&doc, "edge_done")[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();

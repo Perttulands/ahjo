@@ -152,6 +152,7 @@ const VERBS: &[&str] = &[
     "list_archives",
     "list_examples",
     "list_history",
+    "list_comments",
     "delete_archive",
     "show_shape",
 ];
@@ -177,7 +178,7 @@ fn command_names_use_the_vocabulary_and_each_noun_has_one_owner() {
                 found.push(format!("{area}: {command} has an invalid command name"));
             }
             let area_verb =
-                area == ahjo_relays::LISTING.name && ahjo_relays::NOTE_VERBS.contains(&verb);
+                area == ahjo_relays::LISTING.name && ahjo_relays::COMMENT_VERBS.contains(&verb);
             if !VERBS.contains(&verb) && !area_verb {
                 found.push(format!("{area}: {command} uses an unlisted verb {verb}"));
             }

@@ -1,13 +1,13 @@
-//! The operator's notes beside the intent, graph and next commands.
+//! The operator's comments beside the intent, graph and next commands.
 
 use std::collections::BTreeSet;
 
 use ahjo_relays_contract::{
-    Finding, Notes, RELAY_THREAD, Relay, Seat, Step,
+    Comments, Finding, ON_RELAY, Relay, Seat, Step,
     commands::{
-        HandoverEnd, HandoverInput, HandoverJudge, HandoverLimit, HandoverNote, HandoverSeat,
-        HandoverStep, HandoverStepDetail, HandoverWire, HandoverWorker, RelayHandover,
-        RemovedThread,
+        HandoverComment, HandoverEnd, HandoverInput, HandoverJudge, HandoverLimit, HandoverReply,
+        HandoverSeat, HandoverStep, HandoverStepDetail, HandoverWire, HandoverWorker,
+        RelayHandover, RemovedComment,
     },
     flow::{self, Decider, FlowStepKind, Target},
 };
@@ -18,7 +18,7 @@ pub fn handover(
     node: String,
     relay: &Relay,
     agents: &ahjo_relay_engine::SavedAgentStore,
-    notes: &Notes,
+    comments: &Comments,
     errors: &[Finding],
     warnings: &[Finding],
 ) -> RelayHandover {
@@ -26,17 +26,7 @@ pub fn handover(
     let slug = shell_word(&relay.slug);
     let changed = (!relay.updated_at.is_empty())
         .then(|| format!("{} by {}", minute(&relay.updated_at), relay.updated_by));
-    let threads: BTreeSet<_> = notes
-        .entries
-        .iter()
-        .map(|entry| entry.target.as_str())
-        .collect();
-    let open = threads
-        .iter()
-        .filter(|target| !notes.resolved(target))
-        .count();
-    let thread_count = threads.len();
-    let mut placed = BTreeSet::from([RELAY_THREAD]);
+    let mut placed = BTreeSet::from([ON_RELAY]);
 
     let input = relay
         .input_cards
@@ -84,7 +74,7 @@ pub fn handover(
                 },
                 gives: (!gives.is_empty()).then(|| gives.join("; ")),
                 goal: card.goal.trim().into(),
-                notes: thread(notes, &card.id),
+                comments: on(comments, &card.id),
             }
         })
         .collect();
@@ -137,7 +127,7 @@ pub fn handover(
                             Some(HandoverJudge {
                                 id: judge.clone(),
                                 worker: worker(step, agents, true),
-                                notes: thread(notes, judge),
+                                comments: on(comments, judge),
                             })
                         })
                         .collect();
@@ -162,7 +152,7 @@ pub fn handover(
                 id: step.id.clone(),
                 unreached: section.input.is_none(),
                 detail,
-                notes: thread(notes, &step.id),
+                comments: on(comments, &step.id),
             });
         }
     }
@@ -178,7 +168,7 @@ pub fn handover(
                     next: None,
                     alongside: None,
                 },
-                notes: thread(notes, &step.id),
+                comments: on(comments, &step.id),
             });
         }
     }
@@ -216,7 +206,7 @@ pub fn handover(
                     _ => "the run waits for the operator",
                 }
                 .into(),
-                notes: thread(notes, &limit.id),
+                comments: on(comments, &limit.id),
             }
         })
         .collect();
@@ -229,14 +219,14 @@ pub fn handover(
                 id: end.id.clone(),
                 end: end.title.clone(),
                 outcome: end.outcome.as_str().to_owned(),
-                notes: thread(notes, &end.id),
+                comments: on(comments, &end.id),
             }
         })
         .collect();
     let wires = relay
         .wires
         .iter()
-        .filter(|wire| notes.thread(&wire.id).next().is_some())
+        .filter(|wire| comments.on(&wire.id).next().is_some())
         .map(|wire| {
             placed.insert(wire.id.as_str());
             HandoverWire {
@@ -246,18 +236,17 @@ pub fn handover(
                     endpoint(relay, &wire.from),
                     endpoint(relay, &wire.to)
                 ),
-                notes: thread(notes, &wire.id),
+                comments: on(comments, &wire.id),
             }
         })
         .collect();
-    // Notes left on something since removed, in the order they were written.
-    let removed = notes
-        .entries
-        .iter()
-        .filter(|entry| placed.insert(entry.target.as_str()))
-        .map(|entry| RemovedThread {
-            on: entry.target.clone(),
-            notes: thread(notes, &entry.target),
+    // Comments left on something since removed, in the order they were
+    // written.
+    let removed = (comments.comments.iter())
+        .filter(|comment| !placed.contains(comment.on.as_str()))
+        .map(|comment| RemovedComment {
+            on: comment.on.clone(),
+            comment: shown(comment),
         })
         .collect();
 
@@ -266,8 +255,8 @@ pub fn handover(
         title: relay.title.clone(),
         rev: relay.rev,
         changed,
-        notes: format!("{thread_count} threads, {open} open"),
-        about: thread(notes, RELAY_THREAD),
+        open_comments: comments.open(),
+        about: on(comments, ON_RELAY),
         input,
         steps,
         limits,
@@ -282,13 +271,13 @@ pub fn handover(
             .collect(),
         next: [
             format!(
-                "ahjo relay reply {slug} <note-id> --text '<answer or question>' --author <your-name>"
+                "ahjo relay reply {slug} <comment-id> --text '<answer or question>' --author <your-name>"
             ),
             format!(
-                "ahjo relay resolve {slug} <note-id> --text '<what you did about it>' --author <your-name>"
+                "ahjo relay resolve {slug} <comment-id> --text '<what you did about it>' --author <your-name>"
             ),
             format!(
-                "ahjo relay note {slug} --on <id-or-title> --text '<what you want the operator to see>' --author <your-name>"
+                "ahjo relay annotate {slug} --on <id-or-title> --text '<what you want the operator to see>' --author <your-name>"
             ),
             format!("ahjo relay show {slug} --full --json"),
         ],
@@ -296,17 +285,25 @@ pub fn handover(
     }
 }
 
-fn thread(notes: &Notes, target: &str) -> Vec<HandoverNote> {
-    notes
-        .thread(target)
-        .map(|entry| HandoverNote {
-            id: entry.id.clone(),
-            by: entry.author.clone(),
-            at: minute(&entry.created_at),
-            resolves: entry.resolves,
-            text: entry.text.trim().into(),
-        })
-        .collect()
+fn on(comments: &Comments, on: &str) -> Vec<HandoverComment> {
+    comments.on(on).map(shown).collect()
+}
+
+fn shown(comment: &ahjo_relays_contract::Comment) -> HandoverComment {
+    HandoverComment {
+        id: comment.id.clone(),
+        kind: comment.kind,
+        open: comment.open(),
+        replies: (comment.replies.iter())
+            .map(|reply| HandoverReply {
+                id: reply.id.clone(),
+                author: reply.author.clone(),
+                at: minute(&reply.created_at),
+                resolves: reply.resolves,
+                text: reply.text.trim().into(),
+            })
+            .collect(),
+    }
 }
 
 /// `2026-11-18T14:15:22.51Z` as `2026-11-18 14:15`.

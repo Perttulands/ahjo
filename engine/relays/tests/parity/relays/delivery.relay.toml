@@ -1,4 +1,4 @@
-# Import the companion delivery.notes.toml into .archon/notes/.
+# Its comments are the companion comments/delivery.comments.toml.
 schema = 7
 id = "brd_delivery"
 slug = "delivery"

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::document_commands::{AppliedRelay, ApplyRelay, ExportRelay, ExportedRelay};
 use crate::{
     EditLayout, End, Finding, Gate, InputCard, Layout, Limit, Relay, RelayArchive, RelayDeletion,
-    RelayListing, Step, document::NotesDocument, patch::EditRequest,
+    RelayListing, Step, document::CommentShown, document::CommentsDocument, patch::EditRequest,
 };
 
 /// List the relays on this node.
@@ -45,8 +45,8 @@ pub struct RelayCreate {
     pub example: Option<String>,
     /// Rough steps, one per line or separated by semicolons, chained from Input to Done.
     pub steps: Option<String>,
-    /// What the relay is for, kept as a note.
-    pub note: Option<String>,
+    /// What the relay is for, kept as an annotation on it.
+    pub about: Option<String>,
     pub updated_by: Option<String>,
 }
 
@@ -83,10 +83,10 @@ pub struct RelayEdit {
     pub etag: Option<String>,
 }
 
-/// Read every note thread, grouped by what it is on.
+/// Read every comment and annotation with its replies, oldest first.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RelayNotes {
+pub struct RelayListComments {
     pub relay: String,
 }
 
@@ -98,41 +98,59 @@ pub struct RelayHistory {
     pub relay: String,
 }
 
-/// Write a note on a relay, card or wire, or change a note of your own.
+/// Ask for a change on the relay, a card or a wire. The comment stays open
+/// until someone resolves it.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RelayNote {
+pub struct RelayComment {
     pub relay: String,
-    /// What the note says. It may span several lines.
-    pub text: Option<String>,
+    /// What to change. It may span several lines.
+    pub text: String,
     /// A card id or title, a wire as From->To, or the relay when omitted.
     pub on: Option<String>,
-    /// Change the note with this id to --text.
+    /// Your name, e.g. claude-7 (agent:claude-7).
+    pub author: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Explain the relay, a card or a wire. An annotation is never open.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayAnnotate {
+    pub relay: String,
+    /// What to explain. It may span several lines.
+    pub text: String,
+    /// A card id or title, a wire as From->To, or the relay when omitted.
+    pub on: Option<String>,
+    /// Your name, e.g. claude-7 (agent:claude-7).
+    pub author: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Answer a comment or annotation, or change or remove a reply of your own.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayReply {
+    pub relay: String,
+    /// The comment or annotation id, as relay show lists it.
+    pub comment: String,
+    pub text: Option<String>,
+    /// Change your reply with this id to --text.
     pub edit: Option<String>,
-    /// Remove the note with this id.
+    /// Remove your reply with this id; a comment left with no replies goes.
     pub delete: Option<String>,
     /// Your name, e.g. claude-7 (agent:claude-7).
     pub author: Option<String>,
     pub etag: Option<String>,
 }
 
-/// Answer a note in its thread.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RelayReply {
-    pub relay: String,
-    pub note: String,
-    pub text: String,
-    pub author: Option<String>,
-    pub etag: Option<String>,
-}
-
-/// Close a note's thread with what you did about it. A later note reopens it.
+/// Resolve a comment with what you did about it. A later reply opens it
+/// again.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RelayResolve {
     pub relay: String,
-    pub note: String,
+    pub comment: String,
     pub text: String,
     pub author: Option<String>,
     pub etag: Option<String>,
@@ -161,7 +179,7 @@ pub struct RelayArrange {
     pub relay: String,
 }
 
-/// Archive the definition, layout and notes. Run history remains.
+/// Archive the definition, layout and comments. Run history remains.
 /// Use relay list-archives to see them and relay delete-archive to remove one.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -283,8 +301,10 @@ pub struct RelayHandover {
     pub rev: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<String>,
-    pub notes: String,
-    pub about: Vec<HandoverNote>,
+    /// How many comments are open.
+    pub open_comments: usize,
+    /// The comments and annotations on the relay itself.
+    pub about: Vec<HandoverComment>,
     pub input: Vec<HandoverInput>,
     pub steps: Vec<HandoverStep>,
     pub limits: Vec<HandoverLimit>,
@@ -292,7 +312,7 @@ pub struct RelayHandover {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wires: Vec<HandoverWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed: Vec<RemovedThread>,
+    pub removed: Vec<RemovedComment>,
     pub runs: String,
     pub problems: Vec<String>,
     pub next: [String; 4],
@@ -300,9 +320,18 @@ pub struct RelayHandover {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoverNote {
+pub struct HandoverComment {
     pub id: String,
-    pub by: String,
+    pub kind: crate::CommentKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    pub replies: Vec<HandoverReply>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct HandoverReply {
+    pub id: String,
+    pub author: String,
     pub at: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resolves: bool,
@@ -318,7 +347,7 @@ pub struct HandoverInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gives: Option<String>,
     pub goal: String,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -330,7 +359,7 @@ pub struct HandoverStep {
     pub unreached: bool,
     #[serde(flatten)]
     pub detail: HandoverStepDetail,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -379,7 +408,7 @@ pub struct HandoverJudge {
     pub id: String,
     #[serde(flatten)]
     pub worker: HandoverWorker,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -388,7 +417,7 @@ pub struct HandoverLimit {
     pub on: String,
     pub caps: String,
     pub then: String,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -396,20 +425,22 @@ pub struct HandoverEnd {
     pub id: String,
     pub end: String,
     pub outcome: String,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct HandoverWire {
     pub id: String,
     pub wire: String,
-    pub notes: Vec<HandoverNote>,
+    pub comments: Vec<HandoverComment>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct RemovedThread {
+pub struct RemovedComment {
+    /// The id of what it was on.
     pub on: String,
-    pub notes: Vec<HandoverNote>,
+    #[serde(flatten)]
+    pub comment: HandoverComment,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -445,9 +476,9 @@ pub enum AddedCard {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct RelayNotesListed {
+pub struct RelayCommentsListed {
     pub node: String,
-    pub notes: NotesDocument,
+    pub comments: CommentsDocument,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -456,36 +487,17 @@ pub struct RelayHistoryListed {
     pub revisions: Vec<Relay>,
 }
 
+/// What a comment command wrote, and every comment as it now is.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct RelayNoteReceipt {
+pub struct RelayCommentReceipt {
     pub node: String,
-    pub document: NotesDocument,
-    #[serde(flatten)]
-    pub change: NoteChange,
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(untagged)]
-pub enum NoteChange {
-    Written {
-        note: String,
-        on: String,
-        resolved: bool,
-        thread: Vec<NoteRow>,
-    },
-    Changed {
-        notes: String,
-        rev: i64,
-    },
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct NoteRow {
-    pub id: String,
-    pub by: String,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resolves: bool,
+    /// The comment written to, as it now is; none when it was removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<CommentShown>,
+    /// The reply written; none when one was removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    pub document: CommentsDocument,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -531,11 +543,12 @@ commands! {
     ExportRelay => "relay_export", ExportedRelay;
     ApplyRelay => "relay_apply", AppliedRelay;
     RelayEdit => "relay_edit", RelayEdited;
-    RelayNotes => "relay_notes", RelayNotesListed;
+    RelayListComments => "relay_list_comments", RelayCommentsListed;
     RelayHistory => "relay_list_history", RelayHistoryListed;
-    RelayNote => "relay_note", RelayNoteReceipt;
-    RelayReply => "relay_reply", RelayNoteReceipt;
-    RelayResolve => "relay_resolve", RelayNoteReceipt;
+    RelayComment => "relay_comment", RelayCommentReceipt;
+    RelayAnnotate => "relay_annotate", RelayCommentReceipt;
+    RelayReply => "relay_reply", RelayCommentReceipt;
+    RelayResolve => "relay_resolve", RelayCommentReceipt;
     LayoutShow => "layout_show", LayoutShown;
     LayoutEdit => "layout_edit", LayoutShown;
     RelayArrange => "relay_arrange", LayoutShown;

@@ -13,13 +13,13 @@ fn start() -> Served<Fixture> {
         let node = Node::start(AREAS, "").await.unwrap();
         let root = node.dir().join("relays");
         std::fs::create_dir_all(root.join("relays")).unwrap();
-        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(root.join("comments")).unwrap();
         std::fs::write(
             root.join("relays/hello.relay.toml"),
             include_str!("fixtures/solo-lab.relay.toml"),
         )
         .unwrap();
-        let bad = root.join("notes/hello.notes.toml");
+        let bad = root.join("comments/hello.comments.toml");
         std::fs::write(&bad, "invalid = [").unwrap();
         Started::new(node, Fixture { bad })
     })

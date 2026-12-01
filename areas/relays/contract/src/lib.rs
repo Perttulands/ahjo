@@ -33,14 +33,14 @@ pub mod error {
     pub const INVALID_RELAY_INPUT: &str = "invalid_relay_input";
     pub const INVALID_RELAY_OUTPUT: &str = "invalid_relay_output";
     pub const INVALID_CARD_RESTORE: &str = "invalid_card_restore";
-    pub const INVALID_NOTE_PATCH: &str = "invalid_note_patch";
+    pub const COMMENT_AUTHOR_MISMATCH: &str = "comment_author_mismatch";
+    pub const COMMENT_TOO_LARGE: &str = "comment_too_large";
+    pub const INVALID_COMMENT_PATCH: &str = "invalid_comment_patch";
     pub const INVALID_PORT: &str = "invalid_port";
     pub const INVALID_PORT_DIRECTION: &str = "invalid_port_direction";
     pub const INVALID_SEAT_SETTINGS: &str = "invalid_seat_settings";
     pub const INVALID_TYPE_CHANGE: &str = "invalid_type_change";
     pub const IO: &str = "io";
-    pub const NOTE_AUTHOR_MISMATCH: &str = "note_author_mismatch";
-    pub const NOTE_TOO_LARGE: &str = "note_too_large";
     pub const RELATIVE_FILE_REFERENCE: &str = "relative_file_reference";
     pub const SELF_WIRE: &str = "self_wire";
     pub const SEAT_CHOICE_REQUIRED: &str = "seat_choice_required";

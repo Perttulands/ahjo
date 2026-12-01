@@ -1,12 +1,10 @@
-//! Notes: a step's thread opens from a small mark on the step, as
-//! Figma's comments do; the relay's own thread is in Activity.
+//! Comments as the board shows them until it has its own look for them:
+//! every reply on a step opens from a small mark on the step, as Figma's
+//! comments do; the relay's own are in Activity.
 use super::canvas::{CARD_SMALL, CARD_TEXT, View};
 use super::*;
 use ahjo_app_kit::theme::Theme;
-use ahjo_relays_contract::{
-    RELAY_THREAD, Relay,
-    document::{Note, NotesDocument},
-};
+use ahjo_relays_contract::{ON_RELAY, Relay, Reply, document::CommentsDocument};
 use gpui::{AnyElement, FontWeight, Hsla, MouseButton, SharedString};
 
 /// An open thread, beside its card, with the field.
@@ -57,7 +55,7 @@ fn paper(t: &Theme, agent: bool, done: bool) -> Paper {
     }
 }
 /// The small line over a note: who, in their colour, and when.
-fn byline(t: &Theme, note: &Note, done: bool) -> Div {
+fn byline(t: &Theme, note: &Reply, done: bool) -> Div {
     let (agent, name) = author(&note.author);
     div()
         .flex()
@@ -89,7 +87,7 @@ fn author(value: &str) -> (bool, String) {
         )
     }
 }
-fn when(note: &Note) -> String {
+fn when(note: &Reply) -> String {
     let timestamp =
         crate::store::words::short_time(&note.created_at, time::OffsetDateTime::now_utc());
     let timestamp = if note.resolves {
@@ -103,41 +101,27 @@ fn when(note: &Note) -> String {
         timestamp
     }
 }
-/// Whether a thread is answered for good: its latest entry resolves it.
-fn resolved(entries: &[Note]) -> bool {
-    entries.last().is_some_and(|note| note.resolves)
+/// Whether there is something on `target` and none of it is open.
+fn resolved(notes: Option<&CommentsDocument>, target: &str) -> bool {
+    notes.is_some_and(|notes| {
+        notes.on(target).next().is_some() && !notes.on(target).any(|comment| comment.open)
+    })
 }
 fn selector_of(target: &str) -> String {
     format!("canvas-note-{target}")
 }
-fn thread<'a>(notes: &'a NotesDocument, target: &str) -> &'a [Note] {
-    if target == RELAY_THREAD {
-        &notes.relay
-    } else {
-        notes
-            .elements
-            .iter()
-            .find(|thread| thread.card_id == target)
-            .map(|thread| thread.entries.as_slice())
-            .unwrap_or(&[])
-    }
+/// Every reply on `target`, oldest comment first.
+pub(super) fn thread(notes: &CommentsDocument, target: &str) -> Vec<Reply> {
+    (notes.replies_on(target))
+        .map(|(_, reply)| reply.clone())
+        .collect()
 }
-/// The thread a note is in.
+/// What a reply is on.
 fn note_target(page: &RelaysPage, id: &str) -> String {
-    page.notes
-        .as_ref()
-        .and_then(|notes| {
-            std::iter::once((RELAY_THREAD, &notes.relay))
-                .chain(
-                    notes
-                        .elements
-                        .iter()
-                        .map(|t| (t.card_id.as_str(), &t.entries)),
-                )
-                .find(|(_, entries)| entries.iter().any(|n| n.id == id))
-                .map(|(target, _)| target.to_owned())
-        })
-        .unwrap_or_else(|| RELAY_THREAD.into())
+    (page.notes.as_ref())
+        .and_then(|notes| notes.comment_of(id))
+        .map(|comment| comment.on.clone())
+        .unwrap_or_else(|| ON_RELAY.into())
 }
 impl RelaysPage {
     /// Note: one word beside anything a note can go on, opening a field
@@ -167,16 +151,14 @@ impl RelaysPage {
         target: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let entries = self
-            .notes
-            .as_ref()
+        let entries = (self.notes.as_ref())
             .map(|n| thread(n, target))
-            .unwrap_or(&[]);
+            .unwrap_or_default();
         let open = self.writing_in(target, true);
         if entries.is_empty() && !open {
             return None;
         }
-        let done = resolved(entries);
+        let done = resolved(self.notes.as_ref(), target);
         let mut list = div()
             .debug_selector({
                 let selector = format!("flow-thread-{target}");
@@ -187,7 +169,7 @@ impl RelaysPage {
             .gap(px(GAP))
             .pt(px(GAP))
             .max_w(px(size::READING));
-        for note in entries {
+        for note in &entries {
             let (agent, _) = author(&note.author);
             let look = paper(t, agent, done);
             let mut head = div()
@@ -326,7 +308,7 @@ impl RelaysPage {
         let generation = self.generation;
         let asked = self.host.call(
             NodeId(node.clone()),
-            ahjo_relays_contract::commands::RelayNotes {
+            ahjo_relays_contract::commands::RelayListComments {
                 relay: slug.clone(),
             },
             cx,
@@ -341,8 +323,8 @@ impl RelaysPage {
                 }
                 page.note_paper.loading = false;
                 match result {
-                    Ok(notes) => {
-                        page.notes = Some(notes.notes);
+                    Ok(listed) => {
+                        page.notes = Some(listed.comments);
                         page.note_paper.error = None;
                     }
                     Err(error) => {
@@ -449,13 +431,13 @@ impl RelaysPage {
                 .map_or((card.x + card.w, card.y), |pin| {
                     (card.x + pin.0, card.y + pin.1)
                 });
-            out.push(self.canvas_note_pin(t, card, corner, entries, view, cx));
+            out.push(self.canvas_note_pin(t, card, corner, &entries, view, cx));
             if self.writing_in(&card.id, false) {
                 opened.push(self.canvas_sticky(
                     t,
                     &card.id,
                     relay.card_name(&card.id),
-                    entries,
+                    &entries,
                     (card.x + card.w + GAP, card.y),
                     view,
                     cx,
@@ -476,7 +458,7 @@ impl RelaysPage {
                     t,
                     &wire.id,
                     &name,
-                    thread(notes, &wire.id),
+                    &thread(notes, &wire.id),
                     (middle.0, middle.1 + PIN),
                     view,
                     cx,
@@ -493,7 +475,7 @@ impl RelaysPage {
         t: &Theme,
         card: &board::Card,
         corner: (f32, f32),
-        entries: &[Note],
+        entries: &[Reply],
         view: &View,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -501,7 +483,7 @@ impl RelaysPage {
         let side = (PIN * z).max(PIN_MIN);
         let (right, top) = view.position(corner.0, corner.1);
         let has = !entries.is_empty();
-        let done = resolved(entries);
+        let done = resolved(self.notes.as_ref(), &card.id);
         let target = card.id.clone();
         let chosen = self.editor.as_ref().is_some_and(|ed| ed.id == card.id);
         let selector = format!("canvas-note-pin-{target}");
@@ -548,7 +530,7 @@ impl RelaysPage {
         t: &Theme,
         target: &str,
         title: &str,
-        entries: &[Note],
+        entries: &[Reply],
         at: (f32, f32),
         view: &View,
         cx: &mut Context<Self>,
@@ -556,7 +538,7 @@ impl RelaysPage {
         let z = view.zoom();
         let (x, y) = view.position(at.0, at.1);
         let latest = entries.last();
-        let done = resolved(entries);
+        let done = resolved(self.notes.as_ref(), target);
         let look = paper(t, latest.is_some_and(|note| author(&note.author).0), done);
         let selector = selector_of(target);
         let base = div()

@@ -1,84 +1,78 @@
-//! The grouped notes carried by the notes endpoints.
-use crate::NoteEntry;
+//! A relay's comments and annotations as the comment commands carry them.
+use crate::{Comment, CommentKind, Comments, Reply};
 use serde::{Deserialize, Serialize};
 
-/// Notes are grouped by target on the wire, rather than the flat file form.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub struct NotesDocument {
-    pub schema: i64,
+pub struct CommentsDocument {
     pub relay_id: String,
     pub rev: i64,
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub updated_by: String,
-    pub relay: Vec<Note>,
-    pub elements: Vec<NoteThread>,
+    /// Every comment and annotation, oldest first.
+    pub comments: Vec<CommentShown>,
     pub etag: String,
 }
+
+/// A comment or annotation, and whether it is open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub struct Note {
+pub struct CommentShown {
     pub id: String,
-    pub author: String,
-    pub created_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub edited_at: Option<String>,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resolves: bool,
+    pub kind: CommentKind,
+    /// `relay`, a card id or a wire id.
+    pub on: String,
+    /// A comment no reply has resolved since; an annotation never is.
+    pub open: bool,
+    pub replies: Vec<Reply>,
 }
-impl From<NoteEntry> for Note {
-    fn from(n: NoteEntry) -> Self {
+
+impl From<Comment> for CommentShown {
+    fn from(comment: Comment) -> Self {
         Self {
-            id: n.id,
-            author: n.author,
-            created_at: n.created_at,
-            edited_at: n.edited_at,
-            text: n.text,
-            resolves: n.resolves,
+            open: comment.open(),
+            id: comment.id,
+            kind: comment.kind,
+            on: comment.on,
+            replies: comment.replies,
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub struct NoteThread {
-    pub card_id: String,
-    pub entries: Vec<Note>,
-}
 
-impl NotesDocument {
-    /// Group the file's entries exactly as the HTTP notes response does.
-    pub fn from_notes(notes: crate::Notes, etag: String) -> Self {
-        let mut relay = Vec::new();
-        let mut elements: Vec<NoteThread> = Vec::new();
-        for entry in notes.entries {
-            let target = entry.target.clone();
-            let note = Note::from(entry);
-            if target == crate::RELAY_THREAD {
-                relay.push(note);
-            } else if let Some(thread) = elements.iter_mut().find(|t| t.card_id == target) {
-                thread.entries.push(note);
-            } else {
-                elements.push(NoteThread {
-                    card_id: target,
-                    entries: vec![note],
-                });
-            }
-        }
+impl CommentsDocument {
+    pub fn from_comments(comments: Comments, etag: String) -> Self {
         Self {
-            schema: notes.schema,
-            relay_id: notes.relay_id,
-            rev: notes.rev,
-            updated_at: if notes.updated_at.is_empty() {
+            relay_id: comments.relay_id,
+            rev: comments.rev,
+            updated_at: if comments.updated_at.is_empty() {
                 "0001-01-01T00:00:00Z".into()
             } else {
-                notes.updated_at
+                comments.updated_at
             },
-            updated_by: notes.updated_by,
-            relay,
-            elements,
+            updated_by: comments.updated_by,
+            comments: comments.comments.into_iter().map(Into::into).collect(),
             etag,
         }
+    }
+
+    /// The comments and annotations on one thing, oldest first.
+    pub fn on<'a>(&'a self, on: &'a str) -> impl Iterator<Item = &'a CommentShown> {
+        self.comments.iter().filter(move |comment| comment.on == on)
+    }
+
+    /// Every reply on one thing with the comment it answers, oldest
+    /// comment first.
+    pub fn replies_on<'a>(
+        &'a self,
+        on: &'a str,
+    ) -> impl Iterator<Item = (&'a CommentShown, &'a Reply)> {
+        self.on(on)
+            .flat_map(|comment| comment.replies.iter().map(move |reply| (comment, reply)))
+    }
+
+    /// The comment a reply is in.
+    pub fn comment_of(&self, reply: &str) -> Option<&CommentShown> {
+        (self.comments.iter()).find(|comment| comment.replies.iter().any(|r| r.id == reply))
     }
 }

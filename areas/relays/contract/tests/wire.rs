@@ -11,11 +11,17 @@ fn round<T: Serialize + DeserializeOwned>(v: Value) {
 #[test]
 fn requests_and_responses_round_trip() {
     round::<RelayCreate>(
-        json!({"title":"Demo","slug":"demo","updated_by":"human:test","example":null,"steps":null,"note":null}),
+        json!({"title":"Demo","slug":"demo","updated_by":"human:test","example":null,"steps":null,"about":null}),
     );
     round::<RelayDelete>(json!({"relay":"demo","rev":2,"etag":"e"}));
-    round::<RelayNote>(
-        json!({"relay":"demo","on":"relay","author":"human:test","text":"hi","edit":"n","delete":null,"etag":"e"}),
+    round::<RelayComment>(
+        json!({"relay":"demo","on":"relay","author":"human:test","text":"hi","etag":"e"}),
+    );
+    round::<RelayAnnotate>(
+        json!({"relay":"demo","on":null,"author":null,"text":"why","etag":null}),
+    );
+    round::<RelayReply>(
+        json!({"relay":"demo","comment":"cmt_a","author":"human:test","text":"hi","edit":"rpl_a","delete":null,"etag":"e"}),
     );
     round::<EditLayout>(json!({"cards":[{"id":"a","x":1,"y":2}]}));
     round::<RunAbort>(json!({"run":"r","actor":"human:test","reason":"stop"}));
@@ -27,8 +33,8 @@ fn requests_and_responses_round_trip() {
     round::<RelayValidated>(
         json!({"node":"local","valid":true,"summary":"valid","relay_rev":1,"relay_etag":"e","errors":[],"warnings":[],"next":"run"}),
     );
-    round::<RelayNotesListed>(
-        json!({"node":"local","notes":{"schema":4,"relay_id":"m","rev":1,"updated_at":"2026-01-01T00:00:00Z","relay":[{"id":"n","author":"human:test","created_at":"2026-01-01T00:00:00Z","text":"hello"}],"elements":[],"etag":"e"}}),
+    round::<RelayCommentsListed>(
+        json!({"node":"local","comments":{"relay_id":"m","rev":1,"updated_at":"2026-01-01T00:00:00Z","comments":[{"id":"c","kind":"change","on":"relay","open":true,"replies":[{"id":"n","author":"human:test","created_at":"2026-01-01T00:00:00Z","text":"hello"}]}],"etag":"e"}}),
     );
 }
 
@@ -166,34 +172,50 @@ fn remaining_envelopes_and_queries_round_trip() {
 }
 
 #[test]
-fn notes_group_by_target_and_keep_order() {
-    let entry = |id: &str, target: &str| NoteEntry {
+fn comments_on_one_thing_keep_their_order_and_say_which_are_open() {
+    let reply = |id: &str, resolves: bool| Reply {
         id: id.into(),
-        target: target.into(),
         author: "human:test".into(),
         created_at: "2026-01-01T00:00:00Z".into(),
         text: id.into(),
+        resolves,
         ..Default::default()
     };
-    let notes = Notes {
+    let comment = |id: &str, kind, on: &str, replies| Comment {
+        id: id.into(),
+        kind,
+        on: on.into(),
+        replies,
+    };
+    let comments = Comments {
         relay_id: "m".into(),
-        entries: vec![entry("1", "f"), entry("2", "relay"), entry("3", "f")],
+        comments: vec![
+            comment("a", CommentKind::Change, "f", vec![reply("1", false)]),
+            comment(
+                "b",
+                CommentKind::Annotation,
+                "relay",
+                vec![reply("2", false)],
+            ),
+            comment(
+                "c",
+                CommentKind::Change,
+                "f",
+                vec![reply("3", false), reply("4", true)],
+            ),
+        ],
         ..Default::default()
     };
-    let document = document::NotesDocument::from_notes(notes, "e".into());
-    assert_eq!(document.relay[0].id, "2");
-    assert_eq!(document.elements[0].card_id, "f");
+    let document = document::CommentsDocument::from_comments(comments, "e".into());
+    let on_f: Vec<_> = document.on("f").map(|c| (c.id.as_str(), c.open)).collect();
+    assert_eq!(on_f, [("a", true), ("c", false)]);
+    assert!(!document.on("relay").next().unwrap().open);
     assert_eq!(
-        serde_json::to_value(&document.elements[0]).unwrap()["card_id"],
-        "f"
-    );
-    assert_eq!(
-        document.elements[0]
-            .entries
-            .iter()
-            .map(|e| e.id.as_str())
+        (document.replies_on("f"))
+            .map(|(_, r)| r.id.as_str())
             .collect::<Vec<_>>(),
-        ["1", "3"]
+        ["1", "3", "4"]
     );
+    assert_eq!(document.comment_of("4").unwrap().id, "c");
     assert_eq!(document.updated_at, "0001-01-01T00:00:00Z");
 }

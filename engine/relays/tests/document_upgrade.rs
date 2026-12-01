@@ -1,6 +1,8 @@
 //! Old relay files are upgraded in place, with the original kept until saved.
 use ahjo_relay_engine::Store;
-use ahjo_relay_model::{LayoutCard, LayoutPatch, NotePatch, Precondition, RelayChange};
+use ahjo_relay_model::{
+    CommentKind, CommentPatch, LayoutCard, LayoutPatch, Precondition, RelayChange,
+};
 use std::path::Path;
 
 const RELAY: &str = r#"# A comment the author wrote
@@ -78,7 +80,8 @@ fn fixture() -> (std::path::PathBuf, Store) {
     for (dir, name, text) in [
         ("relays", "old.relay.toml", RELAY),
         ("layout", "old.layout.toml", LAYOUT),
-        ("notes", "old.notes.toml", NOTES),
+        // Where the node's upgrade leaves a notes file (state_upgrade).
+        ("comments", "old.comments.toml", NOTES),
     ] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
         std::fs::write(root.join(dir).join(name), text).unwrap();
@@ -124,10 +127,10 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
     let (root, store) = fixture();
     let relay_path = root.join("relays/old.relay.toml");
     let layout_path = root.join("layout/old.layout.toml");
-    let notes_path = root.join("notes/old.notes.toml");
+    let notes_path = root.join("comments/old.comments.toml");
     let relay = store.relay_edit("old").unwrap();
     let layout = store.layout_edit("old").unwrap();
-    let notes = store.notes_edit("old").unwrap();
+    let notes = store.comments_edit("old").unwrap();
     assert_eq!(relay.relay.schema, 7);
     assert_eq!(
         relay.relay.input_cards[0].input_hint,
@@ -145,9 +148,14 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
     assert_eq!(relay.relay.limits[0].warn_seconds, Some(10));
     assert_eq!(layout.layout.schema, 4);
     assert_eq!(layout.layout.cards[0].x, 42);
-    assert_eq!(notes.notes.schema, 4);
+    assert_eq!(notes.comments.schema, 5);
+    let comment = &notes.comments.comments[0];
     assert_eq!(
-        notes.notes.entries[0].text,
+        (comment.kind, comment.on.as_str()),
+        (CommentKind::Change, "fmn_work")
+    );
+    assert_eq!(
+        comment.replies[0].text,
         "Keep inputCard unchanged in this text"
     );
     for (path, original) in [
@@ -205,12 +213,13 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
         .unwrap();
     assert!(!backup(&layout_path).exists());
     store
-        .patch_notes(
+        .patch_comments(
             "old",
             &notes.etag,
-            NotePatch::Append {
-                target: "relay".into(),
-                author: "agent:test".into(),
+            CommentPatch::Add {
+                kind: CommentKind::Change,
+                on: "relay".into(),
+                by: "agent:test".into(),
                 text: "Answer".into(),
             },
         )

@@ -7,6 +7,10 @@
 //! where it moved. The files' own fields are upgraded as they are read
 //! (`document_migrate`, `ledger_migrate`).
 //!
+//! Then the relays' notes become comments: `relays/notes/<slug>.notes.toml`
+//! (and its deleted copies) becomes `relays/comments/<slug>.comments.toml`,
+//! whose fields are upgraded as it is read.
+//!
 //! Every step can run again after a stop part way: the old folder is
 //! renamed last, so a folder still named `missions` is upgraded once more.
 //! The worktrees to repair are written down before that rename and crossed
@@ -27,6 +31,8 @@ const NEW_SUFFIX: &str = ".relay.toml";
 /// In the new folder: the worktrees still to repair, one path per line,
 /// relative to the folder.
 const PENDING_REPAIR: &str = "worktree-repair.pending";
+const OLD_NOTES: (&str, &str) = ("notes", ".notes.toml");
+const NEW_COMMENTS: (&str, &str) = ("comments", ".comments.toml");
 
 /// Moves an older node folder's relay state into place; nothing to do when
 /// there is none. Two areas call this as they start, so it runs once at a
@@ -38,7 +44,8 @@ pub(crate) fn upgrade(node_dir: &Path) -> Result<(), Error> {
     let new = node_dir.join("relays");
     match fs::symlink_metadata(&old) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return repair_pending(&new);
+            repair_pending(&new)?;
+            return notes_to_comments(&new);
         }
         Err(error) => return Err(crate::error::io(error)),
         Ok(_) => {}
@@ -63,7 +70,57 @@ pub(crate) fn upgrade(node_dir: &Path) -> Result<(), Error> {
             ),
         )
     })?;
-    repair_pending(&new)
+    repair_pending(&new)?;
+    notes_to_comments(&new)
+}
+
+/// Moves `notes/` to `comments/`, each `<slug>.notes.toml` (and its deleted
+/// copies) renamed `<slug>.comments.toml`. The files are renamed first and
+/// the folder merged last, so a stop part way carries on at the next start.
+fn notes_to_comments(relays: &Path) -> Result<(), Error> {
+    let old = relays.join(OLD_NOTES.0);
+    let new = relays.join(NEW_COMMENTS.0);
+    let moved = || -> io::Result<()> {
+        if !fs::symlink_metadata(&old)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a folder", old.display()),
+            ));
+        }
+        for entry in fs::read_dir(&old)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} in {} is not a UTF-8 name; rename or remove it",
+                        name.to_string_lossy(),
+                        old.display()
+                    ),
+                ));
+            };
+            if name.contains(OLD_NOTES.1) {
+                let to = old.join(name.replacen(OLD_NOTES.1, NEW_COMMENTS.1, 1));
+                refuse_existing(&to)?;
+                fs::rename(old.join(name), to)?;
+            }
+        }
+        merge(&old, &new)
+    };
+    match fs::symlink_metadata(&old) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(crate::error::io(error)),
+        Ok(_) => moved().map_err(|error| {
+            Error::new(
+                "upgrade_failed",
+                format!(
+                    "moving {} to {}: {error}; settle that and start the node again, which carries on where this stopped",
+                    old.display(),
+                    new.display()
+                ),
+            )
+        }),
+    }
 }
 
 fn move_folder(node_dir: &Path, old: &Path, new: &Path) -> io::Result<()> {

@@ -1,5 +1,5 @@
 //! A relay's data as it crosses the wire: the relay definition and its
-//! nodes, its layout and notes, authoring requests and results, run
+//! nodes, its layout and comments, authoring requests and results, run
 //! requests, a run's public projection, attempts and escalations, and
 //! validation findings. It is plain data, so an area's contract may use it
 //! (ARCHITECTURE.md, rule 3); the relay engine reads, writes, validates
@@ -9,12 +9,12 @@ mod agent;
 mod authoring;
 mod branches;
 mod cards;
+mod comments;
 mod examples;
 mod finding;
 pub mod flow;
 mod harness_choices;
 mod layout;
-mod notes;
 mod relay;
 mod run;
 mod run_attempts;
@@ -29,8 +29,8 @@ pub use agent::{
     UnreadableSavedAgent,
 };
 pub use authoring::{
-    DocumentChanges, Edit, EndUpdate, GateUpdate, InputCardUpdate, LayoutEdit, LayoutPatch,
-    LimitUpdate, NotePatch, NotesEdit, Precondition, RelayChange, RelayDeletion, RestoredCard,
+    CommentPatch, CommentsEdit, DocumentChanges, Edit, EndUpdate, GateUpdate, InputCardUpdate,
+    LayoutEdit, LayoutPatch, LimitUpdate, Precondition, RelayChange, RelayDeletion, RestoredCard,
 };
 pub use branches::{kept_branch, run_branch, run_tag};
 pub use cards::{
@@ -38,11 +38,11 @@ pub use cards::{
     INPUT_CARD_OUT, InputCard, Limit, Port, RelayInput, RelayOutput, Seat, SeatSettings, Step,
     Wire,
 };
+pub use comments::{COMMENTS_SCHEMA, Comment, Comments, ON_RELAY, Reply, valid_author};
 pub use examples::{EXAMPLES, Example, example};
 pub use finding::{Code, Finding, Report};
 pub use harness_choices::{EffortPolicy, HarnessChoices, HarnessModel};
 pub use layout::{LAYOUT_SCHEMA, Layout, LayoutCard, LayoutEdge};
-pub use notes::{NOTES_SCHEMA, NoteEntry, Notes, RELAY_THREAD, valid_author};
 pub use relay::{RELAY_SCHEMA, Relay, RelayArchive, RelayListing};
 pub use run::{
     HumanPick, HumanVerdict, ResumeMode, ResumeRequest, RunInput, RunOutput, RunSessionSummary,
@@ -63,5 +63,6 @@ pub use run_projection::{
 };
 pub use sessions::valid_prefix;
 pub use vocabulary::{
-    Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind, WhenSpent,
+    CommentKind, Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind,
+    WhenSpent,
 };

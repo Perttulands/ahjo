@@ -54,14 +54,14 @@ async fn commands_restore_a_deleted_step_and_fence_notes_and_layout() {
     )
     .await;
     assert_eq!(restored["relay"]["step"][0]["id"], id);
-    let notes = node
-        .call("relay_notes", json!({"relay":"demo"}))
+    let comments = node
+        .call("relay_list_comments", json!({"relay":"demo"}))
         .await
         .unwrap();
-    let note = json!({"relay":"demo","author":"human:test","text":"Keep this","etag":notes["notes"]["etag"]});
-    node.call("relay_note", note.clone()).await.unwrap();
+    let comment = json!({"relay":"demo","author":"human:test","text":"Keep this","etag":comments["comments"]["etag"]});
+    node.call("relay_comment", comment.clone()).await.unwrap();
     assert_eq!(
-        node.call("relay_note", note).await.unwrap_err().code,
+        node.call("relay_comment", comment).await.unwrap_err().code,
         "conflict"
     );
     let layout = node

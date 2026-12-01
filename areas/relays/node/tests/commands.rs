@@ -21,9 +21,10 @@ const EXPECTED: &[&str] = &[
     "relay_export",
     "relay_apply",
     "relay_edit",
-    "relay_notes",
+    "relay_list_comments",
     "relay_list_history",
-    "relay_note",
+    "relay_comment",
+    "relay_annotate",
     "relay_reply",
     "relay_resolve",
     "layout_show",
@@ -278,9 +279,9 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
 
     let command_schema =
         |name| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
-    let note = &command_schema("relay_note")["properties"];
-    assert!(note.get("on").is_some());
-    assert!(note.get("target").is_none());
+    let comment = &command_schema("relay_comment")["properties"];
+    assert!(comment.get("on").is_some());
+    assert!(comment.get("target").is_none());
     let apply = &command_schema("relay_apply")["properties"]["document"];
     assert_eq!(apply["type"], "string");
     assert_eq!(apply["contentMediaType"], "application/toml");
@@ -538,18 +539,21 @@ async fn author_and_run_with_tools() {
     };
     let id = &card.id;
     assert!(!id.is_empty());
-    let note = node
-        .call("relay_note", json!({"relay":"demo","text":"intent"}))
+    let annotation = node
+        .call("relay_annotate", json!({"relay":"demo","text":"intent"}))
         .await
         .unwrap();
     assert_eq!(
-        (&note["on"], &note["thread"][0]["text"]),
+        (
+            &annotation["comment"]["on"],
+            &annotation["comment"]["replies"][0]["text"]
+        ),
         (&json!("relay"), &json!("intent"))
     );
     assert_eq!(
-        node.call("relay_notes", json!({"relay":"demo"}))
+        node.call("relay_list_comments", json!({"relay":"demo"}))
             .await
-            .unwrap()["notes"]["relay"][0]["text"],
+            .unwrap()["comments"]["comments"][0]["replies"][0]["text"],
         "intent"
     );
     assert!(
@@ -996,8 +1000,8 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
     .await
     .unwrap();
     node.call(
-        "relay_note",
-        json!({"relay":"archived","text":"Keep this note"}),
+        "relay_comment",
+        json!({"relay":"archived","text":"Keep this comment"}),
     )
     .await
     .unwrap();
@@ -1050,20 +1054,20 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
     assert_eq!(record["slug"], "archived");
     assert_eq!(record["relay"], true);
     assert_eq!(record["layout"], true);
-    assert_eq!(record["notes"], true);
+    assert_eq!(record["comments"], true);
     // Reusing the slug must not let purging the earlier archive remove the
-    // new definition, its notes, or any run history.
+    // new definition, its comments, or any run history.
     node.call(
         "relay_create",
         json!({"slug":"archived","title":"Replacement"}),
     )
     .await
     .unwrap();
-    let notes = node.dir().join("relays/notes/archived.notes.toml");
+    let notes = node.dir().join("relays/comments/archived.comments.toml");
     assert!(!notes.exists());
     node.call(
-        "relay_note",
-        json!({"relay":"archived","text":"Replacement note"}),
+        "relay_comment",
+        json!({"relay":"archived","text":"Replacement comment"}),
     )
     .await
     .unwrap();
@@ -1088,7 +1092,7 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
     assert!(
         std::fs::read_to_string(&notes)
             .unwrap()
-            .contains("Replacement note")
+            .contains("Replacement comment")
     );
     assert_eq!(
         std::fs::read_to_string(run_dir.join("keep-history")).unwrap(),
@@ -1098,9 +1102,10 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
 }
 
 /// An agent told to finish a relay reads it in one answer, with every
-/// note beside what it is on, then answers and closes the notes it took up.
+/// comment beside what it is on, then answers and resolves the comments it
+/// took up.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_picks_up_a_relay_from_its_notes() {
+async fn an_agent_picks_up_a_relay_from_its_comments() {
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
         .await
         .unwrap();
@@ -1110,24 +1115,30 @@ async fn an_agent_picks_up_a_relay_from_its_notes() {
     )
     .await
     .unwrap();
-    let note = |target: &str, text: &str| json!({"relay":"ship","on":target,"text":text,"author":"human:ui"});
-    let intent = node
-        .call("relay_note", note("", "Ship it\nby Friday"))
+    let on = |target: &str, text: &str| json!({"relay":"ship","on":target,"text":text,"author":"human:ui"});
+    node.call("relay_annotate", on("", "Ship it\nby Friday"))
         .await
         .unwrap();
+    let mut ids = Vec::new();
     for (target, text) in [
+        ("", "Name the owner"),
         ("Build", "Small commits"),
+        ("Build", "Run the tests"),
         ("lim_hour", "An hour is plenty"),
         ("Plan->Build", "The plan, as a file"),
     ] {
-        node.call("relay_note", note(target, text)).await.unwrap();
+        let written = node.call("relay_comment", on(target, text)).await.unwrap();
+        ids.push(written["comment"]["id"].as_str().unwrap().to_owned());
     }
     let read = node
         .call("relay_show", json!({"relay":"ship"}))
         .await
         .unwrap();
-    assert_eq!(read["notes"], "4 threads, 4 open", "{read}");
-    assert_eq!(read["about"][0]["text"], "Ship it\nby Friday");
+    // The annotation is never open.
+    assert_eq!(read["open_comments"], 5, "{read}");
+    assert_eq!(read["about"][0]["kind"], "annotation");
+    assert_eq!(read["about"][0]["replies"][0]["text"], "Ship it\nby Friday");
+    assert_eq!(read["about"][1]["open"], true);
     let steps: Vec<_> = read["steps"]
         .as_array()
         .unwrap()
@@ -1142,71 +1153,107 @@ async fn an_agent_picks_up_a_relay_from_its_notes() {
             (json!(3), "gate_checks")
         ]
     );
-    assert_eq!(read["steps"][1]["notes"][0]["text"], "Small commits");
+    let build = &read["steps"][1]["comments"];
+    assert_eq!(build[0]["replies"][0]["text"], "Small commits");
+    assert_eq!(build[1]["replies"][0]["text"], "Run the tests");
     assert_eq!(read["steps"][2]["fail"], "back to 2 Build");
-    assert_eq!(read["limits"][0]["notes"][0]["text"], "An hour is plenty");
+    assert_eq!(
+        read["limits"][0]["comments"][0]["replies"][0]["text"],
+        "An hour is plenty"
+    );
     assert_eq!(read["wires"][0]["wire"], "Plan -> Build");
-    assert_eq!(read["wires"][0]["notes"][0]["by"], "human:ui");
+    assert_eq!(
+        read["wires"][0]["comments"][0]["replies"][0]["author"],
+        "human:ui"
+    );
 
-    let build_note = read["steps"][1]["notes"][0]["id"].as_str().unwrap();
+    // Two comments on one step: a reply keeps the first open, resolving
+    // the second leaves the first as it was.
+    let (small, tests) = (&ids[1], &ids[2]);
     let asked = node
         .call(
             "relay_reply",
-            json!({"relay":"ship","note":build_note,"text":"One per step?","author":"claude-7"}),
+            json!({"relay":"ship","comment":small,"text":"One per step?","author":"claude-7"}),
         )
         .await
         .unwrap();
     assert_eq!(
-        (&asked["on"], &asked["resolved"], &asked["thread"][1]["by"]),
-        (&json!("fmn_build"), &json!(false), &json!("agent:claude-7"))
+        (
+            &asked["comment"]["on"],
+            &asked["comment"]["open"],
+            &asked["comment"]["replies"][1]["author"]
+        ),
+        (&json!("fmn_build"), &json!(true), &json!("agent:claude-7"))
     );
-    let intent_id = intent["note"].as_str().unwrap();
-    node.call(
-        "relay_resolve",
-        json!({"relay":"ship","note":intent_id,"text":"Staffed and briefed every step","author":"claude-7"}),
-    )
-    .await
-    .unwrap();
-    let read = node
-        .call("relay_show", json!({"relay":"ship"}))
-        .await
-        .unwrap();
-    assert_eq!(read["notes"], "4 threads, 3 open");
-    assert_eq!(read["about"][1]["resolves"], true);
-    // A later note opens the thread again.
-    node.call("relay_note", note("", "One more thing"))
-        .await
-        .unwrap();
-    let read = node
-        .call("relay_show", json!({"relay":"ship"}))
-        .await
-        .unwrap();
-    assert_eq!(read["notes"], "4 threads, 4 open");
-
-    // Only the author changes a note; anyone may answer it.
-    let mine = asked["note"].as_str().unwrap();
-    node.call(
-        "relay_note",
-        json!({"relay":"ship","edit":mine,"text":"One commit per step?","author":"claude-7"}),
-    )
-    .await
-    .unwrap();
-    let theirs = node
+    let resolved = node
         .call(
-            "relay_note",
-            json!({"relay":"ship","edit":build_note,"text":"Mine now","author":"claude-7"}),
+            "relay_resolve",
+            json!({"relay":"ship","comment":tests,"text":"Added a check step","author":"claude-7"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resolved["comment"]["open"], false);
+    let read = node
+        .call("relay_show", json!({"relay":"ship"}))
+        .await
+        .unwrap();
+    assert_eq!(read["open_comments"], 4);
+    let build = &read["steps"][1]["comments"];
+    assert_eq!(
+        (&build[0]["open"], &build[1].get("open")),
+        (&json!(true), &None)
+    );
+    assert_eq!(build[1]["replies"][1]["resolves"], true);
+    // A later reply opens it again.
+    node.call(
+        "relay_reply",
+        json!({"relay":"ship","comment":tests,"text":"One more thing","author":"human:ui"}),
+    )
+    .await
+    .unwrap();
+    let read = node
+        .call("relay_show", json!({"relay":"ship"}))
+        .await
+        .unwrap();
+    assert_eq!(read["open_comments"], 5);
+    // An annotation is never open, so it is never resolved.
+    let annotation = read["about"][0]["id"].as_str().unwrap();
+    let refused = node
+        .call(
+            "relay_resolve",
+            json!({"relay":"ship","comment":annotation,"text":"Done","author":"claude-7"}),
         )
         .await
         .unwrap_err();
-    assert_eq!(theirs.code, "note_author_mismatch");
+    assert_eq!(refused.code, "bad_request");
+
+    // Only the author changes a reply; anyone may answer it.
+    let mine = asked["reply"].as_str().unwrap();
+    let theirs = read["steps"][1]["comments"][0]["replies"][0]["id"]
+        .as_str()
+        .unwrap();
     node.call(
-        "relay_note",
-        json!({"relay":"ship","delete":mine,"author":"claude-7"}),
+        "relay_reply",
+        json!({"relay":"ship","comment":small,"edit":mine,"text":"One commit per step?","author":"claude-7"}),
+    )
+    .await
+    .unwrap();
+    let refused = node
+        .call(
+            "relay_reply",
+            json!({"relay":"ship","comment":small,"edit":theirs,"text":"Mine now","author":"claude-7"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "comment_author_mismatch");
+    node.call(
+        "relay_reply",
+        json!({"relay":"ship","comment":small,"delete":mine,"author":"claude-7"}),
     )
     .await
     .unwrap();
     let missing = node
-        .call("relay_note", note("Nowhere", "lost"))
+        .call("relay_comment", on("Nowhere", "lost"))
         .await
         .unwrap_err();
     assert_eq!(missing.code, "not_found");
@@ -1214,7 +1261,7 @@ async fn an_agent_picks_up_a_relay_from_its_notes() {
 }
 
 /// A relay sketched from rough steps reads in their order, from the
-/// Input to Done, with what it is for as its note.
+/// Input to Done, with what it is for as an annotation.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_is_sketched_from_rough_steps() {
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
@@ -1222,7 +1269,7 @@ async fn a_relay_is_sketched_from_rough_steps() {
         .unwrap();
     node.call(
         "relay_create",
-        json!({"slug":"digest","steps":"Collect\nGroup; Write\n\n","note":"A Monday digest"}),
+        json!({"slug":"digest","steps":"Collect\nGroup; Write\n\n","about":"A Monday digest"}),
     )
     .await
     .unwrap();
@@ -1243,7 +1290,9 @@ async fn a_relay_is_sketched_from_rough_steps() {
         "{read}"
     );
     assert_eq!(read["input"][0]["next"], "1 Collect");
-    assert_eq!(read["about"][0]["text"], "A Monday digest");
+    assert_eq!(read["about"][0]["kind"], "annotation");
+    assert_eq!(read["about"][0]["replies"][0]["text"], "A Monday digest");
+    assert_eq!(read["open_comments"], 0);
     let mixed = node
         .call(
             "relay_create",
@@ -1324,15 +1373,16 @@ async fn a_failed_sketch_leaves_no_relay() {
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
         .await
         .unwrap();
-    // The steps are made first; the note, too large to keep, fails last.
+    // The steps are made first; the annotation, too large to keep, fails
+    // last.
     let failed = node
         .call(
             "relay_create",
-            json!({"slug":"half","steps":"Collect\nWrite","note":"x".repeat(70 * 1024)}),
+            json!({"slug":"half","steps":"Collect\nWrite","about":"x".repeat(70 * 1024)}),
         )
         .await
         .unwrap_err();
-    assert_eq!(failed.code, "note_too_large", "{failed:?}");
+    assert_eq!(failed.code, "comment_too_large", "{failed:?}");
     assert!(
         failed.message.contains("the relay was not created"),
         "{failed:?}"

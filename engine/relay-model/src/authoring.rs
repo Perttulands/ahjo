@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
-    Effort, End, EndOutcome, Formation, Gate, GateKind, Harness, HumanChannel, InputCard, Layout,
-    LayoutCard, LayoutEdge, Limit, Notes, PortKind, Relay, RelayInput, RelayOutput, Step,
+    Comments, Effort, End, EndOutcome, Formation, Gate, GateKind, Harness, HumanChannel, InputCard,
+    Layout, LayoutCard, LayoutEdge, Limit, PortKind, Relay, RelayInput, RelayOutput, Step,
     WhenSpent,
 };
 
@@ -639,35 +639,39 @@ pub struct LayoutEdit {
 }
 
 #[derive(Clone, Debug)]
-pub enum NotePatch {
-    Append {
-        target: String,
-        author: String,
+pub enum CommentPatch {
+    /// A new comment or annotation on `on`, saying `text`.
+    Add {
+        kind: crate::CommentKind,
+        on: String,
+        by: String,
         text: String,
     },
-    /// Add to the thread the entry `to` is in; `resolves` says this answers
-    /// it for good.
+    /// A reply to comment `to`; `resolves` says it resolves the comment.
     Reply {
         to: String,
-        author: String,
+        by: String,
         text: String,
         resolves: bool,
     },
+    /// Change one's own reply `id` on comment `comment`.
     Edit {
-        target: String,
-        author: String,
+        comment: String,
+        by: String,
         id: String,
         text: String,
     },
+    /// Remove one's own reply `id` on comment `comment`; a comment left
+    /// with no replies goes too.
     Delete {
-        target: String,
-        author: String,
+        comment: String,
+        by: String,
         id: String,
     },
 }
 
 #[derive(Clone, Debug)]
-pub struct NotesEdit {
-    pub notes: Notes,
+pub struct CommentsEdit {
+    pub comments: Comments,
     pub etag: String,
 }

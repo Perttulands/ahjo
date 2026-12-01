@@ -227,7 +227,7 @@ impl RelaysPage {
             let _ = page.update(cx, |p, cx| p.delete_relay(node, slug, rev, etag, cx));
         })
         .hint(format!(
-            "“{title}” is deleted for good, with its layout and notes. Its runs stay."
+            "“{title}” is deleted for good, with its layout and comments. Its runs stay."
         ));
         self.host.confirm(at, row, cx);
     }
@@ -445,7 +445,7 @@ impl RelaysPage {
                 slug: String::new(),
                 title: Some(title),
                 example: example.map(|e| e.name.to_owned()),
-                note: Some(intent),
+                about: Some(intent),
                 steps: Some(steps),
                 updated_by: Some("human:operator".into()),
             },

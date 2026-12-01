@@ -1,7 +1,7 @@
 //! A node folder from the time relays were called missions is moved into
 //! place once, and what it held reads as before.
 use ahjo_relay_engine::{Coordinator, LabExecutor, RunSettings, SeatRecords, Store};
-use ahjo_relay_model::{GateKind, RunStart};
+use ahjo_relay_model::{CommentKind, GateKind, RunStart};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -159,6 +159,10 @@ fn old_node(node: &Path) -> (String, serde_json::Value) {
     write(&root.join("history/old.000001.toml"), OLD_RELAY);
     write(&root.join("layout/old.layout.toml"), OLD_LAYOUT);
     write(&root.join("notes/old.notes.toml"), OLD_NOTES);
+    write(
+        &root.join("notes/gone.notes.toml.deleted-archive_1"),
+        OLD_NOTES,
+    );
     std::fs::rename(root.join("relays"), root.join("missions")).unwrap();
     if node.join("agents").exists() {
         std::fs::rename(node.join("agents"), root.join("agents")).unwrap();
@@ -233,7 +237,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     let bindings = std::fs::read_to_string(root.join(format!("runs/{id}.bindings.toml"))).unwrap();
     assert!(bindings.contains("schema = 7"), "{bindings}");
 
-    // A saved relay, its board and its notes read in today's words.
+    // A saved relay, its board and its comments read in today's words.
     let store = Store::new(&root);
     let kept = store.relay_history("old").unwrap();
     assert_eq!(kept.len(), 1);
@@ -253,11 +257,20 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     );
     let layout = store.layout_edit("old").unwrap().layout;
     assert_eq!((layout.schema, layout.cards[0].x), (4, 40));
-    let notes = store.notes_edit("old").unwrap().notes;
-    assert_eq!(notes.schema, 4);
-    assert_eq!(notes.entries[0].target, "relay");
+    assert!(!root.join("notes").exists());
+    assert!(
+        root.join("comments/gone.comments.toml.deleted-archive_1")
+            .is_file()
+    );
+    let comments = store.comments_edit("old").unwrap().comments;
+    assert_eq!(comments.schema, 5);
+    let purpose = &comments.comments[0];
     assert_eq!(
-        notes.entries[0].text,
+        (purpose.kind, purpose.on.as_str()),
+        (CommentKind::Annotation, "relay")
+    );
+    assert_eq!(
+        purpose.replies[0].text,
         "The mission's own note stays as written."
     );
 
@@ -395,5 +408,103 @@ fn a_run_worktree_is_repaired_and_one_that_will_not_stops_every_start() {
     std::fs::remove_dir_all(node.join("relays/workspaces/run_x")).unwrap();
     std::fs::remove_file(node.join("relays/worktree-repair.pending")).unwrap();
     Store::upgrade_in(&node).unwrap();
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+/// Notes as the relay rename left them, schema 4: the purpose `relay create
+/// --note` kept, a resolved thread, an open one, and a later note on the
+/// relay.
+const NOTES_4: &str = r#"schema = 4
+relay_id = "msn_old"
+rev = 6
+updated_at = "2026-11-20T10:00:00Z"
+updated_by = "agent:claude-7"
+
+[[entry]]
+id = "nte_purpose"
+target = "relay"
+author = "human:ui"
+created_at = "2026-11-20T09:00:00Z"
+text = "Ship the review relay."
+
+[[entry]]
+id = "nte_ask"
+target = "fmn_work"
+author = "human:ui"
+created_at = "2026-11-20T09:01:00Z"
+text = "Use a cheaper model here."
+
+[[entry]]
+id = "nte_wire"
+target = "wire_first"
+author = "human:ui"
+created_at = "2026-11-20T09:02:00Z"
+text = "Should this go through review?"
+
+[[entry]]
+id = "nte_done"
+target = "fmn_work"
+author = "agent:claude-7"
+created_at = "2026-11-20T09:30:00Z"
+edited_at = "2026-11-20T09:31:00Z"
+text = "Switched to haiku."
+resolves = true
+
+[[entry]]
+id = "nte_later"
+target = "relay"
+author = "human:ui"
+created_at = "2026-11-20T10:00:00Z"
+text = "Add a limit too."
+"#;
+
+#[test]
+fn notes_of_a_relays_folder_become_comments_with_their_state() {
+    let node = ahjo_testkit::fresh_dir("state-upgrade-comments");
+    let root = Store::root_in(&node);
+    write(&root.join("relays/old.relay.toml"), OLD_RELAY);
+    write(&root.join("notes/old.notes.toml"), NOTES_4);
+    Store::upgrade_in(&node).unwrap();
+    assert!(!root.join("notes").exists());
+
+    let store = Store::new(&root);
+    let comments = store.comments_edit("old").unwrap().comments;
+    assert_eq!((comments.schema, comments.rev), (5, 6));
+    assert_eq!(comments.updated_by, "agent:claude-7");
+    let shape: Vec<_> = (comments.comments.iter())
+        .map(|c| {
+            let replies: Vec<_> = c.replies.iter().map(|r| r.id.as_str()).collect();
+            (c.kind, c.on.as_str(), c.open(), replies)
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (CommentKind::Annotation, "relay", false, vec!["nte_purpose"]),
+            (
+                CommentKind::Change,
+                "fmn_work",
+                false,
+                vec!["nte_ask", "nte_done"]
+            ),
+            (CommentKind::Change, "wire_first", true, vec!["nte_wire"]),
+            (CommentKind::Change, "relay", true, vec!["nte_later"]),
+        ]
+    );
+    assert_eq!(comments.open(), 2);
+    let done = &comments.comments[1].replies[1];
+    assert_eq!(done.author, "agent:claude-7");
+    assert_eq!(done.edited_at.as_deref(), Some("2026-11-20T09:31:00Z"));
+    assert!(done.resolves);
+    // Each comment has an id of its own, from its first reply.
+    assert_eq!(comments.comments[1].id, "cmt_ask");
+    assert_eq!(
+        std::fs::read_to_string(root.join("comments/old.comments.toml.bak")).unwrap(),
+        NOTES_4
+    );
+
+    // Done once: a second start leaves it be.
+    Store::upgrade_in(&node).unwrap();
+    assert_eq!(store.comments_edit("old").unwrap().comments, comments);
     std::fs::remove_dir_all(node).unwrap();
 }

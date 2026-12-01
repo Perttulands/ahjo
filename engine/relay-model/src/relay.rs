@@ -132,14 +132,14 @@ pub struct RelayListing {
     pub broken: Option<String>,
 }
 
-/// The archived components that remain for one deletion or old note edit.
+/// The archived components that remain for one deletion or old comment edit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RelayArchive {
     pub slug: String,
     pub archive_id: String,
     pub relay: bool,
     pub layout: bool,
-    pub notes: bool,
-    /// Notes retained by an older delete, associated only by relay_id.
-    pub retained_notes: bool,
+    pub comments: bool,
+    /// Comments retained by an older delete, associated only by relay_id.
+    pub retained_comments: bool,
 }

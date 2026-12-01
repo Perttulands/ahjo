@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! <node>/relays/relays/<slug>.relay.toml
-//!               notes/<slug>.notes.toml
+//!               comments/<slug>.comments.toml
 //!               layout/<slug>.layout.toml
 //! <node>/agents/<id>.toml
 //! ```
@@ -11,7 +11,7 @@
 //! relay kept in a repository. One file that cannot be read never hides the
 //! rest: it is listed as broken, with the reason.
 
-use ahjo_relay_model::{Layout, Notes, Relay, RelayListing};
+use ahjo_relay_model::{Comments, Layout, Relay, RelayListing};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
@@ -107,22 +107,29 @@ impl Store {
         }
     }
 
-    /// A relay's notes; empty when it has none, or when its notes belong to
-    /// a relay of another id.
-    pub fn read_notes(&self, slug: &str) -> Result<Notes, Error> {
+    /// A relay's comments; empty when it has none, or when its comments
+    /// belong to a relay of another id.
+    pub fn read_comments(&self, slug: &str) -> Result<Comments, Error> {
         let relay = self.read_relay(slug)?;
-        match self.read_named("notes", slug, ".notes.toml") {
-            Err(error) if error.code == "not_found" => Ok(Notes::empty(&relay.id)),
+        match self.read_named("comments", slug, ".comments.toml") {
+            Err(error) if error.code == "not_found" => Ok(Comments::empty(&relay.id)),
             Err(err) => Err(err),
             Ok(text) => {
-                let notes = Notes::parse(&text)?;
-                Ok(if notes.relay_id == relay.id {
-                    notes
+                let comments = Comments::parse(&text)?;
+                Ok(if comments.relay_id == relay.id {
+                    comments
                 } else {
-                    Notes::empty(&relay.id)
+                    Comments::empty(&relay.id)
                 })
             }
         }
+    }
+
+    /// Where a relay's comments are kept.
+    pub(crate) fn comments_path(&self, slug: &str) -> PathBuf {
+        self.root
+            .join("comments")
+            .join(format!("{slug}.comments.toml"))
     }
 
     /// A relay's layout, or `None` when it has not been laid out.

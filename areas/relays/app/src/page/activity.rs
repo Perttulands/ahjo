@@ -5,7 +5,7 @@
 use super::*;
 use crate::store::history::{self, Sign};
 use ahjo_app_kit::theme::Theme;
-use ahjo_relays_contract::{RELAY_THREAD, Relay, document::Note};
+use ahjo_relays_contract::{ON_RELAY, Relay, Reply};
 use gpui::{AnyElement, SharedString};
 
 /// Where a change's "and N more" starts: past the +/− column.
@@ -33,10 +33,9 @@ fn who(author: &str) -> String {
 }
 
 enum Entry<'a> {
-    /// A note, and for one on a card or a wire, its thread and what it
-    /// is on.
+    /// A reply, and for one on a card or a wire, what it is on.
     Note {
-        note: &'a Note,
+        note: &'a Reply,
         on: Option<(String, String)>,
     },
     Change(history::Change),
@@ -128,13 +127,10 @@ impl RelaysPage {
         let mut entries: Vec<Entry> = vec![];
         if let Some(notes) = self.notes.as_ref() {
             entries.extend(
-                notes
-                    .relay
-                    .iter()
-                    .map(|note| Entry::Note { note, on: None }),
+                (notes.replies_on(ON_RELAY)).map(|(_, note)| Entry::Note { note, on: None }),
             );
-            for thread in &notes.elements {
-                let id = &thread.card_id;
+            for comment in notes.comments.iter().filter(|c| c.on != ON_RELAY) {
+                let id = &comment.on;
                 // A wire is named by the cards it joins.
                 let on = match relay.wires.iter().find(|c| c.id == *id) {
                     Some(c) => {
@@ -146,7 +142,7 @@ impl RelaysPage {
                     }
                     None => relay.card_name(id).to_owned(),
                 };
-                entries.extend(thread.entries.iter().map(|note| Entry::Note {
+                entries.extend(comment.replies.iter().map(|note| Entry::Note {
                     note,
                     on: Some((id.clone(), on.clone())),
                 }));
@@ -173,11 +169,9 @@ impl RelaysPage {
 
     /// Write in the relay's own thread; the field opens in place.
     fn activity_field(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        if self.note_paper.open.as_deref() == Some(RELAY_THREAD) && self.note_paper.in_flow {
-            let first = self.notes.as_ref().is_none_or(|n| n.relay.is_empty());
-            return self
-                .note_field(t, RELAY_THREAD, first, cx)
-                .into_any_element();
+        if self.note_paper.open.as_deref() == Some(ON_RELAY) && self.note_paper.in_flow {
+            let first = (self.notes.as_ref()).is_none_or(|n| n.on(ON_RELAY).next().is_none());
+            return self.note_field(t, ON_RELAY, first, cx).into_any_element();
         }
         div()
             .id("activity-write")
@@ -200,8 +194,8 @@ impl RelaysPage {
     /// Open the field for a note on the whole relay, at the head of
     /// Activity, showing it if it was put away.
     pub(super) fn write_relay_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_canvas_note(RELAY_THREAD.into(), window, cx);
-        if self.note_paper.open.as_deref() == Some(RELAY_THREAD) {
+        self.open_canvas_note(ON_RELAY.into(), window, cx);
+        if self.note_paper.open.as_deref() == Some(ON_RELAY) {
             self.note_paper.in_flow = true;
             self.flow_words = false;
             self.flow_open = Some(true);

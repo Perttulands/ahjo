@@ -112,18 +112,25 @@ impl Store {
             .filter(|id| !card_ids(&after).any(|current| current == *id))
             .map(str::to_owned)
             .collect();
-        if !removed.is_empty() {
-            let notes = self.read_notes(slug)?;
-            if let Some(note) = notes
-                .entries
-                .iter()
-                .find(|note| removed.contains(&note.target) && !notes.resolved(&note.target))
+        // A card or wire with an open comment stays until the comment is
+        // resolved.
+        let gone_wires = before
+            .iter()
+            .flat_map(|old| &old.wires)
+            .filter(|wire| !after.wires.iter().any(|current| current.id == wire.id));
+        let anchors: HashSet<&str> = (removed.iter().map(String::as_str))
+            .chain(gone_wires.map(|wire| wire.id.as_str()))
+            .collect();
+        if !anchors.is_empty() {
+            let comments = self.read_comments(slug)?;
+            if let Some(comment) = (comments.comments.iter())
+                .find(|comment| comment.open() && anchors.contains(comment.on.as_str()))
             {
                 return Err(Error::new(
                     "conflict",
                     format!(
-                        "cannot remove card {:?} while note {:?} is open",
-                        note.target, note.id
+                        "cannot remove {:?} while comment {:?} on it is open; resolve it first (ahjo relay resolve {slug} {} --text '<what you did>')",
+                        comment.on, comment.id, comment.id
                     ),
                 ));
             }

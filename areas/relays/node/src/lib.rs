@@ -30,8 +30,8 @@ pub const LISTING: Listing = Listing {
     build,
 };
 
-/// Existing note actions used by the Relays app.
-pub const NOTE_VERBS: &[&str] = &["note", "notes"];
+/// The relays' own verbs: a comment and an annotation are written with them.
+pub const COMMENT_VERBS: &[&str] = &["comment", "annotate"];
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

@@ -28,7 +28,7 @@ use ahjo_app_kit::{
 };
 use ahjo_core::{Error, NodeId};
 use ahjo_relays_contract::commands::{
-    LayoutEdit, LayoutShow, RelayDefinition, RelayNote, RelayShow, RelayShown,
+    LayoutEdit, LayoutShow, RelayComment, RelayDefinition, RelayReply, RelayShow, RelayShown,
 };
 use ahjo_relays_contract::flow;
 use ahjo_relays_contract::{EditLayout, Formation, RelayChange, WATCH, WATCH_RUNS};
@@ -105,7 +105,7 @@ pub struct RelaysPage {
     effort: Entity<TextField>,
     seat: Option<String>,
     note: Entity<TextField>,
-    notes: Option<ahjo_relays_contract::document::NotesDocument>,
+    notes: Option<ahjo_relays_contract::document::CommentsDocument>,
     port_label: Entity<TextField>,
     port_kind: Entity<TextField>,
     port: Option<String>,
@@ -1061,17 +1061,41 @@ impl RelaysPage {
             .unwrap_or("relay");
         let sent_text = text.clone();
         let sent_id = self.note_id.clone();
-        let request = RelayNote {
-            relay: slug,
-            text: (!delete).then_some(text),
-            on: self.note_id.is_none().then(|| target.to_owned()),
-            edit: (!delete).then(|| self.note_id.clone()).flatten(),
-            delete: delete.then(|| self.note_id.clone()).flatten(),
-            author: Some("human:ui".into()),
-            etag: Some(self.note_etag.clone().unwrap_or_else(|| notes.etag.clone())),
+        let author = Some("human:ui".to_owned());
+        let etag = Some(self.note_etag.clone().unwrap_or_else(|| notes.etag.clone()));
+        // Until the board has its own look for comments, what is written on
+        // a thing answers its latest comment while that is open, and begins
+        // a new comment otherwise.
+        let answering = match &self.note_id {
+            Some(reply) => notes.comment_of(reply),
+            None => notes.on(target).last().filter(|comment| comment.open),
         };
+        let node = NodeId(node);
         self.note_saving = true;
-        let asked = self.host.call(NodeId(node), request, cx);
+        let asked = match answering {
+            Some(comment) => {
+                let request = RelayReply {
+                    relay: slug,
+                    comment: comment.id.clone(),
+                    text: (!delete).then_some(text),
+                    edit: (!delete).then(|| self.note_id.clone()).flatten(),
+                    delete: delete.then(|| self.note_id.clone()).flatten(),
+                    author,
+                    etag,
+                };
+                self.host.call(node, request, cx)
+            }
+            None => {
+                let request = RelayComment {
+                    relay: slug,
+                    text,
+                    on: Some(target.to_owned()),
+                    author,
+                    etag,
+                };
+                self.host.call(node, request, cx)
+            }
+        };
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = asked.await;
@@ -1897,8 +1921,8 @@ impl RelaysPage {
                     .filter(|_| self.editor_more || !matches!(ed.kind, EditKind::Step)),
                 |mut d, notes| {
                     d = d.child(kit::label(&t, "Notes"));
-                    if let Some(thread) = notes.elements.iter().find(|n| n.card_id == ed.id) {
-                        for note in &thread.entries {
+                    {
+                        for note in &notes::thread(notes, &ed.id) {
                             let id = note.id.clone();
                             let selected = id.clone();
                             let text = note.text.clone();

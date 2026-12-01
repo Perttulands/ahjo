@@ -1,4 +1,4 @@
-//! The state directory: strict reads, broken links, selectors, notes and
+//! The state directory: strict reads, broken links, selectors, comments and
 //! layouts.
 
 use std::path::PathBuf;
@@ -63,7 +63,7 @@ impl Scratch {
             .join(format!("ahjo-64-store-{name}-{}", std::process::id()))
             .join("relays");
         let _ = std::fs::remove_dir_all(&dir);
-        for sub in ["relays", "notes", "layout"] {
+        for sub in ["relays", "comments", "layout"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         Scratch(dir)
@@ -200,31 +200,28 @@ fn a_selector_is_a_slug_or_an_id() {
 }
 
 #[test]
-fn notes_and_layout_belong_to_their_relay() {
-    let scratch = Scratch::new("notes");
+fn comments_and_layout_belong_to_their_relay() {
+    let scratch = Scratch::new("comments");
     scratch.write("relays/hello.relay.toml", HELLO);
     let store = scratch.store();
-    assert!(store.read_notes("hello").unwrap().entries.is_empty());
+    assert!(store.read_comments("hello").unwrap().comments.is_empty());
     assert_eq!(store.read_layout("hello").unwrap(), None);
-    let notes = "schema = 4\nrelay_id = \"msn_hello\"\nrev = 1\nupdated_at = \"2026-11-05T00:00:00Z\"\n\n[[entry]]\nid = \"nte_1\"\ntarget = \"relay\"\nauthor = \"human:ui\"\ncreated_at = \"2026-11-05T00:00:00Z\"\ntext = \"Keep it short.\"\n";
-    scratch.write("notes/hello.notes.toml", notes);
-    assert_eq!(
-        store.read_notes("hello").unwrap().thread("relay").count(),
-        1
-    );
+    let comments = "schema = 5\nrelay_id = \"msn_hello\"\nrev = 1\nupdated_at = \"2026-11-05T00:00:00Z\"\n\n[[comment]]\nid = \"cmt_1\"\nkind = \"change\"\non = \"relay\"\n\n[[comment.reply]]\nid = \"rpl_1\"\nauthor = \"human:ui\"\ncreated_at = \"2026-11-05T00:00:00Z\"\ntext = \"Keep it short.\"\n";
+    scratch.write("comments/hello.comments.toml", comments);
+    assert_eq!(store.read_comments("hello").unwrap().on("relay").count(), 1);
     scratch.write(
-        "notes/hello.notes.toml",
-        &notes.replace("msn_hello", "msn_other"),
+        "comments/hello.comments.toml",
+        &comments.replace("msn_hello", "msn_other"),
     );
-    assert!(store.read_notes("hello").unwrap().entries.is_empty());
+    assert!(store.read_comments("hello").unwrap().comments.is_empty());
     scratch.write("layout/hello.layout.toml", "schema = 4\nrelay_id = \"msn_hello\"\nrelay_rev = 1\n[[card]]\nid = \"fmn_work\"\nx = 10\ny = 20\n");
     assert_eq!(store.read_layout("hello").unwrap().unwrap().cards[0].x, 10);
 }
 
 #[test]
-fn archons_delivery_notes_load() {
+fn archons_delivery_comments_load() {
     let parity = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/parity");
-    let notes = Store::new(parity).read_notes("delivery").unwrap();
-    assert_eq!(notes.entries.len(), 8);
-    assert_eq!(notes.thread("fmn_beads").count(), 1);
+    let comments = Store::new(parity).read_comments("delivery").unwrap();
+    assert_eq!(comments.comments.len(), 8);
+    assert_eq!(comments.on("fmn_beads").count(), 1);
 }

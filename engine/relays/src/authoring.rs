@@ -480,13 +480,14 @@ impl Store {
         let current = edit(&raw)?;
         check(&precondition, &current)?;
         let archive_id = id("archive")?;
-        let notes = self.root().join("notes").join(format!("{slug}.notes.toml"));
-        let archived_notes =
-            notes.with_file_name(format!("{slug}.notes.toml.deleted-{archive_id}"));
-        // Only archive notes that identify this relay. Refuse an unreadable
-        // notes file: its ownership cannot safely be inferred from the slug.
-        let archive_notes = match crate::links::read_definition(&notes) {
-            Ok(raw) => ahjo_relay_model::Notes::parse(&raw)?.relay_id == current.relay.id,
+        let comments = self.comments_path(&slug);
+        let archived_comments =
+            comments.with_file_name(format!("{slug}.comments.toml.deleted-{archive_id}"));
+        // Only archive comments that identify this relay. Refuse an
+        // unreadable comments file: its ownership cannot safely be inferred
+        // from the slug.
+        let archive_comments = match crate::links::read_definition(&comments) {
+            Ok(raw) => ahjo_relay_model::Comments::parse(&raw)?.relay_id == current.relay.id,
             Err(error) if error.code == "not_found" => false,
             Err(error) => return Err(error),
         };
@@ -499,8 +500,8 @@ impl Store {
         let archived_relay =
             target.with_file_name(format!("{slug}.relay.toml.deleted-{archive_id}"));
         let mut moves = Vec::new();
-        if archive_notes {
-            moves.push((notes, archived_notes));
+        if archive_comments {
+            moves.push((comments, archived_comments));
         }
         match std::fs::symlink_metadata(&layout) {
             Ok(_) => moves.push((layout, archived_layout)),

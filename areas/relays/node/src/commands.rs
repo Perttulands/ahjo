@@ -5,9 +5,9 @@ use ahjo_node_kit::{Command, Effect};
 pub(crate) use ahjo_relay_engine::shell_word;
 use ahjo_relay_engine::{AdmissionFailure, Harnesses, validate};
 use ahjo_relays_contract::{
-    self as wire, LayoutPatch, NotePatch, Precondition, RunStart,
+    self as wire, CommentKind, CommentPatch, LayoutPatch, Precondition, RunStart,
     commands::*,
-    document::NotesDocument,
+    document::CommentsDocument,
     document_commands::{AppliedRelay, ApplyRelay, ExportRelay, ExportedRelay},
     patch,
 };
@@ -99,11 +99,11 @@ pub fn commands(m: &Relays) -> Vec<Command> {
         command(m, Reads, export_document),
         command(m, Destroys, apply_document),
         command(m, Destroys, edit),
-        command(m, Reads, |m, args: RelayNotes| {
-            let current = m.store.notes_edit(required(&args.relay, "relay")?)?;
-            Ok(RelayNotesListed {
+        command(m, Reads, |m, args: RelayListComments| {
+            let current = m.store.comments_edit(required(&args.relay, "relay")?)?;
+            Ok(RelayCommentsListed {
                 node: m.node.clone(),
-                notes: NotesDocument::from_notes(current.notes, current.etag),
+                comments: CommentsDocument::from_comments(current.comments, current.etag),
             })
         }),
         command(m, Reads, |m, args: RelayHistory| {
@@ -112,29 +112,32 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                 revisions: m.store.relay_history(required(&args.relay, "relay")?)?,
             })
         }),
-        command(m, Destroys, note),
-        command(m, Writes, |m, args: RelayReply| {
-            reply(
+        command(m, Writes, |m, args: RelayComment| {
+            let on = args.on.unwrap_or_default();
+            add(
                 m,
+                CommentKind::Change,
                 args.relay,
-                args.note,
                 args.text,
+                on,
                 args.author,
                 args.etag,
-                false,
             )
         }),
-        command(m, Sets, |m, args: RelayResolve| {
-            reply(
+        command(m, Writes, |m, args: RelayAnnotate| {
+            let on = args.on.unwrap_or_default();
+            add(
                 m,
+                CommentKind::Annotation,
                 args.relay,
-                args.note,
                 args.text,
+                on,
                 args.author,
                 args.etag,
-                true,
             )
         }),
+        command(m, Destroys, reply),
+        command(m, Sets, resolve),
         command(m, Reads, |m, args: LayoutShow| {
             let layout = m.store.layout_edit(required(&args.relay, "relay")?)?;
             Ok(LayoutShown {
@@ -213,7 +216,7 @@ fn create(m: &Relays, args: RelayCreate) -> Result<RelayCreated, Error> {
         &created.relay.id,
         &created.relay.slug,
         &steps,
-        args.note.as_deref().unwrap_or_default(),
+        args.about.as_deref().unwrap_or_default(),
         actor,
     )?;
     let saved = m.store.relay_edit(&created.relay.slug)?;
@@ -269,7 +272,7 @@ fn show(m: &Relays, args: RelayShow) -> Result<RelayShown, Error> {
             etag: current.etag,
         })));
     }
-    let notes = m.store.notes_edit(id)?.notes;
+    let comments = m.store.comments_edit(id)?.comments;
     let report = validate(
         &current.relay,
         &m.store.saved_agents(),
@@ -279,7 +282,7 @@ fn show(m: &Relays, args: RelayShow) -> Result<RelayShown, Error> {
         m.node.clone(),
         &current.relay,
         &m.store.saved_agents(),
-        &notes,
+        &comments,
         &report.errors,
         &report.warnings,
     ))))
@@ -365,120 +368,124 @@ fn edit(m: &Relays, args: RelayEdit) -> Result<RelayEdited, Error> {
     })
 }
 
-fn note(m: &Relays, args: RelayNote) -> Result<RelayNoteReceipt, Error> {
-    let id = required(&args.relay, "relay")?;
-    let current = m.store.notes_edit(id)?;
-    let author = note_author(args.author.as_deref());
-    let text = args.text.unwrap_or_default();
-    let entry = |entry: &str| {
-        current
-            .notes
-            .entries
-            .iter()
-            .find(|e| e.id == entry)
-            .map(|e| e.target.clone())
-            .ok_or_else(|| {
-                Error::new(
-                    "not_found",
-                    format!("no note {entry:?}; relay show lists them"),
-                )
-            })
+fn add(
+    m: &Relays,
+    kind: CommentKind,
+    relay: String,
+    text: String,
+    on: String,
+    author: Option<String>,
+    etag: Option<String>,
+) -> Result<RelayCommentReceipt, Error> {
+    let id = required(&relay, "relay")?;
+    required(&text, "text")?;
+    let current = m.store.comments_edit(id)?;
+    let target = comment_target(&m.store.read_relay(id)?, &on)?;
+    let patch = CommentPatch::Add {
+        kind,
+        on: target,
+        by: comment_author(author.as_deref()),
+        text,
     };
+    write(m, id, etag, current, patch)
+}
+
+fn reply(m: &Relays, args: RelayReply) -> Result<RelayCommentReceipt, Error> {
+    let id = required(&args.relay, "relay")?;
+    let comment = required(&args.comment, "comment")?.to_owned();
+    let current = m.store.comments_edit(id)?;
+    let by = comment_author(args.author.as_deref());
+    let text = args.text.unwrap_or_default();
     let patch = match (args.edit, args.delete) {
         (Some(_), Some(_)) => return Err(bad("--edit or --delete, not both")),
-        (Some(entry_id), None) => NotePatch::Edit {
-            target: entry(&entry_id)?,
-            author,
-            id: entry_id,
+        (Some(reply), None) => CommentPatch::Edit {
+            comment,
+            by,
+            id: reply,
             text,
         },
-        (None, Some(entry_id)) => NotePatch::Delete {
-            target: entry(&entry_id)?,
-            author,
-            id: entry_id,
+        (None, Some(reply)) => CommentPatch::Delete {
+            comment,
+            by,
+            id: reply,
         },
         (None, None) => {
-            let relay = m.store.read_relay(id)?;
-            NotePatch::Append {
-                target: note_target(&relay, args.on.as_deref().unwrap_or_default())?,
-                author,
+            required(&text, "text")?;
+            CommentPatch::Reply {
+                to: comment,
+                by,
                 text,
+                resolves: false,
             }
+        }
+    };
+    write(m, id, args.etag, current, patch)
+}
+
+fn resolve(m: &Relays, args: RelayResolve) -> Result<RelayCommentReceipt, Error> {
+    let id = required(&args.relay, "relay")?;
+    required(&args.comment, "comment")?;
+    required(&args.text, "text")?;
+    let current = m.store.comments_edit(id)?;
+    let patch = CommentPatch::Reply {
+        to: args.comment,
+        by: comment_author(args.author.as_deref()),
+        text: args.text,
+        resolves: true,
+    };
+    write(m, id, args.etag, current, patch)
+}
+
+fn write(
+    m: &Relays,
+    id: &str,
+    etag: Option<String>,
+    current: wire::CommentsEdit,
+    patch: CommentPatch,
+) -> Result<RelayCommentReceipt, Error> {
+    let touched = match &patch {
+        CommentPatch::Add { .. } => None,
+        CommentPatch::Reply { to, .. } => Some(to.clone()),
+        CommentPatch::Edit { comment, .. } | CommentPatch::Delete { comment, .. } => {
+            Some(comment.clone())
         }
     };
     let edited = m
         .store
-        .patch_notes(id, args.etag.as_deref().unwrap_or(&current.etag), patch)?;
+        .patch_comments(id, etag.as_deref().unwrap_or(&current.etag), patch)?;
     m.changed();
-    Ok(note_receipt(&m.node, edited, &current.notes))
-}
-
-fn reply(
-    m: &Relays,
-    relay: String,
-    note: String,
-    text: String,
-    author: Option<String>,
-    etag: Option<String>,
-    resolves: bool,
-) -> Result<RelayNoteReceipt, Error> {
-    let id = required(&relay, "relay")?;
-    let current = m.store.notes_edit(id)?;
-    required(&note, "note")?;
-    required(&text, "text")?;
-    let patch = NotePatch::Reply {
-        to: note,
-        author: note_author(author.as_deref()),
-        text,
-        resolves,
+    let before = &current.comments;
+    // A new comment is the one that was not there before; a new or
+    // changed reply the one whose text was not.
+    let comment = match touched {
+        Some(id) => edited.comments.comment(&id).cloned(),
+        None => (edited.comments.comments.iter())
+            .find(|comment| before.comment(&comment.id).is_none())
+            .cloned(),
     };
-    let edited = m
-        .store
-        .patch_notes(id, etag.as_deref().unwrap_or(&current.etag), patch)?;
-    m.changed();
-    Ok(note_receipt(&m.node, edited, &current.notes))
+    let reply = comment.as_ref().and_then(|comment| {
+        let old = before.comment(&comment.id);
+        (comment.replies.iter())
+            .find(|reply| {
+                !old.is_some_and(|old| {
+                    (old.replies.iter()).any(|r| r.id == reply.id && r.text == reply.text)
+                })
+            })
+            .map(|reply| reply.id.clone())
+    });
+    Ok(RelayCommentReceipt {
+        node: m.node.clone(),
+        comment: comment.map(Into::into),
+        reply,
+        document: CommentsDocument::from_comments(edited.comments, edited.etag),
+    })
 }
 
-fn note_author(author: Option<&str>) -> String {
+fn comment_author(author: Option<&str>) -> String {
     match author.unwrap_or_default().trim() {
         "" => "agent:ahjo".into(),
         name if name.starts_with("agent:") || name.starts_with("human:") => name.into(),
         name => format!("agent:{name}"),
-    }
-}
-
-fn note_receipt(node: &str, edited: wire::NotesEdit, before: &wire::Notes) -> RelayNoteReceipt {
-    let written = edited.notes.entries.iter().find(|entry| {
-        !before
-            .entries
-            .iter()
-            .any(|old| old.id == entry.id && old.text == entry.text)
-    });
-    let change = match written {
-        Some(entry) => NoteChange::Written {
-            note: entry.id.clone(),
-            on: entry.target.clone(),
-            resolved: edited.notes.resolved(&entry.target),
-            thread: edited
-                .notes
-                .thread(&entry.target)
-                .map(|note| NoteRow {
-                    id: note.id.clone(),
-                    by: note.author.clone(),
-                    text: note.text.clone(),
-                    resolves: note.resolves,
-                })
-                .collect(),
-        },
-        None => NoteChange::Changed {
-            notes: "changed".into(),
-            rev: edited.notes.rev,
-        },
-    };
-    RelayNoteReceipt {
-        node: node.into(),
-        document: NotesDocument::from_notes(edited.notes, edited.etag),
-        change,
     }
 }
 
@@ -560,12 +567,12 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::new("internal", e.to_string()))?
 }
 
-/// What a note is on: the relay, a card by id or unique title, or a wire
-/// by id or as `From->To`.
-fn note_target(relay: &wire::Relay, target: &str) -> Result<String, Error> {
+/// What a comment is on: the relay, a card by id or unique title, or a
+/// wire by id or as `From->To`.
+fn comment_target(relay: &wire::Relay, target: &str) -> Result<String, Error> {
     let target = target.trim();
-    if target.is_empty() || target == wire::RELAY_THREAD {
-        return Ok(wire::RELAY_THREAD.into());
+    if target.is_empty() || target == wire::ON_RELAY {
+        return Ok(wire::ON_RELAY.into());
     }
     let cards = (relay.input_cards.iter().map(|n| (&n.id, &n.title)))
         .chain(relay.steps.iter().map(|n| (&n.id, &n.title)))

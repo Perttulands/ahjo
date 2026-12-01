@@ -184,7 +184,7 @@ step = [
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn apply_keeps_a_card_with_an_open_note_and_removes_its_position_after_resolution() {
+async fn apply_keeps_a_card_while_any_comment_on_it_is_open() {
     let node = Node::start(AREAS, "").await.unwrap();
     let document = r#"schema = 7
 id = "relay_notes"
@@ -197,38 +197,44 @@ title = "Old card"
     node.call("relay_apply", json!({"document":document}))
         .await
         .unwrap();
-    let notes = node
-        .call(
-            "relay_note",
-            json!({
-                "relay":"noted","on":"end_old","author":"document-test","text":"Check this ending"
-            }),
+    async fn write(node: &Node, verb: &str, text: &str) -> String {
+        let written = node
+            .call(
+                verb,
+                json!({"relay":"noted","on":"end_old","author":"document-test","text":text}),
+            )
+            .await
+            .unwrap();
+        written["comment"]["id"].as_str().unwrap().to_owned()
+    }
+    // An annotation never holds a card back; each comment does until it
+    // is resolved.
+    write(&node, "relay_annotate", "Why this ending exists").await;
+    let first = write(&node, "relay_comment", "Check this ending").await;
+    let second = write(&node, "relay_comment", "And its outcome").await;
+    let removal =
+        "schema = 7\nid = \"relay_notes\"\nslug = \"noted\"\nrev = 1\ntitle = \"Noted\"\n";
+    for open in [&first, &second] {
+        let error = node
+            .call("relay_apply", json!({"document":removal}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert!(
+            error.message.contains(open.as_str()) && error.message.contains("end_old"),
+            "{error:?}"
+        );
+        let saved = std::fs::read_to_string(relay_path(&node, "noted")).unwrap();
+        assert_eq!(Relay::parse(&saved).unwrap().rev, 1);
+        let layout = stored_layout(&node, "noted").await;
+        assert!(layout.cards.iter().any(|n| n.id == "end_old"));
+        node.call(
+            "relay_resolve",
+            json!({"relay":"noted","comment":open,"author":"document-test","text":"Answered"}),
         )
         .await
         .unwrap();
-    let note = notes["note"].as_str().unwrap();
-    let removal =
-        "schema = 7\nid = \"relay_notes\"\nslug = \"noted\"\nrev = 1\ntitle = \"Noted\"\n";
-    let error = node
-        .call("relay_apply", json!({"document":removal}))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "conflict");
-    assert!(error.message.contains(note) && error.message.contains("end_old"));
-    let path = relay_path(&node, "noted");
-    let saved = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(Relay::parse(&saved).unwrap().rev, 1);
-    let layout = stored_layout(&node, "noted").await;
-    assert!(layout.cards.iter().any(|n| n.id == "end_old"));
-
-    node.call(
-        "relay_resolve",
-        json!({
-            "relay":"noted","note":note,"author":"document-test","text":"Answered"
-        }),
-    )
-    .await
-    .unwrap();
+    }
     let applied = node
         .call("relay_apply", json!({"document":removal}))
         .await

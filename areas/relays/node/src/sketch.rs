@@ -1,9 +1,11 @@
 //! A relay sketched in seconds: what it is for and a few rough steps,
 //! laid out as Input, the steps one after another, and Done. Nobody does
-//! the steps yet; an agent reading the notes staffs and briefs them.
+//! the steps yet; an agent reading the annotation staffs and briefs them.
 use crate::Relays;
 use ahjo_core::Error;
-use ahjo_relays_contract::{self as wire, LayoutPatch, NotePatch, Precondition, RelayChange};
+use ahjo_relays_contract::{
+    self as wire, CommentKind, CommentPatch, LayoutPatch, Precondition, RelayChange,
+};
 
 /// The rough steps written one per line (or separated by `;`), trimmed,
 /// with the empty ones left out.
@@ -16,7 +18,7 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
 }
 
 /// Fill the new, empty relay `slug` with `steps` chained from its Input
-/// to a Done end, and keep `note` as what it is for. Creating a sketch is
+/// to a Done end, and keep `about`, what it is for, as an annotation. Creating a sketch is
 /// all or nothing: on a failure the half-made relay is removed with its
 /// archive, and the error says so.
 pub(crate) fn fill(
@@ -24,10 +26,10 @@ pub(crate) fn fill(
     id: &str,
     slug: &str,
     steps: &[String],
-    note: &str,
+    about: &str,
     actor: &str,
 ) -> Result<(), Error> {
-    let Err(error) = sketch(m, id, steps, note, actor) else {
+    let Err(error) = sketch(m, id, steps, about, actor) else {
         return Ok(());
     };
     let message = match discard(m, id) {
@@ -59,7 +61,7 @@ fn discard(m: &Relays, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn sketch(m: &Relays, id: &str, steps: &[String], note: &str, actor: &str) -> Result<(), Error> {
+fn sketch(m: &Relays, id: &str, steps: &[String], about: &str, actor: &str) -> Result<(), Error> {
     if !steps.is_empty() {
         let current = m.store.relay_edit(id)?;
         let mut cards = vec![RelayChange::CreateInputCard {
@@ -117,19 +119,20 @@ fn sketch(m: &Relays, id: &str, steps: &[String], note: &str, actor: &str) -> Re
         m.store
             .patch_layout(id, &layout.etag, LayoutPatch::Cards(arranged.cards))?;
     }
-    if !note.trim().is_empty() {
-        let current = m.store.notes_edit(id)?;
-        m.store.patch_notes(
+    if !about.trim().is_empty() {
+        let current = m.store.comments_edit(id)?;
+        m.store.patch_comments(
             id,
             &current.etag,
-            NotePatch::Append {
-                target: wire::RELAY_THREAD.into(),
-                author: if actor.starts_with("human:") {
+            CommentPatch::Add {
+                kind: CommentKind::Annotation,
+                on: wire::ON_RELAY.into(),
+                by: if actor.starts_with("human:") {
                     "human:ui".into()
                 } else {
                     actor.into()
                 },
-                text: note.trim_end().into(),
+                text: about.trim_end().into(),
             },
         )?;
     }

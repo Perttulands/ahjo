@@ -32,7 +32,7 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 ## relay
 
-`ahjo relay apply`, `ahjo relay list-archives`, `ahjo relay arrange`, `ahjo relay create`, `ahjo relay delete`, `ahjo relay edit`, `ahjo relay list-examples`, `ahjo relay export`, `ahjo relay list-history`, `ahjo relay list`, `ahjo relay note`, `ahjo relay notes`, `ahjo relay delete-archive`, `ahjo relay reply`, `ahjo relay list-repositories`, `ahjo relay resolve`, `ahjo relay run`, `ahjo relay show`, `ahjo relay validate`.
+`ahjo relay apply`, `ahjo relay list-archives`, `ahjo relay arrange`, `ahjo relay create`, `ahjo relay delete`, `ahjo relay edit`, `ahjo relay list-examples`, `ahjo relay export`, `ahjo relay list-history`, `ahjo relay list`, `ahjo relay comment`, `ahjo relay annotate`, `ahjo relay list-comments`, `ahjo relay delete-archive`, `ahjo relay reply`, `ahjo relay list-repositories`, `ahjo relay resolve`, `ahjo relay run`, `ahjo relay show`, `ahjo relay validate`.
 
 ## project
 

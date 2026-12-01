@@ -34,13 +34,13 @@ async fn relay_commands_on_a_node_with_fake_sessions() {
     assert_eq!(wire["relay"], json!(stored));
     assert_eq!(edited["relay"], wire["relay"]);
     assert_eq!(edited["etag"], wire["etag"]);
-    let notes = node
-        .call("relay_notes", json!({"relay":"example"}))
+    let comments = node
+        .call("relay_list_comments", json!({"relay":"example"}))
         .await
         .unwrap();
-    assert!(notes["notes"]["relay"].is_array());
-    let note = node.call("relay_note", json!({"relay":"example", "text":"intent", "author":"human:test", "etag":notes["notes"]["etag"]})).await.unwrap();
-    assert_eq!(note["thread"][0]["text"], "intent");
+    assert!(comments["comments"]["comments"].is_array());
+    let annotation = node.call("relay_annotate", json!({"relay":"example", "text":"intent", "author":"human:test", "etag":comments["comments"]["etag"]})).await.unwrap();
+    assert_eq!(annotation["comment"]["replies"][0]["text"], "intent");
     let validation = node
         .call("relay_validate", json!({"relay":"example"}))
         .await

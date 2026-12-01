@@ -1,8 +1,8 @@
-//! Stepwise upgrades for relay definitions and their layout and notes.
+//! Stepwise upgrades for relay definitions and their layout and comments.
 //! The caller validates the upgraded text before publishing it.
 
-use ahjo_relay_model::{HARNESS_DEFAULT_MODEL, Layout, Notes, Relay, SavedAgent};
-use toml_edit::{DocumentMut, Item, TableLike, Value};
+use ahjo_relay_model::{Comments, HARNESS_DEFAULT_MODEL, Layout, Relay, SavedAgent};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::Error;
 
@@ -10,7 +10,8 @@ use crate::Error;
 pub(crate) enum DocumentKind {
     Relay,
     Layout,
-    Notes,
+    /// Called notes up to schema 4.
+    Comments,
 }
 
 impl DocumentKind {
@@ -18,7 +19,7 @@ impl DocumentKind {
         match self {
             Self::Relay => ahjo_relay_model::RELAY_SCHEMA,
             Self::Layout => ahjo_relay_model::LAYOUT_SCHEMA,
-            Self::Notes => ahjo_relay_model::NOTES_SCHEMA,
+            Self::Comments => ahjo_relay_model::COMMENTS_SCHEMA,
         }
     }
 
@@ -26,7 +27,7 @@ impl DocumentKind {
         match self {
             Self::Relay => Relay::parse(text).map(|_| ()),
             Self::Layout => Layout::parse(text).map(|_| ()),
-            Self::Notes => Notes::parse(text).map(|_| ()),
+            Self::Comments => Comments::parse(text).map(|_| ()),
         }
     }
 }
@@ -79,7 +80,7 @@ pub(crate) fn upgrade_text(
                 rename_field(document.as_table_mut(), "node", "card")?;
                 3
             }
-            (DocumentKind::Notes, 2) => {
+            (DocumentKind::Comments, 2) => {
                 rename_keys(document.as_table_mut(), false)?;
                 3
             }
@@ -92,9 +93,13 @@ pub(crate) fn upgrade_text(
                 rename_field(document.as_table_mut(), "mission_rev", "relay_rev")?;
                 4
             }
-            (DocumentKind::Notes, 3) => {
+            (DocumentKind::Comments, 3) => {
                 upgrade_notes_words(document.as_table_mut())?;
                 4
+            }
+            (DocumentKind::Comments, 4) => {
+                upgrade_to_comments(document.as_table_mut())?;
+                5
             }
             _ => {
                 return Err(Error::new(
@@ -312,6 +317,80 @@ fn upgrade_notes_words(notes: &mut dyn TableLike) -> Result<(), Error> {
             }
             Ok(())
         })?;
+    }
+    Ok(())
+}
+
+/// Notes become comments. Each thread of schema 4 (the entries on one
+/// target) becomes one comment of kind `change` on that target, its entries
+/// its replies, so a thread that was resolved stays resolved. The file's
+/// first entry, when it is on the relay, is what `relay create --note` kept
+/// as the relay's purpose: it becomes an annotation of its own, and the
+/// relay's later entries a comment.
+fn upgrade_to_comments(notes: &mut dyn TableLike) -> Result<(), Error> {
+    let invalid = |message: String| Error::new("invalid_definition_source", message);
+    let entries: Vec<Table> = match notes.remove("entry") {
+        None => Vec::new(),
+        Some(Item::ArrayOfTables(tables)) => tables.into_iter().collect(),
+        Some(Item::Value(Value::Array(values))) => values
+            .into_iter()
+            .map(|value| match value {
+                Value::InlineTable(table) => Ok(table.into_table()),
+                _ => Err(invalid("a note entry is not a table".into())),
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(invalid("entry is not a list of tables".into())),
+    };
+    // (kind, on, replies), in the order each thread was begun.
+    let mut comments: Vec<(&str, String, Vec<Table>)> = Vec::new();
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        let target = (entry.remove("target"))
+            .and_then(|target| target.as_str().map(str::to_owned))
+            .ok_or_else(|| invalid("a note entry has no target".into()))?;
+        // Written in the order built here, not where the entry stood.
+        entry.set_position(None);
+        let purpose = index == 0 && target == ahjo_relay_model::ON_RELAY;
+        if purpose {
+            entry.remove("resolves");
+            comments.push(("annotation", target, vec![entry]));
+        } else if let Some((_, _, replies)) =
+            (comments.iter_mut()).find(|(kind, on, _)| *kind == "change" && *on == target)
+        {
+            replies.push(entry);
+        } else {
+            comments.push(("change", target, vec![entry]));
+        }
+    }
+    let mut taken: std::collections::HashSet<String> = comments
+        .iter()
+        .flat_map(|(_, _, replies)| replies)
+        .filter_map(|reply| reply.get("id").and_then(Item::as_str).map(str::to_owned))
+        .collect();
+    let mut array = ArrayOfTables::new();
+    for (kind, on, replies) in comments {
+        let first = replies[0]
+            .get("id")
+            .and_then(Item::as_str)
+            .unwrap_or_default();
+        let base = format!(
+            "cmt_{}",
+            first.split_once('_').map_or(first, |(_, rest)| rest)
+        );
+        let mut id = base.clone();
+        let mut n = 1;
+        while !taken.insert(id.clone()) {
+            n += 1;
+            id = format!("{base}_{n}");
+        }
+        let mut comment = Table::new();
+        comment.insert("id", toml_edit::value(id));
+        comment.insert("kind", toml_edit::value(kind));
+        comment.insert("on", toml_edit::value(on));
+        comment.insert("reply", Item::ArrayOfTables(replies.into_iter().collect()));
+        array.push(comment);
+    }
+    if !array.is_empty() {
+        notes.insert("comment", Item::ArrayOfTables(array));
     }
     Ok(())
 }

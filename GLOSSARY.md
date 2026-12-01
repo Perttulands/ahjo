@@ -45,6 +45,22 @@ _Avoid_: step (as a gate kind)
 A line on a relay's board that carries what one card makes to the next.
 _Avoid_: connection
 
+**Comment**:
+A remark on a relay, a card or a wire that asks for a change (kind `change`).
+It stays open until a reply resolves it with what was done; a later reply
+opens it again. Several can sit on one thing, each resolved on its own.
+_Avoid_: note, thread
+
+**Annotation**:
+A remark on a relay, a card or a wire that explains its shape (kind
+`annotation`), such as what the relay is for. It is never open.
+_Avoid_: note, intent note
+
+**Reply**:
+One thing said in a comment or annotation, the first being the remark itself.
+It belongs to whoever wrote it.
+_Avoid_: entry
+
 **Run**:
 One time a relay is carried out.
 

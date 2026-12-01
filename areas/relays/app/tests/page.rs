@@ -355,11 +355,11 @@ fn opens_a_relay_layout_notes_and_run_written_before_the_wire_upgrade(cx: &mut T
     for (path, schema, field) in [
         ("relays/hello.relay.toml", 7, "input_card"),
         ("layout/hello.layout.toml", 4, "relay_id"),
-        ("notes/hello.notes.toml", 4, "relay_id"),
+        ("comments/hello.comments.toml", 5, "kind = \"annotation\""),
         ("runs/run_legacy.snapshot.toml", 7, "input_card"),
         ("runs/run_legacy.bindings.toml", 7, "relay_id"),
     ] {
-        // The layout and notes are upgraded as the app reads them, which
+        // The layout and comments are upgraded as the app reads them, which
         // may finish after the board and the run show.
         until(cx, &format!("{path} at schema {schema}"), |_| {
             let text = std::fs::read_to_string(state.join(path)).unwrap();

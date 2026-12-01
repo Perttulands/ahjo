@@ -4,7 +4,7 @@ use super::*;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::theme::Theme;
 use ahjo_app_kit::widgets::pane::{self, Col};
-use ahjo_relays_contract::{RELAY_THREAD, Relay};
+use ahjo_relays_contract::{ON_RELAY, Relay};
 use gpui::{AnyElement, SharedString};
 
 /// Runs listed under a relay; the rest are in the list's filter.
@@ -625,7 +625,7 @@ impl RelaysPage {
                 _ => format!("Changed {when}"),
             }
         });
-        match self.flow_thread(t, RELAY_THREAD, cx) {
+        match self.flow_thread(t, ON_RELAY, cx) {
             Some(thread) => section = section.child(thread),
             None => {
                 let button = "flow-intent";
@@ -643,16 +643,16 @@ impl RelaysPage {
                                 .flex_none()
                                 .debug_selector(move || button.into())
                                 .on_click(cx.listener(|page, _, window, cx| {
-                                    page.open_canvas_note(RELAY_THREAD.into(), window, cx)
+                                    page.open_canvas_note(ON_RELAY.into(), window, cx)
                                 })),
                         ),
                 );
             }
         }
-        if self.note_paper.open.as_deref() != Some(RELAY_THREAD)
-            && self.notes.as_ref().is_some_and(|n| !n.relay.is_empty())
+        if self.note_paper.open.as_deref() != Some(ON_RELAY)
+            && (self.notes.as_ref()).is_some_and(|n| n.on(ON_RELAY).next().is_some())
         {
-            section = section.child(div().flex().child(self.note_act(t, RELAY_THREAD, cx)));
+            section = section.child(div().flex().child(self.note_act(t, ON_RELAY, cx)));
         }
         section.children(changed.map(|words| pane::meta(t, words, None)))
     }

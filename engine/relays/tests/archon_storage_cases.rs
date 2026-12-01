@@ -199,31 +199,32 @@ fn writes_follow_a_symlinked_definition_directory() {
     );
 }
 
-// Ported from notes_test.go: competing editors cannot overwrite a note thread.
+// Ported from notes_test.go: competing editors cannot overwrite comments.
 #[test]
-fn notes_append_in_order_and_stale_writers_do_not_clobber() {
-    use ahjo_relay_model::NotePatch;
+fn comments_append_in_order_and_stale_writers_do_not_clobber() {
+    use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let relay = store.create_relay("notes", "Notes", "").unwrap();
     let relay_path = dir.0.join("relays/notes.relay.toml");
     let relay_before = std::fs::read(&relay_path).unwrap();
-    let append = |author: &str, text: &str| NotePatch::Append {
-        target: "relay".into(),
-        author: author.into(),
+    let add = |by: &str, text: &str| CommentPatch::Add {
+        kind: CommentKind::Change,
+        on: "relay".into(),
+        by: by.into(),
         text: text.into(),
     };
     let one = store
-        .patch_notes("notes", "*", append("human:one", "First"))
+        .patch_comments("notes", "*", add("human:one", "First"))
         .unwrap();
     let two = store
-        .patch_notes("notes", &one.etag, append("agent:two", "Second"))
+        .patch_comments("notes", &one.etag, add("agent:two", "Second"))
         .unwrap();
-    let path = dir.0.join("notes/notes.notes.toml");
+    let path = dir.0.join("comments/notes.comments.toml");
     let before = std::fs::read(&path).unwrap();
     assert_eq!(
         store
-            .patch_notes("notes", &one.etag, append("human:one", "Stale"))
+            .patch_comments("notes", &one.etag, add("human:one", "Stale"))
             .unwrap_err()
             .code
             .as_str(),
@@ -231,10 +232,8 @@ fn notes_append_in_order_and_stale_writers_do_not_clobber() {
     );
     assert_eq!(std::fs::read(path).unwrap(), before);
     assert_eq!(
-        two.notes
-            .entries
-            .iter()
-            .map(|e| e.text.as_str())
+        (two.comments.comments.iter())
+            .map(|c| c.replies[0].text.as_str())
             .collect::<Vec<_>>(),
         ["First", "Second"]
     );
@@ -348,8 +347,8 @@ fn invalid_layout_blocks_every_paired_node_create_and_delete() {
 
 // Port of TestBoardNoteThreadsAppendAndLimitEditsToTheAuthor.
 #[test]
-fn note_threads_allow_only_the_author_to_edit_or_delete() {
-    use ahjo_relay_model::NotePatch;
+fn replies_can_be_changed_or_removed_only_by_their_author() {
+    use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let edit = store.create_relay("thread", "Thread", "").unwrap();
@@ -368,84 +367,89 @@ fn note_threads_allow_only_the_author_to_edit_or_delete() {
         .unwrap();
     let target = edit.relay.steps[0].id.clone();
     let first = store
-        .patch_notes(
+        .patch_comments(
             "thread",
             "*",
-            NotePatch::Append {
-                target: target.clone(),
-                author: "human:ui".into(),
+            CommentPatch::Add {
+                kind: CommentKind::Change,
+                on: target.clone(),
+                by: "human:ui".into(),
                 text: "Map first".into(),
             },
         )
         .unwrap();
-    let human = first.notes.entries[0].id.clone();
+    let comment = first.comments.comments[0].id.clone();
+    let human = first.comments.comments[0].replies[0].id.clone();
     let second = store
-        .patch_notes(
+        .patch_comments(
             "thread",
             &first.etag,
-            NotePatch::Append {
-                target: target.clone(),
-                author: "agent:worker".into(),
+            CommentPatch::Reply {
+                to: comment.clone(),
+                by: "agent:worker".into(),
                 text: "Agreed".into(),
+                resolves: false,
             },
         )
         .unwrap();
-    let agent = second.notes.entries[1].id.clone();
+    let agent = second.comments.comments[0].replies[1].id.clone();
     assert_ne!(human, agent);
-    let unauthorized = NotePatch::Edit {
-        target: target.clone(),
-        author: "agent:worker".into(),
+    let unauthorized = CommentPatch::Edit {
+        comment: comment.clone(),
+        by: "agent:worker".into(),
         id: human.clone(),
         text: "Overwrite".into(),
     };
     assert_eq!(
         store
-            .patch_notes("thread", &second.etag, unauthorized)
+            .patch_comments("thread", &second.etag, unauthorized)
             .unwrap_err()
             .code
             .as_str(),
-        "note_author_mismatch"
+        "comment_author_mismatch"
     );
     let updated = store
-        .patch_notes(
+        .patch_comments(
             "thread",
             &second.etag,
-            NotePatch::Edit {
-                target: target.clone(),
-                author: "agent:worker".into(),
+            CommentPatch::Edit {
+                comment: comment.clone(),
+                by: "agent:worker".into(),
                 id: agent.clone(),
                 text: "Agreed; add a planner".into(),
             },
         )
         .unwrap();
-    assert_eq!(updated.notes.entries[0].text, "Map first");
-    assert_eq!(updated.notes.entries[1].id, agent);
-    assert_eq!(updated.notes.entries[1].text, "Agreed; add a planner");
-    assert!(updated.notes.entries[1].edited_at.is_some());
+    let replies = &updated.comments.comments[0].replies;
+    assert_eq!(replies[0].text, "Map first");
+    assert_eq!(replies[1].id, agent);
+    assert_eq!(replies[1].text, "Agreed; add a planner");
+    assert!(replies[1].edited_at.is_some());
     let deleted = store
-        .patch_notes(
+        .patch_comments(
             "thread",
             &updated.etag,
-            NotePatch::Delete {
-                target: target.clone(),
-                author: "agent:worker".into(),
+            CommentPatch::Delete {
+                comment: comment.clone(),
+                by: "agent:worker".into(),
                 id: agent,
             },
         )
         .unwrap();
-    assert_eq!(deleted.notes.entries.len(), 1);
+    assert_eq!(deleted.comments.comments[0].replies.len(), 1);
+    // The last reply gone, the comment goes with it.
     let cleared = store
-        .patch_notes(
+        .patch_comments(
             "thread",
             &deleted.etag,
-            NotePatch::Delete {
-                target,
-                author: "human:ui".into(),
+            CommentPatch::Delete {
+                comment,
+                by: "human:ui".into(),
                 id: human,
             },
         )
         .unwrap();
-    assert!(cleared.notes.entries.is_empty());
+    assert!(cleared.comments.comments.is_empty());
 }
 
 #[test]
@@ -636,40 +640,50 @@ fn populated_inline_steps_and_wires_can_be_updated_and_deleted() {
 }
 
 #[test]
-fn inline_note_entries_can_be_edited_and_deleted() {
-    use ahjo_relay_model::NotePatch;
+fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
+    use ahjo_relay_model::{CommentKind, CommentPatch};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let relay = store.create_relay("inline-notes", "Notes", "").unwrap();
-    let notes_dir = dir.0.join("notes");
-    std::fs::create_dir_all(&notes_dir).unwrap();
-    std::fs::write(notes_dir.join("inline-notes.notes.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '2026-01-01T00:00:00Z'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '2026-01-01T00:00:00Z', text = 'Before' }}]\n", relay.relay.id)).unwrap();
-    let notes = store.notes_edit("inline-notes").unwrap();
-    let notes = store
-        .patch_notes(
+    let comments_dir = dir.0.join("comments");
+    std::fs::create_dir_all(&comments_dir).unwrap();
+    std::fs::write(comments_dir.join("inline-notes.comments.toml"), format!("schema = 4\nrelay_id = {:?}\nrev = 1\nupdated_at = '2026-01-01T00:00:00Z'\nentry = [{{ id = 'nte_a', target = 'relay', author = 'human:ui', created_at = '2026-01-01T00:00:00Z', text = 'Before' }}, {{ id = 'nte_b', target = 'relay', author = 'human:ui', created_at = '2026-01-01T00:00:00Z', text = 'Later' }}]\n", relay.relay.id)).unwrap();
+    let comments = store.comments_edit("inline-notes").unwrap();
+    let kinds: Vec<_> = (comments.comments.comments.iter())
+        .map(|c| (c.id.as_str(), c.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("cmt_a", CommentKind::Annotation),
+            ("cmt_b", CommentKind::Change)
+        ]
+    );
+    let comments = store
+        .patch_comments(
             "inline-notes",
-            &notes.etag,
-            NotePatch::Edit {
-                target: "relay".into(),
-                author: "human:ui".into(),
+            &comments.etag,
+            CommentPatch::Edit {
+                comment: "cmt_a".into(),
+                by: "human:ui".into(),
                 id: "nte_a".into(),
                 text: "After".into(),
             },
         )
         .unwrap();
-    assert_eq!(notes.notes.entries[0].text, "After");
-    let notes = store
-        .patch_notes(
+    assert_eq!(comments.comments.comments[0].replies[0].text, "After");
+    let comments = store
+        .patch_comments(
             "inline-notes",
-            &notes.etag,
-            NotePatch::Delete {
-                target: "relay".into(),
-                author: "human:ui".into(),
+            &comments.etag,
+            CommentPatch::Delete {
+                comment: "cmt_a".into(),
+                by: "human:ui".into(),
                 id: "nte_a".into(),
             },
         )
         .unwrap();
-    assert!(notes.notes.entries.is_empty());
+    assert_eq!(comments.comments.comments.len(), 1);
 }
 
 #[test]

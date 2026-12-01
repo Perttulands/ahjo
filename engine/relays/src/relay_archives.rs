@@ -1,7 +1,7 @@
-//! Relay definition, layout and note archives. Removing an archived
+//! Relay definition, layout and comment archives. Removing an archived
 //! symlink unlinks it and never removes its target.
 use crate::{Error, Store};
-use ahjo_relay_model::{Notes, Relay, RelayArchive};
+use ahjo_relay_model::{Comments, Relay, RelayArchive};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -36,20 +36,17 @@ fn archived_relay_id(store: &Store, slug: &str, archive_id: &str) -> Option<Stri
         .ok()
         .map(|relay| relay.id)
 }
-/// An old delete left notes at the live path. Claim them only when exactly one
+/// An old delete left comments at the live path. Claim them only when exactly one
 /// readable archived definition has the same relay ID and no live relay
 /// owns that ID. An unreadable definition makes ownership ambiguous.
 fn legacy_owner(store: &Store, archive: &RelayArchive, all: &[RelayArchive]) -> bool {
     if !archive.relay {
         return false;
     }
-    let path = store
-        .root()
-        .join("notes")
-        .join(format!("{}.notes.toml", archive.slug));
-    let Some(notes) = crate::links::read_definition(&path)
+    let path = store.comments_path(&archive.slug);
+    let Some(comments) = crate::links::read_definition(&path)
         .ok()
-        .and_then(|raw| Notes::parse(&raw).ok())
+        .and_then(|raw| Comments::parse(&raw).ok())
     else {
         return false;
     };
@@ -59,7 +56,7 @@ fn legacy_owner(store: &Store, archive: &RelayArchive, all: &[RelayArchive]) -> 
         .join(format!("{}.relay.toml", archive.slug));
     match crate::links::read_definition(&live) {
         Ok(raw) => match Relay::parse(&raw) {
-            Ok(relay) if relay.id != notes.relay_id => (),
+            Ok(relay) if relay.id != comments.relay_id => (),
             _ => return false,
         },
         Err(error) if error.code == "not_found" => (),
@@ -73,7 +70,7 @@ fn legacy_owner(store: &Store, archive: &RelayArchive, all: &[RelayArchive]) -> 
         let Some(id) = archived_relay_id(store, &candidate.slug, &candidate.archive_id) else {
             return false;
         };
-        if id == notes.relay_id {
+        if id == comments.relay_id {
             owners.push(candidate.archive_id.as_str());
         }
     }
@@ -110,13 +107,13 @@ pub(crate) fn move_archives(moves: Vec<(PathBuf, PathBuf)>) -> Result<(), Error>
 
 impl Store {
     /// List the independently archived files, including orphan components.
-    /// Active legacy notes are associated only when ownership is provable.
+    /// Active legacy comments are associated only when ownership is provable.
     pub fn relay_archives(&self) -> Result<Vec<RelayArchive>, Error> {
         let mut found = BTreeMap::<(String, String), RelayArchive>::new();
         for (folder, marker) in [
             ("relays", ".relay.toml.deleted-"),
             ("layout", ".layout.toml.deleted-"),
-            ("notes", ".notes.toml.deleted-"),
+            ("comments", ".comments.toml.deleted-"),
         ] {
             let dir = self.root().join(folder);
             let entries = match std::fs::read_dir(&dir) {
@@ -142,13 +139,13 @@ impl Store {
                             archive_id: id.into(),
                             relay: false,
                             layout: false,
-                            notes: false,
-                            retained_notes: false,
+                            comments: false,
+                            retained_comments: false,
                         });
                 match folder {
                     "relays" => archive.relay = true,
                     "layout" => archive.layout = true,
-                    "notes" => archive.notes = true,
+                    "comments" => archive.comments = true,
                     _ => unreachable!(),
                 }
             }
@@ -156,14 +153,14 @@ impl Store {
         let mut archives: Vec<_> = found.into_values().collect();
         let all = archives.clone();
         for archive in &mut archives {
-            archive.retained_notes = legacy_owner(self, archive, &all);
+            archive.retained_comments = legacy_owner(self, archive, &all);
         }
         Ok(archives)
     }
 
-    /// Remove only the named archived files and any proven legacy notes. A
-    /// partial failure remains discoverable and retryable. Live definitions,
-    /// unrelated notes and runs are never removed.
+    /// Remove only the named archived files and any proven legacy comments.
+    /// A partial failure remains discoverable and retryable. Live
+    /// definitions, unrelated comments and runs are never removed.
     pub fn remove_relay_archive(
         &self,
         slug: &str,
@@ -192,18 +189,19 @@ impl Store {
                 Err(err) => Err(crate::error::io(err)),
             }
         };
-        // Remove legacy notes while the definition that proves ownership still
-        // exists. If a later removal fails, the remaining parts stay listed.
-        let retained_notes = if archive.retained_notes {
-            remove(&self.root().join("notes").join(format!("{slug}.notes.toml")))?
+        // Remove legacy comments while the definition that proves ownership
+        // still exists. If a later removal fails, the remaining parts stay
+        // listed.
+        let retained_comments = if archive.retained_comments {
+            remove(&self.comments_path(slug))?
         } else {
             false
         };
-        let notes = remove(
+        let comments = remove(
             &self
                 .root()
-                .join("notes")
-                .join(format!("{slug}.notes.toml.deleted-{archive_id}")),
+                .join("comments")
+                .join(format!("{slug}.comments.toml.deleted-{archive_id}")),
         )?;
         let layout = remove(
             &self
@@ -222,8 +220,8 @@ impl Store {
             archive_id: archive_id.into(),
             relay,
             layout,
-            notes,
-            retained_notes,
+            comments,
+            retained_comments,
         })
     }
 }
@@ -231,22 +229,22 @@ impl Store {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_failed_later_archive_move_restores_the_earlier_notes() {
+    fn a_failed_later_archive_move_restores_the_earlier_comments() {
         let dir =
             std::env::temp_dir().join(format!("ahjo-archive-rollback-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let notes = dir.join("live.notes.toml");
-        let archived = dir.join("notes.deleted");
+        let comments = dir.join("live.comments.toml");
+        let archived = dir.join("comments.deleted");
         let missing = dir.join("missing-layout");
-        std::fs::write(&notes, "notes").unwrap();
+        std::fs::write(&comments, "comments").unwrap();
         assert!(
             super::move_archives(vec![
-                (notes.clone(), archived.clone()),
+                (comments.clone(), archived.clone()),
                 (missing, dir.join("layout.deleted"))
             ])
             .is_err()
         );
-        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "notes");
+        assert_eq!(std::fs::read_to_string(&comments).unwrap(), "comments");
         assert!(!archived.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
