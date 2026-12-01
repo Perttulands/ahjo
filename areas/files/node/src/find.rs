@@ -245,8 +245,10 @@ fn collect(
             });
         }
     } else if let Some(read) = read()
-        && fs::metadata(&read).is_ok_and(|m| m.len() <= FILE_LIMIT)
-        && let Ok(file) = fs::File::open(&read)
+        && let Ok(file) = open_file(&read)
+        && file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= FILE_LIMIT)
         && let Some(text) = read_text(file)
         && !text.contains('\0')
     {
@@ -264,6 +266,19 @@ fn collect(
             }
         }
     }
+}
+
+/// A file found in the walk, or a link's file under the roots, opened
+/// without following a link: one swapped in since the look is refused.
+fn open_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path)
 }
 
 fn read_text(file: fs::File) -> Option<String> {
@@ -294,6 +309,22 @@ mod tests {
         let contents = search(&roots, path, "world", true).unwrap();
         assert_eq!(contents.matches.len(), 1);
         assert_eq!(contents.matches[0].line, Some(2));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_file_the_walk_found_that_became_a_link_is_not_opened() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        let outside = scratch.dir("outside");
+        fs::write(outside.join("secret.txt"), "secret words\n").unwrap();
+        let found = root.join("note.txt");
+        fs::write(&found, "note words\n").unwrap();
+        assert!(open_file(&found).is_ok());
+        // Between the walk's look and the open, the file is swapped for a
+        // link out of the roots.
+        fs::remove_file(&found).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), &found).unwrap();
+        assert!(open_file(&found).is_err());
     }
     #[cfg(unix)]
     #[test]
