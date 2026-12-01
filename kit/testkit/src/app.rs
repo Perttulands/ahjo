@@ -1,6 +1,7 @@
 //! What app tests share: a node served from a thread of its own while the
 //! test drives the app on gpui's test platform ([`serve`]), waiting for what
-//! the app shows ([`until`]) and clicking it ([`click`]).
+//! the app shows ([`until`]) and clicking it ([`click`]), or acting while
+//! a write is in flight ([`in_one_turn`]).
 //!
 //! Behind the `app` feature, so node crates do not build the GUI toolkit.
 
@@ -148,6 +149,75 @@ pub fn until(
 pub fn click(cx: &mut VisualTestContext, selector: &str) {
     let at = held_still(cx, selector);
     cx.simulate_click(at.center(), Modifiers::none());
+}
+
+/// What a person does with the pointer, aimed at an element drawn with a
+/// debug selector.
+pub enum Gesture<'a> {
+    /// A left click in the element's middle.
+    Click(&'a str),
+    /// A left-button drag from the element's middle, moved by `(x, y)`.
+    Drag(&'a str, f32, f32),
+}
+
+/// Does each gesture in turn within one turn of the app, so nothing the node
+/// answers is taken in between: the way to land an action while a write is
+/// in flight. The first gesture starts the write; the later ones happen
+/// before its answer, as a person's quick second click does.
+///
+/// [`click`] lets the app run to rest after each click, which delivers the
+/// node's answer first; this does not. Each gesture aims where its element
+/// was drawn before the turn, and the window is not drawn again within it,
+/// so a later gesture cannot reach through a menu an earlier one closed.
+pub fn in_one_turn(cx: &mut VisualTestContext, gestures: &[Gesture]) {
+    let strokes: Vec<_> = gestures
+        .iter()
+        .map(|gesture| {
+            let (selector, by) = match gesture {
+                Gesture::Click(selector) => (selector, None),
+                Gesture::Drag(selector, x, y) => {
+                    (selector, Some(gpui::point(gpui::px(*x), gpui::px(*y))))
+                }
+            };
+            let from = bounds(cx, selector).expect(selector).center();
+            (from, by.map(|by| from + by))
+        })
+        .collect();
+    cx.update(|window, cx| {
+        for (from, to) in strokes {
+            let button = gpui::MouseButton::Left;
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: from,
+                    modifiers: Modifiers::none(),
+                    button,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            if let Some(to) = to {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: to,
+                        modifiers: Modifiers::none(),
+                        pressed_button: Some(button),
+                    }),
+                    cx,
+                );
+            }
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: to.unwrap_or(from),
+                    modifiers: Modifiers::none(),
+                    button,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        }
+    });
+    cx.run_until_parked();
 }
 
 /// Where the element drawn with `selector` is, once it is on screen and

@@ -5,7 +5,7 @@ use ahjo_core::{NodeId, TypedCommand};
 use ahjo_harness_contract::agents::{ListSavedAgents, ListedSavedAgents};
 use ahjo_node_kit::{Area, Built, Listing, NodeClient, Setup};
 use ahjo_relays_contract::commands::RelayDefinition;
-use ahjo_testkit::app::{Served, Started, serve, until};
+use ahjo_testkit::app::{Gesture::*, Served, Started, in_one_turn, serve, until};
 use ahjo_testkit::{node::Node, sessions};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use serde_json::json;
@@ -248,7 +248,7 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
         cx.debug_bounds("undo").is_some()
     });
     let (before, _) = read();
-    click_in_one_turn(cx, &["undo", "staffing-model-default"]);
+    in_one_turn(cx, &[Click("undo"), Click("staffing-model-default")]);
     until(cx, "pick during the undo saved after it", |cx| {
         let (now, seat) = read();
         now == before + 2
@@ -269,7 +269,10 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
         }),
     ))
     .unwrap();
-    click_in_one_turn(cx, &["undo", "staffing-model-harness-default"]);
+    in_one_turn(
+        cx,
+        &[Click("undo"), Click("staffing-model-harness-default")],
+    );
     until(
         cx,
         "pick saved after the refused undo, its notice kept",
@@ -282,33 +285,4 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
                 && cx.debug_bounds("relays-error").is_some()
         },
     );
-}
-
-/// Clicks each element in turn within one update, so no answer from the node
-/// is taken in between.
-fn click_in_one_turn(cx: &mut VisualTestContext, selectors: &[&'static str]) {
-    let points: Vec<_> = selectors
-        .iter()
-        .map(|selector| cx.debug_bounds(selector).expect(selector).center())
-        .collect();
-    cx.update(|window, cx| {
-        for position in points {
-            let down = gpui::MouseDownEvent {
-                position,
-                modifiers: Modifiers::none(),
-                button: gpui::MouseButton::Left,
-                click_count: 1,
-                first_mouse: false,
-            };
-            let up = gpui::MouseUpEvent {
-                position,
-                modifiers: Modifiers::none(),
-                button: gpui::MouseButton::Left,
-                click_count: 1,
-            };
-            window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
-            window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
-        }
-    });
-    cx.run_until_parked();
 }
