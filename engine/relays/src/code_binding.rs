@@ -138,8 +138,12 @@ pub(crate) fn validate_results(
         let input: crate::RoutedInput =
             serde_json::from_value(event.data.get("input_ref").cloned().unwrap_or_default())
                 .map_err(|e| e.to_string())?;
-        let result =
-            crate::evaluate_code_check(gate, &input.text).map_err(|error| error.message)?;
+        let result = crate::evaluate_code_check(
+            gate,
+            &input.text,
+            crate::command_step::recorded_exit_code(events, &input),
+        )
+        .map_err(|error| error.message)?;
         let expected = binding.result_data(&input.text, &result)?;
         for (key, value) in expected.as_object().expect("result data is an object") {
             if event.data.get(key) != Some(value) {
@@ -299,7 +303,7 @@ mod tests {
             binding.determinism_policy_sha256,
             "2adbf0611f766c47658fca6c02305b8a56926e492c3734754a03616adde711d5"
         );
-        let result = crate::evaluate_code_check(&gate, "hello").unwrap();
+        let result = crate::evaluate_code_check(&gate, "hello", None).unwrap();
         assert_eq!(
             binding.result_data("hello", &result).unwrap()["result_sha256"],
             "d55a83d3b0dbd57234e432fe0c73d0b44aad0bbe8d0678e93c4289c5443a126c"

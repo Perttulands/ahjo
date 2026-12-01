@@ -1,4 +1,4 @@
-# The shape of the operator's review-before-desk relay (ahjo-biq dogfood,
+# The shape of the user's review-before-desk relay (ahjo-biq dogfood,
 # 2026-11-20), rebuilt with command steps: no step has a seat. The tests
 # put fakes of ui-check and desk in the run's folder.
 schema = 7

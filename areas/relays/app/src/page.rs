@@ -1467,7 +1467,7 @@ impl RelaysPage {
                 self.state
                     .relay
                     .as_ref()
-                    .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                    .and_then(|m| m.step(&ed.id))
                     .filter(|f| f.is_command())
                     .map(|f| (f.command.trim().to_owned(), f.command_timeout()))
             })

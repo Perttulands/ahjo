@@ -392,10 +392,10 @@ fn agent_status(detail: &str) -> Option<&'static str> {
         "agent_failed"
     })
 }
-pub(crate) fn event(kind: &str, node: &str, attempt: i64, data: serde_json::Value) -> RunEvent {
+pub(crate) fn event(kind: &str, card: &str, attempt: i64, data: serde_json::Value) -> RunEvent {
     RunEvent {
         kind: kind.into(),
-        card_id: node.into(),
+        card_id: card.into(),
         attempt,
         timestamp: now(),
         data: data.as_object().unwrap().clone(),

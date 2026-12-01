@@ -162,6 +162,10 @@ impl Coordinator {
                 let command = (!finalizing && recovery_error.is_none())
                     .then(|| crate::command_step::cut_short(&relay, &events))
                     .flatten();
+                // What the command started outlived the crash: stop it, so a
+                // resumed attempt never runs beside it.
+                let killed =
+                    command.is_some() && crate::command_step::stop_left_running(&relay, &events);
                 let restarted = recovery_error.is_none() && command.is_none();
                 let code = if let Some(error) = &recovery_error {
                     publication_error_code(error)
@@ -191,6 +195,9 @@ impl Coordinator {
                 let mut data = serde_json::json!({"code":code,"reason":reason,"resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>(),"pending_output":pending}).as_object().unwrap().clone();
                 if let Some(step) = command {
                     data.insert("blocked_card_id".into(), step.into());
+                }
+                if killed {
+                    data.insert("command_group_killed".into(), true.into());
                 }
                 self.append(
                     id,

@@ -94,6 +94,9 @@ The words and what they mean are in `GLOSSARY.md`.
   Only the casing changes, as in `issue_id` and `--issue-id`.
 - New code, schema fields and command names use only glossary words.
 - When you change code that uses an old word, rename that word everywhere.
+- A stored file's schema number changes when a field is renamed or a field's
+  meaning changes, with an upgrade that moves older files on. An added
+  optional field leaves the number as it is.
 
 These code names stand for screen words:
 
@@ -684,7 +687,7 @@ a stop ends its whole process group, and on Linux a crash kills its shell
 (what the shell started in the background may outlive it). The command may
 have done half its work, so a restart never runs it again by itself: a
 stop blocks the run with the explicit resume policy and a crash with
-`command_interrupted`, and the operator's resume runs it again as a new
+`command_interrupted`, and the user's resume runs it again as a new
 attempt.
 
 When a node attaches a control client, tmux records the session as active.

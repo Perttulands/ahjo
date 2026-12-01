@@ -20,7 +20,7 @@ pub(crate) fn execute_step(
     req: &RunStart,
     workspace: &std::path::Path,
     control: &Control,
-    node: String,
+    step_id: String,
     attempt: i64,
     refs: Vec<serde_json::Value>,
     text: String,
@@ -31,7 +31,7 @@ pub(crate) fn execute_step(
     (pick_attempts, pick_steps): (Vec<i64>, Vec<String>),
 ) -> io::Result<crate::StepResult> {
     let mut step = relay
-        .step(&node)
+        .step(&step_id)
         .cloned()
         .ok_or_else(|| io::Error::other("route requires the gate scheduler"))?;
     let source = std::fs::read_to_string(
@@ -44,7 +44,7 @@ pub(crate) fn execute_step(
         toml::from_str(&source).map_err(|_| io::Error::other("saved_agent_snapshot_invalid"))?;
     for seat in &mut step.seats {
         let binding = bindings
-            .binding(relay, id, &req.input_card_id, &node, seat)
+            .binding(relay, id, &req.input_card_id, &step_id, seat)
             .map_err(io::Error::other)?;
         seat.harness = binding.harness.parse().map_err(io::Error::other)?;
         seat.model.clone_from(&binding.model);
@@ -61,11 +61,11 @@ pub(crate) fn execute_step(
     let starts = control.starts.lock().unwrap();
     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
     if let Some(spent) =
-        crate::limits::spent_before(relay, &events, &node, time::OffsetDateTime::now_utc())
+        crate::limits::spent_before(relay, &events, &step_id, time::OffsetDateTime::now_utc())
     {
-        return Err(crate::run_limit::reached(&node, spent, false));
+        return Err(crate::run_limit::reached(&step_id, spent, false));
     }
-    crate::run_left_seats::end(c, id, Some(&node), "new_attempt")?;
+    crate::run_left_seats::end(c, id, Some(&step_id), "new_attempt")?;
     if let Some(brief) = step.brief.as_mut() {
         brief.goal = substitute_run_inputs(
             &brief.goal,
@@ -80,7 +80,7 @@ pub(crate) fn execute_step(
         control,
         event(
             "card_started",
-            &node,
+            &step_id,
             attempt,
             json!({"card_kind":"step","reason":reason,"input_refs":refs,"brief":step.brief}),
         ),
@@ -91,7 +91,7 @@ pub(crate) fn execute_step(
     if let Some(started) = started {
         let _ = started.send(());
     }
-    let (limits, _timer) = attempt_limits(c, id, relay, control, &node)?;
+    let (limits, _timer) = attempt_limits(c, id, relay, control, &step_id)?;
     let placed = !step.node.is_empty() && step.node != c.inner.settings.environment;
     let review = req.step_id.is_empty() && reason != "judge";
     let (turn_workspace, turn) = if placed {
@@ -101,13 +101,20 @@ pub(crate) fn execute_step(
             (relay, req, review),
             workspace,
             control,
-            (node.as_str(), step.node.as_str()),
+            (step_id.as_str(), step.node.as_str()),
             attempt,
         )?;
         (workspace.to_path_buf(), Some(turn))
     } else if req.repository.is_empty() {
-        let path =
-            crate::run_folder::prepare(c, id, (relay, review), workspace, control, &node, attempt)?;
+        let path = crate::run_folder::prepare(
+            c,
+            id,
+            (relay, review),
+            workspace,
+            control,
+            &step_id,
+            attempt,
+        )?;
         (path, None)
     } else {
         let path = crate::run_workspace::prepare_turn(
@@ -116,7 +123,7 @@ pub(crate) fn execute_step(
             (relay, req, review),
             workspace,
             control,
-            &node,
+            &step_id,
             attempt,
         )?;
         (path, None)
@@ -129,7 +136,7 @@ pub(crate) fn execute_step(
         bindings,
         cwd: turn_workspace,
         turn,
-        artifact_dir: crate::run_capture::attempt_dir(c, id, &node, attempt)?,
+        artifact_dir: crate::run_capture::attempt_dir(c, id, &step_id, attempt)?,
         context_paths: req.context_paths.iter().map(PathBuf::from).collect(),
         issue: req.issue.clone(),
         inputs: inputs.to_vec(),
@@ -143,23 +150,30 @@ pub(crate) fn execute_step(
         limits: limits.clone(),
     };
     std::fs::create_dir_all(&call.artifact_dir)?;
-    let (result, dispatches, completed) = if step.is_command() {
+    let Worked {
+        result,
+        dispatches,
+        completed,
+    } = if step.is_command() {
         // A command step has no seat for an executor to send work to: the
         // coordinator runs its command itself.
         let env = crate::command_step::environment(
             inputs,
             &crate::run_inputs::issue_placeholder(&req.issue),
         );
-        let result = crate::command_step::run(c, id, control, &call, &env)?;
-        (result, Default::default(), Default::default())
+        Worked {
+            result: crate::command_step::run(c, id, control, &call, &env)?,
+            dispatches: Default::default(),
+            completed: Default::default(),
+        }
     } else {
-        execute_seats(c, id, control, &step, &node, attempt, call)?
+        execute_seats(c, id, control, &step, attempt, call)?
     };
     if control.canceled.load(Ordering::Acquire) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
     }
     if limits.is_spent() {
-        return Err(cut_off(c, id, relay, control, &node, attempt, &limits)?);
+        return Err(cut_off(c, id, relay, control, &step_id, attempt, &limits)?);
     }
     let mut result = result.map_err(io::Error::other)?;
     if result.status != "done" {
@@ -200,23 +214,26 @@ pub(crate) fn execute_step(
     Ok(result)
 }
 
-/// The step's result as the executor gave it, with the dispatches it left
-/// unfinished and the seats whose results came, once every event it sent
-/// is recorded.
-#[allow(clippy::type_complexity)]
+/// How a step's attempt went, once every event it sent is recorded.
+struct Worked {
+    /// The step's result as the executor or its command gave it.
+    result: Result<crate::StepResult, crate::Error>,
+    /// The dispatches it left unfinished, by id, with their seat.
+    dispatches: std::collections::BTreeMap<String, String>,
+    /// The seats whose results came.
+    completed: std::collections::HashSet<String>,
+}
+
+/// Has the executor do the step in its seats.
 fn execute_seats(
     c: &Coordinator,
     id: &str,
     control: &Control,
     step: &ahjo_relay_model::Step,
-    node: &str,
     attempt: i64,
     call: StepExecution,
-) -> io::Result<(
-    Result<crate::StepResult, crate::Error>,
-    std::collections::BTreeMap<String, String>,
-    std::collections::HashSet<String>,
-)> {
+) -> io::Result<Worked> {
+    let step_id = step.id.as_str();
     let (tx, rx) = mpsc::channel();
     let executor = c.inner.executor.clone();
     let thread = std::thread::spawn(move || {
@@ -236,7 +253,7 @@ fn execute_seats(
             // identity so finalization can stop or retain that exact session.
             let mut record = event(
                 &evt.kind,
-                node,
+                step_id,
                 attempt,
                 serde_json::Value::Object(evt.data),
             );
@@ -289,7 +306,7 @@ fn execute_seats(
             if evt.kind == "limit_warning" {
                 let mut warning = event(
                     &evt.kind,
-                    node,
+                    step_id,
                     attempt,
                     serde_json::Value::Object(evt.data),
                 );
@@ -301,7 +318,7 @@ fn execute_seats(
             let seat_id = evt.seat_id.clone();
             let mut e = event(
                 &evt.kind,
-                node,
+                step_id,
                 attempt,
                 serde_json::Value::Object(evt.data),
             );
@@ -337,7 +354,11 @@ fn execute_seats(
     if let Some(e) = write_error {
         return Err(e);
     }
-    Ok((result, dispatches, completed))
+    Ok(Worked {
+        result,
+        dispatches,
+        completed,
+    })
 }
 
 /// What the Limit cards covering a just-started or reattached attempt allow
@@ -350,12 +371,12 @@ pub(crate) fn attempt_limits(
     id: &str,
     relay: &Relay,
     control: &Control,
-    node: &str,
+    step_id: &str,
 ) -> io::Result<(crate::AttemptLimits, Option<mpsc::Sender<()>>)> {
     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
     let (time, warnings) =
-        crate::limits::time_budget(relay, &events, node, time::OffsetDateTime::now_utc());
-    let tokens = crate::limits::token_budget(relay, &events, node).map(|use_| {
+        crate::limits::time_budget(relay, &events, step_id, time::OffsetDateTime::now_utc());
+    let tokens = crate::limits::token_budget(relay, &events, step_id).map(|use_| {
         let pool = control.tokens.lock().unwrap().clone();
         std::sync::Arc::new(crate::TokenMeter::new(use_.max - use_.used, pool))
     });
@@ -417,11 +438,11 @@ pub(crate) fn cut_off(
     id: &str,
     relay: &Relay,
     control: &Control,
-    node: &str,
+    step_id: &str,
     attempt: i64,
     limits: &crate::AttemptLimits,
 ) -> io::Result<io::Error> {
-    crate::run_limit::abandon_cut_off(c, id, control, node, attempt)?;
+    crate::run_limit::abandon_cut_off(c, id, control, step_id, attempt)?;
     let events = c.ledger(id)?.read().map_err(crate::error::to_io)?;
     let now = time::OffsetDateTime::now_utc();
     let use_ = if let Some(meter) = &limits.tokens
@@ -430,14 +451,14 @@ pub(crate) fn cut_off(
         let use_ = if meter.pool_spent() {
             crate::limits::relay_tokens(relay, &events)
         } else {
-            crate::limits::token_budget(relay, &events, node)
+            crate::limits::token_budget(relay, &events, step_id)
         };
         use_.map(|mut use_| {
             use_.used = use_.used.max(use_.max);
             use_
         })
     } else {
-        crate::limits::time_budget(relay, &events, node, now)
+        crate::limits::time_budget(relay, &events, step_id, now)
             .0
             .map(|mut use_| {
                 use_.used = use_.max;
@@ -446,7 +467,7 @@ pub(crate) fn cut_off(
     };
     let use_ =
         use_.ok_or_else(|| io::Error::other("a limit cut the attempt but no card covers it"))?;
-    Ok(crate::run_limit::reached(node, use_, true))
+    Ok(crate::run_limit::reached(step_id, use_, true))
 }
 
 /// The text a step is given for the inputs routed to it, and the reason
@@ -566,11 +587,11 @@ pub(crate) fn start_ready(
         };
         let (text, reason) = routed_input(&refs)?;
         let attempt = replay.attempts.get(&step.id).copied().unwrap_or(0) + 1;
-        let node = step.id.clone();
+        let step_id = step.id.clone();
         if let Some(drain) = &mut drain {
-            drain.remove(&node);
+            drain.remove(&step_id);
         }
-        running.insert(node.clone());
+        running.insert(step_id.clone());
         let (started, start_ack) = mpsc::sync_channel(0);
         let (c, id, relay, req, workspace, control, inputs, done, wake) = (
             c.clone(),
@@ -591,7 +612,7 @@ pub(crate) fn start_ready(
                 &req,
                 &workspace,
                 &control,
-                node.clone(),
+                step_id.clone(),
                 attempt,
                 refs,
                 text,
@@ -601,7 +622,7 @@ pub(crate) fn start_ready(
                 Some(started),
                 Default::default(),
             );
-            let _ = done.send(Finished::Step(node, attempt, result));
+            let _ = done.send(Finished::Step(step_id, attempt, result));
             let _ = wake.send(());
         });
         let _ = start_ack.recv();

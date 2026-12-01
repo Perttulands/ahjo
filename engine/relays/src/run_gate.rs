@@ -120,7 +120,7 @@ pub(crate) fn advance(
                     .map_err(|error| error.message)?;
                 crate::code_binding::validate_results(id, relay, &bindings, events)?;
                 let result =
-                    crate::GateEvaluator::evaluate(&crate::CodeGateEvaluator, gate, &input)
+                    crate::GateEvaluator::evaluate(&crate::CodeGateEvaluator, gate, &input, events)
                         .map_err(|error| error.message)?;
                 let data = binding.result_data(&input.text, &result)?;
                 Ok((result, data))

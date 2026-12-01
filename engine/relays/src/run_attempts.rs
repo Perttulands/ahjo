@@ -177,7 +177,10 @@ impl Walk<'_> {
         }
         let command = attempt.command.get_or_insert_with(AttemptCommand::default);
         command.exit_code = event.data.get("exit_code").and_then(Value::as_i64);
-        command.stopped = text(event, "stopped");
+        command.stopped = event
+            .data
+            .get("stopped")
+            .and_then(|stop| serde_json::from_value(stop.clone()).ok());
         command.error = text(event, "error");
         command.stdout_bytes = number("stdout_bytes");
         command.stderr_bytes = number("stderr_bytes");

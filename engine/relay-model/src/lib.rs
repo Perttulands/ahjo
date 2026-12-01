@@ -50,7 +50,7 @@ pub use run::{
 };
 pub use run_attempts::{
     AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
-    EvidenceItem, EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
+    CommandStop, EvidenceItem, EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
 };
 pub use run_evidence::{RunArtifact, RunBrief, RunEvidence, RunProblem, WrittenFile};
 pub use run_gates::{

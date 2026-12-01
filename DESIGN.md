@@ -33,8 +33,8 @@ reads.
 
 - A **relay** is a plan of steps, gates and ends. An agent writes it as a
   document, and a person can understand it at a glance.
-- A **step** is one piece of the work. **Agents** sit in the step's seats and
-  work on an **issue**.
+- A **step** is one piece of the work, done by **agents** sitting in its
+  seats, who work on an **issue**, or by one **command** it runs.
 - A **gate** decides on a step's result. When several steps did the same
   work side by side, the gate chooses the best result instead. A gate has
   three parts:

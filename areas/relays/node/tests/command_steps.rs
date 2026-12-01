@@ -1,6 +1,6 @@
-//! A relay whose steps run commands, with no seat: the operator's
+//! A relay whose steps run commands, with no seat: the user's
 //! review-before-desk rebuilt that way (ahjo-biq.38.8), applied, run down
-//! both paths and read back as an operator does, through `relay apply`,
+//! both paths and read back as a user does, through `relay apply`,
 //! `relay run` and `run show`. The node's executor refuses every seat, so
 //! no agent can have done the work.
 use ahjo_node_kit::{Built, Listing, Setup};
@@ -171,7 +171,7 @@ async fn review_before_desk_runs_both_paths_with_commands_and_no_seat() {
         let steps = sent["attempts"]["steps"].as_array().unwrap();
         assert!(!steps.iter().any(|s| s["step_id"] == after), "{sent}");
 
-        // What the operator reads: the command, how it exited and what it
+        // What the user reads: the command, how it exited and what it
         // printed.
         let shown = cli(&node, "run", &["show", &run_id, "--attempts"]).await;
         for said in [

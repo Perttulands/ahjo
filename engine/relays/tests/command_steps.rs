@@ -238,7 +238,10 @@ fn a_timeout_stops_the_whole_process_group_and_the_step_fails() {
     );
     let attempts = c.attempts(&id, None).unwrap();
     let command = attempts.steps[0].attempts[0].command.as_ref().unwrap();
-    assert_eq!(command.stopped, "timeout");
+    assert_eq!(
+        command.stopped,
+        Some(ahjo_relay_model::CommandStop::Timeout)
+    );
     assert_eq!(command.exit_code, None);
     assert_eq!(command.output.as_ref().unwrap().text, "working\n");
 }
@@ -343,7 +346,7 @@ fn a_command_the_node_stopped_runs_again_only_when_a_person_resumes() {
     );
     drop(c);
 
-    // The next node leaves it to the operator.
+    // The next node leaves it to the user.
     std::fs::write(&go, "").unwrap();
     let c = node.open(&node.root.0);
     std::thread::sleep(Duration::from_millis(200));
@@ -358,17 +361,32 @@ fn a_command_the_node_stopped_runs_again_only_when_a_person_resumes() {
     assert_eq!(started(&events)[1].attempt, 2);
 }
 
+/// The first attempt leaves a child running in its group and names it in
+/// the file its input names; a later attempt finds the file and is done.
+const LEAVES_A_CHILD: &str = r#"if [ -e "$brief" ]; then echo went; exit 0; fi
+sleep 300 & echo $! > "$brief.new"; mv "$brief.new" "$brief"; wait"#;
+
 #[test]
-fn a_command_a_crash_cut_short_waits_for_a_person() {
-    let node = Node::new(&relay(WAITS, "", DONE));
+fn a_command_a_crash_cut_short_is_killed_and_waits_for_a_person() {
+    let node = Node::new(&relay(LEAVES_A_CHILD, "", DONE));
     let c = node.open(&node.root.0);
-    let go = node.folder.parent().unwrap().join("go");
-    let id = node.start(&c, go.to_str().unwrap());
-    node.until(&node.root.0, &id, "the command to start", |e| {
-        !started(e).is_empty()
-    });
-    // The node's state as a crash leaves it: the command started and
-    // nothing after.
+    let marker = node.folder.parent().unwrap().join("child");
+    let id = node.start(&c, marker.to_str().unwrap());
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the command did not start its child"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let child: i32 = std::fs::read_to_string(&marker)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // The node's state as a crash leaves it, with the command's group still
+    // running: the command started and nothing after.
     let crashed = node.root.0.parent().unwrap().join("crashed");
     let copied = std::process::Command::new("cp")
         .arg("-a")
@@ -377,29 +395,104 @@ fn a_command_a_crash_cut_short_waits_for_a_person() {
         .status()
         .unwrap();
     assert!(copied.success());
-    c.abort(&id, "human:test", "the copy goes on").unwrap();
-    node.settle(&c, &id);
-    drop(c);
 
-    std::fs::write(&go, "").unwrap();
-    let c = node.open(&crashed);
-    let run = c.run(&id).unwrap();
+    let recovered = node.open(&crashed);
+    let run = recovered.run(&id).unwrap();
     assert_eq!(run.status, "blocked");
     assert_eq!(run.block_code, "command_interrupted");
     assert_eq!(run.resume_policy, "explicit");
+    let events = node.events(&crashed, &id);
+    let blocked = events.iter().rfind(|e| e.kind == "run_blocked").unwrap();
+    assert_eq!(blocked.data["command_group_killed"], true);
+    // What the command left running is gone before anyone can resume.
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+    while alive(child) {
+        assert!(
+            Instant::now() < deadline,
+            "the command's child outlived the crash"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    node.settle(&c, &id);
+    drop(c);
     std::thread::sleep(Duration::from_millis(200));
     let events = node.events(&crashed, &id);
     assert!(!events.iter().any(|e| e.kind == "run_resumed"));
     assert_eq!(started(&events).len(), 1);
 
-    resume(&c, &id);
-    let run = node.settle(&c, &id);
+    resume(&recovered, &id);
+    let run = node.settle(&recovered, &id);
     assert_eq!(run.status, "succeeded");
-    let attempts = c.attempts(&id, None).unwrap();
+    let attempts = recovered.attempts(&id, None).unwrap();
     let tries = &attempts.steps[0].attempts;
     assert_eq!(tries.len(), 2);
     assert_eq!(tries[0].status, "stopped");
     assert_eq!(tries[1].outputs[0].text.text, "went\nexit code: 0");
+}
+
+#[test]
+fn a_stopped_command_keeps_the_end_of_both_streams() {
+    let node = Node::new(&relay(
+        "echo out; echo err >&2; sleep 300",
+        "timeout_seconds = 1",
+        DONE,
+    ));
+    let c = node.open(&node.root.0);
+    let id = node.start(&c, "go");
+    assert_eq!(node.settle(&c, &id).block_code, "command_timed_out");
+    let attempts = c.attempts(&id, None).unwrap();
+    let command = attempts.steps[0].attempts[0].command.as_ref().unwrap();
+    assert_eq!(command.output.as_ref().unwrap().text, "out\nstderr:\nerr\n");
+}
+
+/// An exit_code gate takes only command steps' output: an Input card
+/// feeding it, which no step check would see, is refused.
+#[test]
+fn an_exit_code_gate_refuses_what_no_command_made() {
+    let relay = relay(
+        "true",
+        "",
+        r#"
+[[gate]]
+id = "gate_ok"
+title = "Ok?"
+kinds = ["code"]
+check = "exit_code"
+check_version = "1"
+check_value = "0"
+
+[[wire]]
+id = "edge_cmd"
+from = "stp_run:port_out"
+to = "end_done:in"
+
+[[wire]]
+id = "edge_input"
+from = "inp:out"
+to = "gate_ok:in"
+
+[[wire]]
+id = "edge_pass"
+from = "gate_ok:pass"
+to = "end_done:in"
+"#,
+    );
+    let report = ahjo_relay_engine::validate(
+        &ahjo_relay_model::Relay::parse(&relay).unwrap(),
+        &ahjo_relay_engine::SavedAgentStore::new(
+            ahjo_testkit::fresh_dir("cmd-agents").join("agents"),
+        ),
+        &ahjo_relay_engine::Harnesses::default(),
+    );
+    let refused: Vec<_> = report
+        .errors
+        .iter()
+        .filter(|f| f.card_id == "gate_ok" && f.message.contains("command step feeding"))
+        .map(|f| f.message.clone())
+        .collect();
+    assert_eq!(refused.len(), 1, "{:?}", report.errors);
+    assert!(refused[0].contains("\"Input\""), "{refused:?}");
+    assert!(!refused[0].contains("Run it"), "{refused:?}");
 }
 
 /// The example in the ahjo skill, wired between an Input card and two Ends,

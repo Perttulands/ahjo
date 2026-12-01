@@ -143,9 +143,9 @@ pub struct AttemptCommand {
     /// while it runs, and when Ahjo stopped it or it could not start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-    /// Why Ahjo stopped it: `timeout`, `limit`, `abort` or `shutdown`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub stopped: String,
+    /// Why Ahjo stopped it, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<CommandStop>,
     /// Why it could not start.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub error: String,
@@ -162,6 +162,31 @@ pub struct AttemptCommand {
     /// attempt's output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<EvidenceText>,
+}
+
+/// Why Ahjo stopped a command before it ended by itself.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandStop {
+    /// It ran past its step's `timeout_seconds`.
+    Timeout,
+    /// A Limit card covering its step was spent.
+    Limit,
+    /// The run was aborted.
+    Abort,
+    /// The node shut down.
+    Shutdown,
+}
+
+impl CommandStop {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            CommandStop::Timeout => "timeout",
+            CommandStop::Limit => "limit",
+            CommandStop::Abort => "abort",
+            CommandStop::Shutdown => "shutdown",
+        }
+    }
 }
 
 /// Tokens as the harness counted them, raw: fresh input, input written to

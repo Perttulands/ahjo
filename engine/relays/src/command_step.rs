@@ -7,8 +7,9 @@
 //!
 //! What it printed and how it exited are the step's output, the same text
 //! on every output port: stdout, then stderr after a `stderr:` line, then
-//! a last line `exit code: N` (128 + the signal when a signal ended it),
-//! which a code gate's `exit_code` check reads. Each stream keeps its first
+//! a last line `exit code: N` (128 + the signal when a signal ended it).
+//! A code gate's `exit_code` check reads the exit code `command_ended`
+//! recorded, not the text ([`recorded_exit_code`]). Each stream keeps its first
 //! and last [`STDOUT_KEPT`] or [`STDERR_KEPT`] bytes, with a line saying
 //! how much was cut between them, and `command_ended` records the sizes and
 //! that it was cut.
@@ -17,16 +18,22 @@
 //! timeout (the step fails, `command_timed_out`), when a Limit card runs
 //! out, when the run is aborted and when the node shuts down. Ahjo then
 //! signals the whole process group, TERM and, after [`GRACE`], KILL. A
-//! command never outlives the node: a stop kills it, and on Linux a crash
-//! of the node kills it too (the parent-death signal). A command a stop or
-//! crash cut short does not run again by itself, for it may have done half
-//! of something, such as posting: the run blocks until a person resumes
-//! it, which runs the command again as a new attempt ([`cut_short`]).
+//! stop of the node kills the group. A crash of the node kills only the
+//! group's leader, the shell (on Linux, by the parent-death signal), and
+//! what it started lives on: `command_started` records the group and when
+//! its leader started, and the next node kills what is left of that group
+//! before it blocks the run ([`stop_left_running`]), so a resumed attempt
+//! never overlaps the one cut short. Elsewhere than Linux the next node
+//! cannot tell the group is still the command's, and leaves it. A command a
+//! stop or crash cut short does not run again by itself, for it may have
+//! done half of something, such as posting: the run blocks until a person
+//! resumes it, which runs the command again as a new attempt
+//! ([`cut_short`]).
 
 use crate::coordinator::Control;
 use crate::run_worker::{append_live, event};
 use crate::{Coordinator, RunEvent, StepExecution, StepResult};
-use ahjo_relay_model::{Relay, RunInput, Step};
+use ahjo_relay_model::{CommandStop, Relay, RunInput, Step};
 use serde_json::{Map, Value, json};
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex, mpsc};
@@ -46,35 +53,22 @@ const GRACE: Duration = Duration::from_secs(2);
 const PIPE_GRACE: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(20);
 
-/// The exit code a command step's output ends with, or `None` for text
-/// that does not end with one.
-pub(crate) fn exit_code(output: &str) -> Option<i64> {
-    output
-        .rsplit('\n')
-        .next()?
-        .strip_prefix(EXIT_LINE)?
-        .parse()
-        .ok()
-}
-
-/// Why Ahjo stopped a command before it ended by itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stop {
-    Timeout,
-    Limit,
-    Abort,
-    Shutdown,
-}
-
-impl Stop {
-    fn word(self) -> &'static str {
-        match self {
-            Stop::Timeout => "timeout",
-            Stop::Limit => "limit",
-            Stop::Abort => "abort",
-            Stop::Shutdown => "shutdown",
-        }
-    }
+/// The exit code `command_ended` recorded for the command step attempt a
+/// gate's input came from, or `None` when that input came from no command
+/// that exited.
+pub(crate) fn recorded_exit_code(events: &[RunEvent], input: &crate::RoutedInput) -> Option<i64> {
+    let origin = input.origin.as_ref()?;
+    events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.kind == "command_ended"
+                && event.card_id == origin.card_id
+                && event.attempt == origin.attempt
+        })?
+        .data
+        .get("exit_code")?
+        .as_i64()
 }
 
 /// One output stream: its first and last bytes and how many it had.
@@ -159,7 +153,18 @@ struct Ran {
     /// Its exit code, or 128 + the signal that ended it.
     code: i64,
     signal: Option<i32>,
-    stopped: Option<Stop>,
+    stopped: Option<CommandStop>,
+}
+
+/// The command's process group as `command_started` records it: the
+/// group's id, which is its leader's process id, and on Linux when the
+/// leader started (clock ticks after boot) on which boot, so a later node
+/// can tell the group is still the command's.
+#[derive(Default)]
+struct Leader {
+    group: i64,
+    started: Option<u64>,
+    boot: Option<String>,
 }
 
 /// What a command step's command gets in its environment: each supplied
@@ -195,21 +200,33 @@ pub(crate) fn run(
         step.title.as_str()
     };
     let timeout = step.command_timeout();
-    let started = event(
-        "command_started",
-        &step.id,
-        call.attempt,
-        json!({"command":step.command,"timeout_seconds":timeout,"folder":call.cwd}),
-    );
-    if !append_live(c, id, control, started)? {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
-    }
+    let started = |leader: &Leader| {
+        let mut data = json!({"command":step.command,"timeout_seconds":timeout,"folder":call.cwd});
+        if leader.group > 0 {
+            data["group"] = leader.group.into();
+        }
+        if let Some(started) = leader.started {
+            data["leader_started"] = started.into();
+        }
+        if let Some(boot) = &leader.boot {
+            data["boot_id"] = boot.as_str().into();
+        }
+        event("command_started", &step.id, call.attempt, data)
+    };
     let began = Instant::now();
-    let ran = execute(call, env, Duration::from_secs(timeout.max(1) as u64));
+    let ran = execute(
+        call,
+        env,
+        Duration::from_secs(timeout.max(1) as u64),
+        |leader| append_live(c, id, control, started(leader)),
+    )?;
     let wall_ms = began.elapsed().as_millis() as u64;
     let ran = match ran {
         Ok(ran) => ran,
         Err(error) => {
+            if !append_live(c, id, control, started(&Leader::default()))? {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
+            }
             let message = format!("step {name:?} could not start its command: {error}");
             let ended = event(
                 "command_ended",
@@ -234,7 +251,7 @@ pub(crate) fn run(
     match ran.stopped {
         None => data["exit_code"] = ran.code.into(),
         Some(stop) => {
-            data["stopped"] = stop.word().into();
+            data["stopped"] = stop.as_str().into();
             // What it printed before it was stopped; no output carries it.
             data["output"] = printed(&stdout, &stderr).into();
         }
@@ -245,7 +262,7 @@ pub(crate) fn run(
     }
     match ran.stopped {
         None => {}
-        Some(Stop::Timeout) => {
+        Some(CommandStop::Timeout) => {
             return Ok(Err(crate::Error::new(
                 "command_timed_out",
                 format!(
@@ -257,7 +274,7 @@ pub(crate) fn run(
         Some(stop) => {
             return Ok(Err(crate::Error::new(
                 "command_stopped",
-                format!("step {name:?}'s command was stopped ({})", stop.word()),
+                format!("step {name:?}'s command was stopped ({})", stop.as_str()),
             )));
         }
     }
@@ -292,8 +309,60 @@ fn drain(mut from: impl Read + Send + 'static, kept: Arc<Mutex<Kept>>) -> mpsc::
     closed
 }
 
+/// The command's process group, killed and its leader reaped however the
+/// attempt ends: an error while it runs leaves nothing behind.
 #[cfg(unix)]
-fn execute(call: &StepExecution, env: &[(String, String)], timeout: Duration) -> io::Result<Ran> {
+struct Group {
+    child: std::process::Child,
+    id: libc::pid_t,
+    reaped: bool,
+}
+
+#[cfg(unix)]
+impl Group {
+    fn reap(&mut self) -> io::Result<std::process::ExitStatus> {
+        let status = self.child.wait()?;
+        self.reaped = true;
+        Ok(status)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.reaped {
+            signal_group(self.id, libc::SIGKILL);
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Waits until `until` for the streams that have not yet said they closed,
+/// and says whether all have. A stream that said so, or whose reader is
+/// gone, is closed; only running out of time leaves one open.
+fn wait_closed(closed: &[mpsc::Receiver<()>], reported: &mut [bool], until: Instant) -> bool {
+    for (closed, reported) in closed.iter().zip(reported.iter_mut()) {
+        if *reported {
+            continue;
+        }
+        match closed.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => *reported = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    reported.iter().all(|reported| *reported)
+}
+
+/// Runs the command. `announce` records its start once it runs and says
+/// whether the run still wants it; the outer error is the ledger's or the
+/// system's, the inner one says the command could not start.
+#[cfg(unix)]
+fn execute(
+    call: &StepExecution,
+    env: &[(String, String)],
+    timeout: Duration,
+    announce: impl FnOnce(&Leader) -> io::Result<bool>,
+) -> io::Result<io::Result<Ran>> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, Stdio};
     use std::sync::atomic::Ordering;
@@ -318,15 +387,31 @@ fn execute(call: &StepExecution, env: &[(String, String)], timeout: Duration) ->
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
-    let group = child.id() as libc::pid_t;
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return Ok(Err(error)),
+    };
+    let id = child.id() as libc::pid_t;
+    let mut group = Group {
+        child,
+        id,
+        reaped: false,
+    };
+    let leader = Leader {
+        group: i64::from(id),
+        started: leader_started(id),
+        boot: boot_id(),
+    };
+    if !announce(&leader)? {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
+    }
     let stdout = Arc::new(Mutex::new(Kept::new(STDOUT_KEPT)));
     let stderr = Arc::new(Mutex::new(Kept::new(STDERR_KEPT)));
     let closed = [
-        drain(child.stdout.take().expect("piped"), stdout.clone()),
-        drain(child.stderr.take().expect("piped"), stderr.clone()),
+        drain(group.child.stdout.take().expect("piped"), stdout.clone()),
+        drain(group.child.stderr.take().expect("piped"), stderr.clone()),
     ];
-    let mut input = child.stdin.take().expect("piped");
+    let mut input = group.child.stdin.take().expect("piped");
     let text = call.input_text.clone();
     // A command that never reads its stdin closes it unread.
     std::thread::spawn(move || {
@@ -335,59 +420,85 @@ fn execute(call: &StepExecution, env: &[(String, String)], timeout: Duration) ->
     });
     let deadline = Instant::now() + timeout;
     let mut stopped = None;
-    while !exited(group)? {
+    while !exited(id)? {
         stopped = if call.canceled.load(Ordering::Acquire) {
-            Some(Stop::Abort)
+            Some(CommandStop::Abort)
         } else if call.stopping.load(Ordering::Acquire) {
-            Some(Stop::Shutdown)
+            Some(CommandStop::Shutdown)
         } else if call.limits.is_spent() {
-            Some(Stop::Limit)
+            Some(CommandStop::Limit)
         } else if Instant::now() >= deadline {
-            Some(Stop::Timeout)
+            Some(CommandStop::Timeout)
         } else {
             None
         };
         if stopped.is_some() {
-            signal_group(group, libc::SIGTERM);
+            signal_group(id, libc::SIGTERM);
             let grace = Instant::now() + GRACE;
-            while !exited(group)? && Instant::now() < grace {
+            while !exited(id)? && Instant::now() < grace {
                 std::thread::sleep(POLL);
             }
-            signal_group(group, libc::SIGKILL);
+            signal_group(id, libc::SIGKILL);
             break;
         }
         std::thread::sleep(POLL);
     }
     // The group leader is not reaped yet, so its group id still names
     // only what the command started.
-    let open_until = Instant::now() + PIPE_GRACE;
-    let still_open = |closed: &[mpsc::Receiver<()>; 2], until: Instant| {
-        closed.iter().any(|closed| {
-            closed
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-                .is_err()
-        })
-    };
-    if still_open(&closed, open_until) {
+    let mut reported = [false; 2];
+    if !wait_closed(&closed, &mut reported, Instant::now() + PIPE_GRACE) {
         // It left something running that holds its output open.
-        signal_group(group, libc::SIGKILL);
+        signal_group(id, libc::SIGKILL);
         // Something that left the group may still hold it: keep what came.
-        let _ = still_open(&closed, Instant::now() + GRACE);
+        wait_closed(&closed, &mut reported, Instant::now() + GRACE);
     }
-    let status = child.wait()?;
+    let status = group.reap()?;
     let signal = status.signal();
     let code = status
         .code()
         .map(i64::from)
         .unwrap_or_else(|| 128 + i64::from(signal.unwrap_or(0)));
     let take = |kept: &Arc<Mutex<Kept>>| std::mem::take(&mut *kept.lock().unwrap());
-    Ok(Ran {
+    Ok(Ok(Ran {
         stdout: take(&stdout),
         stderr: take(&stderr),
         code,
         signal,
         stopped,
-    })
+    }))
+}
+
+/// When a process started, in clock ticks after boot, as `/proc` says.
+#[cfg(target_os = "linux")]
+fn leader_started(pid: libc::pid_t) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name in parentheses may hold spaces; the fields after it do not.
+    // starttime is the 22nd field, the 20th after the name.
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn leader_started(_: libc::pid_t) -> Option<u64> {
+    None
+}
+
+/// Which boot this is, so a start time from another boot never matches.
+fn boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()
+            .map(|id| id.trim().to_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 /// Whether the group's leader has exited, leaving it unreaped.
@@ -414,30 +525,89 @@ fn signal_group(group: libc::pid_t, signal: libc::c_int) {
 }
 
 #[cfg(not(unix))]
-fn execute(_: &StepExecution, _: &[(String, String)], _: Duration) -> io::Result<Ran> {
-    Err(io::Error::new(
+fn execute(
+    _: &StepExecution,
+    _: &[(String, String)],
+    _: Duration,
+    _: impl FnOnce(&Leader) -> io::Result<bool>,
+) -> io::Result<io::Result<Ran>> {
+    Ok(Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "command steps run only on a Linux or macOS node",
-    ))
+    )))
 }
 
-/// The id of the command step a stop or crash of the node cut short, if
-/// any: its card is still open and its command started in that attempt.
-pub(crate) fn cut_short(relay: &Relay, events: &[RunEvent]) -> Option<String> {
+/// The `command_started` of the command step a stop or crash of the node
+/// cut short, if any: its card is still open and its command started in
+/// that attempt.
+fn cut_short_start<'a>(relay: &Relay, events: &'a [RunEvent]) -> Option<&'a RunEvent> {
     let replay = crate::run_replay::Replay::read(relay, events);
-    replay
-        .open
-        .values()
-        .find(|open| {
-            relay.step(&open.card_id).is_some_and(Step::is_command)
-                && events.iter().any(|started| {
-                    started.kind == "command_started"
-                        && started.card_id == open.card_id
-                        && started.attempt == open.attempt
-                        && started.seq > open.seq
-                })
+    replay.open.values().find_map(|open| {
+        if !relay.step(&open.card_id).is_some_and(Step::is_command) {
+            return None;
+        }
+        events.iter().rev().find(|started| {
+            started.kind == "command_started"
+                && started.card_id == open.card_id
+                && started.attempt == open.attempt
+                && started.seq > open.seq
         })
-        .map(|open| open.card_id.clone())
+    })
+}
+
+/// The id of the command step a stop or crash of the node cut short.
+pub(crate) fn cut_short(relay: &Relay, events: &[RunEvent]) -> Option<String> {
+    cut_short_start(relay, events).map(|started| started.card_id.clone())
+}
+
+/// Kills what is left of the process group of the command a crash cut
+/// short, and says whether there was any. The group is the command's only
+/// when this is the boot it started on and either its leader is still the
+/// process that started then or no process has the leader's id: Linux
+/// gives no new process the id of a group that still has members.
+pub(crate) fn stop_left_running(relay: &Relay, events: &[RunEvent]) -> bool {
+    let Some(started) = cut_short_start(relay, events) else {
+        return false;
+    };
+    let number = |key: &str| started.data.get(key).and_then(Value::as_i64);
+    let (Some(group), Some(leader_started)) = (number("group"), number("leader_started")) else {
+        return false;
+    };
+    let boot = started.data.get("boot_id").and_then(Value::as_str);
+    if group <= 1 || boot.is_none() || boot.map(str::to_owned) != boot_id() {
+        return false;
+    }
+    kill_left_group(group, leader_started as u64)
+}
+
+#[cfg(target_os = "linux")]
+fn kill_left_group(group: i64, leader_started: u64) -> bool {
+    let Ok(group) = libc::pid_t::try_from(group) else {
+        return false;
+    };
+    if leader_started_or_gone(group, leader_started) {
+        // SAFETY: signal 0 only asks whether the group has a member.
+        if unsafe { libc::kill(-group, 0) } == 0 {
+            signal_group(group, libc::SIGKILL);
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the process with the group's id is the leader that started then,
+/// or there is none.
+#[cfg(target_os = "linux")]
+fn leader_started_or_gone(group: libc::pid_t, then: u64) -> bool {
+    match leader_started(group) {
+        Some(started) => started == then,
+        None => !std::path::Path::new(&format!("/proc/{group}")).exists(),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kill_left_group(_: i64, _: u64) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -464,8 +634,52 @@ mod tests {
     fn the_output_ends_with_the_exit_code() {
         let text = output_text("UI-CHECK: CLEAN", "warning\n", 0);
         assert_eq!(text, "UI-CHECK: CLEAN\nstderr:\nwarning\nexit code: 0");
-        assert_eq!(exit_code(&text), Some(0));
-        assert_eq!(exit_code(&output_text("", "", 3)), Some(3));
-        assert_eq!(exit_code("exit code: 0\nmore"), None);
+        assert_eq!(output_text("", "", 3), "exit code: 3");
+    }
+
+    /// A stream that closed in the first wait still lets the second wait
+    /// for the other one.
+    #[test]
+    fn the_wait_for_output_waits_for_each_open_stream() {
+        let (first, first_closed) = mpsc::channel();
+        let (second, second_closed) = mpsc::channel::<()>();
+        first.send(()).unwrap();
+        drop(first);
+        let closed = [first_closed, second_closed];
+        let mut reported = [false; 2];
+        let soon = Instant::now() + Duration::from_millis(50);
+        assert!(!wait_closed(&closed, &mut reported, soon));
+        assert_eq!(reported, [true, false]);
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            second.send(()).unwrap();
+        });
+        let began = Instant::now();
+        assert!(wait_closed(
+            &closed,
+            &mut reported,
+            Instant::now() + Duration::from_secs(10)
+        ));
+        assert!(began.elapsed() >= Duration::from_millis(150));
+        late.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_left_group_is_killed_only_while_its_leader_is_the_one_that_started() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("300")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let id = child.id() as libc::pid_t;
+        let started = leader_started(id).unwrap();
+        assert!(!kill_left_group(i64::from(id), started + 1));
+        assert!(exited(id).map(|exited| !exited).unwrap());
+        assert!(kill_left_group(i64::from(id), started));
+        let status = child.wait().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
     }
 }

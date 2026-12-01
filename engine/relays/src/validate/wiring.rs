@@ -137,18 +137,18 @@ fn code_check_gap(relay: &Relay, gate: &Gate) -> Option<String> {
             gate.check_value
         ));
     }
-    // Only a command step's output ends with its exit code.
+    // Only a command step records an exit code.
     let socket = format!("{}:{}", gate.id, ahjo_relay_model::GATE_IN);
-    let agents: Vec<_> = (relay.wires.iter())
+    let others: Vec<_> = (relay.wires.iter())
         .filter(|wire| wire.to == socket)
-        .filter_map(|wire| relay.step(graph::endpoint_card(&wire.from)))
-        .filter(|step| !step.is_command())
-        .map(|step| format!("{:?}", relay.card_name(&step.id)))
+        .map(|wire| graph::endpoint_card(&wire.from))
+        .filter(|card| !relay.step(card).is_some_and(|step| step.is_command()))
+        .map(|card| format!("{:?}", relay.card_name(card)))
         .collect();
-    (!agents.is_empty()).then(|| {
+    (!others.is_empty()).then(|| {
         format!(
-            "a command step feeding it in place of {}: exit_code@1 reads the exit code a command step's output ends with",
-            agents.join(" and ")
+            "a command step feeding it in place of {}: exit_code@1 reads the exit code a command step recorded",
+            others.join(" and ")
         )
     })
 }
