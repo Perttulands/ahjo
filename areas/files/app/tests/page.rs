@@ -1858,6 +1858,40 @@ fn a_picture_that_does_not_decode_offers_its_own_program(cx: &mut TestAppContext
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// An icon whose pictures are RGB PNGs, as Pillow writes them, shows its
+/// largest picture.
+#[gpui::test]
+fn an_icon_of_rgb_pngs_shows_its_largest(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-icon");
+    std::fs::write(root.join("rgb.ico"), include_bytes!("rgb-icon.ico")).unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[observed_files], Some(url), None, w, cx)
+    });
+    let page = SEARCH_PAGE.with(|p| p.borrow().as_ref().unwrap().clone());
+    tree(cx, "file-row-rgb.ico");
+    click(cx, "file-row-rgb.ico");
+    until(cx, "the icon shown or not", |cx| {
+        page.read_with(cx, |p, _| {
+            p.opened
+                .as_ref()
+                .is_some_and(|o| !matches!(o.show, ahjo_files_app::open::Show::Reading))
+        })
+    });
+    page.read_with(cx, |p, _| match &p.opened.as_ref().unwrap().show {
+        ahjo_files_app::open::Show::Picture { natural, .. } => {
+            assert_eq!((natural.w, natural.h), (48., 48.))
+        }
+        ahjo_files_app::open::Show::Not(why) => panic!("the icon is not shown: {why}"),
+        _ => panic!("the icon is not shown as a picture"),
+    });
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The list's keys pick rows, open and close folders, open files and copy
 /// a path.
 #[gpui::test]

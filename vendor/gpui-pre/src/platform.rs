@@ -3399,6 +3399,31 @@ pub(crate) fn decode_static_image_from_decoder(
     Ok(SmallVec::from_elem(Frame::new(data), 1))
 }
 
+/// Ahjo: the largest PNG in an icon, decoded as any PNG is. The `image`
+/// crate takes only RGBA PNGs inside an icon, while Windows and the
+/// programs that write icons (Pillow among them) take RGB and grey ones too.
+fn decode_ico_png(bytes: &[u8]) -> Option<SmallVec<[Frame; 1]>> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if u16_at(0)? != 0 || u16_at(2)? != 1 {
+        return None;
+    }
+    let side = |b: u8| if b == 0 { 256 } else { u32::from(b) };
+    let png = (0..usize::from(u16_at(4)?))
+        .filter_map(|i| {
+            let entry = 6 + 16 * i;
+            let (len, at) = (u32_at(entry + 8)? as usize, u32_at(entry + 12)? as usize);
+            let data = bytes.get(at..at.checked_add(len)?)?;
+            data.starts_with(b"\x89PNG\r\n\x1a\n").then(|| {
+                let area = side(*bytes.get(entry)?) * side(*bytes.get(entry + 1)?);
+                Some((area, data))
+            })?
+        })
+        .max_by_key(|(area, _)| *area)?
+        .1;
+    decode_static_image(png, image::ImageFormat::Png).ok()
+}
+
 fn decode_animated_frames<'a>(
     decoder: impl image::AnimationDecoder<'a>,
     format_name: &str,
@@ -3512,7 +3537,8 @@ impl Image {
             ImageFormat::Webp => decode_webp_image(&self.bytes)?,
             ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
             ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
-            ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)?,
+            ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)
+                .or_else(|err| decode_ico_png(&self.bytes).ok_or(err))?,
             ImageFormat::Svg => {
                 return svg_renderer
                     .render_single_frame(&self.bytes, 1.0)
