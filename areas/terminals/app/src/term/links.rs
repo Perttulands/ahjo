@@ -6,10 +6,11 @@
 //! The text is read the way it reads on screen: rows the terminal wrapped
 //! are one line, a wide character is one character in its two cells.
 //!
-//! Claude Code, Codex and Grok break long lines themselves, so a path they
-//! print often goes on over several rows with a hanging indentation: Claude
-//! Code at the edge of its box, in the middle of a name; Codex after a `/`
-//! or a `-`, or inside a name too long for a row; Grok on a five-space
+//! Claude Code, Codex, Grok and Antigravity break long lines themselves, so
+//! a path they print often goes on over several rows with a hanging
+//! indentation: Claude Code at the edge of its box, in the middle of a name;
+//! Codex after a `/` or a `-`, or inside a name too long for a row;
+//! Antigravity after a `-` only, or at the edge in a prompt; Grok on a five-space
 //! hanging indent, with a right-aligned clock on the paragraph's first row
 //! (`studio/touch/` then `10:41 PM`, and `media/archive/…` on the next row).
 //! Such a break is taken out when the rows read as one path by the rules of
@@ -300,9 +301,10 @@ impl Text {
     ///   after a bullet starts, where the path starts, or five columns
     ///   further on (Grok's hanging indent);
     /// - the row could not have held the next row's first piece (up to
-    ///   its first `/` or `-`, where programs break a path), give or take
-    ///   a program's own box ([`BOX_MARGIN`]); a clock on the row ends it
-    ///   where the clock starts;
+    ///   its first `/` or `-`, where programs break a path; after a row
+    ///   ending in `-`, up to the next `-`, as Antigravity breaks only
+    ///   there), give or take a program's own box ([`BOX_MARGIN`]); a
+    ///   clock on the row ends it where the clock starts;
     /// - the rest has a slash in it, completes the name of a file that the
     ///   row alone did not (`…_tes` then `ts.rs`, `out.lo` then `g`),
     ///   fills its own row to the edge, a name too long for one row that
@@ -353,9 +355,12 @@ impl Text {
         if indent != lead && Some(indent) != after_bullet && indent != path_at && !hanging {
             return None;
         }
+        // After a dash, a program that breaks only at dashes (Antigravity)
+        // could not have put the rest up to its next dash on the row.
+        let breaks_at = |c: &char| *c == '-' || *c == '/' && head.last() != Some(&'-');
         let piece = rest
             .iter()
-            .position(|c| *c == '/' || *c == '-')
+            .position(breaks_at)
             .map_or(rest.len(), |i| i + 1);
         let slack = BOX_MARGIN.max(indent);
         let room = match clock {
@@ -1051,6 +1056,40 @@ mod tests {
             link(&s, 0, 5).map(|l| l.target),
             Some(Target::Path("prompt-c.txt".into(), None))
         );
+    }
+
+    #[test]
+    fn antigravity_breaks_a_prompt_at_the_edge_and_an_answer_after_a_dash() {
+        // An Antigravity CLI 1.5.21 pane at 80 columns (capture-pane): the
+        // prompt it echoes breaks at the edge, inside a name; its answer
+        // breaks after a `-`, short of the edge when the rest would not fit.
+        let s = screen(
+            80,
+            8,
+            "  /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-more/eve\n  \
+             n-longer-directory-name/file.rs\n  \
+             Paths:\n  \
+             /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-\n  \
+             more/even-longer-directory-name/file.rs\n  \
+             The file /home/person/.cache/ahjo-dev/agy-\n  \
+             harness/engine/missions/src/harness/transcript/agy.rs holds it.",
+        );
+        let file = Some(Target::Path(
+            "/srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-more/even-longer-directory-name/file.rs".into(),
+            None,
+        ));
+        assert_eq!(
+            path_on(&s, &[(0, 4), (1, 5), (3, 10), (4, 5)]),
+            vec![file; 4]
+        );
+        let agy = Some(Target::Path(
+            "/home/person/.cache/ahjo-dev/agy-harness/engine/missions/src/harness/transcript/agy.rs"
+                .into(),
+            None,
+        ));
+        assert_eq!(path_on(&s, &[(5, 15), (6, 10)]), vec![agy; 2]);
+        // The words after it are not part of it.
+        assert_eq!(link(&s, 6, 58), None);
     }
 
     #[test]

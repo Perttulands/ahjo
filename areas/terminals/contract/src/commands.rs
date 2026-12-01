@@ -205,6 +205,7 @@ pub enum SessionHarness {
     OpenaiCodex,
     Pi,
     GrokBuild,
+    Antigravity,
     None,
 }
 

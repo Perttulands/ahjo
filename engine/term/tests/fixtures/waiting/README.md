@@ -16,4 +16,8 @@ comes from:
   - `codex-network.txt` is the `network_exec_prompt` snapshot.
   - `codex-narrow.txt` is the 40x7 clipped exec approval, where the question is cut off.
   - `codex-exec.txt` is an exec approval put together from the strings in `approval_overlay.rs`.
-- **Reconstructed:** `claude-permission.txt` is a Claude Code permission prompt, laid out like the captured trust prompt. Replace it with a capture at the milestone's end-to-end check.
+- **Reconstructed:** `claude-permission.txt` is a Claude Code permission prompt, laid out like the captured trust prompt. Replace it with a capture at the milestone's end-to-end check.- **Captured from Antigravity CLI 1.5.21** with `capture-pane -p -e` at 120 columns, 2026-12-01, so its colours stay: the account's address and the scratch folder replaced.
+  - `antigravity-idle.txt`: the composer between its rules after two turns, `? for shortcuts` in the footer.
+  - `antigravity-fresh.txt`: a new conversation, the composer holding its grey `Auto mode: …` placeholder.
+  - `antigravity-working.txt`: mid-turn, running a command, `esc to cancel` in the footer.
+  - `antigravity-trust.txt`: the folder-trust question at start.

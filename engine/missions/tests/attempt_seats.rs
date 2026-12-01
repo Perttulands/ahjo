@@ -112,6 +112,7 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
         codex: server.dir().join("codex-sessions"),
         pi: server.dir().join("pi-sessions"),
         grok: server.dir().join("grok-sessions"),
+        antigravity: server.dir().join("antigravity"),
     };
     let seats = LocalSeats::new(
         node.sessions(),

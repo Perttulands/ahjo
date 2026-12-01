@@ -192,6 +192,7 @@ pub fn running(s: &Session) -> Running<'_> {
         Some("claude") => Running::Harness("claude-code"),
         Some("codex") => Running::Harness("codex"),
         Some("grok") => Running::Harness("grok"),
+        Some("agy") => Running::Harness("agy"),
         Some(c) => Running::Command(c),
     }
 }
@@ -638,6 +639,7 @@ mod tests {
             ("claude", Running::Harness("claude-code")),
             ("codex", Running::Harness("codex")),
             ("grok", Running::Harness("grok")),
+            ("agy", Running::Harness("agy")),
             ("bash", Running::Nothing),
             ("systemd-run", Running::Nothing),
             ("/usr/bin/systemd-run", Running::Nothing),

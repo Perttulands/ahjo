@@ -1,0 +1,39 @@
+  [90m/tmp/work[39m
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> Run the shell command 'sleep 8; ls' then read the file /etc/hostname, then[0m
+[1m[34m  reply with the hostname followed by a long path[0m
+[1m[34m  /tmp/work/[0m
+[1m[34m  some/deeply/nested/directory/with/a/really/long/file-name-that-wraps.txt[0m
+[1m[34m  and then <<<DONE run-id=x>>>[0m
+
+[37m○[39m [37mThought for 2.9s[39m [37m(Execution requires a delayed directory listing alongsid...)[39m
+[32m●[39m [1m[33mRan[0m [37m(sleep 8; ls)[39m
+[32m●[39m [1m[33mExplored[0m 1 file [37m(hostname)[39m [37m(ctrl+o to expand)[39m
+
+  landmass
+
+  some/deeply/nested/directory/with/a/really/long/file-name-that-wraps.txt
+
+  <<>>
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> Without using any tools, reply with exactly these lines, as plain text, not[0m
+[1m[34m  as links or code: first the line 'Paths:' and then[0m
+[1m[34m  /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-more/eve[0m
+[1m[34m  n-longer-directory-name/file.rs[0m
+[1m[34m  and then 'The file[0m
+[1m[34m  /home/person/.cache/ahjo-dev/agy-harness/engine/missions/src/harness/transcri[0m
+[1m[34m  pt/agy.rs[0m
+[1m[34m  holds it.'[0m
+
+  Paths:
+  /srv/ahjo/areas/terminals/app/src/term/links-for-very-long-names-and-
+  more/even-longer-directory-name/file.rs
+  The file /home/person/.cache/ahjo-dev/agy-
+  harness/engine/missions/src/harness/transcript/agy.rs holds it.
+
+[90m────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m────────────────────────────────────────────────────────────────────────────────
+? for shortcuts[39m                                [33mauto[2m[39m · Gemini 4 Hydrogen · medium

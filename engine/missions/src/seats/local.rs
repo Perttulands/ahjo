@@ -1,7 +1,7 @@
 //! Local ownership of agent seats through the terminal engine.
 use crate::{
-    Claude, Codex, Dispatch, Grok, HarnessAdapter, Pi, SeatBinding, SeatId, SeatRecords, Shell,
-    TranscriptRoots,
+    Antigravity, Claude, Codex, Dispatch, Grok, HarnessAdapter, Pi, SeatBinding, SeatId,
+    SeatRecords, Shell, TranscriptRoots,
 };
 use ahjo_term::{SessionSpec, Sessions, waiting::harness::Harness};
 use serde_json::json;
@@ -469,6 +469,7 @@ pub(crate) fn adapter(name: &str) -> Result<(Harness, Arc<dyn HarnessAdapter>), 
         "openai-codex" => Ok((Harness::Codex, Arc::new(Codex))),
         "pi" => Ok((Harness::Pi, Arc::new(Pi))),
         "grok-build" => Ok((Harness::Grok, Arc::new(Grok))),
+        "antigravity" => Ok((Harness::Antigravity, Arc::new(Antigravity))),
         _ => Err(format!("unknown harness {name:?}")),
     }
 }

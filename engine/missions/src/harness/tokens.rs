@@ -1,6 +1,6 @@
 use super::{
     adapter::{Pointer, TokenUsage},
-    transcript::{pointer_matches, records, s, text},
+    transcript::{antigravity_said, pointer_matches, records, s, text},
 };
 use ahjo_term::waiting::harness::Harness;
 use serde_json::Value;
@@ -174,6 +174,28 @@ fn grok(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
     }
     Ok(total)
 }
+/// Each model response carries its own usage; `input_tokens` is what the
+/// cache did not hold.
+fn antigravity(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
+    let mut total = TokenUsage::default();
+    let mut counting = false;
+    for row in records(path)? {
+        match s(&row, "type") {
+            "USER_INPUT" if pointer_matches(antigravity_said(s(&row, "content")), pointer) => {
+                counting = true;
+                total = TokenUsage::default();
+            }
+            "PLANNER_RESPONSE" if counting => total.add(TokenUsage {
+                input: num(&row, "input_tokens"),
+                cache_write: 0,
+                cache_read: num(&row, "cache_read_tokens"),
+                output: num(&row, "output_tokens"),
+            }),
+            _ => {}
+        }
+    }
+    Ok(total)
+}
 pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
     let path = pointer.transcript.as_ref().ok_or_else(|| {
         io::Error::new(
@@ -186,5 +208,6 @@ pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
         Harness::Codex => codex(path, &pointer.text),
         Harness::Pi => pi(path, &pointer.text),
         Harness::Grok => grok(path, &pointer.text),
+        Harness::Antigravity => antigravity(path, &pointer.text),
     }
 }

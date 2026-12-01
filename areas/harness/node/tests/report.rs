@@ -211,6 +211,11 @@ async fn reports_tools_skills_and_the_checkout() {
         pi.contains("\"command\":\"pi\",\"skills\""),
         "no path or version: {pi}"
     );
+    let agy = object(section(&json, "tools"), "id", "agy");
+    assert!(
+        agy.contains("\"command\":\"agy\",\"skills\":\"agents\""),
+        "no path or version: {agy}"
+    );
     let grok = object(section(&json, "tools"), "id", "grok");
     assert!(
         grok.contains("\"command\":\"grok\",\"skills\":\"agents\""),

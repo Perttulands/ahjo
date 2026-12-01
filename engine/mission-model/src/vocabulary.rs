@@ -147,6 +147,7 @@ mission_enum! {
         OpenAiCodex => "openai-codex",
         Pi => "pi",
         GrokBuild => "grok-build",
+        Antigravity => "antigravity",
     }
 }
 

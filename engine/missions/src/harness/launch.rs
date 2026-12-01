@@ -27,6 +27,7 @@ pub(super) fn render(
         Harness::Codex => "codex",
         Harness::Pi => "pi",
         Harness::Grok => "grok",
+        Harness::Antigravity => "agy",
     };
     let mut argv = vec![bin.to_owned()];
     if !binding.model.is_empty() {
@@ -71,6 +72,13 @@ pub(super) fn render(
             ]);
         }
         Harness::Grok => argv.extend(["--effort".into(), effort.into(), "--always-approve".into()]),
+        // A model named for its effort (`gemini-4-hydrogen-low`) agrees with
+        // the effort: `Harnesses::check` holds a seat to that.
+        Harness::Antigravity => argv.extend([
+            "--effort".into(),
+            effort.into(),
+            "--dangerously-skip-permissions".into(),
+        ]),
     }
     let prefix = if shell == Shell::Posix { "exec " } else { "& " };
     let command = format!(

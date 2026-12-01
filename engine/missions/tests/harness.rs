@@ -1,5 +1,5 @@
 use ahjo_mission_engine::{
-    Claude, Codex, Grok, HarnessAdapter, Pi, Pointer, SeatBinding, Shell, TokenUsage,
+    Antigravity, Claude, Codex, Grok, HarnessAdapter, Pi, Pointer, SeatBinding, Shell, TokenUsage,
     TranscriptRoots, TurnState,
 };
 use std::{
@@ -370,6 +370,202 @@ fn grok_native_turn_waits_for_turn_completed_and_counts_usage() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Antigravity's folder with one conversation in it, holding the first
+/// `rows` of the recorded transcript and then `extra`.
+fn antigravity_root(name: &str, rows: usize, extra: &[&str]) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("ahjo-z81-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let logs = root.join("brain/conv-1/.system_generated/logs");
+    fs::create_dir_all(&logs).unwrap();
+    let recorded = fs::read_to_string(fixture("real/antigravity.jsonl")).unwrap();
+    let mut text: String = recorded
+        .lines()
+        .take(rows)
+        .map(|row| format!("{row}\n"))
+        .collect();
+    for row in extra {
+        text.push_str(row);
+        text.push('\n');
+    }
+    let path = logs.join("transcript_full.jsonl");
+    fs::write(&path, text).unwrap();
+    (root, path)
+}
+
+fn antigravity_pointer(text: &str, transcript: Option<PathBuf>) -> Pointer {
+    Pointer {
+        text: text.into(),
+        cwd: "/work".into(),
+        transcript,
+        binding: Some(SeatBinding {
+            model: "gemini-4-hydrogen".into(),
+            effort: "low".into(),
+        }),
+        ..Pointer::default()
+    }
+}
+
+const ANTIGRAVITY_BRIEF: &str =
+    "Read the file /work/briefs/b1.md and execute it exactly; it is your whole brief.";
+
+#[test]
+fn antigravity_turn_ends_at_a_response_without_tool_calls_and_counts_usage() {
+    let (root, path) = antigravity_root("turn", 14, &[]);
+    let roots = TranscriptRoots {
+        antigravity: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    // Found through the folder agy last opened a conversation in.
+    fs::create_dir_all(root.join("cache")).unwrap();
+    fs::write(
+        root.join("cache/last_conversations.json"),
+        r#"{"/elsewhere":"conv-2","/work":"conv-1"}"#,
+    )
+    .unwrap();
+    let pointer = antigravity_pointer(ANTIGRAVITY_BRIEF, None);
+    let turn = Antigravity.turn(&roots, &pointer, "run_z81").unwrap();
+    assert!(turn.consumed);
+    assert_eq!(turn.session_id, "conv-1");
+    assert_eq!(turn.model, "gemini-4-hydrogen-low");
+    assert_eq!(turn.effort, "low");
+    assert_eq!(turn.transcript.as_deref(), Some(path.as_path()));
+    let TurnState::Completed { text } = &turn.state else {
+        panic!("not completed: {:?}", turn.state);
+    };
+    assert!(text.ends_with("<<<AHJO-DONE run-id=run_z81 status=ok>>>"));
+    // Another run's done line does not end this one.
+    assert_eq!(
+        Antigravity
+            .turn(&roots, &pointer, "run_other")
+            .unwrap()
+            .state,
+        TurnState::EndedWithoutSentinel
+    );
+    // The usage of the three model responses after the brief.
+    let pinned = antigravity_pointer(ANTIGRAVITY_BRIEF, Some(path.clone()));
+    assert_eq!(
+        Antigravity.tokens_since(&pinned).unwrap(),
+        TokenUsage {
+            input: 16879 + 2353 + 2457,
+            cache_write: 0,
+            cache_read: 14830 + 15134,
+            output: 143 + 176 + 162,
+        }
+    );
+    // A seat set to another effort did not run this turn.
+    let medium = Pointer {
+        binding: Some(SeatBinding {
+            model: "gemini-4-hydrogen".into(),
+            effort: "medium".into(),
+        }),
+        ..pinned.clone()
+    };
+    assert!(Antigravity.turn(&roots, &medium, "run_z81").is_err());
+    // The id `agy models` lists for the effort is the same model.
+    let named = Pointer {
+        binding: Some(SeatBinding {
+            model: "gemini-4-hydrogen-low".into(),
+            effort: "low".into(),
+        }),
+        ..pinned
+    };
+    assert!(matches!(
+        Antigravity.turn(&roots, &named, "run_z81").unwrap().state,
+        TurnState::Completed { .. }
+    ));
+    // A conversation of another folder is not read.
+    let elsewhere = Pointer {
+        cwd: "/elsewhere".into(),
+        ..pointer
+    };
+    assert!(
+        !Antigravity
+            .turn(&roots, &elsewhere, "run_z81")
+            .unwrap()
+            .consumed
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn antigravity_turn_waits_through_tool_calls_background_tasks_and_operator_turns() {
+    // Mid-turn: the last response called tools.
+    let (root, path) = antigravity_root("midturn", 12, &[]);
+    let pointer = antigravity_pointer(ANTIGRAVITY_BRIEF, Some(path));
+    let roots = TranscriptRoots::default();
+    let turn = Antigravity.turn(&roots, &pointer, "run_z81").unwrap();
+    assert!(turn.consumed);
+    assert_eq!(turn.state, TurnState::Pending);
+    fs::remove_dir_all(root).unwrap();
+
+    // The first recorded turn left `sleep 10` running and said so: not
+    // done, and not stopped either, until the task reports back.
+    let first = "Run the shell command 'sleep 10' and then reply with: done";
+    for (rows, state) in [
+        (2, TurnState::Pending),
+        (5, TurnState::BackgroundWork),
+        (6, TurnState::Pending),
+        (7, TurnState::EndedWithoutSentinel),
+    ] {
+        let (root, path) = antigravity_root("background", rows, &[]);
+        let turn = Antigravity
+            .turn(&roots, &antigravity_pointer(first, Some(path)), "run_z81")
+            .unwrap();
+        assert_eq!(turn.state, state, "after {rows} rows");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // The operator typed while the brief ran.
+    let (root, path) = antigravity_root(
+        "operator",
+        11,
+        &[
+            r#"{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nalso check the notes\n</USER_REQUEST>"}"#,
+        ],
+    );
+    let turn = Antigravity
+        .turn(
+            &roots,
+            &antigravity_pointer(ANTIGRAVITY_BRIEF, Some(path)),
+            "run_z81",
+        )
+        .unwrap();
+    assert_eq!(turn.operator_turns, 1);
+    assert_eq!(turn.state, TurnState::EndedWithoutSentinel);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn antigravity_finds_an_older_conversation_of_the_folder_in_its_metadata() {
+    let (root, _) = antigravity_root("metadata", 14, &[]);
+    fs::create_dir_all(root.join("cache")).unwrap();
+    // A later conversation took the folder's place in `last_conversations`.
+    fs::write(
+        root.join("cache/last_conversations.json"),
+        r#"{"/work":"conv-9"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("cache/conversation_metadata.json"),
+        r#"{"conversations":{"conv-1":{"summary":{"ID":"conv-1","WorkspaceURIs":["file:///work"]}},"conv-3":{"summary":{"WorkspaceURIs":["file:///work%20two"]}}}}"#,
+    )
+    .unwrap();
+    let roots = TranscriptRoots {
+        antigravity: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    let turn = Antigravity
+        .turn(
+            &roots,
+            &antigravity_pointer(ANTIGRAVITY_BRIEF, None),
+            "run_z81",
+        )
+        .unwrap();
+    assert_eq!(turn.session_id, "conv-1");
+    assert!(matches!(turn.state, TurnState::Completed { .. }));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn launch_quotes_both_shells_and_trusts_only_this_launch() {
     let binding = SeatBinding {
@@ -381,7 +577,13 @@ fn launch_quotes_both_shells_and_trusts_only_this_launch() {
         ..TranscriptRoots::default()
     };
     for shell in [Shell::Posix, Shell::PowerShell] {
-        for adapter in [&Claude as &dyn HarnessAdapter, &Codex, &Pi, &Grok] {
+        for adapter in [
+            &Claude as &dyn HarnessAdapter,
+            &Codex,
+            &Pi,
+            &Grok,
+            &Antigravity,
+        ] {
             let cmd = adapter
                 .launch(&binding, Path::new("/work/a'b"), shell, &roots)
                 .unwrap()
@@ -429,6 +631,29 @@ fn launch_quotes_both_shells_and_trusts_only_this_launch() {
             .command;
         assert!(!bare.contains("--model"));
         assert!(bare.contains("grok"));
+        let agy = Antigravity
+            .launch(
+                &SeatBinding {
+                    model: "gemini-4-hydrogen".into(),
+                    effort: "xhigh".into(),
+                },
+                Path::new("/work"),
+                shell,
+                &roots,
+            )
+            .unwrap()
+            .argv;
+        assert_eq!(
+            agy,
+            [
+                "agy",
+                "--model",
+                "gemini-4-hydrogen",
+                "--effort",
+                "xhigh",
+                "--dangerously-skip-permissions"
+            ]
+        );
     }
 }
 

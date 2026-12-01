@@ -9,7 +9,8 @@ use serde::Deserialize;
 struct HarnessOptions {
     id: Harness,
     /// What the CLI's effort flag accepts: `claude --effort`, Codex's
-    /// `model_reasoning_effort`, Pi's thinking level, Grok's `--effort`.
+    /// `model_reasoning_effort`, Pi's thinking level, Grok's and
+    /// Antigravity's `--effort`.
     efforts: &'static [Effort],
 }
 
@@ -49,7 +50,14 @@ const HARNESSES: &[HarnessOptions] = &[
         id: Harness::GrokBuild,
         efforts: &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh],
     },
+    HarnessOptions {
+        id: Harness::Antigravity,
+        efforts: ANTIGRAVITY_EFFORTS,
+    },
 ];
+
+/// What `agy --effort` accepts for Gemini 4 Hydrogen; `max` it refuses.
+const ANTIGRAVITY_EFFORTS: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh];
 
 /// A harness as the operator may name it: the UI's word (`Claude`,
 /// `codex`) or its id (`claude-code`).
@@ -58,6 +66,7 @@ pub fn harness_id(name: &str) -> String {
         "claude" => "claude-code".into(),
         "codex" => "openai-codex".into(),
         "grok" => "grok-build".into(),
+        "agy" => "antigravity".into(),
         other => other.into(),
     }
 }
@@ -69,6 +78,7 @@ pub fn harness_word(id: &str) -> &str {
         "openai-codex" => "Codex",
         "pi" => "Pi",
         "grok-build" => "Grok",
+        "antigravity" => "Antigravity",
         other => other,
     }
 }
@@ -316,6 +326,8 @@ impl Harnesses {
                 "anthropic/claude-haiku-5-5",
                 "anthropic/claude-fable-5-1",
             ]),
+            // `agy models` asks the network; the base name takes `--effort`.
+            "antigravity" => named(&["gemini-4-hydrogen"]),
             "openai-codex" => self
                 .codex_models
                 .iter()
@@ -464,6 +476,16 @@ impl Harnesses {
                 .find(|m| m.id == model)?
                 .efforts
                 .clone(),
+            // `agy models` names a model per effort (`gemini-4-hydrogen-low`),
+            // and agy refuses any other `--effort` with it.
+            "antigravity" => {
+                let (_, suffix) = model.rsplit_once('-')?;
+                let effort = suffix.parse::<Effort>().ok()?;
+                if !ANTIGRAVITY_EFFORTS.contains(&effort) {
+                    return None;
+                }
+                vec![effort.to_string()]
+            }
             _ => return None,
         };
         (!efforts.is_empty()).then_some(efforts)
@@ -606,6 +628,34 @@ mod tests {
         );
         assert_eq!(harness_id("grok"), "grok-build");
         assert_eq!(harness_word("grok-build"), "Grok");
+        assert_eq!(harness_id("agy"), "antigravity");
+        assert_eq!(harness_word("antigravity"), "Antigravity");
+    }
+
+    #[test]
+    fn an_antigravity_model_named_for_an_effort_takes_only_that_effort() {
+        let harnesses = Harnesses::default();
+        let check = |model: &str, effort: &str| {
+            harnesses
+                .check_offered("seat", "antigravity", model, effort)
+                .map_err(|error| error.message)
+        };
+        assert_eq!(check("gemini-4-hydrogen", "xhigh"), Ok(()));
+        assert_eq!(check("", "low"), Ok(()));
+        assert_eq!(check("gemini-4-hydrogen-low", "low"), Ok(()));
+        assert_eq!(
+            check("gemini-4-hydrogen-low", "high"),
+            Err(r#"seat effort "high" is not one gemini-4-hydrogen-low accepts; use low"#.into())
+        );
+        assert_eq!(
+            check("gemini-4-hydrogen", "max"),
+            Err(
+                r#"seat effort "max" is not one antigravity accepts; use low, medium, high, xhigh"#
+                    .into()
+            )
+        );
+        // A model this node does not list is agy's to refuse when it starts.
+        assert_eq!(check("gemini-5", "high"), Ok(()));
     }
 
     #[test]
@@ -682,8 +732,8 @@ mod tokens;
 mod transcript;
 
 pub use adapter::{
-    Claude, Codex, Grok, HarnessAdapter, Keys, Launch, Pi, Pointer, SeatBinding, Shell, TokenUsage,
-    TranscriptRoots, Turn, TurnState,
+    Antigravity, Claude, Codex, Grok, HarnessAdapter, Keys, Launch, Pi, Pointer, SeatBinding,
+    Shell, TokenUsage, TranscriptRoots, Turn, TurnState,
 };
 
 pub use conversation::codex_threads;

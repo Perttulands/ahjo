@@ -89,6 +89,7 @@ fn kind_of(command: &str) -> Option<Harness> {
         p if p.contains("codex") => Some(Harness::Codex),
         "pi" => Some(Harness::Pi),
         "grok" => Some(Harness::Grok),
+        "agy" | "antigravity" => Some(Harness::Antigravity),
         _ => None,
     }
 }
@@ -157,6 +158,7 @@ pub(crate) async fn session_state(ctx: &Ctx, info: &SessionInfo) -> (SessionHarn
         Some(Harness::Codex) => SessionHarness::OpenaiCodex,
         Some(Harness::Pi) => SessionHarness::Pi,
         Some(Harness::Grok) => SessionHarness::GrokBuild,
+        Some(Harness::Antigravity) => SessionHarness::Antigravity,
         None => SessionHarness::None,
     };
     (harness, state)
@@ -387,7 +389,9 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
     let (session, warning) = ctx.hub.launch(&launcher, &launch).await?;
     let info = find(&ctx, &session)?;
     let pane = ctx.hub.active_pane(&session).await?;
-    let kind = kind_of(&harness.command);
+    // A launcher line may start the harness through a wrapper
+    // (`antigravity agy-account run auto -- agy`); its id still says which.
+    let kind = kind_of(&harness.command).or_else(|| kind_of(&harness.id));
 
     // The brief goes in once the agent is ready for a paste. A question on
     // its screen meanwhile (trusting the folder, a sign-in) is the
@@ -603,6 +607,11 @@ mod tests {
         assert_eq!(kind_of("pi"), Some(Harness::Pi));
         assert_eq!(kind_of("/home/user/.local/bin/grok"), Some(Harness::Grok));
         assert_eq!(kind_of("grok.exe"), Some(Harness::Grok));
+        assert_eq!(
+            kind_of("/home/user/.local/bin/agy"),
+            Some(Harness::Antigravity)
+        );
+        assert_eq!(kind_of("antigravity"), Some(Harness::Antigravity));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod antigravity;
 mod claude;
 mod codex;
 mod grok;
@@ -5,6 +6,8 @@ mod pi;
 
 use super::adapter::{Pointer, TranscriptRoots, Turn, TurnState};
 use ahjo_term::waiting::harness::Harness;
+use antigravity::read_antigravity;
+pub(super) use antigravity::{held as antigravity_held, said as antigravity_said};
 use claude::read_claude;
 use codex::read_codex;
 use grok::read_grok;
@@ -107,6 +110,10 @@ fn native_pointer(h: Harness, v: &Value, pointer: &str) -> bool {
             s(&v["params"]["update"], "sessionUpdate") == "user_message_chunk"
                 && pointer_matches(s(&v["params"]["update"]["content"], "text"), pointer)
         }
+        Harness::Antigravity => {
+            s(v, "type") == "USER_INPUT"
+                && pointer_matches(antigravity::said(s(v, "content")), pointer)
+        }
     }
 }
 fn changed(message: &str) -> io::Error {
@@ -151,6 +158,10 @@ fn verify_settings(h: Harness, pointer: &Pointer, turn: &Turn) -> io::Result<()>
                         && observed.starts_with(&format!("claude-{expected}-"))
             }
             Harness::Codex | Harness::Grok => expected == observed,
+            // The base name (`gemini-4-hydrogen`) runs as the effort's model.
+            Harness::Antigravity => {
+                expected == observed || observed == format!("{expected}-{}", turn.effort)
+            }
             Harness::Pi => {
                 if let Some((provider, model)) = expected.split_once('/') {
                     observed
@@ -186,6 +197,9 @@ pub(super) fn find(
     } else {
         match h {
             Harness::Grok => paths = grok::session_files(&roots.grok, &pointer.cwd)?,
+            Harness::Antigravity => {
+                paths = antigravity::session_files(&roots.antigravity, &pointer.cwd, pointer.pid)?
+            }
             Harness::Claude => walk(&roots.claude, &mut paths)?,
             Harness::Codex => walk(&roots.codex, &mut paths)?,
             Harness::Pi => walk(&roots.pi, &mut paths)?,
@@ -223,6 +237,7 @@ pub(super) fn find(
             Harness::Codex => read_codex(&rows, pointer, sentinel),
             Harness::Pi => read_pi(&rows, pointer, sentinel),
             Harness::Grok => read_grok(&path, &rows, pointer, sentinel),
+            Harness::Antigravity => read_antigravity(&path, &rows, pointer, sentinel),
         }?;
         if !result.consumed {
             continue;

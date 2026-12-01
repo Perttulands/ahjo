@@ -297,7 +297,14 @@ async fn mission_command_schemas_and_cli_help_match_the_document_surface() {
         ("when_spent", &["", "stop", "best", "fail"]),
         (
             "harness",
-            &["", "claude-code", "openai-codex", "pi", "grok-build"],
+            &[
+                "",
+                "claude-code",
+                "openai-codex",
+                "pi",
+                "grok-build",
+                "antigravity",
+            ],
         ),
         (
             "effort",

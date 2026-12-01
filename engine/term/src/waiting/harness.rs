@@ -7,6 +7,7 @@ pub enum Harness {
     Codex,
     Pi,
     Grok,
+    Antigravity,
 }
 
 fn lines(screen: &Screen) -> Vec<String> {
@@ -35,7 +36,7 @@ fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
     let glyph = match harness {
         Harness::Claude => '❯',
         Harness::Codex => '›',
-        Harness::Pi | Harness::Grok => return None,
+        Harness::Pi | Harness::Grok | Harness::Antigravity => return None,
     };
     let start = rows
         .iter()
@@ -70,6 +71,14 @@ pub fn working(harness: Harness, screen: &Screen) -> bool {
     // status is not the row above the editor.
     if harness == Harness::Grok {
         return rows.iter().any(|line| working_line(Harness::Grok, line));
+    }
+    // Antigravity says so in its footer, under the composer.
+    if harness == Harness::Antigravity {
+        return rows
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .is_some_and(|line| working_line(Harness::Antigravity, line));
     }
     let status = prompt_row(harness, &rows)
         .and_then(|row| status_above(&rows, row))
@@ -112,6 +121,7 @@ fn working_line(harness: Harness, line: &str) -> bool {
                 .any(|s| line.contains(s))
         }
         Harness::Grok => line.contains("Waiting for response") || line.contains("Ctrl+c:cancel"),
+        Harness::Antigravity => line.starts_with("esc to cancel"),
     }
 }
 fn plain_rule(line: &str) -> bool {
@@ -200,6 +210,43 @@ fn grok_input(rows: &[String]) -> Option<String> {
     Some(rendered(&text))
 }
 
+/// Antigravity's composer: a `>` row between two rules, its wrapped rows
+/// indented under it, and only the footer below. History draws the same
+/// `>` under a rule, so the composer is the one whose closing rule is the
+/// last on screen. Returns the `>` row and the closing rule.
+fn antigravity_editor(rows: &[String]) -> Option<(usize, usize)> {
+    let last_rule = rows.iter().rposition(|line| plain_rule(line))?;
+    let top = rows[..last_rule].iter().rposition(|line| {
+        let line = line.trim_start();
+        line == ">" || line.starts_with("> ")
+    })?;
+    (top > 0
+        && plain_rule(&rows[top - 1])
+        && rows[top + 1..last_rule]
+            .iter()
+            .all(|line| line.starts_with("  ")))
+    .then_some((top, last_rule))
+}
+
+/// The composer's text. Its placeholder (`Auto mode: …`) is drawn in grey,
+/// colour 8, and is not text.
+fn antigravity_input(screen: &Screen, rows: &[String]) -> Option<String> {
+    let (top, bottom) = antigravity_editor(rows)?;
+    let mut text = String::new();
+    for (index, cells) in screen.rows[top..bottom].iter().enumerate() {
+        let mut cells = cells.iter().filter(|cell| cell.width != 0);
+        if index == 0 {
+            cells.find(|cell| cell.text == ">")?;
+        }
+        for cell in cells {
+            if !cell.dim && cell.foreground != crate::screen::Color::Idx(8) {
+                text.push_str(&cell.text);
+            }
+        }
+    }
+    Some(rendered(&text))
+}
+
 /// Text in the active editor, with wrapping and placeholder whitespace
 /// removed. `None` means the cursor is not known to be in an editor.
 /// Callers must also check `ready` before pasting or submitting text.
@@ -207,6 +254,9 @@ pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let rows = lines(screen);
     if harness == Harness::Grok {
         return grok_input(&rows);
+    }
+    if harness == Harness::Antigravity {
+        return antigravity_input(screen, &rows);
     }
     if harness == Harness::Pi {
         let bottom = rows.iter().rposition(|line| plain_rule(line))?;
@@ -226,7 +276,7 @@ pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let glyph = match harness {
         Harness::Claude => "❯",
         Harness::Codex => "›",
-        Harness::Pi | Harness::Grok => unreachable!(),
+        Harness::Pi | Harness::Grok | Harness::Antigravity => unreachable!(),
     };
     for top in (0..=cursor).rev() {
         let row = &screen.rows[top];
@@ -261,7 +311,8 @@ pub fn input_clear(harness: Harness, screen: &Screen) -> bool {
     if !ready(harness, screen) || input(harness, screen).as_deref() != Some("") {
         return false;
     }
-    harness == Harness::Pi || harness == Harness::Grok || screen.cursor.column == 2
+    matches!(harness, Harness::Pi | Harness::Grok | Harness::Antigravity)
+        || screen.cursor.column == 2
 }
 /// Whether a ready input is visible, even when it contains operator text.
 pub fn ready(harness: Harness, screen: &Screen) -> bool {
@@ -271,6 +322,9 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
     }
     if harness == Harness::Grok {
         return grok_editor_row(&rows).is_some() && !working(harness, screen);
+    }
+    if harness == Harness::Antigravity {
+        return antigravity_editor(&rows).is_some() && !working(harness, screen);
     }
     let Some(prompt) = prompt_row(harness, &rows) else {
         return false;
@@ -296,7 +350,7 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
         Harness::Claude => !["Quick safety check", "Yes, I trust this folder"]
             .iter()
             .any(|s| area.contains(s)),
-        Harness::Pi | Harness::Grok => unreachable!(),
+        Harness::Pi | Harness::Grok | Harness::Antigravity => unreachable!(),
     }
 }
 /// Recognizes a first-use dialog. The caller must also ensure that no brief
@@ -332,6 +386,11 @@ pub fn trust_dialog(harness: Harness, screen: &Screen) -> bool {
             grok_editor_row(&rows).is_none()
                 && text.contains("Do you trust the contents of this directory?")
                 && text.contains("Yes, proceed")
+        }
+        Harness::Antigravity => {
+            antigravity_editor(&rows).is_none()
+                && text.contains("Do you trust the contents of this project?")
+                && text.contains("Yes, I trust this folder")
         }
         Harness::Pi => false,
     }
@@ -489,6 +548,39 @@ mod tests {
         let pi = screen("The manual quotes escape to cancel.\n────────\n\n────────\n/work");
         assert!(!working(Harness::Pi, &pi));
         assert!(ready(Harness::Pi, &pi));
+    }
+
+    #[test]
+    fn antigravity_is_ready_at_its_composer_and_working_while_a_turn_runs() {
+        // Antigravity CLI 1.5.21, captured with `capture-pane -p -e`.
+        let idle = fixture("antigravity-idle.txt");
+        assert!(ready(Harness::Antigravity, &idle));
+        assert!(!working(Harness::Antigravity, &idle));
+        assert_eq!(input(Harness::Antigravity, &idle).as_deref(), Some(""));
+        assert!(input_clear(Harness::Antigravity, &idle));
+        // A new conversation: the grey placeholder is not operator text.
+        let fresh = fixture("antigravity-fresh.txt");
+        assert!(ready(Harness::Antigravity, &fresh));
+        assert_eq!(input(Harness::Antigravity, &fresh).as_deref(), Some(""));
+        let busy = fixture("antigravity-working.txt");
+        assert!(working(Harness::Antigravity, &busy));
+        assert!(!ready(Harness::Antigravity, &busy));
+        assert!(!input_clear(Harness::Antigravity, &busy));
+        let trust = fixture("antigravity-trust.txt");
+        assert!(trust_dialog(Harness::Antigravity, &trust));
+        assert!(!ready(Harness::Antigravity, &trust));
+        assert_eq!(input(Harness::Antigravity, &trust), None);
+        assert!(!trust_dialog(Harness::Antigravity, &idle));
+        // Typed text, wrapped under the `>`; a prompt in history above it
+        // is not the composer.
+        let rule = "─".repeat(40);
+        let typed = screen(&format!(
+            "{rule}\n> old prompt\n  answer\n{rule}\n> hello world\n  again\n{rule}\n  auto"
+        ));
+        assert_eq!(
+            input(Harness::Antigravity, &typed).as_deref(),
+            Some("helloworldagain")
+        );
     }
 
     #[test]

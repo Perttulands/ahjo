@@ -55,6 +55,17 @@ pub const TOOLS: &[Tool] = &[
         skills: Some("agents"),
     },
     Tool {
+        id: "agy",
+        name: "Antigravity",
+        command: "agy",
+        credentials: ".gemini/antigravity-cli/antigravity-oauth-token",
+        settings: &[
+            ".gemini/antigravity-cli/settings.json",
+            ".gemini/config/AGENTS.md",
+        ],
+        skills: Some("agents"),
+    },
+    Tool {
         id: "gh",
         name: "GitHub CLI",
         command: "gh",

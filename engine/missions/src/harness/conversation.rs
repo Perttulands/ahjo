@@ -1,6 +1,6 @@
 use super::{
     adapter::{Pointer, TranscriptRoots},
-    transcript::s,
+    transcript::{antigravity_held, s},
 };
 use ahjo_term::waiting::harness::Harness;
 use std::{
@@ -124,6 +124,15 @@ pub(super) fn replaced(
                 let _ = pid;
                 Ok(None)
             }
+        }
+        // The pane's agy holds its conversation's presence lock open; after
+        // `/resume` or `/clear` it holds another's.
+        Harness::Antigravity => {
+            let Some(session) = &pointer.session_id else {
+                return Ok(None);
+            };
+            let held = antigravity_held(&roots.antigravity, pid);
+            Ok((!held.is_empty()).then(|| !held.contains(session)))
         }
         Harness::Pi | Harness::Grok => Ok(None),
     }

@@ -101,6 +101,7 @@ fn coordinator(node: &Node, server: &Server, root: &Path) -> Coordinator {
                 codex: server.dir().join("codex-sessions"),
                 pi: server.dir().join("pi-sessions"),
                 grok: server.dir().join("grok-sessions"),
+                antigravity: server.dir().join("antigravity"),
             },
         );
         Box::new(SeatExecutor::new(
