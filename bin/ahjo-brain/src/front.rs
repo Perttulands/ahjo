@@ -6,14 +6,17 @@
 //! fields filled in for him. A note caught in the app is filed in the
 //! brain's inbox (`knowledge/_inbox/`, Context Citadel's place for what
 //! has no place yet), named by its first line, its header written for it:
-//! `kind: note`, a one-line `summary` from its first words, `origin:
-//! ahjo-brain` and the day it was `updated`.
+//! `kind: user-note` (the user's own words, as `/srv/GLOSSARY.md` says,
+//! where a `note` is an agent's finding), a one-line `summary` from its first
+//! words, `origin: ahjo-brain` and the day it was `updated`.
 
 /// Where notes are caught: the brain's inbox, which agents file into the
 /// brain.
 pub const INBOX: &str = "knowledge/_inbox";
 /// Who wrote a note caught here, as its header says: the person at the app.
 pub const ORIGIN: &str = "ahjo-brain";
+/// What a note caught here is, as its header says: the user's own words.
+pub const KIND: &str = "user-note";
 /// What a new note holds before anything is written: its title's mark.
 pub const NOTE_START: &str = "# ";
 
@@ -235,7 +238,7 @@ pub fn daily_start(heading: &str) -> String {
 pub fn note_head(day: &str) -> Head {
     Head {
         open: "---\n".into(),
-        fields: format!("kind: note\nsummary:\norigin: {ORIGIN}\nupdated: {day}"),
+        fields: format!("kind: {KIND}\nsummary:\norigin: {ORIGIN}\nupdated: {day}"),
         close: "---\n".into(),
     }
 }
@@ -259,7 +262,7 @@ pub fn fill_note(
 ) -> (String, Option<String>) {
     let mut f = fields.to_string();
     if field(&f, "kind").is_none_or(str::is_empty) {
-        f = set_field(&f, "kind", "note");
+        f = set_field(&f, "kind", KIND);
     }
     if field(&f, "origin").is_none() {
         f = set_field(&f, "origin", ORIGIN);
@@ -365,7 +368,7 @@ mod tests {
         let (f, auto) = fill_note(&head.fields, body, "2026-11-20", None);
         assert_eq!(
             f,
-            "kind: note\nsummary: \"The glass fogs at dawn.\"\norigin: ahjo-brain\nupdated: 2026-11-20"
+            "kind: user-note\nsummary: \"The glass fogs at dawn.\"\norigin: ahjo-brain\nupdated: 2026-11-20"
         );
         assert_eq!(auto.as_deref(), Some("The glass fogs at dawn."));
         // The summary filled follows the words; one he wrote stays his.
@@ -376,9 +379,10 @@ mod tests {
         let (kept, none) = fill_note(&his, more, "2026-11-20", auto.as_deref());
         assert_eq!(field(&kept, "summary"), Some("Mine."));
         assert_eq!(none, None);
-        // A page that came with an origin keeps it.
+        // A page that came with a kind and an origin keeps them.
         let (f, _) = fill_note("kind: note\norigin: chatgpt", body, "2026-11-20", None);
         assert_eq!(field(&f, "origin"), Some("chatgpt"));
+        assert_eq!(field(&f, "kind"), Some("note"));
         // A day's list reads as one line.
         assert_eq!(
             summary("# Friday\n\n- Bench: vent test\n- Call the chandler\n"),

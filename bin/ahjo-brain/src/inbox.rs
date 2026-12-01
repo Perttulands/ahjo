@@ -321,7 +321,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         git(&["init", "-q"]);
         let note = |title: &str, origin: &str| {
-            format!("---\nkind: note\norigin: {origin}\n---\n# {title}\n\nWords.\n")
+            let kind = if origin == front::ORIGIN {
+                front::KIND
+            } else {
+                "note"
+            };
+            format!("---\nkind: {kind}\norigin: {origin}\n---\n# {title}\n\nWords.\n")
         };
         write("knowledge/_inbox/kelp.md", &note("Kelp", front::ORIGIN));
         write("knowledge/_inbox/basil.md", &note("Basil", front::ORIGIN));
