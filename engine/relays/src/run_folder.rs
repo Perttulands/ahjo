@@ -13,6 +13,20 @@ const COPY: &str = "folder_attempt_started";
 const PENDING: &str = "folder_verdict_pending";
 pub(crate) const CONFLICT: &str = "folder_workspace_conflict";
 
+/// Why publishing an attempt failed. A run folder changed under the attempt
+/// blocks the run until those changes are undone, so the reason says so.
+fn publish_error(attempt: &str, error: &io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        io::Error::other(format!(
+            "{CONFLICT}: publishing {attempt}: {error}. Put the run folder back as the attempt found it, then resume the run"
+        ))
+    } else {
+        io::Error::other(format!(
+            "folder_workspace_publish_failed: publishing {attempt}: {error}"
+        ))
+    }
+}
+
 fn run_dir(c: &Coordinator, id: &str) -> PathBuf {
     c.inner.root.join("folder-attempts").join(id)
 }
@@ -277,16 +291,7 @@ pub(crate) fn publish_unreviewed(
             &dir.join("base"),
             &excluded(c, source)?,
         )
-        .map_err(|error| {
-            let code = if error.kind() == io::ErrorKind::AlreadyExists {
-                CONFLICT
-            } else {
-                "folder_workspace_publish_failed"
-            };
-            io::Error::other(format!(
-                "{code}: publishing {node} attempt {attempt}: {error}"
-            ))
-        })?;
+        .map_err(|error| publish_error(&format!("{node} attempt {attempt}"), &error))?;
         checkpoint_work(c, id, node)?;
         c.append(
             id,
@@ -453,15 +458,10 @@ pub(crate) fn settle(
             &excluded(c, &source)?,
         )
         .map_err(|error| {
-            let code = if error.kind() == io::ErrorKind::AlreadyExists {
-                CONFLICT
-            } else {
-                "folder_workspace_publish_failed"
-            };
-            io::Error::other(format!(
-                "{code}: publishing {} attempt {}: {error}",
-                copy.card_id, copy.attempt
-            ))
+            publish_error(
+                &format!("{} attempt {}", copy.card_id, copy.attempt),
+                &error,
+            )
         })?;
     }
     if prior.is_none() {

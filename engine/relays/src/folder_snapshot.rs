@@ -586,12 +586,23 @@ fn changed_error(changed: &[PathBuf]) -> io::Error {
     )
 }
 
+/// How many changed paths an error names; a reason stays readable when a
+/// run folder holds thousands of changed files.
+const NAMED_PATHS: usize = 10;
+
 fn paths_text(paths: &[PathBuf]) -> String {
-    paths
+    let named = paths
         .iter()
+        .take(NAMED_PATHS)
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    match paths.len() {
+        count if count > NAMED_PATHS => {
+            format!("{count} paths, {named} and {} more", count - NAMED_PATHS)
+        }
+        _ => named,
+    }
 }
 
 fn copy_entry(
@@ -721,6 +732,25 @@ mod tests {
         fs::write(workspace.join("edit"), "after").unwrap();
         publish(&workspace, &one, &base1, &[]).unwrap();
         assert_eq!(fs::read_to_string(workspace.join("edit")).unwrap(), "after");
+        crate::kept_copy::remove_tree(&root).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_counts_many_changed_paths_and_names_the_first_ten() {
+        let root = scratch();
+        let workspace = root.join("workspace");
+        let (attempt, base) = (root.join("attempt"), root.join("base"));
+        fs::create_dir(&workspace).unwrap();
+        prepare(&workspace, &attempt, &base, &[]).unwrap();
+        for n in 0..25 {
+            fs::write(workspace.join(format!("new{n:02}")), "outside").unwrap();
+        }
+        let reason = publish(&workspace, &attempt, &base, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(reason.contains("25 paths, new00, "), "{reason}");
+        assert!(reason.contains("new09 and 15 more"), "{reason}");
+        assert!(!reason.contains("new10"), "{reason}");
         crate::kept_copy::remove_tree(&root).unwrap();
     }
 
