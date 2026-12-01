@@ -1,5 +1,5 @@
-use ahjo_relay_engine::{AgentStore, Store};
-use ahjo_relay_model::{AGENT_SCHEMA, Agent, Effort, Harness, TrackRecordEntry};
+use ahjo_relay_engine::{SavedAgentStore, Store};
+use ahjo_relay_model::{Effort, Harness, SAVED_AGENT_SCHEMA, SavedAgent, TrackRecordEntry};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,8 +18,8 @@ impl Scratch {
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn agents(&self) -> AgentStore {
-        Store::new(&self.0).agents()
+    fn saved_agents(&self) -> SavedAgentStore {
+        Store::new(&self.0).saved_agents()
     }
 }
 impl Drop for Scratch {
@@ -28,9 +28,9 @@ impl Drop for Scratch {
     }
 }
 
-fn agent(id: &str) -> Agent {
-    Agent {
-        schema: AGENT_SCHEMA,
+fn agent(id: &str) -> SavedAgent {
+    SavedAgent {
+        schema: SAVED_AGENT_SCHEMA,
         id: id.into(),
         name: id.into(),
         harness: Harness::ClaudeCode,
@@ -51,7 +51,7 @@ fn role(dir: &Path, id: &str, status: &str) -> String {
 #[test]
 fn create_replace_delete_and_validate_agent() {
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let original = store.create(agent("writer")).unwrap();
     assert_eq!(
         store.create(original.agent.clone()).unwrap_err().code,
@@ -89,7 +89,7 @@ fn create_replace_delete_and_validate_agent() {
 fn edits_follow_a_symlinked_agent_file() {
     use std::os::unix::fs::symlink;
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     store.upgrade().unwrap();
     let target = scratch.0.join("outside.toml");
     let raw = toml_edit::ser::to_string_pretty(&agent("writer")).unwrap();
@@ -116,7 +116,7 @@ fn edits_follow_a_symlinked_agent_file() {
 #[test]
 fn concurrent_writers_do_not_lose_agents() {
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     std::thread::scope(|scope| {
         for index in 0..16 {
             let store = store.clone();
@@ -153,7 +153,7 @@ agent = "builder"
     )
     .unwrap();
     std::fs::write(relays.join("broken.relay.toml"), "broken = [").unwrap();
-    let report = scratch.agents().usage("builder").unwrap();
+    let report = scratch.saved_agents().usage("builder").unwrap();
     assert!(!report.complete);
     assert_eq!(report.unreadable[0].name, "broken");
     assert_eq!(report.usage.len(), 1);
@@ -164,7 +164,7 @@ agent = "builder"
 fn retired_roles_archive_and_can_be_restored() {
     let scratch = Scratch::new();
     let source = role(&scratch.0, "critic", "retired");
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     store.upgrade().unwrap();
     assert_eq!(store.read("critic").unwrap_err().code, "not_found");
     assert!(
@@ -197,7 +197,7 @@ fn retired_roles_archive_and_can_be_restored() {
 fn retired_starter_is_not_recreated_and_its_track_record_survives() {
     let scratch = Scratch::new();
     role(&scratch.0, "builder", "retired");
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     store.upgrade().unwrap();
     assert_eq!(store.read("builder").unwrap_err().code, "not_found");
     assert_eq!(store.list().unwrap().0.len(), 6);
@@ -223,7 +223,7 @@ fn retired_starter_is_not_recreated_and_its_track_record_survives() {
 fn migration_preserves_extra_card_text() {
     let scratch = Scratch::new();
     let source = role(&scratch.0, "critic", "active");
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let migrated = store.read("critic").unwrap();
     assert!(migrated.instructions.contains("Extra instructions"));
     assert_eq!(
@@ -243,7 +243,7 @@ fn migration_preserves_extra_card_text() {
 #[test]
 fn edits_require_fresh_etag_and_preserve_the_track_record() {
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let original = store.create(agent("writer")).unwrap();
     let mut changed = original.agent.clone();
     changed.track_record.push(TrackRecordEntry {
@@ -280,7 +280,7 @@ fn characters_are_converted_and_the_original_is_backed_up() {
     let source = r#"{"schema":2,"characters":[{"id":"reviewer","name":"Reviewer setup","agent_id":"critic","harness":"openai-codex","model":"gpt-6","effort":"ultra","description":"Check carefully","picture":"data:image/png;base64,AA=="}]}"#;
     let path = scratch.0.join("roles/characters.json");
     std::fs::write(&path, source).unwrap();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     store.upgrade().unwrap();
     assert!(!path.exists());
     assert_eq!(
@@ -301,7 +301,7 @@ fn characters_are_converted_and_the_original_is_backed_up() {
 #[test]
 fn deleting_a_starter_archives_it_without_recreating_it() {
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let original = store.agent_edit("judge").unwrap();
     store.delete("judge", &original.etag).unwrap();
     assert_eq!(store.read("judge").unwrap_err().code, "not_found");
@@ -330,7 +330,7 @@ fn deleting_a_starter_archives_it_without_recreating_it() {
 #[test]
 fn conflict_error_keeps_its_code_and_message() {
     let scratch = Scratch::new();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let original = store.create(agent("writer")).unwrap();
     let error = store.delete("writer", "stale").unwrap_err();
     assert_eq!(error.code, "conflict");
@@ -385,7 +385,7 @@ fn agent_usage_reports_every_seat_in_every_relay() {
                 .unwrap();
         }
     }
-    let report = store.agents().usage("builder").unwrap();
+    let report = store.saved_agents().usage("builder").unwrap();
     assert!(report.complete);
     assert_eq!(report.usage.len(), 6);
     assert_eq!(
@@ -405,7 +405,14 @@ fn agent_usage_reports_every_seat_in_every_relay() {
         3
     );
     assert!(report.usage.iter().all(|u| u.step_title == "Pair"));
-    assert!(store.agents().usage("judge").unwrap().usage.is_empty());
+    assert!(
+        store
+            .saved_agents()
+            .usage("judge")
+            .unwrap()
+            .usage
+            .is_empty()
+    );
 }
 
 #[test]
@@ -414,7 +421,7 @@ fn an_unreadable_legacy_role_is_reported_without_hiding_others() {
     std::fs::create_dir_all(scratch.0.join("roles")).unwrap();
     let source = "schema = [";
     std::fs::write(scratch.0.join("roles/broken.toml"), source).unwrap();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let (agents, unreadable) = store.list().unwrap();
     assert_eq!(agents.len(), 7);
     assert_eq!(unreadable.len(), 1);
@@ -440,7 +447,10 @@ fn migration_refuses_to_activate_a_retired_role_through_an_existing_agent() {
         &active,
     )
     .unwrap();
-    assert_eq!(scratch.agents().upgrade().unwrap_err().code, "conflict");
+    assert_eq!(
+        scratch.saved_agents().upgrade().unwrap_err().code,
+        "conflict"
+    );
     assert_eq!(
         std::fs::read_to_string(scratch.0.with_file_name("agents").join("builder.toml")).unwrap(),
         active
@@ -460,7 +470,7 @@ fn legacy_camel_case_character_role_is_resolved() {
     role(&scratch.0, "critic", "active");
     let source = r#"{"schema":1,"characters":[{"id":"special","name":"Special","agentId":"critic","harness":"pi","model":"","effort":"high"}]}"#;
     std::fs::write(scratch.0.join("roles/characters.json"), source).unwrap();
-    let migrated = scratch.agents().read("special").unwrap();
+    let migrated = scratch.saved_agents().read("special").unwrap();
     assert_eq!(migrated.harness, Harness::Pi);
     assert_eq!(migrated.effort, Effort::High);
     assert!(migrated.instructions.contains("Keep the evidence"));
@@ -477,7 +487,7 @@ fn setups_with_unavailable_roles_are_archived_and_the_backup_survives() {
     std::fs::write(scratch.0.join("roles/unreadable.toml"), "schema = [").unwrap();
     let source = r#"{"schema":2,"characters":[{"id":"missing-setup","name":"Missing","agent_id":"gone","harness":"pi","effort":"high"},{"id":"retired-setup","name":"Retired","agent_id":"retired-one","harness":"pi","effort":"high"},{"id":"broken-setup","name":"Broken","agent_id":"unreadable","harness":"pi","effort":"high"}]}"#;
     std::fs::write(scratch.0.join("roles/characters.json"), source).unwrap();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
     let (agents, unreadable) = store.list().unwrap();
     assert_eq!(agents.len(), 7);
     assert_eq!(unreadable[0].name, "unreadable");
@@ -505,7 +515,7 @@ fn unreadable_saved_setups_are_reported_without_blocking_the_agent_list() {
     std::fs::create_dir_all(scratch.0.join("roles")).unwrap();
     let source = r#"{"schema":2,"characters":["#;
     std::fs::write(scratch.0.join("roles/characters.json"), source).unwrap();
-    let (agents, unreadable) = scratch.agents().list().unwrap();
+    let (agents, unreadable) = scratch.saved_agents().list().unwrap();
     assert_eq!(agents.len(), 7);
     assert_eq!(unreadable.len(), 1);
     assert_eq!(unreadable[0].name, "characters-unreadable");
@@ -524,7 +534,7 @@ fn a_broken_legacy_role_link_is_reported_without_hiding_other_agents() {
     std::fs::create_dir_all(scratch.0.join("roles")).unwrap();
     let link = scratch.0.join("roles/broken.toml");
     symlink("missing.toml", &link).unwrap();
-    let (agents, unreadable) = scratch.agents().list().unwrap();
+    let (agents, unreadable) = scratch.saved_agents().list().unwrap();
     assert_eq!(agents.len(), 7);
     assert_eq!(unreadable.len(), 1);
     assert_eq!(unreadable[0].name, "broken");
@@ -563,10 +573,10 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
         SCHEMA_1.replace("\"writer\"", "\"old\""),
     )
     .unwrap();
-    let store = scratch.agents();
+    let store = scratch.saved_agents();
 
     let writer = store.read("writer").unwrap();
-    assert_eq!(writer.schema, AGENT_SCHEMA);
+    assert_eq!(writer.schema, SAVED_AGENT_SCHEMA);
     assert_eq!(
         writer.track_record,
         [TrackRecordEntry {
@@ -599,4 +609,65 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
         SCHEMA_1
     );
     assert_eq!(store.read("writer").unwrap(), writer);
+}
+
+/// The form the operator's own saved agents take: an inline, empty notes list.
+#[test]
+fn an_inline_notes_list_becomes_an_inline_track_record() {
+    let scratch = Scratch::new();
+    let dir = scratch.0.with_file_name("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".migrated"), "1\n").unwrap();
+    let inline = "schema = 1\nid = \"scout\"\nname = \"Scout\"\ninstructions = \"Look first.\"\nharness = \"claude-code\"\nmodel = \"\"\neffort = \"low\"\nnotes = []\n";
+    std::fs::write(dir.join("scout.toml"), inline).unwrap();
+    let with_entry = "schema = 1\nid = \"judge\"\nname = \"Judge\"\ninstructions = \"Judge.\"\nharness = \"claude-code\"\nmodel = \"\"\neffort = \"high\"\nnotes = [{ at = \"2026-11-21\", by = \"human:ui\", text = \"Fair\" }]\n";
+    std::fs::write(dir.join("judge.toml"), with_entry).unwrap();
+    let store = scratch.saved_agents();
+
+    assert!(store.read("scout").unwrap().track_record.is_empty());
+    assert_eq!(store.read("judge").unwrap().track_record[0].text, "Fair");
+    let scout = std::fs::read_to_string(dir.join("scout.toml")).unwrap();
+    assert_eq!(
+        scout,
+        inline
+            .replace("schema = 1", "schema = 2")
+            .replace("notes = []", "track_record = []")
+    );
+    let judge = std::fs::read_to_string(dir.join("judge.toml")).unwrap();
+    assert!(
+        judge.contains("track_record = [{ at = \"2026-11-21\""),
+        "{judge}"
+    );
+    assert!(!judge.contains("notes"), "{judge}");
+}
+
+/// A conversion from roles stopped after writing a character's file, before
+/// the track record was named; the next start finishes it.
+#[test]
+fn an_interrupted_character_conversion_with_a_schema_1_file_finishes() {
+    let scratch = Scratch::new();
+    role(&scratch.0, "critic", "active");
+    let source = r#"{"schema":2,"characters":[{"id":"night","name":"Night","agent_id":"critic","harness":"openai-codex","model":"","effort":"high"}]}"#;
+    std::fs::write(scratch.0.join("roles/characters.json"), source).unwrap();
+    let dir = scratch.0.with_file_name("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    // What the earlier conversion wrote for this character, at schema 1.
+    let finished = Scratch::new();
+    role(&finished.0, "critic", "active");
+    std::fs::write(finished.0.join("roles/characters.json"), source).unwrap();
+    let written = finished.saved_agents().read("night").unwrap();
+    let schema_1 = toml_edit::ser::to_string_pretty(&written)
+        .unwrap()
+        .replace("schema = 2", "schema = 1")
+        .replace("track_record = []", "notes = []");
+    assert!(schema_1.contains("notes = []"), "{schema_1}");
+    std::fs::write(dir.join("night.toml"), &schema_1).unwrap();
+
+    let store = scratch.saved_agents();
+    assert_eq!(store.read("night").unwrap(), written);
+    assert!(scratch.0.join("roles/characters.json.bak").is_file());
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".migrated")).unwrap(),
+        "2\n"
+    );
 }

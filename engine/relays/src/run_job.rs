@@ -41,7 +41,7 @@ pub(crate) fn execute_step(
             .join(format!("{id}.bindings.toml")),
     )?;
     let bindings: BindingsSnapshot =
-        toml::from_str(&source).map_err(|_| io::Error::other("persona_snapshot_invalid"))?;
+        toml::from_str(&source).map_err(|_| io::Error::other("saved_agent_snapshot_invalid"))?;
     for seat in &mut step.seats {
         let binding = bindings
             .binding(relay, id, &req.input_card_id, &node, seat)

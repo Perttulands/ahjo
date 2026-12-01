@@ -4,12 +4,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Schema 2 renamed `notes` to `track_record`; the upgrade rewrites older files.
-pub const AGENT_SCHEMA: i64 = 2;
+pub const SAVED_AGENT_SCHEMA: i64 = 2;
 
 /// A saved agent: an agent setup kept for reuse.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct Agent {
+pub struct SavedAgent {
     pub schema: i64,
     pub id: String,
     pub name: String,
@@ -32,7 +32,7 @@ pub struct TrackRecordEntry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct AgentUse {
+pub struct SavedAgentUse {
     pub relay_id: String,
     pub relay_slug: String,
     pub relay_title: String,
@@ -44,15 +44,15 @@ pub struct AgentUse {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct UnreadableAgent {
+pub struct UnreadableSavedAgent {
     pub name: String,
     pub reason: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct AgentUsage {
-    pub usage: Vec<AgentUse>,
+pub struct SavedAgentUsage {
+    pub usage: Vec<SavedAgentUse>,
     pub complete: bool,
-    pub unreadable: Vec<UnreadableAgent>,
+    pub unreadable: Vec<UnreadableSavedAgent>,
 }

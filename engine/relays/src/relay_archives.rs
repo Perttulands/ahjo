@@ -29,7 +29,7 @@ fn archived_relay_id(store: &Store, slug: &str, archive_id: &str) -> Option<Stri
     let upgraded = crate::document_migrate::upgrade_text(
         &raw,
         crate::document_migrate::DocumentKind::Relay,
-        |_, _, id| store.agents().read(id).ok(),
+        |_, _, id| store.saved_agents().read(id).ok(),
     )
     .ok()?;
     Relay::parse(upgraded.as_deref().unwrap_or(&raw))

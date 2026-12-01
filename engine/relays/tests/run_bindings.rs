@@ -1,4 +1,4 @@
-use ahjo_relay_engine::{AgentStore, BindingsSnapshot};
+use ahjo_relay_engine::{BindingsSnapshot, SavedAgentStore};
 use ahjo_relay_model::{Relay, Seat, Step};
 #[test]
 fn frozen_bindings_reject_mutated_settings_and_agents() {
@@ -20,7 +20,7 @@ fn frozen_bindings_reject_mutated_settings_and_agents() {
         }],
         ..Default::default()
     };
-    let agents = AgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
+    let agents = SavedAgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
     let mut frozen = BindingsSnapshot::capture("run_a", &relay, "input", &agents).unwrap();
     assert!(
         frozen
@@ -34,7 +34,7 @@ fn frozen_bindings_reject_mutated_settings_and_agents() {
             .binding(&relay, "run_a", "input", "step", &changed)
             .unwrap_err()
             .code,
-        "persona_snapshot_invalid"
+        "saved_agent_snapshot_invalid"
     );
     frozen.bindings[0].agent_toml.push_str("bad");
     assert_eq!(
@@ -42,7 +42,7 @@ fn frozen_bindings_reject_mutated_settings_and_agents() {
             .binding(&relay, "run_a", "input", "step", &seat)
             .unwrap_err()
             .code,
-        "persona_snapshot_invalid"
+        "saved_agent_snapshot_invalid"
     );
     frozen.schema = 2;
     assert!(

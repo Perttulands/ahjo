@@ -1,8 +1,8 @@
 //! Frozen settings and agent definitions for a run.
-use crate::AgentStore;
+use crate::SavedAgentStore;
 
 pub(crate) const BINDINGS_SCHEMA: u8 = 7;
-use ahjo_relay_model::{Agent, Relay, Seat};
+use ahjo_relay_model::{Relay, SavedAgent, Seat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -41,13 +41,13 @@ pub struct RunBinding {
     pub agent_sha256: String,
 }
 impl RunBinding {
-    pub(crate) fn agent_definition(&self) -> Result<Option<Agent>, crate::Error> {
+    pub(crate) fn agent_definition(&self) -> Result<Option<SavedAgent>, crate::Error> {
         if self.agent.is_empty() {
             return Ok(None);
         }
         if self.agent_toml.is_empty() || hash(&self.agent_toml) != self.agent_sha256 {
             return Err(crate::Error::new(
-                "persona_snapshot_invalid",
+                "saved_agent_snapshot_invalid",
                 "frozen agent definition failed its integrity check",
             ));
         }
@@ -67,7 +67,7 @@ impl BindingsSnapshot {
         run_id: &str,
         relay: &Relay,
         input_card_id: &str,
-        agents: &AgentStore,
+        agents: &SavedAgentStore,
     ) -> Result<Self, crate::Error> {
         (|| -> Result<Self, String> {
             let mut bindings = Vec::new();
@@ -178,8 +178,8 @@ impl BindingsSnapshot {
     ) -> Result<&RunBinding, crate::Error> {
         let invalid = || {
             crate::Error::new(
-                "persona_snapshot_invalid",
-                "persona snapshot does not match the requested seat",
+                "saved_agent_snapshot_invalid",
+                "saved agent snapshot does not match the requested seat",
             )
         };
         if self.schema != BINDINGS_SCHEMA

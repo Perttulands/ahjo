@@ -15,7 +15,7 @@ pub(crate) fn find(name: &str) -> Result<&'static Example, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AgentStore, Harnesses, validate};
+    use crate::{Harnesses, SavedAgentStore, validate};
     use ahjo_relay_model::Relay;
 
     #[test]
@@ -25,7 +25,8 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{}: {e:?}", example.name));
             assert_eq!(relay.slug, example.name);
             assert_eq!(relay.title, example.title);
-            let agents = AgentStore::new(ahjo_testkit::fresh_dir("example-agents").join("agents"));
+            let agents =
+                SavedAgentStore::new(ahjo_testkit::fresh_dir("example-agents").join("agents"));
             let report = validate(&relay, &agents, &Harnesses::default());
             assert!(
                 report.errors.is_empty(),

@@ -14,8 +14,8 @@
 use ahjo_relay_model::{Layout, Notes, Relay, RelayListing};
 use std::path::{Path, PathBuf};
 
-use crate::AgentStore;
 use crate::Error;
+use crate::SavedAgentStore;
 use crate::links::{list_names, read_definition};
 
 const RELAY_SUFFIX: &str = ".relay.toml";
@@ -47,8 +47,8 @@ impl Store {
     }
 
     /// The agents, in `agents` beside this folder.
-    pub fn agents(&self) -> AgentStore {
-        AgentStore::new(beside(&self.root, "agents"))
+    pub fn saved_agents(&self) -> SavedAgentStore {
+        SavedAgentStore::new(beside(&self.root, "agents"))
     }
 
     /// Every relay file by slug, the unreadable ones marked broken.

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Agent, Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind, WhenSpent,
+    Effort, EndOutcome, Formation, GateKind, Harness, HumanChannel, PortKind, SavedAgent, WhenSpent,
 };
 
 /// The relay's entry card (`[[input_card]]`), with its `out` port.
@@ -148,7 +148,7 @@ impl Seat {
     }
 
     /// Resolve each optional override against the saved agent.
-    pub fn settings(&self, agent: Option<&Agent>) -> SeatSettings {
+    pub fn settings(&self, agent: Option<&SavedAgent>) -> SeatSettings {
         let harness = if self.harness.is_unset() {
             agent.map_or(Harness::Unset, |agent| agent.harness)
         } else {
@@ -268,7 +268,7 @@ mod tests {
     use super::*;
     #[test]
     fn seat_overrides_are_resolved_independently() {
-        let agent = Agent {
+        let agent = SavedAgent {
             harness: Harness::ClaudeCode,
             model: "opus".into(),
             effort: Effort::High,

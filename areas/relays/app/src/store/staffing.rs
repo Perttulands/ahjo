@@ -1,6 +1,6 @@
 //! Clamp seat choices to the catalog published with the node's saved agents.
-use ahjo_harness_contract::agents::ListedAgents;
-use ahjo_relays_contract::{Agent, Effort, Harness, HarnessChoices, RelayChange, Seat};
+use ahjo_harness_contract::agents::ListedSavedAgents;
+use ahjo_relays_contract::{Effort, Harness, HarnessChoices, RelayChange, SavedAgent, Seat};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Staffing {
@@ -34,15 +34,15 @@ impl Staffing {
     }
 }
 
-fn harness_choices(catalog: &ListedAgents, harness: Harness) -> Option<&HarnessChoices> {
+fn harness_choices(catalog: &ListedSavedAgents, harness: Harness) -> Option<&HarnessChoices> {
     catalog.harnesses.iter().find(|choice| choice.id == harness)
 }
 
-fn agent<'a>(catalog: &'a ListedAgents, staff: &Staffing) -> Option<&'a Agent> {
+fn agent<'a>(catalog: &'a ListedSavedAgents, staff: &Staffing) -> Option<&'a SavedAgent> {
     catalog.agents.iter().find(|agent| agent.id == staff.agent)
 }
 
-fn settings(staff: &Staffing, agent: Option<&Agent>) -> ahjo_relays_contract::SeatSettings {
+fn settings(staff: &Staffing, agent: Option<&SavedAgent>) -> ahjo_relays_contract::SeatSettings {
     Seat {
         agent: staff.agent.clone(),
         harness: staff.harness,
@@ -87,9 +87,9 @@ fn with_current(mut choices: Vec<Choice>, id: &str, label: String) -> Vec<Choice
 /// Catalog order follows the original staffing picker: vanilla then active
 /// agents by name; the existing value always remains available, even if the
 /// node no longer offers it. Models and efforts follow the chosen harness.
-pub fn choices(catalog: Option<&ListedAgents>, staff: &Staffing) -> Choices {
+pub fn choices(catalog: Option<&ListedSavedAgents>, staff: &Staffing) -> Choices {
     use super::words::{agent_name, harness_name};
-    let empty = ListedAgents {
+    let empty = ListedSavedAgents {
         node: String::new(),
         agents: vec![],
         unreadable: vec![],
@@ -169,17 +169,17 @@ mod tests {
     use super::*;
     use ahjo_relays_contract::HarnessModel;
 
-    fn catalog() -> ListedAgents {
-        ListedAgents {
+    fn catalog() -> ListedSavedAgents {
+        ListedSavedAgents {
             node: "scratch".into(),
             agents: vec![
-                Agent {
+                SavedAgent {
                     id: "reviewer".into(),
                     name: "Zed".into(),
                     effort: Effort::Xhigh,
                     ..Default::default()
                 },
-                Agent {
+                SavedAgent {
                     id: "planner".into(),
                     name: "Alpha".into(),
                     ..Default::default()

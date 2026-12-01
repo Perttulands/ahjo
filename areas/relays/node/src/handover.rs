@@ -17,7 +17,7 @@ use crate::commands::shell_word;
 pub fn handover(
     node: String,
     relay: &Relay,
-    agents: &ahjo_relay_engine::AgentStore,
+    agents: &ahjo_relay_engine::SavedAgentStore,
     notes: &Notes,
     errors: &[Finding],
     warnings: &[Finding],
@@ -316,7 +316,7 @@ fn minute(at: &str) -> String {
 
 fn worker(
     step: &Step,
-    agents: &ahjo_relay_engine::AgentStore,
+    agents: &ahjo_relay_engine::SavedAgentStore,
     include_brief: bool,
 ) -> HandoverWorker {
     HandoverWorker {
@@ -347,7 +347,7 @@ fn worker(
 }
 
 /// Who works a step, seat by seat: `maker: claude-code haiku low as builder`.
-fn who(seats: &[Seat], agents: &ahjo_relay_engine::AgentStore) -> String {
+fn who(seats: &[Seat], agents: &ahjo_relay_engine::SavedAgentStore) -> String {
     if seats.is_empty() {
         return "nobody".into();
     }

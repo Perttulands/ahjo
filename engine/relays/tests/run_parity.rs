@@ -129,14 +129,14 @@ fn solo_lab_ledger_and_admission_findings_match_archon() {
             "invalid_seat_settings" => {
                 r#"step "staff" seat "invalid" effort "ultra" is not one claude-code accepts; use low, medium, high, xhigh, max"#
             }
-            "retired_persona" => {
-                r#"step "staff" seat "retired" uses archived agent "critic"; restaff it or restore the agent file"#
+            "archived_saved_agent" => {
+                r#"step "staff" seat "retired" uses archived saved agent "critic"; restaff it or restore its file from agents/archive"#
             }
-            "unavailable_persona" => {
-                r#"step "staff" seat "unavailable" names unknown agent "unknown""#
+            "unavailable_saved_agent" => {
+                r#"step "staff" seat "unavailable" names unknown saved agent "unknown""#
             }
             "unstaffed_seat" => {
-                r#"step "staff" seat "open" needs a harness and effort, and optionally an agent"#
+                r#"step "staff" seat "open" needs a harness and effort, and optionally a saved agent"#
             }
             _ => continue,
         };

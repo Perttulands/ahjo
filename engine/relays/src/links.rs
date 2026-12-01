@@ -33,7 +33,7 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
                 let relays = path.parent()?;
                 let root = relays.parent()?;
                 (relays.file_name()?.to_str()? == "relays")
-                    .then(|| crate::Store::new(root).agents().read(id).ok())
+                    .then(|| crate::Store::new(root).saved_agents().read(id).ok())
                     .flatten()
             })
         })

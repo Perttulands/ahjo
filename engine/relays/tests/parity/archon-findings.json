@@ -48,9 +48,9 @@
       ["invalid_seat_settings", "fmn_staff"],
       ["orchestrated_lead", "fmn_alone"],
       ["orchestrated_lead", "fmn_orch"],
-      ["retired_persona", "fmn_staff"],
-      ["unavailable_persona", "fmn_staff"],
-      ["unavailable_persona", "fmn_staff"],
+      ["archived_saved_agent", "fmn_staff"],
+      ["unavailable_saved_agent", "fmn_staff"],
+      ["unavailable_saved_agent", "fmn_staff"],
       ["unstaffed_seat", "fmn_staff"]
     ],
     "warnings": [

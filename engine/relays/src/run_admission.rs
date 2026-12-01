@@ -1,6 +1,6 @@
 //! Findings for the portion of a relay reached by a new run.
 use crate::graph::{endpoint_card, reachable};
-use crate::{AgentStore, Harnesses, input_findings, validate};
+use crate::{Harnesses, SavedAgentStore, input_findings, validate};
 use ahjo_relay_model::{Code, Finding, Relay, Report};
 use std::collections::{BTreeMap, HashSet};
 
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 /// the same report as the graph so the caller can repair all problems at once.
 pub fn run_admission(
     relay: &Relay,
-    agents: &AgentStore,
+    agents: &SavedAgentStore,
     harnesses: &Harnesses,
     root: &str,
     step: bool,
@@ -39,8 +39,8 @@ pub fn run_admission(
         | Code::InvalidLimit
         | Code::UnstaffedSeat
         | Code::InvalidSeatSettings
-        | Code::UnavailablePersona
-        | Code::RetiredPersona => true,
+        | Code::UnavailableSavedAgent
+        | Code::ArchivedSavedAgent => true,
         // A single step's run is handed every input itself.
         Code::RouteLeadsNowhere | Code::InputWithoutProducer if step => false,
         _ => selected.contains(&finding.card_id) || wire_ids.contains(finding.card_id.as_str()),

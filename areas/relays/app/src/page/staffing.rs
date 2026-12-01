@@ -6,10 +6,32 @@ use gpui::{SharedString, Stateful};
 
 #[derive(Clone, Copy)]
 pub(super) enum Part {
-    Agent,
+    SavedAgent,
     Harness,
     Model,
     Effort,
+}
+
+impl Part {
+    /// The row's label on screen.
+    fn label(self) -> &'static str {
+        match self {
+            Part::SavedAgent => "Saved agent",
+            Part::Harness => "Harness",
+            Part::Model => "Model",
+            Part::Effort => "Effort",
+        }
+    }
+
+    /// The part's word in its chips' selectors: `staffing-<key>-<choice>`.
+    fn key(self) -> &'static str {
+        match self {
+            Part::SavedAgent => "agent",
+            Part::Harness => "harness",
+            Part::Model => "model",
+            Part::Effort => "effort",
+        }
+    }
 }
 
 /// The staffing parts picked for one seat while another write was in flight,
@@ -23,7 +45,7 @@ pub(super) struct StaffPick {
 /// Put one picked value on a staffing; false when it does not parse.
 fn apply(staff: &mut Staffing, part: Part, id: &str) -> bool {
     match part {
-        Part::Agent => staff.agent = id.to_owned(),
+        Part::SavedAgent => staff.agent = id.to_owned(),
         Part::Harness => match id.parse() {
             Ok(harness) => staff.harness = harness,
             Err(_) => return false,
@@ -54,7 +76,7 @@ impl RelaysPage {
     pub(super) fn read_agents(&mut self, node: String, cx: &mut Context<Self>) {
         let asked = self.host.call(
             NodeId(node),
-            ahjo_harness_contract::agents::ListAgents {},
+            ahjo_harness_contract::agents::ListSavedAgents {},
             cx,
         );
         let generation = self.generation;
@@ -84,17 +106,13 @@ impl RelaysPage {
     pub(super) fn seat_pickers(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let staff = self.draft_staffing(cx);
         let choices = staffing::choices(self.agents.as_ref(), &staff);
-        let row = |label: &'static str,
-                   key: &'static str,
-                   part: Part,
-                   values: Vec<Choice>,
-                   selected: &str,
-                   cx: &mut Context<Self>| {
+        let row = |part: Part, values: Vec<Choice>, selected: &str, cx: &mut Context<Self>| {
             let mut chips = div().flex().flex_wrap().gap(px(TAB_GAP));
             for choice in values {
                 let on = choice.id == selected;
                 let selector = format!(
-                    "staffing-{key}-{}{}",
+                    "staffing-{}-{}{}",
+                    part.key(),
                     if choice.id.is_empty() {
                         "default"
                     } else if matches!(part, Part::Model)
@@ -120,40 +138,22 @@ impl RelaysPage {
                 .flex()
                 .flex_col()
                 .gap(px(size::RADIUS))
-                .child(kit::label(t, label))
+                .child(kit::label(t, part.label()))
                 .child(chips)
         };
         div()
             .flex()
             .flex_col()
             .gap(px(TAB_GAP))
+            .child(row(Part::SavedAgent, choices.agents, &staff.agent, cx))
             .child(row(
-                "Saved agent",
-                "agent",
-                Part::Agent,
-                choices.agents,
-                &staff.agent,
-                cx,
-            ))
-            .child(row(
-                "Harness",
-                "harness",
                 Part::Harness,
                 choices.harnesses,
                 staff.harness.as_str(),
                 cx,
             ))
+            .child(row(Part::Model, choices.models, &staff.model, cx))
             .child(row(
-                "Model",
-                "model",
-                Part::Model,
-                choices.models,
-                &staff.model,
-                cx,
-            ))
-            .child(row(
-                "Effort",
-                "effort",
                 Part::Effort,
                 choices.efforts,
                 staff.effort.as_str(),

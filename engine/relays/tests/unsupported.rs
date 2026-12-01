@@ -13,7 +13,7 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
     let root = ahjo_testkit::fresh_dir("unsupported-validation").join("relays");
     let store = Store::new(&root);
     let mut relay = gated();
-    let solo = validate(&relay, &store.agents(), &Harnesses::default());
+    let solo = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(!solo.errors.iter().any(|f| matches!(
         f.code,
         Code::UnsupportedStep | Code::UnsupportedHumanChannel
@@ -24,7 +24,7 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
     seat.id = "second".into();
     step.seats.push(seat);
     relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Session;
-    let report = validate(&relay, &store.agents(), &Harnesses::default());
+    let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(report.errors.iter().any(|f| f.code == Code::UnsupportedStep
         && f.card_id == relay.steps[0].id
         && f.message.contains("not supported")));
@@ -38,7 +38,7 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
     );
     let admitted = run_admission(
         &relay,
-        &store.agents(),
+        &store.saved_agents(),
         &Harnesses::default(),
         &relay.input_cards[0].id,
         false,
@@ -59,14 +59,14 @@ fn reports_unsupported_capabilities_on_the_nodes_and_refuses_admission() {
     relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Unset;
     relay.steps[0].formation = ahjo_relay_model::Formation::Orchestrated;
     relay.steps[0].seats[0].lead = true;
-    let report = validate(&relay, &store.agents(), &Harnesses::default());
+    let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(!report.errors.iter().any(|f| matches!(
         f.code,
         Code::UnsupportedStep | Code::UnsupportedHumanChannel | Code::OrchestratedLead
     )));
     relay.input_cards[0].human_channel = ahjo_relay_model::HumanChannel::Session;
     relay.wires.clear();
-    let report = validate(&relay, &store.agents(), &Harnesses::default());
+    let report = validate(&relay, &store.saved_agents(), &Harnesses::default());
     assert!(
         !report
             .errors
@@ -92,7 +92,7 @@ fn legacy_relays_can_be_repaired_without_allowing_unrelated_saves() {
     std::fs::write(folder.join("gated.relay.toml"), source).unwrap();
     let store = Store::new(&root);
     let current = store.relay_edit("gated").unwrap();
-    let findings = validate(&current.relay, &store.agents(), &Harnesses::default());
+    let findings = validate(&current.relay, &store.saved_agents(), &Harnesses::default());
     assert!(
         findings
             .errors

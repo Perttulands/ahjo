@@ -49,6 +49,7 @@ pub const LISTING: Listing = Listing {
         "agent_show",
         "agent_create",
         "agent_edit",
+        "agent_record",
         "agent_delete",
     ],
     build,

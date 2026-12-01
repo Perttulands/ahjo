@@ -2230,12 +2230,12 @@ fn staffing_resolves_agent_defaults_and_validates_effective_overrides() {
     use ahjo_relay_model::{Effort, HARNESS_DEFAULT_MODEL, Harness};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
-    let mut setup = store.agents().agent_edit("builder").unwrap();
+    let mut setup = store.saved_agents().agent_edit("builder").unwrap();
     setup.agent.harness = Harness::OpenAiCodex;
     setup.agent.model = "test-model".into();
     setup.agent.effort = Effort::Ultra;
     store
-        .agents()
+        .saved_agents()
         .edit("builder", &setup.etag, setup.agent)
         .unwrap();
     let relay = store.create_relay("inherit", "Inherit", "").unwrap();

@@ -93,7 +93,7 @@ pub struct RelaysPage {
     check_value: Entity<TextField>,
     history: undo::History,
     writing: bool,
-    agents: Option<ahjo_harness_contract::agents::ListedAgents>,
+    agents: Option<ahjo_harness_contract::agents::ListedSavedAgents>,
     /// The sessions the Sessions page hears, so an open seat's screen is
     /// read while its session writes.
     sessions: Option<Entity<ahjo_terminals_contract::SessionList>>,

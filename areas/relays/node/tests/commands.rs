@@ -197,6 +197,7 @@ async fn command_list_and_coded_failures() {
             "agent_show",
             "agent_create",
             "agent_edit",
+            "agent_record",
             "agent_delete"
         ]
     );

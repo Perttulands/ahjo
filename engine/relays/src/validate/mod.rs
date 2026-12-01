@@ -14,13 +14,13 @@ mod staffing;
 mod steps;
 mod wiring;
 
-use crate::AgentStore;
+use crate::SavedAgentStore;
 use crate::harness::Harnesses;
 use ahjo_relay_model::{Relay, Report};
 
 /// Validates a whole relay. Agent definitions come from `agents`, and what each
 /// harness model accepts from `harnesses`.
-pub fn validate(relay: &Relay, agents: &AgentStore, harnesses: &Harnesses) -> Report {
+pub fn validate(relay: &Relay, agents: &SavedAgentStore, harnesses: &Harnesses) -> Report {
     let mut report = Report::default();
     let errors = &mut report.errors;
     errors.extend(wiring::wire_findings(relay));

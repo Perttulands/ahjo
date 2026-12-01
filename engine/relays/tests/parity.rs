@@ -57,7 +57,7 @@ fn findings_match_archons_on_every_parity_relay() {
     .unwrap();
     let store = Store::new(&parity);
     let scratch = Scratch::agents(&parity);
-    let agents = Store::new(&scratch.0).agents();
+    let agents = Store::new(&scratch.0).saved_agents();
     let harnesses = Harnesses::from_codex_home(&parity.join("codex"));
     let listed: Vec<_> = store
         .list_relays()
@@ -198,7 +198,7 @@ fn archons_examples_load_and_validate_clean() {
     let parity = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity");
     let store = Store::new(&parity);
     let scratch = Scratch::agents(&parity);
-    let agents = Store::new(&scratch.0).agents();
+    let agents = Store::new(&scratch.0).saved_agents();
     for slug in ["delivery", "operations-proof"] {
         let relay = store.read_relay(slug).unwrap();
         assert_eq!(relay.input_cards.len(), 1);

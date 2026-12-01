@@ -11,7 +11,9 @@ use ahjo_app_kit::widgets::{
 };
 use ahjo_app_kit::{Host, Mounted, Page, mount};
 use ahjo_core::NodeId;
-use ahjo_harness_contract::agents::{EditAgent, ListAgents, ListedAgents, ShowAgent, ShownAgent};
+use ahjo_harness_contract::agents::{
+    EditSavedAgent, ListSavedAgents, ListedSavedAgents, ShowSavedAgent, ShownSavedAgent,
+};
 use gpui::{
     App, AppContext, Context, Entity, IntoElement, Render, SharedString, Window, div, prelude::*,
     px,
@@ -31,9 +33,9 @@ struct Fields {
 
 pub struct AgentsPage {
     host: Host,
-    lists: BTreeMap<String, ListedAgents>,
+    lists: BTreeMap<String, ListedSavedAgents>,
     selected: Option<(NodeId, String)>,
-    detail: Option<ShownAgent>,
+    detail: Option<ShownSavedAgent>,
     fields: Fields,
     shown: bool,
     loading: bool,
@@ -114,7 +116,7 @@ impl AgentsPage {
         }
     }
     fn read_list(&mut self, node: NodeId, cx: &mut Context<Self>) {
-        let task = self.host.call(node.clone(), ListAgents {}, cx);
+        let task = self.host.call(node.clone(), ListSavedAgents {}, cx);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |page, cx| {
@@ -147,7 +149,7 @@ impl AgentsPage {
         self.error = None;
         let task = self
             .host
-            .call(node.clone(), ShowAgent { agent: id.clone() }, cx);
+            .call(node.clone(), ShowSavedAgent { agent: id.clone() }, cx);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |page, cx| {
@@ -282,7 +284,7 @@ impl AgentsPage {
                 return;
             }
         };
-        let input = EditAgent {
+        let input = EditSavedAgent {
             agent: id.clone(),
             etag: Some(detail.etag.clone()),
             name: Some(self.fields.name.read(cx).text.clone()),

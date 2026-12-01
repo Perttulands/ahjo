@@ -132,7 +132,7 @@ fn upgrade_bindings(text: &str) -> Result<Option<String>, crate::Error> {
                         != Some(&crate::run_bindings::hash(source))
                     {
                         return Err(crate::Error::new(
-                            "persona_snapshot_invalid",
+                            "saved_agent_snapshot_invalid",
                             format!("frozen role {id:?} failed its integrity check"),
                         ));
                     }
@@ -214,6 +214,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         changed |= rename_seat_event(&mut event, "type")?;
         changed |= rename_card_event(&mut event, "type")?;
         changed |= rename_relay_words(&mut event, "type")?;
+        changed |= rename_saved_agent_codes(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
     }
@@ -414,6 +415,43 @@ pub(crate) fn rename_relay_words(event: &mut Value, kind_field: &str) -> io::Res
     }
     changed |= rename_judge(&mut *data)?;
     Ok(changed)
+}
+
+/// The codes that named a saved agent a persona, renamed on 2026-12-01
+/// (ahjo-biq.38.3), wherever a recorded event carries one as its `code`.
+/// What a run was given or made (`inputs`, `outputs`, `payload`) stays.
+const SAVED_AGENT_CODES: [(&str, &str); 3] = [
+    ("retired_persona", "archived_saved_agent"),
+    ("unavailable_persona", "unavailable_saved_agent"),
+    ("persona_snapshot_invalid", "saved_agent_snapshot_invalid"),
+];
+
+fn rename_saved_agent_codes(value: &mut Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            let mut changed = false;
+            for (key, value) in fields.iter_mut() {
+                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
+                    continue;
+                }
+                let renamed = (key == "code")
+                    .then(|| value.as_str())
+                    .flatten()
+                    .and_then(|code| SAVED_AGENT_CODES.iter().find(|(old, _)| *old == code));
+                if let Some((_, new)) = renamed {
+                    *value = Value::String((*new).to_owned());
+                    changed = true;
+                } else {
+                    changed |= rename_saved_agent_codes(value);
+                }
+            }
+            changed
+        }
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            rename_saved_agent_codes(item) | changed
+        }),
+        _ => false,
+    }
 }
 
 /// Sets `kind` to `new` where it is `old`; whether it did.
@@ -821,6 +859,33 @@ mod tests {
     }
 
     #[test]
+    fn persona_codes_become_saved_agent_codes() {
+        let ledger = [
+            r#"{"type":"error","card_id":"fmn_a","data":{"code":"persona_snapshot_invalid","detail":"persona_snapshot_invalid: kept as written"}}"#,
+            r#"{"type":"run_blocked","card_id":"fmn_a","code":"unavailable_persona"}"#,
+            r#"{"type":"admission_refused","data":{"findings":[{"code":"retired_persona","message":"m"}],"inputs":{"code":"retired_persona"}}}"#,
+        ]
+        .join("\n");
+        let upgraded = upgrade_ledger(&ledger).unwrap().unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events[0]["data"]["code"], "saved_agent_snapshot_invalid");
+        assert_eq!(
+            events[0]["data"]["detail"],
+            "persona_snapshot_invalid: kept as written"
+        );
+        assert_eq!(events[1]["code"], "unavailable_saved_agent");
+        assert_eq!(
+            events[2]["data"]["findings"][0]["code"],
+            "archived_saved_agent"
+        );
+        assert_eq!(events[2]["data"]["inputs"]["code"], "retired_persona");
+        assert!(upgrade_ledger(&upgraded).unwrap().is_none());
+    }
+
+    #[test]
     fn conflicting_ledger_fields_are_refused() {
         let original = r#"{"type":"run_started","data":{"formation_id":"a","step_id":"b"}}"#;
         assert!(upgrade_ledger(original).is_err());
@@ -879,7 +944,7 @@ card_sha256 = "{digest}"
         let tampered = original.replace("Read the evidence.", "Trust the guess.");
         assert_eq!(
             upgrade_bindings(&tampered).unwrap_err().code,
-            "persona_snapshot_invalid"
+            "saved_agent_snapshot_invalid"
         );
     }
 }

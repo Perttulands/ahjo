@@ -1496,7 +1496,7 @@ fn oversized_frozen_role_is_rejected_before_a_run_is_recorded() {
     let err = c.start_relay(request()).unwrap_err();
     assert!(
         err.to_string()
-            .contains("persona snapshot exceeds byte limit")
+            .contains("saved agent snapshot exceeds byte limit")
     );
     assert_eq!(std::fs::read_dir(dir.0.join("runs")).unwrap().count(), 0);
     assert!(!dir.0.join("workspaces").exists());

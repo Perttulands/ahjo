@@ -354,7 +354,7 @@ async fn default_agent_store_is_shared_and_isolated() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|f| f["code"] == "unavailable_persona"),
+            .any(|f| f["code"] == "unavailable_saved_agent"),
         "{report}"
     );
     let started = node.call("relay_run", json!({"relay":"hello", "input":"inp_hello", "expected_rev":1, "inputs":{"brief":"hello"}})).await.unwrap();

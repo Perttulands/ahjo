@@ -1529,7 +1529,7 @@ fn paint_grid(window: &mut Window, b: Bounds<Pixels>, view: &View, (dot, line): 
 /// What choosing a gate's judge does.
 type OnJudge = Rc<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
 /// The node's agents, which give a seat the settings it leaves to them.
-type Catalog<'a> = Option<&'a ahjo_harness_contract::agents::ListedAgents>;
+type Catalog<'a> = Option<&'a ahjo_harness_contract::agents::ListedSavedAgents>;
 
 /// What a seat runs on once its agent's settings fill what it leaves out.
 fn settings(seat: &ahjo_relays_contract::Seat, catalog: Catalog) -> SeatSettings {

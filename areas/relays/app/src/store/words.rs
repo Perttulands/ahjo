@@ -57,7 +57,7 @@ pub fn harness_name(harness: &str) -> String {
 
 /// What works a seat, the same wherever it is shown: `Claude haiku · low`,
 /// `Codex · medium` when the harness's own model is used.
-pub fn seat_line(s: &Seat, agent: Option<&ahjo_relays_contract::Agent>) -> String {
+pub fn seat_line(s: &Seat, agent: Option<&ahjo_relays_contract::SavedAgent>) -> String {
     let settings = s.settings(agent);
     if settings.harness.is_unset() && !s.agent.is_empty() {
         return "saved agent's settings".into();
@@ -76,7 +76,7 @@ pub fn seat_line(s: &Seat, agent: Option<&ahjo_relays_contract::Agent>) -> Strin
 
 /// Who works a step: its agent and harness settings, `Builder · Claude haiku
 /// · low`.
-pub fn who(s: &Seat, agent: Option<&ahjo_relays_contract::Agent>) -> String {
+pub fn who(s: &Seat, agent: Option<&ahjo_relays_contract::SavedAgent>) -> String {
     format!("{} · {}", agent_name(&s.agent), seat_line(s, agent))
 }
 
@@ -132,7 +132,7 @@ pub fn seat_label(seat: &Seat) -> &str {
 
 /// Flow's staffing sentence for one seat: `Plan (lead) is Planner on
 /// Claude · xhigh.`
-pub fn staffing(s: &Seat, agent: Option<&ahjo_relays_contract::Agent>) -> String {
+pub fn staffing(s: &Seat, agent: Option<&ahjo_relays_contract::SavedAgent>) -> String {
     let lead = if s.lead { " (lead)" } else { "" };
     format!(
         "{}{lead} is {} on {}.",

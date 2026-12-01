@@ -1,5 +1,10 @@
 [
   {
+    "code": "archived_saved_agent",
+    "card_id": "staff",
+    "message": "step \"staff\" seat \"retired\" uses retired role \"critic\"; staff it with another role or none, or bring the role back"
+  },
+  {
     "code": "invalid_input",
     "card_id": "inp",
     "message": "input sketch must be the absolute path of an existing file; \"relative\" is a relative path"
@@ -20,17 +25,12 @@
     "message": "orchestrated step \"orchestration\" needs exactly one lead seat; it has 0"
   },
   {
-    "code": "retired_persona",
-    "card_id": "staff",
-    "message": "step \"staff\" seat \"retired\" uses retired role \"critic\"; staff it with another role or none, or bring the role back"
-  },
-  {
     "code": "step_without_seats",
     "card_id": "empty",
     "message": "step \"empty\" has no seats; add a seat and staff it"
   },
   {
-    "code": "unavailable_persona",
+    "code": "unavailable_saved_agent",
     "card_id": "staff",
     "message": "step \"staff\" seat \"unavailable\" names unknown role \"unknown\""
   },

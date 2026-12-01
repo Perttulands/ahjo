@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use ahjo_relay_model::{AGENT_SCHEMA, Agent, Effort, Harness, TrackRecordEntry};
+use ahjo_relay_model::{Effort, Harness, SAVED_AGENT_SCHEMA, SavedAgent, TrackRecordEntry};
 use serde::Deserialize;
 
 use crate::{Error, links};
@@ -138,7 +138,7 @@ pub(crate) fn track_record_source(source: &str) -> Option<String> {
     if document.get("schema")?.as_integer()? != 1 {
         return None;
     }
-    document["schema"] = toml_edit::value(AGENT_SCHEMA);
+    document["schema"] = toml_edit::value(SAVED_AGENT_SCHEMA);
     if let Some(notes) = document.remove("notes") {
         document.insert("track_record", notes);
     }
@@ -153,8 +153,8 @@ fn from_roles(dir: &Path, root: &Path) -> Result<(), Error> {
     for (id, name, summary, _) in BUILTIN {
         roles.insert(
             (*id).to_owned(),
-            Agent {
-                schema: AGENT_SCHEMA,
+            SavedAgent {
+                schema: SAVED_AGENT_SCHEMA,
                 id: (*id).to_owned(),
                 name: (*name).to_owned(),
                 instructions: (*summary).to_owned(),
@@ -286,8 +286,8 @@ fn from_roles(dir: &Path, root: &Path) -> Result<(), Error> {
             .effort
             .parse()
             .map_err(|error: String| Error::new("invalid_definition_source", error))?;
-        let agent = Agent {
-            schema: AGENT_SCHEMA,
+        let agent = SavedAgent {
+            schema: SAVED_AGENT_SCHEMA,
             id: id.clone(),
             name: setup.name,
             instructions,
@@ -314,8 +314,8 @@ fn from_roles(dir: &Path, root: &Path) -> Result<(), Error> {
         }
         if std::fs::symlink_metadata(&target).is_ok() {
             let existing = links::read_definition(&target)?;
-            let parsed: Agent = toml::from_str(&existing)
-                .map_err(|error| Error::new("invalid_definition_source", error.to_string()))?;
+            // An earlier, interrupted conversion may have left it at schema 1.
+            let parsed = crate::agents::parse_agent(&id, &existing)?;
             if parsed != agent {
                 return Err(Error::new(
                     "conflict",
@@ -349,7 +349,7 @@ fn from_roles(dir: &Path, root: &Path) -> Result<(), Error> {
 }
 
 /// Convert a frozen role source without touching the filesystem.
-pub(crate) fn agent_from_role(id: &str, raw: &str) -> Result<Agent, Error> {
+pub(crate) fn agent_from_role(id: &str, raw: &str) -> Result<SavedAgent, Error> {
     // Retain the original conversion of frozen run snapshots.
     let effort = match id {
         "scout" => Effort::Low,
@@ -359,7 +359,7 @@ pub(crate) fn agent_from_role(id: &str, raw: &str) -> Result<Agent, Error> {
     parse_role(id, raw, effort).map(|(agent, _)| agent)
 }
 
-fn parse_role(id: &str, source: &str, effort: Effort) -> Result<(Agent, bool), Error> {
+fn parse_role(id: &str, source: &str, effort: Effort) -> Result<(SavedAgent, bool), Error> {
     let file: OldFile = toml::from_str(source).map_err(|error| {
         Error::new("invalid_definition_source", format!("role {id:?}: {error}"))
     })?;
@@ -390,8 +390,8 @@ fn parse_role(id: &str, source: &str, effort: Effort) -> Result<(Agent, bool), E
     };
     let is_retired = file.card.status == "retired";
     Ok((
-        Agent {
-            schema: AGENT_SCHEMA,
+        SavedAgent {
+            schema: SAVED_AGENT_SCHEMA,
             id: id.to_owned(),
             name,
             instructions,
@@ -412,7 +412,7 @@ fn parse_role(id: &str, source: &str, effort: Effort) -> Result<(Agent, bool), E
     ))
 }
 
-fn write_new(path: &Path, agent: &Agent) -> Result<(), Error> {
+fn write_new(path: &Path, agent: &SavedAgent) -> Result<(), Error> {
     let text = crate::agents::encode_agent(agent)?;
     crate::write::atomic(path, text.as_bytes()).map_err(crate::error::io)
 }

@@ -2,7 +2,7 @@
 #![cfg(unix)]
 
 use ahjo_app_kit::link::client::LinkState;
-use ahjo_harness_contract::agents::ShownAgent;
+use ahjo_harness_contract::agents::ShownSavedAgent;
 use ahjo_testkit::app::until;
 use ahjo_testkit::{fresh_dir, node::Node, sessions};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -14,7 +14,7 @@ use std::time::Duration;
 struct Running {
     url: String,
     agent_path: PathBuf,
-    show: mpsc::Sender<mpsc::Sender<ShownAgent>>,
+    show: mpsc::Sender<mpsc::Sender<ShownSavedAgent>>,
     stop: mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -29,7 +29,7 @@ impl Drop for Running {
 fn start() -> Running {
     let (ready, wait) = mpsc::channel();
     let (stop, stopped) = mpsc::channel();
-    let (show, requests) = mpsc::channel::<mpsc::Sender<ShownAgent>>();
+    let (show, requests) = mpsc::channel::<mpsc::Sender<ShownSavedAgent>>();
     let thread = std::thread::spawn(move || {
         tokio::runtime::Runtime::new()
             .unwrap()

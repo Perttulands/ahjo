@@ -92,7 +92,7 @@ mod verdict;
 mod workspaces;
 mod write;
 
-pub use agents::{AgentEdit, AgentStore, check_agent_id};
+pub use agents::{SavedAgentEdit, SavedAgentStore, check_agent_id};
 pub use ahjo_core::Error;
 pub use arrange::arrange;
 pub use attempt_limits::{AttemptLimits, TokenMeter};

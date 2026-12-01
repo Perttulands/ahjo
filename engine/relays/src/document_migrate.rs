@@ -1,7 +1,7 @@
 //! Stepwise upgrades for relay definitions and their layout and notes.
 //! The caller validates the upgraded text before publishing it.
 
-use ahjo_relay_model::{Agent, HARNESS_DEFAULT_MODEL, Layout, Notes, Relay};
+use ahjo_relay_model::{HARNESS_DEFAULT_MODEL, Layout, Notes, Relay, SavedAgent};
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use crate::Error;
@@ -35,7 +35,7 @@ impl DocumentKind {
 pub(crate) fn upgrade_text(
     raw: &str,
     kind: DocumentKind,
-    mut agent: impl FnMut(&str, &str, &str) -> Option<Agent>,
+    mut agent: impl FnMut(&str, &str, &str) -> Option<SavedAgent>,
 ) -> Result<Option<String>, Error> {
     let mut document: DocumentMut = raw.parse().map_err(|error: toml_edit::TomlError| {
         Error::new("invalid_definition_source", error.to_string())
@@ -153,7 +153,7 @@ fn upgrade_steps(relay: &mut dyn TableLike) -> Result<(), Error> {
 
 fn upgrade_seats(
     relay: &mut dyn TableLike,
-    resolve: &mut impl FnMut(&str, &str, &str) -> Option<Agent>,
+    resolve: &mut impl FnMut(&str, &str, &str) -> Option<SavedAgent>,
 ) -> Result<(), Error> {
     let Some(steps) = relay.get_mut("step") else {
         return Ok(());

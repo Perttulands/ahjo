@@ -108,6 +108,7 @@ async fn commands_and_channel_work_over_the_node() {
             "agent_show",
             "agent_create",
             "agent_edit",
+            "agent_record",
             "agent_delete"
         ]
     );

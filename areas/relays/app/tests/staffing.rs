@@ -2,7 +2,7 @@
 mod common;
 use ahjo_app_kit::{Ask, Host};
 use ahjo_core::{NodeId, TypedCommand};
-use ahjo_harness_contract::agents::{ListAgents, ListedAgents};
+use ahjo_harness_contract::agents::{ListSavedAgents, ListedSavedAgents};
 use ahjo_node_kit::{Area, Built, Listing, NodeClient, Setup};
 use ahjo_relays_contract::commands::RelayDefinition;
 use ahjo_testkit::app::{Served, Started, serve, until};
@@ -16,8 +16,8 @@ impl Area for AgentCatalog {
     fn commands(&self) -> Vec<ahjo_node_kit::Command> {
         vec![ahjo_node_kit::Command::for_request(
             ahjo_node_kit::Effect::Reads,
-            |_: ListAgents| async {
-                let catalog: ListedAgents = serde_json::from_value(json!({
+            |_: ListSavedAgents| async {
+                let catalog: ListedSavedAgents = serde_json::from_value(json!({
                 "node": "test",
                 "agents": [
                     {"schema":2, "id":"reviewer", "name":"Zed", "instructions":"Review", "harness":"claude-code","model":"","effort":"low","track_record":[]},
@@ -42,7 +42,7 @@ fn build(_: &Setup) -> anyhow::Result<Built> {
 const AGENTS: Listing = Listing {
     name: "test-agents",
     kinds: &[],
-    commands: &[ListAgents::NAME],
+    commands: &[ListSavedAgents::NAME],
     build,
 };
 fn start() -> Served<()> {

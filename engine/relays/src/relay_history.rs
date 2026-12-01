@@ -62,7 +62,7 @@ impl Store {
                 let upgraded = crate::document_migrate::upgrade_text(
                     &raw,
                     crate::document_migrate::DocumentKind::Relay,
-                    |_, _, id| self.agents().read(id).ok(),
+                    |_, _, id| self.saved_agents().read(id).ok(),
                 )?;
                 Relay::parse(upgraded.as_deref().unwrap_or(&raw))
             })

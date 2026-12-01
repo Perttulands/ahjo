@@ -113,7 +113,7 @@ pub fn build_with_executor(
         };
         let executor = override_executor.unwrap_or_else(|| Box::new(executor));
         let store = Store::new(&root);
-        store.agents().upgrade()?;
+        store.saved_agents().upgrade()?;
         let coordinator = Coordinator::open(&root, settings, executor)?;
         let notify_task = Some(Arc::new(tokio::sync::Mutex::new(Some(notify::start(
             coordinator.clone(),

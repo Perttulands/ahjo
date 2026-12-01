@@ -466,7 +466,7 @@ impl Coordinator {
         };
         let report = run_admission(
             &relay,
-            &store.agents(),
+            &store.saved_agents(),
             &Harnesses::from_host(),
             root,
             single,
@@ -582,7 +582,7 @@ impl Coordinator {
         }
         let id = crate::run_storage::run_id()?;
         let bindings =
-            BindingsSnapshot::capture(&id, &relay, &request.input_card_id, &store.agents())
+            BindingsSnapshot::capture(&id, &relay, &request.input_card_id, &store.saved_agents())
                 .map_err(|error| AdmissionFailure::Invalid(error.message))?;
         let workspace = crate::run_storage::create(
             self,

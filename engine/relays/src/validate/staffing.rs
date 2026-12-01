@@ -1,11 +1,11 @@
 //! Staffing: every seat states a harness and effort a seat can start with,
 //! and any agent it names is available.
 
-use crate::AgentStore;
+use crate::SavedAgentStore;
 use crate::harness::Harnesses;
 use ahjo_relay_model::{Code, Finding, Relay};
 
-pub fn findings(relay: &Relay, agents: &AgentStore, harnesses: &Harnesses) -> Vec<Finding> {
+pub fn findings(relay: &Relay, agents: &SavedAgentStore, harnesses: &Harnesses) -> Vec<Finding> {
     let mut findings = Vec::new();
     for step in &relay.steps {
         let id = &step.id;
@@ -16,7 +16,7 @@ pub fn findings(relay: &Relay, agents: &AgentStore, harnesses: &Harnesses) -> Ve
                 add(
                     Code::UnstaffedSeat,
                     format!(
-                        "step {id:?} seat {name} needs a harness and effort, and optionally an agent"
+                        "step {id:?} seat {name} needs a harness and effort, and optionally a saved agent"
                     ),
                 );
                 continue;
@@ -36,21 +36,21 @@ pub fn findings(relay: &Relay, agents: &AgentStore, harnesses: &Harnesses) -> Ve
                                 .is_file()
                             {
                                 (
-                                    Code::RetiredPersona,
+                                    Code::ArchivedSavedAgent,
                                     format!(
-                                        "uses archived agent {agent:?}; restaff it or restore the agent file"
+                                        "uses archived saved agent {agent:?}; restaff it or restore its file from agents/archive"
                                     ),
                                 )
                             } else {
                                 (
-                                    Code::UnavailablePersona,
-                                    format!("names unknown agent {agent:?}"),
+                                    Code::UnavailableSavedAgent,
+                                    format!("names unknown saved agent {agent:?}"),
                                 )
                             }
                         } else {
                             (
-                                Code::UnavailablePersona,
-                                format!("cannot read agent {agent:?}: {error}"),
+                                Code::UnavailableSavedAgent,
+                                format!("cannot read saved agent {agent:?}: {error}"),
                             )
                         };
                         add(code, format!("step {id:?} seat {name} {message}"));

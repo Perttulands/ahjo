@@ -440,21 +440,23 @@ fn symlinked_documents_keep_the_link_and_backup_beside_the_target() {
 
 #[test]
 fn old_staffing_keeps_only_settings_that_differ_from_the_agent() {
-    use ahjo_relay_model::{AGENT_SCHEMA, Agent, Effort, HARNESS_DEFAULT_MODEL, Harness};
+    use ahjo_relay_model::{
+        Effort, HARNESS_DEFAULT_MODEL, Harness, SAVED_AGENT_SCHEMA, SavedAgent,
+    };
 
     let (root, store) = fixture();
     let path = root.join("relays/old.relay.toml");
     store
-        .agents()
-        .create(Agent {
-            schema: AGENT_SCHEMA,
+        .saved_agents()
+        .create(SavedAgent {
+            schema: SAVED_AGENT_SCHEMA,
             id: "writer".into(),
             name: "Writer".into(),
             instructions: "Keep the evidence.".into(),
             harness: Harness::OpenAiCodex,
             model: "gpt-6".into(),
             effort: Effort::Ultra,
-            ..Agent::default()
+            ..SavedAgent::default()
         })
         .unwrap();
     let old = r#"schema = 3

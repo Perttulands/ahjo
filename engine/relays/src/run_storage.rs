@@ -88,7 +88,7 @@ pub fn create(
     }
     if bindings_data.len() > RUN_RECORD_MAX_BYTES {
         return Err(AdmissionFailure::Invalid(
-            "persona snapshot exceeds byte limit".into(),
+            "saved agent snapshot exceeds byte limit".into(),
         ));
     }
     let runs = c.inner.root.join("runs");

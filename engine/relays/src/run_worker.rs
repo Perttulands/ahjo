@@ -337,7 +337,7 @@ fn success_event(end_ids: Vec<String>, resolved: crate::outputs::Resolved) -> Ru
 
 pub(crate) fn error_code(detail: &str) -> &'static str {
     [
-        "persona_snapshot_invalid",
+        "saved_agent_snapshot_invalid",
         "unknown_dispatch",
         "completion_sentinel_timeout",
         "seat_idle_without_sentinel",

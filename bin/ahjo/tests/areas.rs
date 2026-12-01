@@ -107,6 +107,8 @@ const VERBS: &[&str] = &[
     "open",
     "pause",
     "pick",
+    // Adds an entry to a saved agent's track record (agent_record).
+    "record",
     "reject",
     "reply",
     "resolve",
@@ -219,6 +221,8 @@ fn retired_word(name: &str) -> bool {
         "tasks",
         "response",
         "responses",
+        "persona",
+        "personas",
     ];
     name.split('_').any(|word| retired.contains(&word))
         || matches!(

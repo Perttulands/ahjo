@@ -52,7 +52,7 @@ pub(crate) fn check_issue(issue: &str) -> Result<(), Error> {
 pub(crate) fn apply(
     doc: &mut DocumentMut,
     relay: &Relay,
-    agents: &crate::AgentStore,
+    agents: &crate::SavedAgentStore,
     patch: RelayChange,
 ) -> Result<bool, Error> {
     match patch {

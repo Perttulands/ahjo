@@ -4,7 +4,7 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 ## agent
 
-`ahjo agent create`, `ahjo agent delete`, `ahjo agent edit`, `ahjo agent list`, `ahjo agent show`.
+`ahjo agent create`, `ahjo agent delete`, `ahjo agent edit`, `ahjo agent list`, `ahjo agent record`, `ahjo agent show`.
 
 ## brain
 

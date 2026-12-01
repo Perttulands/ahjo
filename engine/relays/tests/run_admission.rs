@@ -1,4 +1,4 @@
-use ahjo_relay_engine::{AgentStore, Harnesses, run_admission, validate};
+use ahjo_relay_engine::{Harnesses, SavedAgentStore, run_admission, validate};
 use ahjo_relay_model::{Port, Relay, Seat, Step};
 use std::collections::BTreeMap;
 
@@ -36,7 +36,7 @@ fn admission_checks_inputs_and_frozen_staffing_across_the_relay() {
         }],
         ..Default::default()
     });
-    let agents = AgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
+    let agents = SavedAgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
     let report = run_admission(
         &relay,
         &agents,
@@ -72,7 +72,7 @@ fn admission_checks_inputs_and_frozen_staffing_across_the_relay() {
 #[test]
 fn a_reached_step_with_an_input_nothing_feeds_is_refused_before_the_run() {
     let mut relay = Relay::parse(include_str!("parity/runs/relays/solo-lab.relay.toml")).unwrap();
-    let agents = AgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
+    let agents = SavedAgentStore::new(ahjo_testkit::fresh_dir("run-agents").join("agents"));
     let inputs = BTreeMap::from([("brief".to_owned(), "hello".to_owned())]);
     let admit = |relay: &Relay, root: &str, single: bool| {
         run_admission(relay, &agents, &Harnesses::default(), root, single, &inputs)

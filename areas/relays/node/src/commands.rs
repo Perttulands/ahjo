@@ -270,11 +270,15 @@ fn show(m: &Relays, args: RelayShow) -> Result<RelayShown, Error> {
         })));
     }
     let notes = m.store.notes_edit(id)?.notes;
-    let report = validate(&current.relay, &m.store.agents(), &Harnesses::from_host());
+    let report = validate(
+        &current.relay,
+        &m.store.saved_agents(),
+        &Harnesses::from_host(),
+    );
     Ok(RelayShown::Summary(Box::new(crate::handover::handover(
         m.node.clone(),
         &current.relay,
-        &m.store.agents(),
+        &m.store.saved_agents(),
         &notes,
         &report.errors,
         &report.warnings,
@@ -283,7 +287,11 @@ fn show(m: &Relays, args: RelayShow) -> Result<RelayShown, Error> {
 
 fn check_relay(m: &Relays, args: RelayValidate) -> Result<RelayValidated, Error> {
     let edit = m.store.relay_edit(required(&args.relay, "relay")?)?;
-    let report = validate(&edit.relay, &m.store.agents(), &Harnesses::from_host());
+    let report = validate(
+        &edit.relay,
+        &m.store.saved_agents(),
+        &Harnesses::from_host(),
+    );
     // An unwired Input is allowed in a draft, but makes admission fail.
     let unwired = report
         .warnings
@@ -625,7 +633,11 @@ fn apply_document(m: &Relays, input: ApplyRelay) -> Result<AppliedRelay, Error> 
     if applied.wrote {
         m.changed();
     }
-    let validation = validate(&applied.relay, &m.store.agents(), &Harnesses::from_host());
+    let validation = validate(
+        &applied.relay,
+        &m.store.saved_agents(),
+        &Harnesses::from_host(),
+    );
     let slug = shell_word(&applied.relay.slug);
     let next = if input.dry_run {
         "ahjo relay apply -".to_owned()

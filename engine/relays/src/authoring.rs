@@ -373,7 +373,7 @@ fn apply_change(
         | RelayChange::MakeLead { .. }
         | RelayChange::SetBrief { .. }
         | RelayChange::ClearBrief { .. }) => {
-            if !crate::authoring_staff::apply(doc, relay, &store.agents(), patch)? {
+            if !crate::authoring_staff::apply(doc, relay, &store.saved_agents(), patch)? {
                 return Ok(ChangeEffect::Unchanged);
             }
             ChangeEffect::Changed
