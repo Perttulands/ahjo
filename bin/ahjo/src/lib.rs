@@ -79,6 +79,8 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "file_read_image",
         "brain_search",
         "brain_read",
+        "brain_list_collections",
+        "brain_list_collection",
         "brain_write",
         "swarm_search",
         "swarm_read",
@@ -94,6 +96,8 @@ pub const ASSISTANT: ToolSet = ToolSet {
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
         brain_search and brain_read find what we already know; brain_write saves a page. \
+        To browse the brain, brain_list_collections names its collections (projects, \
+        knowledge, self) and brain_list_collection lists one's pages with their paths. \
         To see a screenshot or render an agent made, file_list_images in the folder it \
         saved to, then file_read_image, which gives the picture itself.",
 };

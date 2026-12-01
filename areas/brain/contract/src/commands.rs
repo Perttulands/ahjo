@@ -126,7 +126,7 @@ pub struct BrainReadTexts {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrainListCollection {
-    /// Collection name.
+    /// Collection name, as brain list collections gives it, e.g. projects.
     pub name: String,
 }
 
