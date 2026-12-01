@@ -1,6 +1,6 @@
 //! The scheduled commands, each an MCP tool and an `ahjo scheduled <verb>`:
-//! list, show, create, edit, copy, pause, resume, run and delete, as the
-//! Scheduled view lists, makes, edits, pauses, resumes, runs and deletes
+//! list, show, create, edit, copy, pause, resume, send and delete, as the
+//! Scheduled view lists, makes, edits, pauses, resumes, sends and deletes
 //! them.
 
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use ahjo_core::{Error, NodeId};
 use ahjo_node_kit::{Command, Effect};
 use ahjo_scheduled_contract::commands::{
     ScheduledCopy, ScheduledCreate, ScheduledDelete, ScheduledDeleted, ScheduledEdit,
-    ScheduledList, ScheduledListed, ScheduledPause, ScheduledPromptResult, ScheduledRan,
-    ScheduledResume, ScheduledRun, ScheduledShow, ScheduledSummary,
+    ScheduledList, ScheduledListed, ScheduledPause, ScheduledPromptResult, ScheduledResume,
+    ScheduledSend, ScheduledSent, ScheduledShow, ScheduledSummary,
 };
 use ahjo_scheduled_contract::{BAD_REQUEST, NOT_FOUND, Schedule, Target};
 use schemars::JsonSchema;
@@ -18,7 +18,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::service::{Create, Patch, Scheduled};
 
-/// Who the task's audit says made a change.
+/// Who the prompt's audit says made a change.
 const ACTOR: &str = "ahjo";
 
 /// What the commands reach.
@@ -58,7 +58,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             "scheduled_show",
             Effect::Reads,
             |ctx, args: ScheduledShow| async move {
-                let mut prompts = [ctx.scheduled.get(&task_id(&ctx, &args.id)?)?];
+                let mut prompts = [ctx.scheduled.get(&prompt_id(&ctx, &args.id)?)?];
                 ctx.scheduled.with_replaced(&mut prompts).await;
                 let [scheduled_prompt] = prompts;
                 Ok(ScheduledPromptResult {
@@ -75,10 +75,10 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             "scheduled_pause",
             Effect::Sets,
             |ctx, args: ScheduledPause| async move {
-                let task = ctx.scheduled.pause(&task_id(&ctx, &args.id)?, ACTOR)?;
+                let prompt = ctx.scheduled.pause(&prompt_id(&ctx, &args.id)?, ACTOR)?;
                 Ok(ScheduledPromptResult {
                     node: ctx.node.clone(),
-                    scheduled_prompt: task,
+                    scheduled_prompt: prompt,
                 })
             },
         ),
@@ -87,28 +87,28 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             "scheduled_resume",
             Effect::Sets,
             |ctx, args: ScheduledResume| async move {
-                let task = ctx
+                let prompt = ctx
                     .scheduled
-                    .resume(&task_id(&ctx, &args.id)?, ACTOR)
+                    .resume(&prompt_id(&ctx, &args.id)?, ACTOR)
                     .await?;
                 Ok(ScheduledPromptResult {
                     node: ctx.node.clone(),
-                    scheduled_prompt: task,
+                    scheduled_prompt: prompt,
                 })
             },
         ),
         command(
             ctx,
-            "scheduled_run",
+            "scheduled_send",
             Effect::Writes,
-            |ctx, args: ScheduledRun| async move {
-                let (task, run) = ctx
+            |ctx, args: ScheduledSend| async move {
+                let (prompt, send) = ctx
                     .scheduled
-                    .run_now(&task_id(&ctx, &args.id)?, ACTOR)
+                    .send_now(&prompt_id(&ctx, &args.id)?, ACTOR)
                     .await?;
-                Ok(ScheduledRan {
-                    scheduled_prompt: task,
-                    run,
+                Ok(ScheduledSent {
+                    scheduled_prompt: prompt,
+                    send,
                     node: ctx.node.clone(),
                 })
             },
@@ -118,7 +118,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             "scheduled_delete",
             Effect::Destroys,
             |ctx, args: ScheduledDelete| async move {
-                let deleted = task_id(&ctx, &args.id)?;
+                let deleted = prompt_id(&ctx, &args.id)?;
                 ctx.scheduled.delete(&deleted)?;
                 Ok(ScheduledDeleted {
                     deleted,
@@ -130,47 +130,47 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
 }
 
 fn list(ctx: &Ctx) -> Result<ScheduledListed, Error> {
-    let tasks = ctx
+    let prompts = ctx
         .scheduled
         .list()?
         .into_iter()
-        .map(|task| ScheduledSummary {
-            id: task.id,
-            name: task.name,
-            sessions: task.targets.iter().map(Target::label).collect(),
-            schedule: task.schedule,
-            paused: task.paused,
-            held: task.held,
-            next_run: task.next_run,
-            last_status: task.last_status,
+        .map(|prompt| ScheduledSummary {
+            id: prompt.id,
+            name: prompt.name,
+            sessions: prompt.targets.iter().map(Target::label).collect(),
+            schedule: prompt.schedule,
+            paused: prompt.paused,
+            held: prompt.held,
+            next_send: prompt.next_send,
+            last_status: prompt.last_status,
         })
         .collect();
     Ok(ScheduledListed {
         node: ctx.node.clone(),
-        scheduled_prompts: tasks,
+        scheduled_prompts: prompts,
     })
 }
 
-/// The id of the task an argument names: its id, or the name only one
-/// task has.
-fn task_id(ctx: &Ctx, given: &str) -> Result<String, Error> {
-    let tasks = ctx.scheduled.list()?;
-    if tasks.iter().any(|t| t.id == given) {
+/// The id of the prompt an argument names: its id, or the name only one
+/// prompt has.
+fn prompt_id(ctx: &Ctx, given: &str) -> Result<String, Error> {
+    let prompts = ctx.scheduled.list()?;
+    if prompts.iter().any(|t| t.id == given) {
         return Ok(given.to_owned());
     }
-    let named: Vec<_> = tasks.iter().filter(|t| t.name == given).collect();
+    let named: Vec<_> = prompts.iter().filter(|t| t.name == given).collect();
     match named[..] {
         [one] => Ok(one.id.clone()),
         [] => Err(Error::new(
             NOT_FOUND,
             format!(
-                "scheduled task not found: none has the id or name {given:?}; `ahjo scheduled list` shows them"
+                "scheduled prompt not found: none has the id or name {given:?}; `ahjo scheduled list` shows them"
             ),
         )),
         _ => Err(Error::new(
             BAD_REQUEST,
             format!(
-                "{} tasks are named {given:?}: give one's id ({})",
+                "{} prompts are named {given:?}: give one's id ({})",
                 named.len(),
                 named
                     .iter()
@@ -194,15 +194,15 @@ async fn create(ctx: Arc<Ctx>, args: ScheduledCreate) -> Result<ScheduledPromptR
         created_by: ACTOR.into(),
         updated_by: ACTOR.into(),
     };
-    let task = ctx.scheduled.create(create).await?;
+    let prompt = ctx.scheduled.create(create).await?;
     Ok(ScheduledPromptResult {
         node: ctx.node.clone(),
-        scheduled_prompt: task,
+        scheduled_prompt: prompt,
     })
 }
 
 async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResult, Error> {
-    let id = task_id(&ctx, &args.id)?;
+    let id = prompt_id(&ctx, &args.id)?;
     let patch = Patch {
         name: args.name,
         prompt: args.prompt,
@@ -211,15 +211,15 @@ async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResul
         updated_by: ACTOR.into(),
         ..Default::default()
     };
-    let task = ctx.scheduled.patch(&id, patch).await?;
+    let prompt = ctx.scheduled.patch(&id, patch).await?;
     Ok(ScheduledPromptResult {
         node: ctx.node.clone(),
-        scheduled_prompt: task,
+        scheduled_prompt: prompt,
     })
 }
 
 async fn copy(ctx: Arc<Ctx>, args: ScheduledCopy) -> Result<ScheduledPromptResult, Error> {
-    let from = ctx.scheduled.get(&task_id(&ctx, &args.id)?)?;
+    let from = ctx.scheduled.get(&prompt_id(&ctx, &args.id)?)?;
     let create = Create {
         name: args.name.unwrap_or_else(|| format!("{} (copy)", from.name)),
         prompt: from.prompt,
@@ -230,10 +230,10 @@ async fn copy(ctx: Arc<Ctx>, args: ScheduledCopy) -> Result<ScheduledPromptResul
         created_by: ACTOR.into(),
         updated_by: ACTOR.into(),
     };
-    let task = ctx.scheduled.create(create).await?;
+    let prompt = ctx.scheduled.create(create).await?;
     Ok(ScheduledPromptResult {
         node: ctx.node.clone(),
-        scheduled_prompt: task,
+        scheduled_prompt: prompt,
     })
 }
 

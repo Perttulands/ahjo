@@ -1,6 +1,6 @@
 //! The Scheduled page opens in the app against a real node (terminals and
 //! scheduled over a scratch tmux, started through the testkit) and lists a
-//! task made through the CLI and a task migrated from disk. It offers the
+//! prompt made through the CLI and a prompt migrated from disk. It offers the
 //! sessions the Sessions page publishes. Linux and macOS only; skips without tmux
 //! unless `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
@@ -20,20 +20,20 @@ const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
 
 /// A running node, on its own thread and runtime.
 struct Fixture {
-    /// The task the CLI scheduled.
-    task: String,
+    /// The prompt the CLI scheduled.
+    prompt: String,
 }
 
-/// A node with a session `alpha` and one task made through the CLI.
+/// A node with a session `alpha` and one prompt made through the CLI.
 fn start() -> Option<Served<Fixture>> {
     let tmux = Server::start_in("scheduled-page")?;
     Some(serve(move || async move {
         tmux.new_session("alpha", 100, 30);
         tmux.new_session("beta", 100, 30);
-        let tasks = tmux.dir().join("scheduled-tasks");
-        std::fs::create_dir(&tasks).unwrap();
+        let prompts = tmux.dir().join("scheduled-prompts");
+        std::fs::create_dir(&prompts).unwrap();
         std::fs::write(
-            tasks.join("tsk_existing.json"),
+            prompts.join("tsk_existing.json"),
             r#"{"id":"tsk_existing","name":"Existing prompt","prompt":"echo old",
                 "targets":[{"sessionName":"alpha"}],
                 "schedule":{"type":"interval","everyMinutes":10,"timezone":"UTC"},
@@ -42,7 +42,7 @@ fn start() -> Option<Served<Fixture>> {
         )
         .unwrap();
         let config = format!(
-            "[terminals]\nsocket = {:?}\n[scheduled]\ndir = {tasks:?}\n",
+            "[terminals]\nsocket = {:?}\n[scheduled]\ndir = {prompts:?}\n",
             tmux.socket_path()
         );
         let node = Node::start(AREAS, &config).await.expect("a node");
@@ -71,18 +71,18 @@ fn start() -> Option<Served<Fixture>> {
         let code = cli::run("scheduled", &args, &mut Vec::new())
             .await
             .expect("the CLI ran");
-        assert_eq!(code, 0, "the CLI made the task");
+        assert_eq!(code, 0, "the CLI made the prompt");
         let listed = node.call("scheduled_list", json!({})).await.expect("list");
         let id = listed["scheduled_prompts"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|task| task["name"] == "nudge")
+            .find(|prompt| prompt["name"] == "nudge")
             .expect("the CLI scheduled a prompt")["id"]
             .as_str()
             .expect("its id")
             .to_owned();
-        Started::new(node, Fixture { task: id }).then(move || drop(tmux))
+        Started::new(node, Fixture { prompt: id }).then(move || drop(tmux))
     }))
 }
 
@@ -103,7 +103,7 @@ fn cli_call(url: &str, args: &[&str]) -> serde_json::Value {
 }
 
 #[gpui::test]
-fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
+fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     let Some(running) = start() else {
         assert!(
             std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
@@ -111,8 +111,8 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
         );
         return;
     };
-    let (node, task) = (&running.id, &running.task);
-    let selector = format!("task-{node}-{task}");
+    let (node, prompt) = (&running.id, &running.prompt);
+    let selector = format!("prompt-{node}-{prompt}");
     let settings = std::env::temp_dir()
         .join(format!("ahjo-scheduled-page-{}", std::process::id()))
         .join("app.json");
@@ -138,45 +138,48 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     until(cx, "the Scheduled page to show", |cx| {
         shell.read_with(cx, |s, _| s.shown_page()) == Some("scheduled")
     });
-    until(cx, "the task to be listed", |cx| {
+    until(cx, "the prompt to be listed", |cx| {
         cx.debug_bounds(Box::leak(selector.clone().into_boxed_str()))
             .is_some()
     });
 
-    let existing: &'static str = Box::leak(format!("task-{node}-tsk_existing").into_boxed_str());
-    until(cx, "the migrated task to be listed", |cx| {
+    let existing: &'static str = Box::leak(format!("prompt-{node}-tsk_existing").into_boxed_str());
+    until(cx, "the migrated prompt to be listed", |cx| {
         cx.debug_bounds(existing).is_some()
     });
 
-    // Its row selects the task, and the detail names it.
+    // Its row selects the prompt, and the detail names it.
     let at = cx
         .debug_bounds(Box::leak(selector.into_boxed_str()))
         .expect("its card")
         .center();
     cx.simulate_click(at, Modifiers::none());
     until(cx, "the detail to open", |cx| {
-        cx.debug_bounds("task-run").is_some()
+        cx.debug_bounds("prompt-send").is_some()
     });
 
-    let pause = cx.debug_bounds("task-pause-false").unwrap().center();
+    let pause = cx.debug_bounds("prompt-pause-false").unwrap().center();
     cx.simulate_click(pause, Modifiers::none());
     until(cx, "paused notice", |cx| {
-        cx.debug_bounds("scheduled-banner-Task paused.").is_some()
-            && cx.debug_bounds("task-pause-true").is_some()
+        cx.debug_bounds("scheduled-banner-Prompt paused.").is_some()
+            && cx.debug_bounds("prompt-pause-true").is_some()
     });
-    cli_call(&running.url, &["resume", task]);
+    cli_call(&running.url, &["resume", prompt]);
     until(cx, "CLI resume on the open page", |cx| {
-        cx.debug_bounds("task-pause-false").is_some()
-            && cx.debug_bounds("scheduled-banner-Task paused.").is_none()
+        cx.debug_bounds("prompt-pause-false").is_some()
+            && cx.debug_bounds("scheduled-banner-Prompt paused.").is_none()
     });
-    cli_call(&running.url, &["edit", task, "--name", "CLI edited task"]);
+    cli_call(
+        &running.url,
+        &["edit", prompt, "--name", "CLI edited prompt"],
+    );
     until(cx, "CLI edit on the open page", |cx| {
-        cx.debug_bounds("scheduled-task-name-CLI edited task")
+        cx.debug_bounds("scheduled-prompt-name-CLI edited prompt")
             .is_some()
     });
-    let copied = cli_call(&running.url, &["copy", task]);
+    let copied = cli_call(&running.url, &["copy", prompt]);
     let copy = format!(
-        "task-{node}-{}",
+        "prompt-{node}-{}",
         copied["scheduled_prompt"]["id"].as_str().unwrap()
     );
     until(cx, "CLI copy on the open page", |cx| {
@@ -226,15 +229,16 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     until(cx, "beta chosen again", |cx| {
         cx.debug_bounds("chosen-:beta").is_some()
     });
-    let prompt = cx.debug_bounds("scheduled-prompt").unwrap().center();
-    cx.simulate_click(prompt, Modifiers::none());
+    let prompt_field = cx.debug_bounds("scheduled-prompt").unwrap().center();
+    cx.simulate_click(prompt_field, Modifiers::none());
     cx.simulate_input("echo journey-42");
     let every = cx.debug_bounds("mode-Every").unwrap().center();
     cx.simulate_click(every, Modifiers::none());
     let save = cx.debug_bounds("form-save").unwrap().center();
     cx.simulate_click(save, Modifiers::none());
-    until(cx, "the created task notice", |cx| {
-        cx.debug_bounds("scheduled-banner-Task created.").is_some()
+    until(cx, "the created prompt notice", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
+            .is_some()
     });
     let url = running.url.clone();
     let saved = std::thread::spawn(move || {
@@ -243,13 +247,13 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
             let mut output = Vec::new();
             assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
             let list: serde_json::Value = serde_json::from_slice(&output).unwrap();
-            let task = list["scheduled_prompts"]
+            let prompt = list["scheduled_prompts"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|task| task["name"] == "echo journey-42")
-                .expect("created task");
-            let id = task["id"].as_str().unwrap();
+                .find(|prompt| prompt["name"] == "echo journey-42")
+                .expect("created prompt");
+            let id = prompt["id"].as_str().unwrap();
             let args = ["show", id, "--node", &url, "--json"].map(String::from);
             let mut output = Vec::new();
             assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
@@ -269,20 +273,20 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
         let at = cx.debug_bounds(id).expect(id).center();
         cx.simulate_click(at, Modifiers::none());
     };
-    click(cx, "task-run");
-    until(cx, "run delivery shown", |cx| {
+    click(cx, "prompt-send");
+    until(cx, "send delivery shown", |cx| {
         cx.debug_bounds("scheduled-banner-Sent to 2 sessions.")
             .is_some()
     });
-    click(cx, "task-pause-false");
+    click(cx, "prompt-pause-false");
     until(cx, "paused", |cx| {
-        cx.debug_bounds("task-pause-true").is_some()
+        cx.debug_bounds("prompt-pause-true").is_some()
     });
-    click(cx, "task-pause-true");
+    click(cx, "prompt-pause-true");
     until(cx, "resumed", |cx| {
-        cx.debug_bounds("task-pause-false").is_some()
+        cx.debug_bounds("prompt-pause-false").is_some()
     });
-    click(cx, "task-edit");
+    click(cx, "prompt-edit");
     until(cx, "edit form", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
@@ -290,12 +294,13 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("echo edited-42");
     click(cx, "form-save");
-    until(cx, "updated task", |cx| {
-        cx.debug_bounds("scheduled-banner-Task updated.").is_some()
+    until(cx, "updated prompt", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt updated.")
+            .is_some()
     });
     // Duplicate and Delete wait in the head's "…" menu.
-    click(cx, "task-more");
-    until(cx, "the task's menu", |cx| {
+    click(cx, "prompt-more");
+    until(cx, "the prompt's menu", |cx| {
         cx.debug_bounds("menu-row-0").is_some()
     });
     click(cx, "menu-row-0");
@@ -310,8 +315,9 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0 9 * * 1");
     click(cx, "form-save");
-    until(cx, "cron task created", |cx| {
-        cx.debug_bounds("scheduled-banner-Task created.").is_some()
+    until(cx, "cron prompt created", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
+            .is_some()
     });
     let url = running.url.clone();
     let cron = std::thread::spawn(move || {
@@ -328,7 +334,7 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
                     .iter()
                     .find(|t| t["name"] == "echo journey-42 copy")
                     .cloned()
-                    .expect("copied cron task")
+                    .expect("copied cron prompt")
             })
     })
     .join()
@@ -337,36 +343,40 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert!(
         cx.debug_bounds("pane-title-echo journey-42 copy").is_some(),
-        "the copy is the task shown"
+        "the copy is the prompt shown"
     );
-    click(cx, "task-more");
-    until(cx, "the task's menu", |cx| {
+    click(cx, "prompt-more");
+    until(cx, "the prompt's menu", |cx| {
         cx.debug_bounds("menu-row-1").is_some()
     });
-    // The first click on Delete only asks; the task stays.
+    // The first click on Delete only asks; the prompt stays.
     click(cx, "menu-row-1");
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("menu-row-1").is_some(),
         "the menu asks again"
     );
-    assert!(cx.debug_bounds("scheduled-banner-Task deleted.").is_none());
+    assert!(
+        cx.debug_bounds("scheduled-banner-Prompt deleted.")
+            .is_none()
+    );
     click(cx, "menu-row-1");
-    until(cx, "task deleted", |cx| {
-        cx.debug_bounds("scheduled-banner-Task deleted.").is_some()
+    until(cx, "prompt deleted", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt deleted.")
+            .is_some()
     });
 
-    // The keyboard alone. N opens a new task with the caret already in
+    // The keyboard alone. N opens a new prompt with the caret already in
     // its prompt: what is typed lands there, so leaving asks first.
     cx.simulate_keystrokes("n");
-    until(cx, "the new task's form", |cx| {
+    until(cx, "the new prompt's form", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
     cx.simulate_input("typed without a click");
     cx.simulate_keystrokes("escape");
     until(cx, "Esc asks before discarding what was typed", |cx| {
         cx.debug_bounds(
-            "scheduled-banner-This task has unsaved changes. Do the same once more to discard them.",
+            "scheduled-banner-This prompt has unsaved changes. Do the same once more to discard them.",
         )
         .is_some()
     });
@@ -374,9 +384,9 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     until(cx, "Esc again leaves the form", |cx| {
         cx.debug_bounds("scheduled-prompt").is_none()
     });
-    // The arrows walk the list: both tasks known here get their turn.
+    // The arrows walk the list: both prompts known here get their turn.
     let copied_id = copied["scheduled_prompt"]["id"].as_str().unwrap();
-    let first: &'static str = Box::leak(format!("scheduled-chosen-{task}").into_boxed_str());
+    let first: &'static str = Box::leak(format!("scheduled-chosen-{prompt}").into_boxed_str());
     let second: &'static str = Box::leak(format!("scheduled-chosen-{copied_id}").into_boxed_str());
     cx.simulate_keystrokes("home");
     let mut turns = vec![];
@@ -390,10 +400,10 @@ fn the_page_lists_a_task_made_through_the_cli(cx: &mut TestAppContext) {
     }
     assert_eq!(turns.iter().filter(|t| t.0).count(), 1, "{turns:?}");
     assert_eq!(turns.iter().filter(|t| t.1).count(), 1, "{turns:?}");
-    assert!(!turns.contains(&(true, true)), "one task at a time");
-    // Enter edits the chosen task.
+    assert!(!turns.contains(&(true, true)), "one prompt at a time");
+    // Enter edits the chosen prompt.
     cx.simulate_keystrokes("enter");
-    until(cx, "Enter opens the chosen task's form", |cx| {
+    until(cx, "Enter opens the chosen prompt's form", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));

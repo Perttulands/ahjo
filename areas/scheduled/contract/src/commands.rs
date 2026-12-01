@@ -5,14 +5,14 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{RunEntry, Schedule, Task};
+use crate::{Schedule, ScheduledPrompt, SendEntry};
 
-/// List the scheduled prompts and when they run.
+/// List the scheduled prompts and when they send.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduledList {}
 
-/// Show a scheduled prompt in full, with its recent runs and audit.
+/// Show a scheduled prompt in full, with its recent sends and audit.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduledShow {
@@ -93,7 +93,7 @@ pub struct ScheduledResume {
 /// Send a scheduled prompt now, whatever its schedule.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ScheduledRun {
+pub struct ScheduledSend {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
 }
@@ -122,7 +122,7 @@ pub struct ScheduledSummary {
     pub paused: bool,
     /// Why the node is holding the prompt, or an empty string.
     pub held: String,
-    pub next_run: Option<Timestamp>,
+    pub next_send: Option<Timestamp>,
     pub last_status: String,
 }
 
@@ -130,13 +130,13 @@ pub struct ScheduledSummary {
 pub struct ScheduledPromptResult {
     #[schemars(with = "String")]
     pub node: NodeId,
-    pub scheduled_prompt: Task,
+    pub scheduled_prompt: ScheduledPrompt,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct ScheduledRan {
-    pub scheduled_prompt: Task,
-    pub run: RunEntry,
+pub struct ScheduledSent {
+    pub scheduled_prompt: ScheduledPrompt,
+    pub send: SendEntry,
     #[schemars(with = "String")]
     pub node: NodeId,
 }

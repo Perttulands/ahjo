@@ -163,7 +163,7 @@ Where the install lives:
   it with `deploy/ahjo-tunnel.service` and `deploy/ahjo-tunnel.yaml`.
 - Binaries in `~/.local/share/ahjo/bin`; `~/.local/bin/ahjo` links there.
 - State in `~/.config/ahjo`: `config.toml`, `launch.conf`, the node id in
-  `node`, relays, scheduled tasks, agent hooks and work reads, and beside
+  `node`, relays, scheduled prompts, agent hooks and work reads, and beside
   them the tunnel's `tunnel/ahjo.yaml` (a copy of the deploy file) and
   `tunnel.env` (its secrets, never in the repository). A `config.toml` edit
   takes effect at `systemctl --user restart ahjo`.

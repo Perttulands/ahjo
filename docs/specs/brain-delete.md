@@ -16,7 +16,7 @@ them is right:
 - **`brain_write`** only rewrites a page that already exists
   (`Corpus::existing`). It cannot remove one, and blanking the page would
   leave an empty file that `brain check` and search still see.
-- **`swarm_run file_delete`** reaches the corpus, because `/srv` is a Files
+- **`swarm_change file_delete`** reaches the corpus, because `/srv` is a Files
   root. It unlinks the file without staging or committing, so the corpus
   is left with a stray uncommitted deletion that no writer owns, and
   `brain_write` refuses nothing because of it. Nobody is told that a

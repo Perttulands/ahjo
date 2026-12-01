@@ -63,7 +63,7 @@ impl SessionsRunner {
 }
 
 impl SessionsRunner {
-    /// The session tied to its server, as [`ahjo_scheduled_contract::Task::session_ids`] keeps it.
+    /// The session tied to its server, as [`ahjo_scheduled_contract::ScheduledPrompt::session_ids`] keeps it.
     async fn tie(&self, session: &SessionInfo) -> Result<String, String> {
         let server = (self.sessions.server(&session.id).await).map_err(|e| format!("{e:#}"))?;
         Ok(format!(
@@ -89,7 +89,7 @@ impl Runner for SessionsRunner {
             let start = tokio::time::Instant::now();
             let queued = async {
                 let session = self.find(target).await?;
-                // Its name alone does not make a session the task's.
+                // Its name alone does not make a session the prompt's.
                 if let Some(kept) = id
                     && tie(kept, &self.tie(&session).await?) == Tie::Other
                 {

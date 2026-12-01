@@ -28,7 +28,7 @@ async fn start(name: &str, extra: &str) -> Option<(Node, Server)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn schedules_a_prompt_runs_it_now_and_manages_it() {
+async fn schedules_a_prompt_sends_it_now_and_manages_it() {
     let Some((node, tmux)) = start("scheduled", "").await else {
         return;
     };
@@ -48,10 +48,10 @@ async fn schedules_a_prompt_runs_it_now_and_manages_it() {
         "{listed}"
     );
 
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
-    eventually("the prompt ran", || {
+    eventually("the prompt was sent", || {
         capture(&tmux, "alpha")
             .lines()
             .any(|line| line.trim() == "nudged-42")
@@ -78,7 +78,7 @@ async fn schedules_a_prompt_runs_it_now_and_manages_it() {
         .unwrap();
     assert_eq!(copy["scheduled_prompt"]["name"], "nudge (copy)");
     assert_eq!(copy["scheduled_prompt"]["paused"], true);
-    // A task is found by a name no other task has, as list shows it.
+    // A prompt is found by a name no other prompt has, as list shows it.
     let by_name = node
         .call("scheduled_show", json!({ "id": "nudge (copy)" }))
         .await
@@ -102,15 +102,15 @@ async fn schedules_a_prompt_runs_it_now_and_manages_it() {
     node.stop().await;
 }
 
-/// A task made through the CLI is the one the HTTP route lists, and the
+/// A prompt made through the CLI is the one the HTTP route lists, and the
 /// CLI offers the verbs the old binary had.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_cli_and_the_http_route_see_the_same_tasks() {
+async fn the_cli_and_the_http_route_see_the_same_prompts() {
     let Some((node, tmux)) = start("scheduled-cli", "").await else {
         return;
     };
     let url = format!("{}/", node.url());
-    let run = |args: &[&str]| {
+    let call = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let url = url.clone();
         async move {
@@ -121,16 +121,16 @@ async fn the_cli_and_the_http_route_see_the_same_tasks() {
             (code, String::from_utf8(out).unwrap())
         }
     };
-    let (_, verbs) = run(&[]).await;
+    let (_, verbs) = call(&[]).await;
     for verb in [
-        "list", "show", "create", "edit", "copy", "pause", "resume", "run", "delete",
+        "list", "show", "create", "edit", "copy", "pause", "resume", "send", "delete",
     ] {
         assert!(
             verbs.contains(&format!("ahjo scheduled {verb}")),
             "{verb}: {verbs}"
         );
     }
-    let (code, made) = run(&[
+    let (code, made) = call(&[
         "create",
         "--name",
         "cli",
@@ -148,17 +148,17 @@ async fn the_cli_and_the_http_route_see_the_same_tasks() {
     let id = made["scheduled_prompt"]["id"].as_str().unwrap();
 
     let client = NodeClient::new(Some(&url)).unwrap();
-    let (tasks, _) = client
-        .request(Method::GET, "/api/scheduled-tasks", None, None)
+    let (prompts, _) = client
+        .request(Method::GET, "/api/scheduled-prompts", None, None)
         .await
         .unwrap();
-    assert_eq!(tasks["success"], true);
-    assert_eq!(tasks["data"]["tasks"][0]["id"], id);
-    let (code, run_result) = run(&["run", id, "--json"]).await;
-    assert_eq!(code, 0, "{run_result}");
-    let result: Value = serde_json::from_str(&run_result).unwrap();
-    assert_eq!(result["run"]["targets"][0]["status"], "success");
-    eventually("the CLI prompt ran", || {
+    assert_eq!(prompts["success"], true);
+    assert_eq!(prompts["data"]["scheduled_prompts"][0]["id"], id);
+    let (code, send_result) = call(&["send", id, "--json"]).await;
+    assert_eq!(code, 0, "{send_result}");
+    let result: Value = serde_json::from_str(&send_result).unwrap();
+    assert_eq!(result["send"]["targets"][0]["status"], "success");
+    eventually("the CLI prompt was sent", || {
         capture(&tmux, "alpha")
             .lines()
             .any(|line| line.trim() == "cli-journey-42")
@@ -166,22 +166,22 @@ async fn the_cli_and_the_http_route_see_the_same_tasks() {
     })
     .await;
     for verb in ["pause", "resume"] {
-        let (code, answer) = run(&[verb, id, "--json"]).await;
+        let (code, answer) = call(&[verb, id, "--json"]).await;
         assert_eq!(code, 0, "{answer}");
         let answer: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(answer["scheduled_prompt"]["paused"], verb == "pause");
     }
-    let (code, edited) = run(&["edit", id, "--name", "changed", "--json"]).await;
+    let (code, edited) = call(&["edit", id, "--name", "changed", "--json"]).await;
     assert_eq!(code, 0, "{edited}");
     assert_eq!(
         serde_json::from_str::<Value>(&edited).unwrap()["scheduled_prompt"]["name"],
         "changed"
     );
-    let (code, copy) = run(&["copy", id, "--json"]).await;
+    let (code, copy) = call(&["copy", id, "--json"]).await;
     assert_eq!(code, 0, "{copy}");
     let copy: Value = serde_json::from_str(&copy).unwrap();
     assert!(copy["scheduled_prompt"]["id"].as_str().unwrap() != id);
-    let (code, cron) = run(&[
+    let (code, cron) = call(&[
         "create",
         "--name",
         "cron",
@@ -197,15 +197,15 @@ async fn the_cli_and_the_http_route_see_the_same_tasks() {
     assert_eq!(code, 0, "{cron}");
     let cron: Value = serde_json::from_str(&cron).unwrap();
     assert_eq!(cron["scheduled_prompt"]["schedule"]["type"], "cron");
-    for task_id in [
+    for prompt_id in [
         id,
         copy["scheduled_prompt"]["id"].as_str().unwrap(),
         cron["scheduled_prompt"]["id"].as_str().unwrap(),
     ] {
-        let (code, answer) = run(&["delete", task_id, "--json"]).await;
+        let (code, answer) = call(&["delete", prompt_id, "--json"]).await;
         assert_eq!(code, 0, "{answer}");
     }
-    let (code, listed) = run(&["list", "--json"]).await;
+    let (code, listed) = call(&["list", "--json"]).await;
     assert_eq!(code, 0);
     assert!(
         serde_json::from_str::<Value>(&listed).unwrap()["scheduled_prompts"]
@@ -235,12 +235,12 @@ async fn listed_id(node: &Node, name: &str, not: &str) -> String {
     }
 }
 
-/// A task is tied to a session on one tmux server. When the server
+/// A prompt is tied to a session on one tmux server. When the server
 /// restarts, as at a reboot, and the session is made again under its name,
-/// the task follows the name and sends; on that same server, a session
+/// the prompt follows the name and sends; on that same server, a session
 /// that merely took the name later is not typed into.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_task_follows_its_session_across_a_tmux_restart_but_not_to_a_newcomer() {
+async fn a_prompt_follows_its_session_across_a_tmux_restart_but_not_to_a_newcomer() {
     let Some((node, tmux)) = start("sched-restart", "").await else {
         return;
     };
@@ -261,10 +261,10 @@ async fn a_task_follows_its_session_across_a_tmux_restart_but_not_to_a_newcomer(
         tmux.new_session(name, 100, 30);
     }
     let second = listed_id(&node, "ops", &first).await;
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
-    eventually("the prompt ran in the new ops", || {
+    eventually("the prompt was sent into the new ops", || {
         capture(&tmux, "ops")
             .lines()
             .any(|line| line.trim() == "nudged-42")
@@ -275,13 +275,89 @@ async fn a_task_follows_its_session_across_a_tmux_restart_but_not_to_a_newcomer(
     tmux.run(&["kill-session", "-t", "=ops"]);
     tmux.new_session("ops", 100, 30);
     listed_id(&node, "ops", &second).await;
-    let refused = node.call("scheduled_run", json!({ "id": id })).await;
+    let refused = node.call("scheduled_send", json!({ "id": id })).await;
     let why = refused.unwrap_err().message;
     assert!(why.contains("ops is another session"), "{why}");
     assert!(
         !capture(&tmux, "ops").contains("nudged-42"),
         "typed into the newcomer"
     );
+    node.stop().await;
+}
+
+/// A scheduled prompt as a node kept it before its sends were called
+/// that: in `scheduled-tasks`, with `next_run`, `last_run`, `recent_runs`
+/// and audit actions `run-now` and `scheduled-run`.
+const OLDER_PROMPT: &str = r#"{
+  "id": "tsk_kept",
+  "name": "kept",
+  "prompt": "echo kept",
+  "targets": [{"session_name": "alpha"}],
+  "schedule": {"type": "interval", "timezone": "UTC", "every_minutes": 30},
+  "enabled": true,
+  "paused": true,
+  "next_run": "2026-11-30T10:30:00Z",
+  "last_run": "2026-11-30T10:00:01Z",
+  "last_status": "success",
+  "created_at": "2026-11-29T09:00:00Z",
+  "updated_at": "2026-11-30T10:00:01Z",
+  "recent_runs": [{
+    "id": "run_old", "trigger": "manual", "status": "success",
+    "started_at": "2026-11-30T10:00:00Z", "finished_at": "2026-11-30T10:00:01Z",
+    "targets": [{"session_name": "alpha", "status": "success"}]
+  }],
+  "audit": [
+    {"at": "2026-11-30T09:30:00Z", "action": "scheduled-run", "message": "success"},
+    {"at": "2026-11-30T10:00:01Z", "actor": "cli", "action": "run-now", "message": "success"}
+  ]
+}
+"#;
+
+/// A node folder from before scheduled prompts had their name keeps every
+/// prompt: the folder moves to `scheduled-prompts` as the node starts, and
+/// each prompt reads and is saved in today's words with its schedule,
+/// sessions and history.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_nodes_scheduled_prompts_survive_the_upgrade() {
+    let Some(tmux) = Server::start_in("sched-upgrade") else {
+        return;
+    };
+    let dir = ahjo_testkit::fresh_dir("sched-upgrade-node");
+    let old = dir.join("scheduled-tasks");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("tsk_kept.json"), OLDER_PROMPT).unwrap();
+    let config = format!("[terminals]\nsocket = {:?}\n", tmux.socket_path());
+    let node = Node::start_in(dir.clone(), AREAS, &config).await.unwrap();
+    assert!(!old.exists(), "the old folder stayed");
+
+    let shown = node
+        .call("scheduled_show", json!({ "id": "kept" }))
+        .await
+        .unwrap();
+    let kept = &shown["scheduled_prompt"];
+    assert_eq!(kept["prompt"], "echo kept", "{shown}");
+    assert_eq!(kept["targets"][0]["session_name"], "alpha");
+    assert_eq!(kept["schedule"]["every_minutes"], 30);
+    assert_eq!(kept["paused"], true);
+    assert_eq!(kept["next_send"], "2026-11-30T10:30:00Z");
+    assert_eq!(kept["last_send"], "2026-11-30T10:00:01Z");
+    assert_eq!(kept["recent_sends"][0]["id"], "run_old");
+    assert_eq!(kept["recent_sends"][0]["targets"][0]["status"], "success");
+    assert_eq!(kept["audit"][0]["action"], "scheduled-send");
+    assert_eq!(kept["audit"][1]["action"], "send-now");
+
+    let saved = std::fs::read_to_string(dir.join("scheduled-prompts/tsk_kept.json")).unwrap();
+    for older in [
+        "next_run",
+        "last_run",
+        "recent_runs",
+        "run-now",
+        "scheduled-run",
+    ] {
+        assert!(!saved.contains(older), "{older} in {saved}");
+    }
+    let listed = node.call("scheduled_list", json!({})).await.unwrap();
+    assert_eq!(listed["scheduled_prompts"][0]["id"], "tsk_kept", "{listed}");
     node.stop().await;
 }
 
@@ -298,7 +374,7 @@ async fn a_node_with_scheduled_turned_off_has_no_commands_or_route() {
         .unwrap();
     assert_eq!(health["off"], json!(["scheduled"]));
     let refused = client
-        .request(Method::GET, "/api/scheduled-tasks", None, None)
+        .request(Method::GET, "/api/scheduled-prompts", None, None)
         .await
         .unwrap_err();
     assert!(format!("{refused:#}").contains("404"), "{refused:#}");

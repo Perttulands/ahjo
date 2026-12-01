@@ -204,10 +204,10 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   and host tools. A set may also add three tools that exist only in tool sets:
   - `swarm_search` finds any other command by words.
   - `swarm_read` runs a command that reads. It never needs confirming.
-  - `swarm_run` runs a command that changes something. It always needs
+  - `swarm_change` runs a command that changes something. It always needs
     confirming.
 
-  `swarm_read` and `swarm_run` go through the same call and the same `node`
+  `swarm_read` and `swarm_change` go through the same call and the same `node`
   check as `tools/call`. With them, a client carries about a dozen tools'
   schemas and can still reach every command.
 - **One node at a time.** A request names its node with `?node=`, on any route

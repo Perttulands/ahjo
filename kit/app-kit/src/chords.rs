@@ -393,7 +393,7 @@ mod tests {
     fn a_page_key_is_listed_and_left_to_the_page() {
         let mut t = table();
         t.push(Chord::on_page("V", "Layout", |_, _| {}));
-        t.push(Chord::on_page("N", "New task", |_, _| {}));
+        t.push(Chord::on_page("N", "New prompt", |_, _| {}));
         let rows = rows(&t);
         let v = rows.iter().find(|r| r.label == "Layout").unwrap();
         assert_eq!(v.caps, ["V"], "listed with the key the page takes");

@@ -10,7 +10,7 @@ use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_scheduled_contract::{
-    ActionRequest, CHANGED, INTENT, INTENT_VALUE, PATH, Target, Task, WATCH,
+    ActionRequest, CHANGED, INTENT, INTENT_VALUE, PATH, ScheduledPrompt, Target, WATCH,
 };
 use ahjo_terminals_contract::SessionList;
 use gpui::{
@@ -19,7 +19,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::ACTOR;
-use crate::form::{Mode, TaskForm};
+use crate::form::{Mode, PromptForm};
 use crate::state::{Saved, Scheduled, data};
 
 /// How often the countdowns move: CHROTE's.
@@ -43,10 +43,10 @@ enum Field {
     Cron,
 }
 
-/// A session a task may send to, as a node's terminals list it.
+/// A session a prompt may send to, as a node's terminals list it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Session {
-    /// The server's id for it (tmux's `$3`): what a task's target was
+    /// The server's id for it (tmux's `$3`): what a prompt's target was
     /// chosen as.
     pub id: String,
     pub name: String,
@@ -74,9 +74,9 @@ pub struct ScheduledPage {
     ticking: bool,
     /// The keyboard's place while no form is open: the list's keys.
     pub(crate) focus: FocusHandle,
-    /// The list's scroll, so the keys keep the chosen task in view.
+    /// The list's scroll, so the keys keep the chosen prompt in view.
     pub(crate) scroll: ScrollHandle,
-    /// The chosen task moved by a key: the next draw scrolls to it.
+    /// The chosen prompt moved by a key: the next draw scrolls to it.
     pub(crate) reveal: bool,
     /// The week as last worked out, and what it was worked out from.
     pub(crate) week: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::week::Week>)>>,
@@ -92,7 +92,7 @@ impl Page for ScheduledPage {
     const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED];
     const CHANNELS: &'static [u8] = &[WATCH];
 
-    /// The prompt while a task is written, else the list.
+    /// The form while a prompt is written, else the list.
     fn focus(&self, cx: &App) -> Option<FocusHandle> {
         Some(match self.state.form {
             Some(_) => self.fields.prompt.focus_handle(cx),
@@ -131,10 +131,10 @@ impl Page for ScheduledPage {
     fn chords(&self, _: &App) -> Vec<ahjo_app_kit::chords::Chord> {
         let (new, edit) = (self.me.clone(), self.me.clone());
         vec![
-            ahjo_app_kit::chords::Chord::on_page("N", "New scheduled task", move |window, cx| {
-                let _ = new.update(cx, |page, cx| page.new_task(window, cx));
+            ahjo_app_kit::chords::Chord::on_page("N", "New scheduled prompt", move |window, cx| {
+                let _ = new.update(cx, |page, cx| page.new_prompt(window, cx));
             }),
-            ahjo_app_kit::chords::Chord::on_page("Enter", "Edit the task", move |window, cx| {
+            ahjo_app_kit::chords::Chord::on_page("Enter", "Edit the prompt", move |window, cx| {
                 let _ = edit.update(cx, |page, cx| page.edit_shown(window, cx));
             }),
         ]
@@ -232,7 +232,7 @@ impl ScheduledPage {
         .detach();
     }
 
-    /// A change to the node's tasks: it carries the intent header.
+    /// A change to the node's prompts: it carries the intent header.
     fn write(node: &str, method: &'static str, path: &str, body: Option<Value>) -> Request {
         let request =
             Request::new(method, NodeId(node.to_string()), path).header(INTENT, INTENT_VALUE);
@@ -242,7 +242,7 @@ impl ScheduledPage {
         }
     }
 
-    /// Reads every live node's tasks (the page opened).
+    /// Reads every live node's prompts (the page opened).
     pub(crate) fn read_all(&mut self, cx: &mut Context<Self>) {
         for node in self.host.nodes(cx) {
             self.read(node.id.as_str(), cx);
@@ -250,7 +250,7 @@ impl ScheduledPage {
         self.tick(cx);
     }
 
-    /// The sessions on `node` a task may send to, by name.
+    /// The sessions on `node` a prompt may send to, by name.
     pub(crate) fn sessions_on(&self, node: &str, cx: &App) -> Vec<Session> {
         let Some(list) = &self.sessions else {
             return vec![];
@@ -270,7 +270,7 @@ impl ScheduledPage {
         sessions
     }
 
-    /// Reads one node's tasks, once.
+    /// Reads one node's prompts, once.
     pub(crate) fn read(&mut self, node: &str, cx: &mut Context<Self>) {
         let n = self.state.nodes.entry(node.to_string()).or_default();
         if n.reading {
@@ -290,7 +290,7 @@ impl ScheduledPage {
                 }
                 let before = page
                     .state
-                    .selected_task()
+                    .selected_prompt()
                     .map(|(n, t)| (n.to_string(), t.clone()));
                 page.state
                     .nodes
@@ -299,7 +299,7 @@ impl ScheduledPage {
                     .listed(status, &body);
                 let after = page
                     .state
-                    .selected_task()
+                    .selected_prompt()
                     .map(|(n, t)| (n.to_string(), t.clone()));
                 if before != after && status == 200 {
                     page.state.notice = None;
@@ -355,7 +355,7 @@ impl ScheduledPage {
     }
 
     /// Opens the form with the keyboard in its prompt.
-    pub(crate) fn open(&mut self, form: TaskForm, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open(&mut self, form: PromptForm, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.open(form, now_ms()) {
             self.fill(cx);
             field::focus(&self.fields.prompt, window, cx);
@@ -400,7 +400,7 @@ impl ScheduledPage {
         }
     }
 
-    /// The list's keys: the arrows, Home and End choose a task, Enter
+    /// The list's keys: the arrows, Home and End choose a prompt, Enter
     /// edits it, N starts a new one; Esc leaves the form.
     pub(crate) fn key(
         &mut self,
@@ -420,7 +420,7 @@ impl ScheduledPage {
         } else {
             let order = self.order(cx);
             let at = self
-                .shown_task()
+                .shown_prompt()
                 .and_then(|(n, t)| order.iter().position(|(on, id)| on == n && *id == t.id));
             let to = match key {
                 "down" => at.map_or(0, |i| i + 1),
@@ -434,7 +434,7 @@ impl ScheduledPage {
                     return;
                 }
                 "n" => {
-                    self.new_task(window, cx);
+                    self.new_prompt(window, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -454,19 +454,19 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Edit opens on the task on show; whether there was one.
+    /// Edit opens on the prompt on show; whether there was one.
     pub(crate) fn edit_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((node, task)) = self.shown_task() else {
+        let Some((node, prompt)) = self.shown_prompt() else {
             return false;
         };
-        let form = TaskForm::edit(node, task);
+        let form = PromptForm::edit(node, prompt);
         self.open(form, window, cx);
         true
     }
 
-    /// New task: on the node of the selected task, or the first live node
+    /// New prompt: on the node of the selected prompt, or the first live node
     /// (the serving node's).
-    pub(crate) fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let node = self
             .state
             .selected
@@ -479,11 +479,11 @@ impl ScheduledPage {
                     .map(|n| n.id.as_str().to_string())
             })
             .unwrap_or_default();
-        self.open(TaskForm::new(&node, vec![]), window, cx);
+        self.open(PromptForm::new(&node, vec![]), window, cx);
     }
 
     /// Adds or removes a session as a target. A session of another node
-    /// moves a new task there, with its sessions; an edited task stays on
+    /// moves a new prompt there, with its sessions; an edited prompt stays on
     /// its node.
     pub(crate) fn pick(&mut self, node: &str, target: &Target, cx: &mut Context<Self>) {
         let target = target.clone();
@@ -494,7 +494,7 @@ impl ScheduledPage {
             if form.id.is_some() {
                 let place = self.place_name(&form.node.clone(), cx);
                 self.state.notice = Some(format!(
-                    "This task runs on {place}; its sessions are there."
+                    "This prompt is kept on {place}; its sessions are there."
                 ));
                 cx.notify();
                 return;
@@ -507,7 +507,7 @@ impl ScheduledPage {
             if moved {
                 let place = self.place_name(node, cx);
                 self.state.notice = Some(format!(
-                    "A task sends into one place's sessions: now {place}."
+                    "A prompt sends into one place's sessions: now {place}."
                 ));
             }
             cx.notify();
@@ -543,14 +543,17 @@ impl ScheduledPage {
                     Ok(saved) => {
                         sc.notice = Some(
                             if form.id.is_some() {
-                                "Task updated."
+                                "Prompt updated."
                             } else {
-                                "Task created."
+                                "Prompt scheduled."
                             }
                             .into(),
                         );
-                        sc.selected = Some((node.clone(), saved.task.id.clone()));
-                        sc.nodes.entry(node.clone()).or_default().put(saved.task);
+                        sc.selected = Some((node.clone(), saved.scheduled_prompt.id.clone()));
+                        sc.nodes
+                            .entry(node.clone())
+                            .or_default()
+                            .put(saved.scheduled_prompt);
                         sc.form = None;
                         sc.dirty = false;
                         page.read(&node, cx);
@@ -564,18 +567,18 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Pause, resume or run now.
+    /// Pause, resume or send now.
     pub(crate) fn act(
         &mut self,
         node: &str,
-        task: &Task,
+        prompt: &ScheduledPrompt,
         action: &'static str,
         cx: &mut Context<Self>,
     ) {
         self.state.busy = true;
         self.state.error = None;
-        let path = format!("{PATH}/{}/{action}", task.id);
-        let (at, targets) = (node.to_string(), task.targets.len());
+        let path = format!("{PATH}/{}/{action}", prompt.id);
+        let (at, targets) = (node.to_string(), prompt.targets.len());
         let action_request = serde_json::to_value(ActionRequest {
             updated_by: ACTOR.into(),
         })
@@ -588,18 +591,21 @@ impl ScheduledPage {
                 sc.busy = false;
                 match data::<Saved>(status, &body) {
                     Ok(saved) => {
-                        sc.notice = Some(match (action, &saved.run) {
-                            ("run-now", Some(run)) => Scheduled::sent_words(run, targets),
-                            ("pause", _) => "Task paused.".into(),
-                            _ => "Task resumed.".into(),
+                        sc.notice = Some(match (action, &saved.send) {
+                            ("send-now", Some(send)) => Scheduled::sent_words(send, targets),
+                            ("pause", _) => "Prompt paused.".into(),
+                            _ => "Prompt resumed.".into(),
                         });
-                        sc.nodes.entry(at.clone()).or_default().put(saved.task);
+                        sc.nodes
+                            .entry(at.clone())
+                            .or_default()
+                            .put(saved.scheduled_prompt);
                         page.read(&at, cx);
                     }
-                    // Why it is held is said beside the task (the hold is
+                    // Why it is held is said beside the prompt (the hold is
                     // announced, so it reads again): not twice.
                     Err(e) if e.starts_with(ahjo_scheduled_contract::HELD) => {
-                        sc.error = Some("Nothing was sent: the task is held.".into());
+                        sc.error = Some("Nothing was sent: the prompt is held.".into());
                     }
                     Err(e) => sc.error = Some(e),
                 }
@@ -610,7 +616,7 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Deletes the task; the menu that offers it has asked twice.
+    /// Deletes the prompt; the menu that offers it has asked twice.
     pub(crate) fn delete(&mut self, node: &str, id: &str, cx: &mut Context<Self>) {
         if self.state.busy {
             return;
@@ -625,7 +631,7 @@ impl ScheduledPage {
                 sc.busy = false;
                 match data::<Value>(status, &body) {
                     Ok(_) => {
-                        sc.notice = Some("Task deleted.".into());
+                        sc.notice = Some("Prompt deleted.".into());
                         if sc.form.as_ref().and_then(|f| f.id.as_deref()) == Some(gone.as_str()) {
                             sc.form = None;
                             sc.dirty = false;

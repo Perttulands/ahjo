@@ -183,7 +183,7 @@ before it is sent.
   them, its gates and its loops. The page also shows the relay's notes and
   what has changed in it. A run shows on the same board, with a way to talk to
   the run's agents.
-- **Scheduled**: what will run when, and how the last run went.
+- **Scheduled**: what is sent when, and how the last send went.
 - **Host**: whether this machine is all right now.
 - **Settings**: every setting, explained plainly and changed where it is shown.
 

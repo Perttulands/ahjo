@@ -44,7 +44,7 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 ## scheduled
 
-`ahjo scheduled copy`, `ahjo scheduled create`, `ahjo scheduled delete`, `ahjo scheduled edit`, `ahjo scheduled list`, `ahjo scheduled pause`, `ahjo scheduled resume`, `ahjo scheduled run`, `ahjo scheduled show`.
+`ahjo scheduled copy`, `ahjo scheduled create`, `ahjo scheduled delete`, `ahjo scheduled edit`, `ahjo scheduled list`, `ahjo scheduled pause`, `ahjo scheduled resume`, `ahjo scheduled send`, `ahjo scheduled show`.
 
 ## service
 

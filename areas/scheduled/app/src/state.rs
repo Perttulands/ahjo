@@ -1,21 +1,21 @@
-//! Scheduled tasks as each node keeps them (`/api/scheduled-tasks`): what
+//! Scheduled prompts as each node keeps them (`/api/scheduled-prompts`): what
 //! the page has read, selected and is editing. A form that has changed is
 //! left only by asking twice within three seconds, as CHROTE's.
 
 use std::collections::BTreeMap;
 
-use ahjo_scheduled_contract::{Envelope, RunEntry, SUCCESS, Task};
+use ahjo_scheduled_contract::{Envelope, SUCCESS, ScheduledPrompt, SendEntry};
 use serde::Deserialize;
 
-use crate::form::TaskForm;
+use crate::form::PromptForm;
 
 /// How long a second ask to discard is taken as meaning it.
 pub const CONFIRM_MS: u64 = 3_000;
 
-/// One node's tasks as last read.
+/// One node's prompts as last read.
 #[derive(Default)]
-pub struct NodeTasks {
-    pub list: Option<Vec<Task>>,
+pub struct NodePrompts {
+    pub list: Option<Vec<ScheduledPrompt>>,
     pub error: Option<String>,
     pub reading: bool,
     /// An invalidation arrived while the current read was in flight.
@@ -24,10 +24,10 @@ pub struct NodeTasks {
 
 #[derive(Default)]
 pub struct Scheduled {
-    pub nodes: BTreeMap<String, NodeTasks>,
-    /// (node, task id).
+    pub nodes: BTreeMap<String, NodePrompts>,
+    /// (node, prompt id).
     pub selected: Option<(String, String)>,
-    pub form: Option<TaskForm>,
+    pub form: Option<PromptForm>,
     pub dirty: bool,
     /// When a discard was asked for once, Unix ms.
     pub discard_armed: Option<u64>,
@@ -37,14 +37,14 @@ pub struct Scheduled {
 }
 
 #[derive(Deserialize)]
-struct Tasks {
-    tasks: Vec<Task>,
+struct Prompts {
+    scheduled_prompts: Vec<ScheduledPrompt>,
 }
 
 #[derive(Deserialize)]
 pub struct Saved {
-    pub task: Task,
-    pub run: Option<RunEntry>,
+    pub scheduled_prompt: ScheduledPrompt,
+    pub send: Option<SendEntry>,
 }
 
 /// The data of a CHROTE envelope, or the error's words.
@@ -67,30 +67,30 @@ pub fn data<T: serde::de::DeserializeOwned>(status: u16, body: &[u8]) -> Result<
     }
 }
 
-impl NodeTasks {
+impl NodePrompts {
     pub fn listed(&mut self, status: u16, body: &[u8]) {
         self.reading = false;
-        match data::<Tasks>(status, body) {
+        match data::<Prompts>(status, body) {
             Ok(t) => {
-                self.list = Some(t.tasks);
+                self.list = Some(t.scheduled_prompts);
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
         }
     }
 
-    /// A task the node answered with replaces its row, or joins the list.
-    pub fn put(&mut self, task: Task) {
+    /// A prompt the node answered with replaces its row, or joins the list.
+    pub fn put(&mut self, prompt: ScheduledPrompt) {
         let list = self.list.get_or_insert_default();
-        match list.iter_mut().find(|t| t.id == task.id) {
-            Some(row) => *row = task,
-            None => list.push(task),
+        match list.iter_mut().find(|t| t.id == prompt.id) {
+            Some(row) => *row = prompt,
+            None => list.push(prompt),
         }
     }
 }
 
 impl Scheduled {
-    pub fn task(&self, node: &str, id: &str) -> Option<&Task> {
+    pub fn prompt(&self, node: &str, id: &str) -> Option<&ScheduledPrompt> {
         self.nodes
             .get(node)?
             .list
@@ -99,9 +99,9 @@ impl Scheduled {
             .find(|t| t.id == id)
     }
 
-    pub fn selected_task(&self) -> Option<(&str, &Task)> {
+    pub fn selected_prompt(&self) -> Option<(&str, &ScheduledPrompt)> {
         let (node, id) = self.selected.as_ref()?;
-        Some((node.as_str(), self.task(node, id)?))
+        Some((node.as_str(), self.prompt(node, id)?))
     }
 
     /// Whether the form may be left now. A changed form asks first: the
@@ -119,11 +119,11 @@ impl Scheduled {
         }
         self.discard_armed = Some(now);
         self.notice =
-            Some("This task has unsaved changes. Do the same once more to discard them.".into());
+            Some("This prompt has unsaved changes. Do the same once more to discard them.".into());
         false
     }
 
-    pub fn open(&mut self, form: TaskForm, now: u64) -> bool {
+    pub fn open(&mut self, form: PromptForm, now: u64) -> bool {
         if !self.may_leave(now) {
             return false;
         }
@@ -141,7 +141,7 @@ impl Scheduled {
         }
     }
 
-    pub fn change(&mut self, f: impl FnOnce(&mut TaskForm)) {
+    pub fn change(&mut self, f: impl FnOnce(&mut PromptForm)) {
         if let Some(form) = &mut self.form {
             f(form);
             self.dirty = true;
@@ -149,24 +149,24 @@ impl Scheduled {
         }
     }
 
-    /// The words after a Run now, CHROTE's.
-    pub fn sent_words(run: &RunEntry, targets: usize) -> String {
-        let total = if run.targets.is_empty() {
+    /// The words after a Send now, CHROTE's.
+    pub fn sent_words(send: &SendEntry, targets: usize) -> String {
+        let total = if send.targets.is_empty() {
             targets
         } else {
-            run.targets.len()
+            send.targets.len()
         };
-        let delivered = run.targets.iter().filter(|t| t.status == SUCCESS).count();
-        if run.status == SUCCESS {
+        let delivered = send.targets.iter().filter(|t| t.status == SUCCESS).count();
+        if send.status == SUCCESS {
             format!(
                 "Sent to {total} {}.",
                 if total == 1 { "session" } else { "sessions" }
             )
         } else {
-            let why = if run.message.is_empty() {
+            let why = if send.message.is_empty() {
                 "delivery failed"
             } else {
-                &run.message
+                &send.message
             };
             format!("Sent to {delivered} of {total}: {why}")
         }
@@ -176,31 +176,31 @@ impl Scheduled {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::form::TaskForm;
+    use crate::form::PromptForm;
 
     #[test]
     fn a_changed_form_is_left_only_when_asked_twice() {
         let mut s = Scheduled::default();
-        assert!(s.open(TaskForm::new("n", vec![]), 0));
+        assert!(s.open(PromptForm::new("n", vec![]), 0));
         s.change(|f| f.prompt = "x".into());
-        assert!(!s.open(TaskForm::new("n", vec![]), 1_000));
+        assert!(!s.open(PromptForm::new("n", vec![]), 1_000));
         assert!(s.notice.as_deref().unwrap().contains("once more"));
-        assert!(s.open(TaskForm::new("n", vec![]), 2_000), "asked twice");
+        assert!(s.open(PromptForm::new("n", vec![]), 2_000), "asked twice");
         s.change(|f| f.prompt = "y".into());
-        assert!(!s.open(TaskForm::new("n", vec![]), 10_000));
-        assert!(!s.open(TaskForm::new("n", vec![]), 14_000), "too late");
+        assert!(!s.open(PromptForm::new("n", vec![]), 10_000));
+        assert!(!s.open(PromptForm::new("n", vec![]), 14_000), "too late");
     }
 
     #[test]
     fn envelopes_give_their_data_or_the_errors_words() {
         let refused =
-            br#"{"success":false,"error":{"code":"BAD_REQUEST","message":"invalid scheduled task: prompt is required"},"timestamp":"x"}"#;
+            br#"{"success":false,"error":{"code":"BAD_REQUEST","message":"invalid scheduled prompt: prompt is required"},"timestamp":"x"}"#;
         assert_eq!(
-            data::<Tasks>(400, refused).err().as_deref(),
-            Some("invalid scheduled task: prompt is required")
+            data::<Prompts>(400, refused).err().as_deref(),
+            Some("invalid scheduled prompt: prompt is required")
         );
-        let mut n = NodeTasks::default();
-        n.listed(200, br#"{"success":true,"data":{"tasks":[{"id":"tsk_1","name":"a","prompt":"p","targets":[{"session_name":"ops"}],"schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},"enabled":true,"paused":false,"next_run":"2026-06-27T14:05:00Z","created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}]},"timestamp":"x"}"#);
+        let mut n = NodePrompts::default();
+        n.listed(200, br#"{"success":true,"data":{"scheduled_prompts":[{"id":"tsk_1","name":"a","prompt":"p","targets":[{"session_name":"ops"}],"schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},"enabled":true,"paused":false,"next_send":"2026-06-27T14:05:00Z","created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}]},"timestamp":"x"}"#);
         assert_eq!(n.list.as_ref().unwrap()[0].targets[0].session_name, "ops");
     }
 }

@@ -1,11 +1,11 @@
-//! The Scheduled page: what will run when, and how the last run went. The
-//! tasks soonest first in the list; beside them the week across every task
-//! (each one's runs over the last day and the next seven, and which two
-//! reach one session close together) over the chosen task (Edit, Run now,
+//! The Scheduled page: what is sent when, and how the last send went. The
+//! prompts soonest first in the list; beside them the week across every prompt
+//! (each one's sends over the last day and the next seven, and which two
+//! reach one session close together) over the chosen prompt (Edit, Send now,
 //! Pause or Resume, Duplicate, Delete asked twice), or the form (Prompt,
-//! Send to, When, Name). Each node keeps its own tasks and sends
-//! them into its own sessions, so a task's sessions are all on one node,
-//! and the list names the device only when tasks stand on more than one.
+//! Send to, When, Name). Each node keeps its own prompts and sends
+//! them into its own sessions, so a prompt's sessions are all on one node,
+//! and the list names the device only when prompts stand on more than one.
 //!
 //! Read when shown, after a node's change event and once for a node that
 //! comes into reach (no timer reads the store); countdowns tick every 30 s.

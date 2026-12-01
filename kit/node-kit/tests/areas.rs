@@ -853,7 +853,7 @@ const CLOCK_LISTED: Listing = listed("clock", &[], &["clock_read", "clock_reset"
 /// A set for a client that wants the clock and to reach the rest.
 const HOME: ToolSet = ToolSet {
     name: "home",
-    tools: &["clock_read", "swarm_search", "swarm_read", "swarm_run"],
+    tools: &["clock_read", "swarm_search", "swarm_read", "swarm_change"],
     instructions: "The home: read the clock, find the rest.",
 };
 
@@ -906,7 +906,7 @@ async fn every_tool_is_annotated_from_its_commands_effect() {
 
 /// A tool set is an MCP server of chosen commands from any area, with
 /// tools of its own that find and run every other command, each only for
-/// what it is: a read through `swarm_read`, a change through `swarm_run`.
+/// what it is: a read through `swarm_read`, a change through `swarm_change`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
     let node = start_with(&[LIGHTS_LISTED, CLOCK_LISTED], &[HOME], "")
@@ -917,12 +917,12 @@ async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         tool_names(&body),
-        ["clock_read", "swarm_search", "swarm_read", "swarm_run"]
+        ["clock_read", "swarm_search", "swarm_read", "swarm_change"]
     );
     let answer: Value = serde_json::from_str(&body).unwrap();
     let annotations = |at: usize| answer["result"]["tools"][at]["annotations"].clone();
     assert_eq!(annotations(2)["readOnlyHint"], true, "swarm_read");
-    assert_eq!(annotations(3)["destructiveHint"], true, "swarm_run");
+    assert_eq!(annotations(3)["destructiveHint"], true, "swarm_change");
     let (_, every) = rpc(&node, "/mcp", list.clone()).await;
     assert!(
         !tool_names(&every).iter().any(|t| t.starts_with("swarm_")),
@@ -949,7 +949,7 @@ async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
     });
     let (_, body) = rpc(&node, "/mcp/home", call).await;
     assert!(
-        body.contains("Unknown tool: clock_reset; run it here with swarm_read or swarm_run"),
+        body.contains("Unknown tool: clock_reset; run it here with swarm_read or swarm_change"),
         "{body}"
     );
 
@@ -963,7 +963,7 @@ async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
     .await
     .unwrap();
     assert_eq!(found["commands"][0]["name"], "clock_reset", "{found}");
-    assert_eq!(found["commands"][0]["run_with"], "swarm_run");
+    assert_eq!(found["commands"][0]["run_with"], "swarm_change");
 
     // A read runs as a read, a change as a change, never the other way.
     let read = async |tool: &str, command: &str, arguments: Value| {
@@ -988,24 +988,29 @@ async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
         Err("not_read_only".into())
     );
     assert_eq!(
-        read("swarm_run", "clock_read", json!({})).await,
+        read("swarm_change", "clock_read", json!({})).await,
         Err("read_only".into())
     );
     assert_eq!(
-        read("swarm_run", "lights_switch", json!({ "level": 2 })).await,
+        read("swarm_change", "lights_switch", json!({ "level": 2 })).await,
         Ok(json!({ "level": 2 }))
     );
     // The command's own checks and the node's still hold.
     assert_eq!(
-        read("swarm_run", "lights_switch", json!({})).await,
+        read("swarm_change", "lights_switch", json!({})).await,
         Err("no_level".into())
     );
     assert_eq!(
-        read("swarm_run", "clock_reset", json!({ "node": "elsewhere" })).await,
+        read(
+            "swarm_change",
+            "clock_reset",
+            json!({ "node": "elsewhere" })
+        )
+        .await,
         Err("unknown_node".into())
     );
     assert_eq!(
-        read("swarm_run", "config_show", json!({})).await,
+        read("swarm_change", "config_show", json!({})).await,
         Err("read_only".into()),
         "the node's own commands are reached too"
     );
@@ -1060,7 +1065,7 @@ async fn a_tool_set_naming_what_is_not_there_refuses_to_start() {
     let (_, body) = rpc(&node, "/mcp/home", list).await;
     assert_eq!(
         tool_names(&body),
-        ["swarm_search", "swarm_read", "swarm_run"]
+        ["swarm_search", "swarm_read", "swarm_change"]
     );
     assert_eq!(
         called(

@@ -17,7 +17,7 @@ fn answer(name: &str) -> Value {
             json!({"item": {"id": "work-1", "title": "Fix it", "children": [{"id": "work-2", "status": "open"}]}, "warning": null})
         }
         "scheduled_list" => {
-            json!({"scheduled_prompts": [{"id": "task-1", "next_run": "2026-11-12T12:00:00Z", "sessions": ["worker"], "schedule": {"type": "interval", "every_minutes": 15}, "paused": false}]})
+            json!({"scheduled_prompts": [{"id": "tsk_1", "next_send": "2026-11-12T12:00:00Z", "sessions": ["worker"], "schedule": {"type": "interval", "every_minutes": 15}, "paused": false}]})
         }
         "session_launch" => {
             json!({"node": "n1", "session": "worker", "warning": null, "pane": 3})
@@ -93,7 +93,7 @@ async fn plain_cli_formats_nested_responses_and_json_stays_the_same() {
             assert_eq!(plain, "session: worker\npane: 3\n", "in the node's order");
         }
         if name == "scheduled_list" {
-            assert!(plain.contains("next_run=2026-11-12T12:00:00Z"), "{plain}");
+            assert!(plain.contains("next_send=2026-11-12T12:00:00Z"), "{plain}");
         }
         assert!(
             !plain.contains('{') && !plain.contains("null"),

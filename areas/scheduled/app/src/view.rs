@@ -1,6 +1,6 @@
-//! Drawing the page on the kit's skeleton: the tasks in the list, soonest
-//! first, and beside them the chosen task (when it runs, where it sends,
-//! how its last run went) or the form.
+//! Drawing the page on the kit's skeleton: the prompts in the list, soonest
+//! first, and beside them the chosen prompt (when it sends, where to,
+//! how its last send went) or the form.
 
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::hub::now_ms;
@@ -9,19 +9,19 @@ use ahjo_app_kit::theme::{Theme, size, theme};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_core::NodeId;
-use ahjo_scheduled_contract::{SUCCESS, Target, Task};
+use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, Target};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div,
     prelude::*, px,
 };
 use jiff::Timestamp;
 
-use crate::form::{self, MODES, Mode, ScheduleForm, TaskForm, WEEKDAYS};
+use crate::form::{self, MODES, Mode, PromptForm, ScheduleForm, WEEKDAYS};
 use crate::page::ScheduledPage;
 use crate::tokens::*;
 
-/// Recent runs: when, what started it, how it went.
-const RUNS: [Col; 3] = [
+/// Recent sends: when, what started it, how it went.
+const SENDS: [Col; 3] = [
     Col::fixed("When", RUN_WHEN_W),
     Col::fixed("By", RUN_BY_W),
     Col::fill("Result"),
@@ -32,19 +32,19 @@ impl Render for ScheduledPage {
         let t = theme(cx).clone();
         self.keys_to_list(window, cx);
         let shown = self
-            .shown_task()
-            .map(|(n, task)| (n.to_string(), task.clone()));
-        // With no task, the empty detail's New task is the one way in.
+            .shown_prompt()
+            .map(|(n, prompt)| (n.to_string(), prompt.clone()));
+        // With no prompt, the empty detail's New prompt is the one way in.
         let list_head = pane::list_head(&t, None).children(shown.is_some().then(|| {
             pane::act(&t, "scheduled-new", "New")
                 .debug_selector(|| "scheduled-new".into())
-                .tooltip(kit::tip("New task (N)"))
-                .on_click(cx.listener(|page, _, window, cx| page.new_task(window, cx)))
+                .tooltip(kit::tip("New prompt (N)"))
+                .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)))
         }));
         let chosen = shown
             .as_ref()
-            .map(|(n, task)| (n.as_str(), task.id.as_str()));
-        // Each row says when, how often and how the last run went: the
+            .map(|(n, prompt)| (n.as_str(), prompt.id.as_str()));
+        // Each row says when, how often and how the last send went: the
         // wide list, so the names have room.
         let (rows, chosen_at) = self.list(&t, chosen, cx);
         if std::mem::take(&mut self.reveal)
@@ -56,22 +56,22 @@ impl Render for ScheduledPage {
         let list = pane::list_wide_frame(&t, list_head, rows);
         let detail = if self.state.form.is_some() {
             self.form(&t, cx)
-        } else if let Some((node, task)) = &shown {
-            self.detail(&t, node, task, cx)
+        } else if let Some((node, prompt)) = &shown {
+            self.detail(&t, node, prompt, cx)
         } else {
             // Nothing can be scheduled where no node answers: no form
             // that could not be saved is offered.
             let apart = self.host.nodes(cx).is_empty();
             let words = if self.reading() {
-                "Reading scheduled tasks…"
+                "Reading scheduled prompts…"
             } else if apart {
                 "Not connected to the node."
             } else {
-                "Nothing scheduled. A task sends a prompt to your sessions on a timetable."
+                "Nothing scheduled. A scheduled prompt is sent to your sessions on a timetable."
             };
             let action = (!self.reading() && !apart).then(|| {
-                kit::button(&t, "scheduled-empty-new", "New task", Kind::Primary)
-                    .on_click(cx.listener(|page, _, window, cx| page.new_task(window, cx)))
+                kit::button(&t, "scheduled-empty-new", "New prompt", Kind::Primary)
+                    .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)))
                     .into_any_element()
             });
             pane::detail(
@@ -114,36 +114,46 @@ impl ScheduledPage {
             .any(|n| n.reading && n.list.is_none())
     }
 
-    /// Every node's tasks in the list's order: the live ones soonest
+    /// Every node's prompts in the list's order: the live ones soonest
     /// first, then the paused and the disabled by name.
-    pub(crate) fn ordered(&self) -> Vec<(&str, &Task)> {
-        let mut all: Vec<(&str, &Task)> = self
+    pub(crate) fn ordered(&self) -> Vec<(&str, &ScheduledPrompt)> {
+        let mut all: Vec<(&str, &ScheduledPrompt)> = self
             .state
             .nodes
             .iter()
-            .flat_map(|(n, s)| s.list.iter().flatten().map(move |task| (n.as_str(), task)))
+            .flat_map(|(n, s)| {
+                s.list
+                    .iter()
+                    .flatten()
+                    .map(move |prompt| (n.as_str(), prompt))
+            })
             .collect();
         all.sort_by(|(_, a), (_, b)| {
-            (!a.live(), a.live().then_some(a.next_run).flatten(), &a.name).cmp(&(
-                !b.live(),
-                b.live().then_some(b.next_run).flatten(),
-                &b.name,
-            ))
+            (
+                !a.live(),
+                a.live().then_some(a.next_send).flatten(),
+                &a.name,
+            )
+                .cmp(&(
+                    !b.live(),
+                    b.live().then_some(b.next_send).flatten(),
+                    &b.name,
+                ))
         });
         all
     }
 
-    /// The task the detail shows: the one chosen, or else the first.
-    pub(crate) fn shown_task(&self) -> Option<(&str, &Task)> {
+    /// The prompt the detail shows: the one chosen, or else the first.
+    pub(crate) fn shown_prompt(&self) -> Option<(&str, &ScheduledPrompt)> {
         self.state
-            .selected_task()
+            .selected_prompt()
             .or_else(|| self.ordered().into_iter().next())
     }
 
-    /// The tasks as the list shows them, top to bottom: grouped by device
-    /// where more than one has tasks (and then whether they are), else in
+    /// The prompts as the list shows them, top to bottom: grouped by device
+    /// where more than one has prompts (and then whether they are), else in
     /// the one order.
-    fn listed(&self, cx: &App) -> (Vec<(&str, &Task)>, bool) {
+    fn listed(&self, cx: &App) -> (Vec<(&str, &ScheduledPrompt)>, bool) {
         let ordered = self.ordered();
         let several = ordered
             .iter()
@@ -158,7 +168,7 @@ impl ScheduledPage {
         (out, true)
     }
 
-    /// The listed tasks by (node, id), for the keys.
+    /// The listed prompts by (node, id), for the keys.
     pub(crate) fn order(&self, cx: &App) -> Vec<(String, String)> {
         let (rows, _) = self.listed(cx);
         rows.into_iter()
@@ -196,10 +206,10 @@ impl ScheduledPage {
                 count += 1;
             }
         }
-        // A device's label only where there are tasks on more than one.
+        // A device's label only where there are prompts on more than one.
         let (rows, several) = self.listed(cx);
         let mut under: Option<&str> = None;
-        for (n, task) in rows {
+        for (n, prompt) in rows {
             if several && under != Some(n) {
                 under = Some(n);
                 if let Some(node) = nodes.iter().find(|x| x.id.as_str() == n) {
@@ -213,10 +223,10 @@ impl ScheduledPage {
                     count += 1;
                 }
             }
-            if chosen == Some((n, task.id.as_str())) {
+            if chosen == Some((n, prompt.id.as_str())) {
                 chosen_at = Some(count);
             }
-            out = out.child(self.row(t, n, task, chosen, now, cx));
+            out = out.child(self.row(t, n, prompt, chosen, now, cx));
             count += 1;
         }
         (out, chosen_at)
@@ -226,36 +236,36 @@ impl ScheduledPage {
         &self,
         t: &Theme,
         node: &str,
-        task: &Task,
+        prompt: &ScheduledPrompt,
         chosen: Option<(&str, &str)>,
         now: Timestamp,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The row of the task being edited stays marked; a new task has none.
+        // The row of the prompt being edited stays marked; a new prompt has none.
         let on = match &self.state.form {
-            None => chosen == Some((node, task.id.as_str())),
-            Some(f) => f.node == node && f.id.as_deref() == Some(task.id.as_str()),
+            None => chosen == Some((node, prompt.id.as_str())),
+            Some(f) => f.node == node && f.id.as_deref() == Some(prompt.id.as_str()),
         };
-        // When it runs next, or why it will not.
-        let (next, next_colour) = if !task.held.is_empty() {
+        // When it sends next, or why it will not.
+        let (next, next_colour) = if !prompt.held.is_empty() {
             ("held".to_string(), Some(t.error))
-        } else if task.paused {
+        } else if prompt.paused {
             ("paused".to_string(), None)
-        } else if !task.enabled {
+        } else if !prompt.enabled {
             ("off".to_string(), None)
         } else {
-            (form::countdown(task.next_run, now), None)
+            (form::countdown(prompt.next_send, now), None)
         };
-        // How the last run went: its mark, and since when.
-        let failed = !task.last_status.is_empty() && task.last_status != SUCCESS;
-        let (mark, last, last_colour) = match task.last_run {
-            None => (None, "never run".to_string(), t.dim),
+        // How the last send went: its mark, and since when.
+        let failed = !prompt.last_status.is_empty() && prompt.last_status != SUCCESS;
+        let (mark, last, last_colour) = match prompt.last_send {
+            None => (None, "never sent".to_string(), t.dim),
             Some(at) if failed => (
                 Some(t.error),
                 format!("failed {}", form::ago(at, now)),
                 t.error,
             ),
-            Some(at) => (Some(t.done), format!("ran {}", form::ago(at, now)), t.dim),
+            Some(at) => (Some(t.done), format!("sent {}", form::ago(at, now)), t.dim),
         };
         let mark = match mark {
             Some(c) => kit::state_dot(c),
@@ -264,14 +274,14 @@ impl ScheduledPage {
                 .border_1()
                 .border_color(t.dim),
         };
-        let (pick_node, pick_id) = (node.to_string(), task.id.clone());
-        let selector = format!("task-{node}-{}", task.id);
-        let name = task.name.clone();
-        let result_selector = format!("task-last-{node}-{}-{last}", task.id);
-        let chosen_selector = format!("scheduled-chosen-{}", task.id);
+        let (pick_node, pick_id) = (node.to_string(), prompt.id.clone());
+        let selector = format!("prompt-{node}-{}", prompt.id);
+        let name = prompt.name.clone();
+        let result_selector = format!("prompt-last-{node}-{}-{last}", prompt.id);
+        let chosen_selector = format!("scheduled-chosen-{}", prompt.id);
         pane::row(t, SharedString::from(selector.clone()), on)
             .debug_selector(move || selector)
-            .h(px(TASK_ROW))
+            .h(px(PROMPT_ROW))
             .child(
                 div()
                     .flex_1()
@@ -286,8 +296,9 @@ impl ScheduledPage {
                             .when(on, |d| d.debug_selector(move || chosen_selector))
                             .child(mark)
                             .child(
-                                pane::cell(task.name.clone())
-                                    .debug_selector(move || format!("scheduled-task-name-{name}")),
+                                pane::cell(prompt.name.clone()).debug_selector(move || {
+                                    format!("scheduled-prompt-name-{name}")
+                                }),
                             )
                             .child(pane::meta(t, next, next_colour)),
                     )
@@ -308,7 +319,7 @@ impl ScheduledPage {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .text_color(t.dim)
-                                    .child(form::describe(&task.schedule)),
+                                    .child(form::describe(&prompt.schedule)),
                             )
                             .child(
                                 div()
@@ -324,9 +335,9 @@ impl ScheduledPage {
                     return;
                 }
                 if e.click_count() >= 2
-                    && let Some(task) = page.state.task(&pick_node, &pick_id).cloned()
+                    && let Some(prompt) = page.state.prompt(&pick_node, &pick_id).cloned()
                 {
-                    page.open(TaskForm::edit(&pick_node, &task), window, cx);
+                    page.open(PromptForm::edit(&pick_node, &prompt), window, cx);
                 } else {
                     window.focus(&page.focus, cx);
                 }
@@ -334,7 +345,7 @@ impl ScheduledPage {
             .into_any_element()
     }
 
-    /// Shows a task, leaving the form only as its own rule allows: false
+    /// Shows a prompt, leaving the form only as its own rule allows: false
     /// when it stays.
     pub(crate) fn choose(&mut self, node: &str, id: &str, cx: &mut Context<Self>) -> bool {
         let key = (node.to_string(), id.to_string());
@@ -354,7 +365,7 @@ impl ScheduledPage {
         true
     }
 
-    /// A click that shows a task from the week, its row brought into view.
+    /// A click that shows a prompt from the week, its row brought into view.
     pub(crate) fn chooser(
         &self,
         node: &str,
@@ -390,38 +401,44 @@ impl ScheduledPage {
         out
     }
 
-    fn detail(&self, t: &Theme, node: &str, task: &Task, cx: &mut Context<Self>) -> Div {
+    fn detail(
+        &self,
+        t: &Theme,
+        node: &str,
+        prompt: &ScheduledPrompt,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let busy = self.state.busy;
         let at = |n: &str| n.to_string();
-        let (edit_node, edit) = (at(node), task.clone());
-        let (run_node, run) = (at(node), task.clone());
-        let (pause_node, pause) = (at(node), task.clone());
-        let paused = task.paused;
-        let (more_node, more) = (at(node), task.clone());
+        let (edit_node, edit) = (at(node), prompt.clone());
+        let (send_node, send) = (at(node), prompt.clone());
+        let (pause_node, pause) = (at(node), prompt.clone());
+        let paused = prompt.paused;
+        let (more_node, more) = (at(node), prompt.clone());
         let head = pane::head(t)
-            .child(pane::title(t, task.name.clone()))
+            .child(pane::title(t, prompt.name.clone()))
             .child(
-                pane::act(t, "task-edit", "Edit")
-                    .debug_selector(|| "task-edit".into())
+                pane::act(t, "prompt-edit", "Edit")
+                    .debug_selector(|| "prompt-edit".into())
                     .tooltip(kit::tip("Edit (Enter)"))
                     .on_click(cx.listener(move |page, _, window, cx| {
-                        page.open(TaskForm::edit(&edit_node, &edit), window, cx)
+                        page.open(PromptForm::edit(&edit_node, &edit), window, cx)
                     })),
             )
             .child(
-                pane::act(t, "task-run", "Run now")
-                    .debug_selector(|| "task-run".into())
+                pane::act(t, "prompt-send", "Send now")
+                    .debug_selector(|| "prompt-send".into())
                     .tooltip(kit::tip("Send the prompt now"))
                     .when(busy, |b| b.opacity(BUSY))
                     .on_click(cx.listener(move |page, _, _, cx| {
                         if !page.state.busy {
-                            page.act(&run_node, &run, "run-now", cx)
+                            page.act(&send_node, &send, "send-now", cx)
                         }
                     })),
             )
             .child(
-                pane::act(t, "task-pause", if paused { "Resume" } else { "Pause" })
-                    .debug_selector(move || format!("task-pause-{paused}"))
+                pane::act(t, "prompt-pause", if paused { "Resume" } else { "Pause" })
+                    .debug_selector(move || format!("prompt-pause-{paused}"))
                     .when(busy, |b| b.opacity(BUSY))
                     .on_click(cx.listener(move |page, _, _, cx| {
                         if !page.state.busy {
@@ -431,49 +448,49 @@ impl ScheduledPage {
                     })),
             )
             .child(
-                pane::act(t, "task-more", "…")
-                    .debug_selector(|| "task-more".into())
+                pane::act(t, "prompt-more", "…")
+                    .debug_selector(|| "prompt-more".into())
                     .on_click(cx.listener(move |page, e: &ClickEvent, _, cx| {
-                        let rows = page.task_menu(&more_node, &more, cx);
+                        let rows = page.prompt_menu(&more_node, &more, cx);
                         page.host.menu(rows, e.position(), cx);
                     })),
             );
 
         let now = Timestamp::now();
-        let mut when = form::describe(&task.schedule);
-        let zone = &task.schedule.timezone;
+        let mut when = form::describe(&prompt.schedule);
+        let zone = &prompt.schedule.timezone;
         // "Local" is the node's own zone, as CHROTE writes it.
         if !zone.is_empty() && zone != "Local" && *zone != form::local_zone() {
             when = format!("{when} · {zone}");
         }
-        let when = if task.paused {
+        let when = if prompt.paused {
             format!("{when} · paused")
-        } else if !task.enabled {
+        } else if !prompt.enabled {
             format!("{when} · off")
-        } else if task.next_run.is_some() {
+        } else if prompt.next_send.is_some() {
             format!(
                 "{when} · next {} ({})",
-                form::when(task.next_run),
-                form::countdown(task.next_run, now)
+                form::when(prompt.next_send),
+                form::countdown(prompt.next_send, now)
             )
         } else {
             when
         };
 
-        let failed = !task.last_status.is_empty() && task.last_status != SUCCESS;
-        let last = match task.last_run {
-            None => div().text_color(t.dim).child("Never run"),
+        let failed = !prompt.last_status.is_empty() && prompt.last_status != SUCCESS;
+        let last = match prompt.last_send {
+            None => div().text_color(t.dim).child("Never sent"),
             Some(_) => {
-                let why = task
-                    .recent_runs
+                let why = prompt
+                    .recent_sends
                     .first()
                     .filter(|r| r.status != SUCCESS && !r.message.is_empty())
                     .map(|r| r.message.as_str())
                     .unwrap_or_default();
                 div().when(failed, |d| d.text_color(t.error)).child(format!(
                     "{} · {}",
-                    form::when(task.last_run),
-                    form::result(&task.last_status, why)
+                    form::when(prompt.last_send),
+                    form::result(&prompt.last_status, why)
                 ))
             }
         };
@@ -484,29 +501,33 @@ impl ScheduledPage {
             .gap(px(size::SECTION_GAP))
             .children(self.notices(t));
         let mut lines = div().flex().flex_col();
-        if !task.held.is_empty() {
+        if !prompt.held.is_empty() {
             lines = lines.child(pane::line(
                 t,
                 "Held back",
-                div().text_color(t.error).child(task.held.clone()),
+                div().text_color(t.error).child(prompt.held.clone()),
             ));
         }
         lines = lines
             .child(pane::line(t, "When", div().child(when)))
-            .child(pane::line(t, "Sends to", self.sends_to(t, node, task, cx)))
-            .child(pane::line(t, "Last run", last));
+            .child(pane::line(
+                t,
+                "Sends to",
+                self.sends_to(t, node, prompt, cx),
+            ))
+            .child(pane::line(t, "Last sent", last));
         body = body.child(lines).child(
             pane::section(t, "Prompt").child(
                 div()
                     .whitespace_normal()
                     .text_color(t.text)
-                    .child(task.prompt.clone()),
+                    .child(prompt.prompt.clone()),
             ),
         );
-        // The runs stand beside the task where the window has the room.
-        let runs = (!task.recent_runs.is_empty()).then(|| {
-            let rows = task
-                .recent_runs
+        // The sends stand beside the prompt where the window has the room.
+        let sends = (!prompt.recent_sends.is_empty()).then(|| {
+            let rows = prompt
+                .recent_sends
                 .iter()
                 .map(|r| {
                     let ok = r.status == SUCCESS;
@@ -523,15 +544,18 @@ impl ScheduledPage {
                         result = format!("{result} (missed {})", missed.join(", "));
                     }
                     let by = if r.trigger == "manual" {
-                        "Run now"
+                        "Send now"
                     } else {
                         "schedule"
                     };
-                    let selector =
-                        format!("task-run-{}-{}", r.status, form::when(Some(r.started_at)));
+                    let selector = format!(
+                        "prompt-send-{}-{}",
+                        r.status,
+                        form::when(Some(r.started_at))
+                    );
                     pane::table_row(
                         t,
-                        &RUNS,
+                        &SENDS,
                         vec![
                             div()
                                 .debug_selector(move || selector)
@@ -542,7 +566,7 @@ impl ScheduledPage {
                                 .child(pane::cell(form::when(Some(r.started_at))))
                                 .into_any_element(),
                             pane::cell(by).text_color(t.text2).into_any_element(),
-                            // The whole result, wrapped: it is why a run
+                            // The whole result, wrapped: it is why a send
                             // failed, and the column has the room.
                             div()
                                 .min_w_0()
@@ -556,13 +580,13 @@ impl ScheduledPage {
                     .into_any_element()
                 })
                 .collect();
-            pane::section(t, "Runs, newest first")
-                .child(pane::table(t, &RUNS, rows))
+            pane::section(t, "Sends, newest first")
+                .child(pane::table(t, &SENDS, rows))
                 .into_any_element()
         });
-        // The week across every task stands over the chosen one, the whole
-        // detail's width: it answers what will run when.
-        let week = self.week_view(t, (node, task.id.as_str()), cx);
+        // The week across every prompt stands over the chosen one, the whole
+        // detail's width: it answers what is sent when.
+        let week = self.week_view(t, (node, prompt.id.as_str()), cx);
         pane::detail_wide(
             t,
             "scheduled-detail",
@@ -572,23 +596,28 @@ impl ScheduledPage {
                 .flex_col()
                 .gap(px(size::SECTION_GAP))
                 .child(week)
-                .child(pane::beside(body, runs, pane::Narrow::Below)),
+                .child(pane::beside(body, sends, pane::Narrow::Below)),
         )
     }
 
-    /// What the head's "…" offers: the actions a task needs now and then.
-    fn task_menu(&self, node: &str, task: &Task, cx: &mut Context<Self>) -> Vec<MenuRow> {
+    /// What the head's "…" offers: the actions a prompt needs now and then.
+    fn prompt_menu(
+        &self,
+        node: &str,
+        prompt: &ScheduledPrompt,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuRow> {
         let page = cx.entity().downgrade();
-        let (dup_node, dup) = (node.to_string(), task.clone());
+        let (dup_node, dup) = (node.to_string(), prompt.clone());
         let duplicate = MenuRow::new("Duplicate", {
             let page = page.clone();
             move |window, cx| {
                 let _ = page.update(cx, |p, cx| {
-                    p.open(TaskForm::duplicate(&dup_node, &dup), window, cx)
+                    p.open(PromptForm::duplicate(&dup_node, &dup), window, cx)
                 });
             }
         });
-        let (del_node, del) = (node.to_string(), task.id.clone());
+        let (del_node, del) = (node.to_string(), prompt.id.clone());
         let delete = MenuRow::new("Delete", move |_, cx| {
             let _ = page.update(cx, |p, cx| p.delete(&del_node, &del, cx));
         })
@@ -596,26 +625,26 @@ impl ScheduledPage {
         vec![duplicate, delete]
     }
 
-    /// The task's sessions, each a link that shows it in Terminal; one
-    /// not running, or running as another session than the task was made
+    /// The prompt's sessions, each a link that shows it in Terminal; one
+    /// not running, or running as another session than the prompt was made
     /// for, is said so.
-    fn sends_to(&self, t: &Theme, node: &str, task: &Task, cx: &App) -> Div {
+    fn sends_to(&self, t: &Theme, node: &str, prompt: &ScheduledPrompt, cx: &App) -> Div {
         let mut out = div().flex().flex_wrap().gap(px(size::HEAD_GAP));
         // A node that lists no session at all may only not have been heard
         // yet: then nothing is said of any.
         let running = self.sessions_on(node, cx);
-        for target in &task.targets {
+        for target in &prompt.targets {
             let now = running.iter().find(|s| s.target() == *target);
-            // Whether a session of the name is the task's, the node says:
+            // Whether a session of the name is the prompt's, the node says:
             // only it knows when tmux restarted, after which the session
-            // that has the name is the one the next run sends to.
+            // that has the name is the one the next send goes to.
             let trouble = match now {
                 _ if running.is_empty() => None,
                 None => Some(("not running", "No session of this name is running")),
-                Some(_) if task.replaced.contains(&target.label()) => Some((
+                Some(_) if prompt.replaced.contains(&target.label()) => Some((
                     "another session",
-                    "The session this task was made for was closed or renamed, and another \
-                     has its name now. Edit and save the task to send to it.",
+                    "The session this prompt was made for was closed or renamed, and another \
+                     has its name now. Edit and save the prompt to send to it.",
                 )),
                 _ => None,
             };
@@ -662,11 +691,11 @@ impl ScheduledPage {
                 match form
                     .id
                     .as_deref()
-                    .and_then(|id| self.state.task(&form.node, id))
+                    .and_then(|id| self.state.prompt(&form.node, id))
                 {
-                    Some(task) => format!("Edit {}", task.name),
-                    None if form.id.is_some() => "Edit task".to_string(),
-                    None => "New task".to_string(),
+                    Some(prompt) => format!("Edit {}", prompt.name),
+                    None if form.id.is_some() => "Edit prompt".to_string(),
+                    None => "New prompt".to_string(),
                 },
             ))
             .child(
@@ -711,9 +740,9 @@ impl ScheduledPage {
         pane::detail(t, "scheduled-form", head, body)
     }
 
-    /// The sessions a task may send to, each pressed or not; a task's
-    /// sessions are all on one node, so an edited task offers its own.
-    fn targets(&self, t: &Theme, form: &TaskForm, cx: &mut Context<Self>) -> Div {
+    /// The sessions a prompt may send to, each pressed or not; a prompt's
+    /// sessions are all on one node, so an edited prompt offers its own.
+    fn targets(&self, t: &Theme, form: &PromptForm, cx: &mut Context<Self>) -> Div {
         let nodes: Vec<_> = self
             .host
             .nodes(cx)
@@ -843,7 +872,7 @@ impl ScheduledPage {
                 None => out.child(div().text_color(t.dim).child(form::describe(&s.schedule()))),
             };
         }
-        // The zone is said only to be changed: this computer's, the task's,
+        // The zone is said only to be changed: this computer's, the prompt's,
         // or UTC.
         let local = form::local_zone();
         let mut zones: Vec<String> = vec![local.clone()];

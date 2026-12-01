@@ -1,28 +1,29 @@
-//! The scheduled area: tasks that paste a prompt into named sessions on a
-//! schedule (#189), CHROTE's scheduler ported (`docs/scheduled-tasks.md`).
-//! It serves CHROTE's HTTP API ([`ahjo_scheduled_contract`]) and the
+//! The scheduled area: scheduled prompts, each pasted into named sessions on
+//! a schedule (#189), CHROTE's scheduler ported (`docs/scheduled-tasks.md`
+//! in CHROTE). It serves CHROTE's HTTP API in Ahjo's words
+//! ([`ahjo_scheduled_contract`]) and the
 //! `scheduled_*` commands, and delivers through the node's
 //! [`ahjo_term::Sessions`], so a node needs an area providing them.
 //!
-//! What differs from CHROTE: it re-reads every task every 30 seconds. Here
-//! the node keeps when each task is next due, and its one timer sleeps until
+//! What differs from CHROTE: it re-reads every prompt every 30 seconds. Here
+//! the node keeps when each prompt is next due, and its one timer sleeps until
 //! the earliest of them; with nothing scheduled there is no timer at all.
-//! Task files are read when the API is asked and when a task falls due. A
-//! task's targets are this node's sessions.
+//! Their files are read when the API is asked and when a prompt falls due.
+//! A prompt's targets are this node's sessions.
 //!
-//! A run is never repeated: it is written ahead into the task's file before
-//! anything is sent, and nothing is sent if that write fails. A task whose
-//! file will not read, whose run could not be written ahead or recorded, or
-//! which the node finds still mid-run as it starts, is held back (`held` in
+//! A send is never repeated: it is written ahead into the prompt's file before
+//! anything is sent, and nothing is sent if that write fails. A prompt whose
+//! file will not read, whose send could not be written ahead or recorded, or
+//! which the node finds still mid-send as it starts, is held back (`held` in
 //! the API, an event in the node's log) until it is edited or resumed. A due
-//! task another call holds waits for that claim to be given back, which
+//! prompt another call holds waits for that claim to be given back, which
 //! wakes the timer.
 //!
 //! Its config section, `[scheduled]`:
 //!
 //! ```toml
 //! [scheduled]
-//! dir = "scheduled-tasks"   # the tasks' folder; this name in the config folder if absent
+//! dir = "scheduled-prompts"   # the prompts' folder; this name in the config folder if absent
 //! ```
 
 mod commands;
@@ -61,7 +62,7 @@ pub const LISTING: Listing = Listing {
         "scheduled_copy",
         "scheduled_pause",
         "scheduled_resume",
-        "scheduled_run",
+        "scheduled_send",
         "scheduled_delete",
     ],
     build,
@@ -74,7 +75,7 @@ const SESSIONS_LISTED_WITHIN: Duration = Duration::from_secs(3);
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Section {
-    /// The tasks' folder. Set it only where this node's scheduler should
+    /// The prompts' folder. Set it only where this node's scheduler should
     /// fire them.
     dir: Option<PathBuf>,
 }
@@ -86,12 +87,15 @@ struct ScheduledArea {
 }
 
 /// Builds the area from `[scheduled]`; once every area is built, reads the
-/// tasks, follows session renames and starts the timer.
+/// prompts, follows session renames and starts the timer.
 pub fn build(setup: &Setup) -> Result<Built> {
     let section: Section = setup.config.section(NAME)?;
     let dir = match &section.dir {
         Some(dir) => setup.config.path(dir),
-        None => setup.dir.join("scheduled-tasks"),
+        None => {
+            store::move_old_folder(&setup.dir)?;
+            setup.dir.join(store::FOLDER)
+        }
     };
     let (node, events) = (setup.node.id.clone(), setup.events.clone());
     Built::then(move |provided| {
@@ -103,9 +107,9 @@ pub fn build(setup: &Setup) -> Result<Built> {
                 .with_events(events),
         );
         scheduled.prime()?;
-        // A renamed session keeps its tasks.
+        // A renamed session keeps its prompts.
         let mut running = scheduled.follow_renames(sessions.as_ref());
-        // Tasks that fell due while the node was down fire once tmux's
+        // Prompts that fell due while the node was down fire once tmux's
         // sessions are listed, not into an empty list.
         running.push(tokio::spawn({
             let (scheduled, mut listed) = (scheduled.clone(), sessions.watch());

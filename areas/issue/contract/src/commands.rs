@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// List tracker items in configured projects.
+/// List issues in configured projects.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListIssues {
@@ -24,7 +24,7 @@ pub struct IssuesListed {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub none: Option<String>,
 }
-/// Search tracker items by words in their text and metadata.
+/// Search issues by words in their text and metadata.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchIssues {
@@ -41,7 +41,7 @@ pub struct IssuesFound {
     pub node: String,
     pub items: Vec<IssueMatch>,
 }
-/// Show a tracker item and its family.
+/// Show an issue and its family.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowIssue {
@@ -55,7 +55,7 @@ pub struct IssueShown {
     pub line: String,
     pub family: Vec<Item>,
 }
-/// File a tracker item in a configured project.
+/// File an issue in a configured project.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateIssue {

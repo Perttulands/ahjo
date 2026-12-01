@@ -1711,7 +1711,7 @@ mod tests {
         let answer = json!({
             "host": {"at": ms, "started": ms, "updated": ms, "modified": ms,
                      "synced": ms, "created_at": ms, "count": ms},
-            "scheduled_prompts": [{"finished_at": ms, "next_run": "2026-11-12T12:00:00Z"}],
+            "scheduled_prompts": [{"finished_at": ms, "next_send": "2026-11-12T12:00:00Z"}],
             "invalid": {"at": u64::MAX, "started": 9223372036854775807_i64,
                         "updated": 1.5, "modified": "not a timestamp"}
         });
@@ -1730,7 +1730,7 @@ mod tests {
             );
         }
         assert!(rendered.contains(&format!(
-            "finished_at={expected}\tnext_run=2026-11-12T12:00:00Z"
+            "finished_at={expected}\tnext_send=2026-11-12T12:00:00Z"
         )));
         assert!(rendered.contains(&format!("count: {ms}\n")));
         assert!(rendered.contains("at: 18446744073709551615\n"));

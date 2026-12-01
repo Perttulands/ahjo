@@ -10,7 +10,7 @@
 //! - `swarm_search` finds commands by words, with what each does.
 //! - `swarm_read` runs one that only reads, so a client need not ask the
 //!   operator first; it refuses one that changes anything.
-//! - `swarm_run` runs one that changes something, and is marked as a tool
+//! - `swarm_change` runs one that changes something, and is marked as a tool
 //!   that may destroy, so the client asks; it refuses one that only reads.
 //!
 //! Both run a command the way `tools/call` does: the same `node` check,
@@ -40,10 +40,10 @@ pub struct ToolSet {
 
 pub const SEARCH: &str = "swarm_search";
 pub const READ: &str = "swarm_read";
-pub const RUN: &str = "swarm_run";
+pub const CHANGE: &str = "swarm_change";
 
 /// The tools a set may name that are not commands.
-pub const SET_TOOLS: &[&str] = &[SEARCH, READ, RUN];
+pub const SET_TOOLS: &[&str] = &[SEARCH, READ, CHANGE];
 
 /// How many commands `swarm_search` answers with at most.
 const FOUND: usize = 12;
@@ -130,7 +130,7 @@ struct Relay {
     arguments: Option<Map<String, Value>>,
 }
 
-/// Run a Swarm command that only reads, as swarm_search names it. Use swarm_run for commands that change something.
+/// Run a Swarm command that only reads, as swarm_search names it. Use swarm_change for commands that change something.
 #[derive(Deserialize, JsonSchema)]
 struct ReadCommand {
     #[serde(flatten)]
@@ -139,7 +139,7 @@ struct ReadCommand {
 
 /// Run a Swarm command that changes something, as swarm_search names it. Use swarm_read for commands that only read.
 #[derive(Deserialize, JsonSchema)]
-struct RunCommand {
+struct ChangeCommand {
     #[serde(flatten)]
     relay: Relay,
 }
@@ -156,7 +156,7 @@ pub(super) fn own(name: &str, every: &Arc<[Command]>, node: &NodeId) -> Option<C
             let (every, node) = (every.clone(), node.clone());
             async move { run(&every, &node, true, args.relay).await }
         }),
-        RUN => Command::typed(RUN, Effect::Destroys, move |args: RunCommand| {
+        CHANGE => Command::typed(CHANGE, Effect::Destroys, move |args: ChangeCommand| {
             let (every, node) = (every.clone(), node.clone());
             async move { run(&every, &node, false, args.relay).await }
         }),
@@ -183,7 +183,7 @@ async fn run(
             return Err(Error::new(
                 "not_read_only",
                 format!(
-                    "{name} {} something: run it with swarm_run",
+                    "{name} {} something: run it with swarm_change",
                     if command.effect == Effect::Destroys {
                         "deletes or overwrites"
                     } else {
@@ -204,7 +204,7 @@ async fn run(
     super::target(node, &mut inner)?;
     let outcome = (command.call)(inner).await;
     super::call_log::relayed(
-        if reads { READ } else { RUN },
+        if reads { READ } else { CHANGE },
         name,
         node.as_str(),
         if outcome.is_ok() { "ok" } else { "failed" },
@@ -262,7 +262,7 @@ fn find(every: &[Command], args: SearchCommands) -> CommandsFound {
         .map(|(_, _, command)| CommandMatch::Match {
             name: command.name,
             does: command.effect.word(),
-            run_with: if command.effect.reads() { READ } else { RUN },
+            run_with: if command.effect.reads() { READ } else { CHANGE },
             description: command.description.to_string(),
             input_schema: full.then(|| (command.schema)()),
         })
@@ -332,7 +332,7 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["gate_approve", "run_status"]);
-        assert_eq!(found["commands"][0]["run_with"], "swarm_run");
+        assert_eq!(found["commands"][0]["run_with"], "swarm_change");
         assert_eq!(found["commands"][1]["run_with"], "swarm_read");
         assert!(found["commands"][0].get("input_schema").is_none());
         let full = search(&every, json!({ "query": "relays", "detail": "full" }));

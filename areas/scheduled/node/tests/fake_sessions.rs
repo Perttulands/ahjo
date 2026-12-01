@@ -1,5 +1,5 @@
 //! The scheduled area over the testkit's stand-in sessions: no tmux and no
-//! terminals, so these run everywhere. It delivers a run into the right
+//! terminals, so these run everywhere. It delivers a send into the right
 //! session, follows a rename, says why a session refused, and finds the
 //! sessions wherever they are listed.
 
@@ -33,7 +33,7 @@ async fn mcp_lists_derived_scheduled_schemas_and_returns_the_structured_result()
         ("copy", "scheduled_prompt"),
         ("pause", "scheduled_prompt"),
         ("resume", "scheduled_prompt"),
-        ("run", "run"),
+        ("send", "send"),
         ("delete", "deleted"),
     ];
     assert_eq!(tools.len(), expected.len());
@@ -171,16 +171,16 @@ async fn scheduled_create_help_and_argument_validation_come_from_the_request_typ
         0
     );
     let made: Value = serde_json::from_slice(&out).unwrap();
-    let task = &made["scheduled_prompt"];
-    assert_eq!(task["targets"][0]["session_name"], "alpha");
-    assert_eq!(task["targets"][1]["session_name"], "beta");
-    assert_eq!(task["schedule"]["every_minutes"], 60);
-    assert_eq!(task["paused"], true);
+    let prompt = &made["scheduled_prompt"];
+    assert_eq!(prompt["targets"][0]["session_name"], "alpha");
+    assert_eq!(prompt["targets"][1]["session_name"], "beta");
+    assert_eq!(prompt["schedule"]["every_minutes"], 60);
+    assert_eq!(prompt["paused"], true);
     node.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_run_is_delivered_to_the_session_a_task_names() {
+async fn a_send_is_delivered_to_the_session_a_prompt_names() {
     let node = Node::start(AREAS, "").await.unwrap();
     let fake = node.fake_sessions();
     fake.add("alpha");
@@ -193,7 +193,7 @@ async fn a_run_is_delivered_to_the_session_a_task_names() {
         .await
         .unwrap();
     let id = made["scheduled_prompt"]["id"].as_str().unwrap();
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     assert_eq!(
@@ -230,7 +230,7 @@ async fn a_run_is_delivered_to_the_session_a_task_names() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_renamed_session_keeps_its_tasks_and_a_refusal_is_reported() {
+async fn a_renamed_session_keeps_its_prompts_and_a_refusal_is_reported() {
     let node = Node::start(AREAS, "").await.unwrap();
     let fake = node.fake_sessions();
     fake.add("alpha");
@@ -259,28 +259,28 @@ async fn a_renamed_session_keeps_its_tasks_and_a_refusal_is_reported() {
     );
 
     fake.refuse("beta");
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     assert!(fake.delivered().is_empty());
-    let task = node
+    let prompt = node
         .call("scheduled_show", json!({ "id": id }))
         .await
         .unwrap();
     assert!(
-        task["scheduled_prompt"]["recent_runs"]
+        prompt["scheduled_prompt"]["recent_sends"]
             .to_string()
             .contains("refused"),
-        "{task}"
+        "{prompt}"
     );
     node.stop().await;
 }
 
-/// A task is aimed at a session, not at its name: when that session is
+/// A prompt is aimed at a session, not at its name: when that session is
 /// closed and another takes its name, nothing is typed into the newcomer.
-/// The task is held, says why, and is aimed again by saving it.
+/// The prompt is held, says why, and is aimed again by saving it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_task_never_types_into_another_session_that_took_its_name() {
+async fn a_prompt_never_types_into_another_session_that_took_its_name() {
     let node = Node::start(AREAS, "").await.unwrap();
     let fake = node.fake_sessions();
     fake.add("ops");
@@ -295,13 +295,13 @@ async fn a_task_never_types_into_another_session_that_took_its_name() {
 
     fake.close("ops");
     fake.add("ops");
-    let refused = node.call("scheduled_run", json!({ "id": id })).await;
+    let refused = node.call("scheduled_send", json!({ "id": id })).await;
     assert!(fake.delivered().is_empty(), "typed into another session");
     let why = refused.unwrap_err().message;
     assert!(why.contains("ops is another session"), "{why}");
     let listed = node.call("scheduled_list", json!({})).await.unwrap();
     let held = listed["scheduled_prompts"][0]["held"].as_str().unwrap();
-    assert!(held.contains("Edit the task"), "{listed}");
+    assert!(held.contains("Edit the prompt"), "{listed}");
 
     node.call("scheduled_edit", json!({ "id": id, "sessions": ["ops"] }))
         .await
@@ -311,7 +311,7 @@ async fn a_task_never_types_into_another_session_that_took_its_name() {
         .await
         .unwrap();
     assert!(shown["scheduled_prompt"].get("held").is_none(), "{shown}");
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     assert_eq!(
@@ -323,10 +323,10 @@ async fn a_task_never_types_into_another_session_that_took_its_name() {
 }
 
 /// After the tmux server restarts (a reboot) every session is new and ids
-/// begin again: a task follows its sessions' names onto the new server
+/// begin again: a prompt follows its sessions' names onto the new server
 /// without being held, and is tied to the new session there.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_task_follows_its_session_onto_a_restarted_server() {
+async fn a_prompt_follows_its_session_onto_a_restarted_server() {
     let node = Node::start(AREAS, "").await.unwrap();
     let fake = node.fake_sessions();
     fake.add("alpha");
@@ -343,7 +343,7 @@ async fn a_task_follows_its_session_onto_a_restarted_server() {
     fake.restart();
     let after = fake.add("ops");
     assert_ne!(before, after, "the new server gave ops another id");
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     assert_eq!(fake.delivered().len(), 1, "sent to ops on the new server");
@@ -357,7 +357,7 @@ async fn a_task_follows_its_session_onto_a_restarted_server() {
     // same server is still not typed into.
     fake.close("ops");
     fake.add("ops");
-    let refused = node.call("scheduled_run", json!({ "id": id })).await;
+    let refused = node.call("scheduled_send", json!({ "id": id })).await;
     assert!(
         refused
             .unwrap_err()
@@ -370,7 +370,7 @@ async fn a_task_follows_its_session_onto_a_restarted_server() {
 
 /// The node says which targets' names another session has now, so the
 /// Scheduled page marks only those (ahjo-yde): after tmux restarts, the
-/// session that has the name on the new server is the one the next run
+/// session that has the name on the new server is the one the next send
 /// sends to and is not marked; on the same server a newcomer is.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_says_which_targets_another_session_has_taken() {
@@ -396,7 +396,7 @@ async fn the_node_says_which_targets_another_session_has_taken() {
             .request(Method::GET, ahjo_scheduled_contract::PATH, None, None)
             .await
             .unwrap();
-        body["data"]["tasks"][0]["replaced"].clone()
+        body["data"]["scheduled_prompts"][0]["replaced"].clone()
     };
     assert_eq!(listed().await, Value::Null, "nothing replaced yet");
 
@@ -417,8 +417,8 @@ async fn the_node_says_which_targets_another_session_has_taken() {
         "{shown}"
     );
 
-    // Tied to the new server at the run; then another ops takes the name.
-    node.call("scheduled_run", json!({ "id": id }))
+    // Tied to the new server at the send; then another ops takes the name.
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     fake.close("ops");
@@ -451,7 +451,7 @@ async fn scheduled_finds_the_sessions_wherever_they_are_listed_and_says_when_non
         .await
         .unwrap();
     let id = made["scheduled_prompt"]["id"].as_str().unwrap();
-    node.call("scheduled_run", json!({ "id": id }))
+    node.call("scheduled_send", json!({ "id": id }))
         .await
         .unwrap();
     assert_eq!(node.fake_sessions().delivered().len(), 1);

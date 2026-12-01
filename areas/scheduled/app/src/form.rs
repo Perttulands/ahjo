@@ -1,9 +1,9 @@
 //! The editor's model, CHROTE's (`scheduledSchedule.ts`): the API speaks
 //! interval and cron, the editor Every, Daily, Weekly and Cron; and the plain
-//! words a task is described in.
+//! words a prompt is described in.
 
 use ahjo_scheduled_contract::{
-    CreateRequest, PatchRequest, Schedule, Target, TargetRequest, Task, schedule,
+    CreateRequest, PatchRequest, Schedule, ScheduledPrompt, Target, TargetRequest, schedule,
 };
 use jiff::Timestamp;
 
@@ -248,7 +248,7 @@ impl ScheduleForm {
         };
         if s.kind == "interval" {
             // A duration that is not whole minutes shows rounded; it is
-            // kept as it was unless When is changed (`TaskForm::opened`).
+            // kept as it was unless When is changed (`PromptForm::opened`).
             let minutes = interval_minutes(s).map_or(30, |m| (m.round() as i64).max(1));
             let hours = minutes >= 60 && minutes % 60 == 0;
             return ScheduleForm {
@@ -290,7 +290,7 @@ impl ScheduleForm {
     }
 }
 
-/// The plain words a task card shows, CHROTE's `describeSchedule`.
+/// The plain words a prompt card shows, CHROTE's `describeSchedule`.
 pub fn describe(s: &Schedule) -> String {
     if s.kind == "interval" {
         let Some(exact) = interval_minutes(s) else {
@@ -406,7 +406,7 @@ pub fn countdown(at: Option<Timestamp>, now: Timestamp) -> String {
     }
 }
 
-/// `2h ago`, `just now`: how long since a run.
+/// `2h ago`, `just now`: how long since a send.
 pub fn ago(at: Timestamp, now: Timestamp) -> String {
     let seconds = (now.as_millisecond() - at.as_millisecond()).div_euclid(1000);
     let (d, h, m) = (seconds / 86_400, seconds / 3_600, seconds / 60);
@@ -445,7 +445,7 @@ pub fn when_on(
     at.strftime(format).to_string()
 }
 
-/// How a run went, in words: `ok`, or `failed` and why. The node's reason
+/// How a send went, in words: `ok`, or `failed` and why. The node's reason
 /// leads with what kind of failure it was, which the page has just said.
 pub fn result(status: &str, message: &str) -> String {
     if status == ahjo_scheduled_contract::SUCCESS {
@@ -454,7 +454,7 @@ pub fn result(status: &str, message: &str) -> String {
     if status.is_empty() {
         return "unknown".into();
     }
-    let why = message.replace("scheduled task target not found: ", "");
+    let why = message.replace("scheduled prompt target not found: ", "");
     let said = if status == "error" { "failed" } else { status };
     if why.is_empty() {
         said.to_string()
@@ -463,29 +463,29 @@ pub fn result(status: &str, message: &str) -> String {
     }
 }
 
-/// The editor: a new task or one being edited, on the node it lives on.
+/// The editor: a new prompt or one being edited, on the node it lives on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TaskForm {
+pub struct PromptForm {
     pub node: String,
-    /// `None` for a new task.
+    /// `None` for a new prompt.
     pub id: Option<String>,
     pub name: String,
     pub prompt: String,
     pub targets: Vec<Target>,
     pub schedule: ScheduleForm,
-    /// Kept as the task had it: the form has no switch for it, and saving
-    /// an edit never turns a disabled task back on.
+    /// Kept as the prompt had it: the form has no switch for it, and saving
+    /// an edit never turns a disabled prompt back on.
     pub enabled: bool,
     pub paused: bool,
-    /// The schedule the task had and the form it opened as: saved as it
+    /// The schedule the prompt had and the form it opened as: saved as it
     /// was unless the form's When was changed, so a cadence the form cannot
     /// say (a `duration`, a zone left to the node) is never rewritten.
     pub opened: Option<(ScheduleForm, Schedule)>,
 }
 
-impl TaskForm {
-    pub fn new(node: &str, targets: Vec<Target>) -> TaskForm {
-        TaskForm {
+impl PromptForm {
+    pub fn new(node: &str, targets: Vec<Target>) -> PromptForm {
+        PromptForm {
             node: node.into(),
             id: None,
             name: String::new(),
@@ -498,8 +498,8 @@ impl TaskForm {
         }
     }
 
-    pub fn edit(node: &str, t: &Task) -> TaskForm {
-        TaskForm {
+    pub fn edit(node: &str, t: &ScheduledPrompt) -> PromptForm {
+        PromptForm {
             node: node.into(),
             id: Some(t.id.clone()),
             name: t.name.clone(),
@@ -512,11 +512,11 @@ impl TaskForm {
         }
     }
 
-    pub fn duplicate(node: &str, t: &Task) -> TaskForm {
-        TaskForm {
+    pub fn duplicate(node: &str, t: &ScheduledPrompt) -> PromptForm {
+        PromptForm {
             id: None,
             name: format!("{} copy", t.name),
-            ..TaskForm::edit(node, t)
+            ..PromptForm::edit(node, t)
         }
     }
 
@@ -615,12 +615,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_run_says_why_once() {
+    fn a_failed_send_says_why_once() {
         assert_eq!(result("success", ""), "ok");
         assert_eq!(
             result(
                 "error",
-                "ops: scheduled task target not found: no session ops on this node"
+                "ops: scheduled prompt target not found: no session ops on this node"
             ),
             "failed: ops: no session ops on this node"
         );
@@ -686,14 +686,14 @@ mod tests {
     /// and, saved with only its name changed, became every 30 minutes.
     #[test]
     fn an_unedited_cadence_is_saved_as_it_was() {
-        let task: Task = serde_json::from_str(
+        let prompt: ScheduledPrompt = serde_json::from_str(
             r#"{"id":"tsk_1","name":"daily","prompt":"p","targets":[{"session_name":"ops"}],
             "schedule":{"type":"interval","duration":"24h","timezone":"Local"},
             "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"#,
         )
         .unwrap();
-        assert_eq!(describe(&task.schedule), "Every 24 hours");
-        let mut form = TaskForm::edit("n", &task);
+        assert_eq!(describe(&prompt.schedule), "Every 24 hours");
+        let mut form = PromptForm::edit("n", &prompt);
         assert_eq!(
             (
                 form.schedule.every_value.as_str(),
@@ -721,19 +721,19 @@ mod tests {
     }
 
     /// Review 17: saving an edit sent `enabled: true` and so turned a
-    /// disabled task back on.
+    /// disabled prompt back on.
     #[test]
-    fn an_edit_keeps_a_disabled_task_disabled() {
-        let task: Task = serde_json::from_str(
+    fn an_edit_keeps_a_disabled_prompt_disabled() {
+        let prompt: ScheduledPrompt = serde_json::from_str(
             r#"{"id":"tsk_1","name":"off","prompt":"p","targets":[{"session_name":"ops"}],
             "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
             "enabled":false,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"#,
         )
         .unwrap();
-        let mut form = TaskForm::edit("n", &task);
+        let mut form = PromptForm::edit("n", &prompt);
         form.name = "renamed".into();
         assert_eq!(form.body()["enabled"], false);
-        assert_eq!(TaskForm::new("n", vec![]).body()["enabled"], true);
+        assert_eq!(PromptForm::new("n", vec![]).body()["enabled"], true);
     }
 
     #[test]
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_form_says_what_is_missing_in_chrotes_order() {
-        let mut f = TaskForm::new("n", vec![]);
+        let mut f = PromptForm::new("n", vec![]);
         assert_eq!(f.error(), Some("Prompt is required."));
         f.prompt = "Continue if work is clear\nmore".into();
         assert_eq!(f.error(), Some("Add at least one target session."));

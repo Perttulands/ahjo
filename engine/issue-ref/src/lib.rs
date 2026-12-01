@@ -1,4 +1,4 @@
-//! A tracker item's reference: which tracker holds it, where, and which item.
+//! An issue's reference: which tracker holds it, where, and which issue.
 //! The issue area resolves and reads them; the relay engine records them on
 //! runs and briefs, so the syntax lives in this engine crate that both use.
 //!

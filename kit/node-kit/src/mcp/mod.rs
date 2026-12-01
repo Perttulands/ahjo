@@ -159,9 +159,9 @@ impl Mcp {
     }
 
     /// The command whose answer a call of `tool` with `args` gives: the
-    /// tool's own, or the one `swarm_read` or `swarm_run` relays to.
+    /// tool's own, or the one `swarm_read` or `swarm_change` relays to.
     fn answering<'a>(&'a self, tool: &'a Command, args: &Value) -> Option<&'a Command> {
-        if tool.name != sets::READ && tool.name != sets::RUN {
+        if tool.name != sets::READ && tool.name != sets::CHANGE {
             return Some(tool);
         }
         let name = args.get("command")?.as_str()?;
@@ -199,7 +199,7 @@ impl Mcp {
             .map(|g| g.name);
         match (reach, server) {
             (Reach::Set(at), Some(_)) if self.sets[*at].reaches_every() => {
-                "; run it here with swarm_read or swarm_run".to_owned()
+                "; run it here with swarm_read or swarm_change".to_owned()
             }
             (_, Some(server)) => format!("; it is on {PATH}/{server}"),
             (_, None) => String::new(),
@@ -238,7 +238,7 @@ impl Mcp {
 impl Set {
     /// Whether it has the tools that run any command.
     fn reaches_every(&self) -> bool {
-        self.tools.iter().any(|t| t.name == sets::RUN)
+        self.tools.iter().any(|t| t.name == sets::CHANGE)
     }
 }
 

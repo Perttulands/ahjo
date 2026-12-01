@@ -94,6 +94,11 @@ _Avoid_: work, work item, task
 A prompt sent into sessions on a timer.
 _Avoid_: task (on its own)
 
+**Scheduled send**:
+One time a scheduled prompt is pasted into its sessions, when its time
+comes or at `scheduled send`.
+_Avoid_: run (for this)
+
 ## On screen
 
 **Panel**:

@@ -1,18 +1,18 @@
-//! The week across the top of the chosen task: every task's runs over the
+//! The week across the top of the chosen prompt: every prompt's sends over the
 //! last day and the next seven, one lane each, now as a line; under it, in
-//! words, where two tasks reach one session within a few minutes of each
-//! other. Past runs are the node's (`recent_runs`); coming ones are read from
-//! each task's schedule as the node reads it, from its `next_run`.
+//! words, where two prompts reach one session within a few minutes of each
+//! other. Past sends are the node's (`recent_sends`); coming ones are read from
+//! each prompt's schedule as the node reads it, from its `next_send`.
 //!
-//! The week is worked out when the tasks or the minute change, not on every
-//! draw: an every-minute task alone is ten thousand runs.
+//! The week is worked out when the prompts or the minute change, not on every
+//! draw: an every-minute prompt alone is ten thousand sends.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ahjo_app_kit::theme::{Theme, size};
 use ahjo_app_kit::widgets::{kit, pane};
-use ahjo_scheduled_contract::{SUCCESS, Task, schedule};
+use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, schedule};
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, relative,
 };
@@ -27,20 +27,20 @@ use crate::tokens::*;
 pub const CLOSE: SignedDuration = SignedDuration::from_mins(15);
 /// The days ahead the week shows, after the day behind.
 const AHEAD: i64 = 7;
-/// A task that runs more often than this many times in the week is drawn
+/// A prompt that sends more often than this many times in the week is drawn
 /// as a steady band, not as marks.
 const MOST_MARKS: usize = 200;
-/// At most this many of a steady task's runs are read to find where it
+/// At most this many of a steady prompt's sends are read to find where it
 /// comes close to another: a week of every minute.
 const MOST_RUNS: usize = 7 * 24 * 60 + 60;
 
 /// What a mark says happened or will happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Ran,
+    Sent,
     Failed,
     Coming,
-    /// Would run, but the task is paused.
+    /// Would send, but the prompt is paused.
     Paused,
 }
 
@@ -51,26 +51,26 @@ pub struct Mark {
     pub tip: String,
 }
 
-/// One task's lane.
+/// One prompt's lane.
 #[derive(Clone, Debug)]
 pub struct Lane {
     pub node: String,
     pub id: String,
     pub name: String,
-    /// Why it will not run: paused, off or held.
+    /// Why it will not send: paused, off or held.
     pub status: Option<&'static str>,
     pub marks: Vec<Mark>,
-    /// Too many runs to draw one by one: from when the band starts, and
+    /// Too many sends to draw one by one: from when the band starts, and
     /// what it says.
     pub steady: Option<(Timestamp, String)>,
 }
 
-/// Two tasks that reach one session close together, as often as they do
+/// Two prompts that reach one session close together, as often as they do
 /// in the week.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Close {
     pub session: String,
-    /// (node, id, name), the one that runs first.
+    /// (node, id, name), the one that sends first.
     pub first: (String, String, String),
     pub second: (String, String, String),
     /// Minutes apart, where it is the same every time.
@@ -89,22 +89,22 @@ pub struct Week {
     pub close: Vec<Close>,
 }
 
-/// A run read for nearness: its task and sessions.
+/// A send read for nearness: its prompt and sessions.
 struct Coming<'a> {
     at: Timestamp,
-    task: usize,
+    prompt: usize,
     sessions: &'a [String],
 }
 
 /// What the week depends on, so it is worked out again only when that
 /// changes.
-pub fn key(tasks: &[(&str, &Task)], now: Timestamp) -> u64 {
+pub fn key(prompts: &[(&str, &ScheduledPrompt)], now: Timestamp) -> u64 {
     let mut h = DefaultHasher::new();
     now.as_second().div_euclid(60).hash(&mut h);
-    for (node, t) in tasks {
+    for (node, t) in prompts {
         (node, &t.id, &t.name, t.paused, t.enabled, &t.held).hash(&mut h);
-        (t.next_run.map(|x| x.as_second()), t.recent_runs.len()).hash(&mut h);
-        t.recent_runs
+        (t.next_send.map(|x| x.as_second()), t.recent_sends.len()).hash(&mut h);
+        t.recent_sends
             .first()
             .map(|r| (r.started_at.as_second(), &r.status))
             .hash(&mut h);
@@ -124,103 +124,107 @@ pub fn key(tasks: &[(&str, &Task)], now: Timestamp) -> u64 {
     h.finish()
 }
 
-/// The week for these tasks, in the list's order.
-pub fn week(tasks: &[(&str, &Task)], now: Timestamp) -> Week {
+/// The week for these prompts, in the list's order.
+pub fn week(prompts: &[(&str, &ScheduledPrompt)], now: Timestamp) -> Week {
     let from = now - SignedDuration::from_hours(24);
     let until = now + SignedDuration::from_hours(24 * AHEAD);
     let zone = TimeZone::system();
-    let sessions: Vec<Vec<String>> = tasks
+    let sessions: Vec<Vec<String>> = prompts
         .iter()
         .map(|(_, t)| t.targets.iter().map(|x| x.label()).collect())
         .collect();
     let mut lanes = vec![];
     let mut coming: Vec<Coming> = vec![];
-    for (i, (node, task)) in tasks.iter().enumerate() {
+    for (i, (node, prompt)) in prompts.iter().enumerate() {
         let to = sessions[i].join(", ");
-        let mut marks: Vec<Mark> = task
-            .recent_runs
+        let mut marks: Vec<Mark> = prompt
+            .recent_sends
             .iter()
             .filter(|r| r.started_at >= from && r.started_at <= now)
             .map(|r| {
                 let ok = r.status == SUCCESS;
                 Mark {
                     at: r.started_at,
-                    kind: if ok { Kind::Ran } else { Kind::Failed },
+                    kind: if ok { Kind::Sent } else { Kind::Failed },
                     tip: format!(
                         "{} · {} · {}",
                         day_time(r.started_at, &zone),
-                        task.name,
+                        prompt.name,
                         form::result(&r.status, &r.message)
                     ),
                 }
             })
             .collect();
-        let status = if !task.held.is_empty() {
+        let status = if !prompt.held.is_empty() {
             Some("held")
-        } else if !task.enabled {
+        } else if !prompt.enabled {
             Some("off")
-        } else if task.paused {
+        } else if prompt.paused {
             Some("paused")
         } else {
             None
         };
         let mut steady = None;
-        // A held or switched-off task will not run; a paused one shows
+        // A held or switched-off prompt will not send; a paused one shows
         // where it would.
-        if task.enabled && task.held.is_empty() {
-            let first = if task.paused { None } else { task.next_run };
-            let (runs, short) =
-                schedule::runs_between(&task.schedule, first, now, until, MOST_RUNS);
-            if runs.len() > MOST_MARKS || short {
-                let how = form::describe(&task.schedule);
-                steady = runs.first().map(|at| {
-                    let words = if task.paused {
-                        format!("{how} · {} · paused", task.name)
+        if prompt.enabled && prompt.held.is_empty() {
+            let first = if prompt.paused {
+                None
+            } else {
+                prompt.next_send
+            };
+            let (sends, short) =
+                schedule::sends_between(&prompt.schedule, first, now, until, MOST_RUNS);
+            if sends.len() > MOST_MARKS || short {
+                let how = form::describe(&prompt.schedule);
+                steady = sends.first().map(|at| {
+                    let words = if prompt.paused {
+                        format!("{how} · {} · paused", prompt.name)
                     } else {
-                        format!("{how} · {} → {to}", task.name)
+                        format!("{how} · {} → {to}", prompt.name)
                     };
                     (*at, words)
                 });
             } else {
-                for at in &runs {
+                for at in &sends {
                     marks.push(Mark {
                         at: *at,
-                        kind: if task.paused {
+                        kind: if prompt.paused {
                             Kind::Paused
                         } else {
                             Kind::Coming
                         },
-                        tip: if task.paused {
+                        tip: if prompt.paused {
                             format!(
-                                "{} · {} · paused, will not run",
+                                "{} · {} · paused, will not send",
                                 day_time(*at, &zone),
-                                task.name
+                                prompt.name
                             )
                         } else {
-                            format!("{} · {} → {to}", day_time(*at, &zone), task.name)
+                            format!("{} · {} → {to}", day_time(*at, &zone), prompt.name)
                         },
                     });
                 }
             }
-            if !task.paused {
-                coming.extend(runs.into_iter().map(|at| Coming {
+            if !prompt.paused {
+                coming.extend(sends.into_iter().map(|at| Coming {
                     at,
-                    task: i,
+                    prompt: i,
                     sessions: &sessions[i],
                 }));
             }
         }
         lanes.push(Lane {
             node: node.to_string(),
-            id: task.id.clone(),
-            name: task.name.clone(),
+            id: prompt.id.clone(),
+            name: prompt.name.clone(),
             status,
             marks,
             steady,
         });
     }
     coming.sort_by_key(|c| c.at);
-    let close = close_together(tasks, &coming, &zone);
+    let close = close_together(prompts, &coming, &zone);
     Week {
         from,
         now,
@@ -230,17 +234,21 @@ pub fn week(tasks: &[(&str, &Task)], now: Timestamp) -> Week {
     }
 }
 
-/// Two different tasks reaching one session within [`CLOSE`], one line
-/// for each pair of tasks and session, soonest first.
-fn close_together(tasks: &[(&str, &Task)], coming: &[Coming], zone: &TimeZone) -> Vec<Close> {
+/// Two different prompts reaching one session within [`CLOSE`], one line
+/// for each pair of prompts and session, soonest first.
+fn close_together(
+    prompts: &[(&str, &ScheduledPrompt)],
+    coming: &[Coming],
+    zone: &TimeZone,
+) -> Vec<Close> {
     struct Seen {
         first: usize,
         second: usize,
         apart: Option<i64>,
         times: Option<(String, String)>,
-        /// Each task's runs that came close, counted once each: the
+        /// Each prompt's sends that came close, counted once each: the
         /// rarer of the two says how often the pair does.
-        runs: [std::collections::BTreeSet<Timestamp>; 2],
+        sends: [std::collections::BTreeSet<Timestamp>; 2],
         next: Timestamp,
     }
     let mut seen: BTreeMap<(String, usize, usize), Seen> = BTreeMap::new();
@@ -249,21 +257,21 @@ fn close_together(tasks: &[(&str, &Task)], coming: &[Coming], zone: &TimeZone) -
             if y.at.duration_since(x.at) > CLOSE {
                 break;
             }
-            if x.task == y.task {
+            if x.prompt == y.prompt {
                 continue;
             }
             for s in x.sessions.iter().filter(|s| y.sessions.contains(s)) {
-                let pair = (x.task.min(y.task), x.task.max(y.task));
+                let pair = (x.prompt.min(y.prompt), x.prompt.max(y.prompt));
                 let apart = y.at.duration_since(x.at).as_mins();
                 let times = (hhmm(x.at, zone), hhmm(y.at, zone));
                 let e = seen
                     .entry((s.clone(), pair.0, pair.1))
                     .or_insert_with(|| Seen {
-                        first: x.task,
-                        second: y.task,
+                        first: x.prompt,
+                        second: y.prompt,
                         apart: Some(apart),
                         times: Some(times.clone()),
-                        runs: Default::default(),
+                        sends: Default::default(),
                         next: x.at,
                     });
                 if e.apart != Some(apart) {
@@ -273,13 +281,13 @@ fn close_together(tasks: &[(&str, &Task)], coming: &[Coming], zone: &TimeZone) -
                     e.times = None;
                 }
                 for c in [x, y] {
-                    e.runs[usize::from(c.task != pair.0)].insert(c.at);
+                    e.sends[usize::from(c.prompt != pair.0)].insert(c.at);
                 }
             }
         }
     }
     let who = |i: usize| {
-        let (node, t) = tasks[i];
+        let (node, t) = prompts[i];
         (node.to_string(), t.id.clone(), t.name.clone())
     };
     let mut out: Vec<Close> = seen
@@ -290,7 +298,7 @@ fn close_together(tasks: &[(&str, &Task)], coming: &[Coming], zone: &TimeZone) -
             second: who(s.second),
             apart: s.apart,
             times: s.times,
-            count: s.runs[0].len().min(s.runs[1].len()),
+            count: s.sends[0].len().min(s.sends[1].len()),
             next: s.next,
         })
         .collect();
@@ -361,17 +369,17 @@ impl Week {
 }
 
 impl ScheduledPage {
-    /// The week for the tasks as listed now, worked out again only when
+    /// The week for the prompts as listed now, worked out again only when
     /// they or the minute changed.
     fn the_week(&self) -> std::rc::Rc<Week> {
         let now = Timestamp::now();
-        let tasks = self.ordered();
-        let key = key(&tasks, now);
+        let prompts = self.ordered();
+        let key = key(&prompts, now);
         let mut kept = self.week.borrow_mut();
         match &*kept {
             Some((k, w)) if *k == key => w.clone(),
             _ => {
-                let w = std::rc::Rc::new(week(&tasks, now));
+                let w = std::rc::Rc::new(week(&prompts, now));
                 *kept = Some((key, w.clone()));
                 w
             }
@@ -454,7 +462,7 @@ impl ScheduledPage {
                 .on_click(self.chooser(&l.node, &l.id, cx));
             lanes = lanes.child(lane(label, track, on, t));
         }
-        let mut out = pane::section(t, "Every task, the last day and the next seven")
+        let mut out = pane::section(t, "Every prompt, the last day and the next seven")
             .child(lanes)
             .child(legend(t, paused));
         if !week.close.is_empty() {
@@ -467,7 +475,7 @@ impl ScheduledPage {
         out.into_any_element()
     }
 
-    /// Where two tasks reach one session close together, in words; a line
+    /// Where two prompts reach one session close together, in words; a line
     /// shows the other of the two.
     fn close_view(
         &self,
@@ -479,7 +487,7 @@ impl ScheduledPage {
         let mut words = div().flex().flex_col();
         for (i, c) in week.close.iter().enumerate() {
             let (what, when) = c.words();
-            // The line goes to the task not shown now.
+            // The line goes to the prompt not shown now.
             let to = if chosen == (c.first.0.as_str(), c.first.1.as_str()) {
                 &c.second
             } else {
@@ -540,7 +548,7 @@ impl ScheduledPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colour = match m.kind {
-            Kind::Ran => t.done,
+            Kind::Sent => t.done,
             Kind::Failed => t.error,
             Kind::Coming if on => t.accent,
             Kind::Coming | Kind::Paused => t.chart,
@@ -704,9 +712,9 @@ fn legend(t: &Theme, paused: bool) -> Div {
         .pl(px(WEEK_LABEL_W))
         .text_size(px(size::SMALL))
         .text_color(t.dim)
-        .child(item(t.done, false, "ran"))
+        .child(item(t.done, false, "sent"))
         .child(item(t.error, false, "failed"))
-        .child(item(t.chart, false, "will run"))
+        .child(item(t.chart, false, "will send"))
         .when(paused, |d| d.child(item(t.dim, true, "paused")))
 }
 
@@ -715,8 +723,8 @@ mod tests {
     use super::*;
     use ahjo_scheduled_contract::{Schedule, Target};
 
-    fn task(id: &str, cron: &str, sessions: &[&str]) -> Task {
-        let mut t: Task = serde_json::from_value(serde_json::json!({
+    fn prompt(id: &str, cron: &str, sessions: &[&str]) -> ScheduledPrompt {
+        let mut t: ScheduledPrompt = serde_json::from_value(serde_json::json!({
             "id": id,
             "name": id,
             "prompt": "p",
@@ -739,17 +747,17 @@ mod tests {
     }
 
     #[test]
-    fn two_tasks_into_one_session_close_together_are_one_line_with_their_count() {
+    fn two_prompts_into_one_session_close_together_are_one_line_with_their_count() {
         let now: Timestamp = "2026-06-29T00:00:00Z".parse().unwrap(); // a Monday
-        let triage = task("triage", "45 8 * * 1-5", &["lead"]);
-        let standup = task("standup", "0 9 * * 1-5", &["lead", "ops"]);
-        let apart = task("apart", "0 12 * * *", &["lead"]);
-        let elsewhere = task("elsewhere", "0 9 * * *", &["other"]);
-        let tasks: Vec<(&str, &Task)> = [&triage, &standup, &apart, &elsewhere]
+        let triage = prompt("triage", "45 8 * * 1-5", &["lead"]);
+        let standup = prompt("standup", "0 9 * * 1-5", &["lead", "ops"]);
+        let apart = prompt("apart", "0 12 * * *", &["lead"]);
+        let elsewhere = prompt("elsewhere", "0 9 * * *", &["other"]);
+        let prompts: Vec<(&str, &ScheduledPrompt)> = [&triage, &standup, &apart, &elsewhere]
             .into_iter()
             .map(|t| ("n", t))
             .collect();
-        let w = week(&tasks, now);
+        let w = week(&prompts, now);
         assert_eq!(w.close.len(), 1, "{:?}", w.close);
         let c = &w.close[0];
         assert_eq!(c.session, "lead");
@@ -760,34 +768,34 @@ mod tests {
         assert_eq!(c.apart, Some(15));
         assert_eq!(c.count, 5);
         assert_eq!(c.next, "2026-06-29T08:45:00Z".parse::<Timestamp>().unwrap());
-        // Each weekday's run is a mark; a paused task's would-be runs are
+        // Each weekday's send is a mark; a paused prompt's would-be sends are
         // drawn apart and come close to nothing.
         assert_eq!(w.lanes[0].marks.len(), 5);
         let mut quiet = standup.clone();
         quiet.paused = true;
-        let tasks: Vec<(&str, &Task)> = vec![("n", &triage), ("n", &quiet)];
-        let w = week(&tasks, now);
+        let prompts: Vec<(&str, &ScheduledPrompt)> = vec![("n", &triage), ("n", &quiet)];
+        let w = week(&prompts, now);
         assert!(w.close.is_empty());
         assert!(w.lanes[1].marks.iter().all(|m| m.kind == Kind::Paused));
         assert_eq!(w.lanes[1].status, Some("paused"));
     }
 
     #[test]
-    fn a_task_too_frequent_to_mark_is_a_steady_band_and_still_comes_close() {
+    fn a_prompt_too_frequent_to_mark_is_a_steady_band_and_still_comes_close() {
         let now: Timestamp = "2026-06-29T00:00:00Z".parse().unwrap();
-        let mut watch = task("watch", "", &["ops"]);
+        let mut watch = prompt("watch", "", &["ops"]);
         watch.schedule = Schedule {
             kind: "interval".into(),
             every_minutes: 5,
             ..watch.schedule.clone()
         };
-        let daily = task("daily", "2 10 * * *", &["ops"]);
-        let tasks: Vec<(&str, &Task)> = vec![("n", &watch), ("n", &daily)];
-        let w = week(&tasks, now);
+        let daily = prompt("daily", "2 10 * * *", &["ops"]);
+        let prompts: Vec<(&str, &ScheduledPrompt)> = vec![("n", &watch), ("n", &daily)];
+        let w = week(&prompts, now);
         assert!(w.lanes[0].steady.is_some());
         assert!(w.lanes[0].marks.is_empty());
         let c = &w.close[0];
-        assert_eq!(c.count, 7, "every run of the daily task");
+        assert_eq!(c.count, 7, "every send of the daily prompt");
         assert_eq!(c.apart, None, "how far apart differs");
     }
 }

@@ -1,4 +1,4 @@
-//! One JSON file per task in the node's own folder, written whole and at
+//! One JSON file per prompt in the node's own folder, written whole and at
 //! once, as CHROTE's store keeps them (`tsk_*.json`).
 
 use std::path::{Path, PathBuf};
@@ -6,10 +6,10 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 
-use ahjo_scheduled_contract::{SUBMIT_KEY_DISPATCHED, Task, normalize_targets};
+use ahjo_scheduled_contract::{SUBMIT_KEY_DISPATCHED, ScheduledPrompt, normalize_targets};
 use serde_json::{Value, json};
 
-/// Task files that do not read, by id, each with why.
+/// Prompt files that do not read, by id, each with why.
 pub type Unreadable = Vec<(String, anyhow::Error)>;
 
 pub struct Store {
@@ -17,7 +17,7 @@ pub struct Store {
     files: Mutex<()>,
 }
 
-/// `tsk_` and letters, digits, `_` and `-`: the only names a task file has.
+/// `tsk_` and letters, digits, `_` and `-`: the only names a prompt file has.
 pub fn safe_id(id: &str) -> bool {
     id.strip_prefix("tsk_").is_some_and(|rest| {
         !rest.is_empty()
@@ -37,21 +37,21 @@ impl Store {
 
     fn path(&self, id: &str) -> Result<PathBuf> {
         if !safe_id(id) {
-            bail!("invalid task id");
+            bail!("invalid prompt id");
         }
         Ok(self.dir.join(format!("{id}.json")))
     }
 
-    /// Every task that reads, oldest first, then by id, and apart from
+    /// Every prompt that reads, oldest first, then by id, and apart from
     /// them each file that does not, by id with its error. Only a folder
     /// that cannot be read fails the whole.
-    pub fn list_all(&self) -> Result<(Vec<Task>, Unreadable)> {
+    pub fn list_all(&self) -> Result<(Vec<ScheduledPrompt>, Unreadable)> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], vec![])),
             Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir.display())),
         };
-        let mut tasks = vec![];
+        let mut prompts = vec![];
         let mut broken = vec![];
         for entry in entries {
             let name = entry
@@ -64,18 +64,18 @@ impl Store {
             };
             if safe_id(id) {
                 match self.get(id) {
-                    Ok(task) => tasks.extend(task),
+                    Ok(prompt) => prompts.extend(prompt),
                     Err(e) => broken.push((id.to_string(), e)),
                 }
             }
         }
-        tasks.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        prompts.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
         broken.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok((tasks, broken))
+        Ok((prompts, broken))
     }
 
-    /// The task, rewriting a legacy document once on its first read.
-    pub fn get(&self, id: &str) -> Result<Option<Task>> {
+    /// The prompt, rewriting a legacy document once on its first read.
+    pub fn get(&self, id: &str) -> Result<Option<ScheduledPrompt>> {
         let _files = self.files.lock().unwrap();
         let path = self.path(id)?;
         let raw = match std::fs::read(&path) {
@@ -83,47 +83,47 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
-        let (mut task, migrated) = match serde_json::from_slice::<Task>(&raw) {
-            Ok(task) => (task, false),
+        let (mut prompt, migrated) = match serde_json::from_slice::<ScheduledPrompt>(&raw) {
+            Ok(prompt) => (prompt, false),
             Err(current_error) => {
-                let task = migrate_legacy(&raw).with_context(|| {
+                let prompt = upgrade(&raw).with_context(|| {
                     format!(
-                        "read scheduled task {} (current format: {current_error}; legacy format failed too)",
+                        "read scheduled prompt {} (current format: {current_error}; older formats failed too)",
                         path.display()
                     )
                 })?;
-                (task, true)
+                (prompt, true)
             }
         };
-        if task.id != id {
+        if prompt.id != id {
             bail!(
-                "scheduled task {} has id {:?}, expected {id:?}",
+                "scheduled prompt {} has id {:?}, expected {id:?}",
                 path.display(),
-                task.id
+                prompt.id
             );
         }
-        task.targets = normalize_targets(task.targets);
+        prompt.targets = normalize_targets(prompt.targets);
         if migrated {
-            self.write(&path, &task)
-                .with_context(|| format!("migrating scheduled task {}", path.display()))?;
+            self.write(&path, &prompt)
+                .with_context(|| format!("migrating scheduled prompt {}", path.display()))?;
         }
-        Ok(Some(task))
+        Ok(Some(prompt))
     }
 
-    /// Writes the task whole: a reader sees the old file or the new one.
-    pub fn save(&self, task: &Task) -> Result<()> {
+    /// Writes the prompt whole: a reader sees the old file or the new one.
+    pub fn save(&self, prompt: &ScheduledPrompt) -> Result<()> {
         let _files = self.files.lock().unwrap();
-        self.write(&self.path(&task.id)?, task)
+        self.write(&self.path(&prompt.id)?, prompt)
     }
 
-    fn write(&self, path: &Path, task: &Task) -> Result<()> {
+    fn write(&self, path: &Path, prompt: &ScheduledPrompt) -> Result<()> {
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
-        let mut raw = serde_json::to_vec_pretty(task)?;
+        let mut raw = serde_json::to_vec_pretty(prompt)?;
         raw.push(b'\n');
         let tmp = self
             .dir
-            .join(format!(".tmp-{}-{}.json", task.id, std::process::id()));
+            .join(format!(".tmp-{}-{}.json", prompt.id, std::process::id()));
         write_private(&tmp, &raw)?;
         std::fs::rename(&tmp, path).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
@@ -131,7 +131,7 @@ impl Store {
         Ok(())
     }
 
-    /// Removes the task; `false` if there was none.
+    /// Removes the prompt; `false` if there was none.
     pub fn delete(&self, id: &str) -> Result<bool> {
         let _files = self.files.lock().unwrap();
         match std::fs::remove_file(self.path(id)?) {
@@ -142,25 +142,129 @@ impl Store {
     }
 }
 
-/// Old Ahjo and CHROTE task files used camelCase. Convert the file here
-/// so the wire types only accept the current spelling.
-fn migrate_legacy(raw: &[u8]) -> Result<Task> {
-    let mut old: Value = serde_json::from_slice(raw)?;
-    let mut renamed = false;
-    legacy_keys(&mut old, &mut renamed)?;
-    let task = old.as_object_mut().context("task must be an object")?;
+/// The prompts' folder in the node's folder, unless `[scheduled] dir` names one.
+pub const FOLDER: &str = "scheduled-prompts";
+/// Its name until ahjo-biq.38.4.
+const OLD_FOLDER: &str = "scheduled-tasks";
 
-    if let Some(target) = task.shift_remove("target") {
+/// Moves the node's old prompts' folder to [`FOLDER`] once; nothing to do
+/// when there is none. Both there is refused, naming them, so no prompt is
+/// lost or left behind.
+pub fn move_old_folder(node_dir: &Path) -> Result<()> {
+    let (old, new) = (node_dir.join(OLD_FOLDER), node_dir.join(FOLDER));
+    match std::fs::symlink_metadata(&old) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", old.display())),
+        Ok(_) => {}
+    }
+    if std::fs::symlink_metadata(&new).is_ok() {
+        bail!(
+            "both {} and {} exist; move the prompts you keep from the first into the second and remove it",
+            old.display(),
+            new.display()
+        );
+    }
+    std::fs::rename(&old, &new)
+        .with_context(|| format!("moving {} to {}", old.display(), new.display()))
+}
+
+/// Brings an older prompt file to the current spelling, so the wire types
+/// only accept that: CHROTE's and old Ahjo's camelCase first, then the
+/// words from before a scheduled prompt's send was called a run.
+fn upgrade(raw: &[u8]) -> Result<ScheduledPrompt> {
+    let mut old: Value = serde_json::from_slice(raw)?;
+    let camel = has_camel_key(&old);
+    if camel {
+        migrate_legacy(&mut old)?;
+    }
+    if !send_words(&mut old)? && !camel {
+        bail!("no older fields found");
+    }
+    Ok(serde_json::from_value(old)?)
+}
+
+fn has_camel_key(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => object.iter().any(|(key, item)| {
+            key.bytes().any(|b| b.is_ascii_uppercase())
+                || (key != "sessionIds" && key != "session_ids" && has_camel_key(item))
+        }),
+        Value::Array(items) => items.iter().any(has_camel_key),
+        _ => false,
+    }
+}
+
+/// The keys and audit actions a scheduled prompt's file had while its send
+/// was called a run (until ahjo-biq.38.4), and their names now.
+const RUN_KEYS: [(&str, &str); 4] = [
+    ("next_run", "next_send"),
+    ("last_run", "last_send"),
+    ("recent_runs", "recent_sends"),
+    ("attempt", "sending"),
+];
+const RUN_ACTIONS: [(&str, &str); 2] =
+    [("run-now", "send-now"), ("scheduled-run", "scheduled-send")];
+
+/// Renames the run words to send words; whether any was there.
+fn send_words(document: &mut Value) -> Result<bool> {
+    let prompt = document
+        .as_object_mut()
+        .context("prompt must be an object")?;
+    let mut renamed = false;
+    for (old, new) in RUN_KEYS {
+        let Some(value) = prompt.shift_remove(old) else {
+            continue;
+        };
+        if prompt.contains_key(new) {
+            bail!("both {old:?} and {new:?} are set");
+        }
+        prompt.insert(new.into(), value);
+        renamed = true;
+    }
+    if let Some(sending) = prompt.get_mut("sending").and_then(Value::as_object_mut)
+        && let Some(id) = sending.shift_remove("run_id")
+    {
+        sending.insert("send_id".into(), id);
+        renamed = true;
+    }
+    for entry in prompt
+        .get_mut("audit")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let action = entry.get_mut("action");
+        if let Some((_, new)) = action
+            .as_ref()
+            .and_then(|a| a.as_str())
+            .and_then(|a| RUN_ACTIONS.iter().find(|(old, _)| *old == a))
+        {
+            *action.unwrap() = json!(new);
+            renamed = true;
+        }
+    }
+    Ok(renamed)
+}
+
+/// Old Ahjo and CHROTE prompt files used camelCase: snake_case keys, one
+/// target in a list, and a delivery's receipt as it is said now.
+fn migrate_legacy(old: &mut Value) -> Result<()> {
+    let mut renamed = false;
+    legacy_keys(old, &mut renamed)?;
+    let prompt = old.as_object_mut().context("prompt must be an object")?;
+
+    if let Some(target) = prompt.shift_remove("target") {
         renamed = true;
         if !target.is_null() {
-            task.entry("targets")
+            prompt
+                .entry("targets")
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
                 .context("targets must be a list")?
                 .push(target);
         }
     }
-    if let Some(runs) = task.get_mut("recent_runs").and_then(Value::as_array_mut) {
+    if let Some(runs) = prompt.get_mut("recent_runs").and_then(Value::as_array_mut) {
         for run in runs {
             let Some(targets) = run.get_mut("targets").and_then(Value::as_array_mut) else {
                 continue;
@@ -191,7 +295,7 @@ fn migrate_legacy(raw: &[u8]) -> Result<Task> {
     if !renamed {
         bail!("no legacy fields found");
     }
-    // Older task documents omitted these fields. Keep the defaults used
+    // Older prompt documents omitted these fields. Keep the defaults used
     // when those files were read before this migration.
     for (key, default) in [
         ("name", json!("")),
@@ -203,9 +307,9 @@ fn migrate_legacy(raw: &[u8]) -> Result<Task> {
         ("created_at", json!(jiff::Timestamp::UNIX_EPOCH)),
         ("updated_at", json!(jiff::Timestamp::UNIX_EPOCH)),
     ] {
-        task.entry(key).or_insert(default);
+        prompt.entry(key).or_insert(default);
     }
-    Ok(serde_json::from_value(old)?)
+    Ok(())
 }
 
 fn legacy_keys(value: &mut Value, renamed: &mut bool) -> Result<()> {
@@ -240,7 +344,7 @@ fn legacy_keys(value: &mut Value, renamed: &mut bool) -> Result<()> {
     Ok(())
 }
 
-/// A task holds prompts: readable by its owner only.
+/// A prompt holds prompts: readable by its owner only.
 fn write_private(path: &Path, raw: &[u8]) -> Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
@@ -260,7 +364,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_files_are_upgraded_once_without_losing_targets_or_run_history() {
+    fn legacy_files_are_upgraded_once_without_losing_targets_or_send_history() {
         let dir = ahjo_testkit::fresh_dir("scheduled-migration");
         let store = Store::new(dir.clone());
         let path = dir.join("tsk_legacy.json");
@@ -285,24 +389,24 @@ mod tests {
         )
         .unwrap();
 
-        let task = store.get("tsk_legacy").unwrap().unwrap();
-        assert_eq!(task.targets[0].label(), "alice/Ops_team");
-        assert_eq!(task.session_ids["alice/Ops_team"], "$3 4200:99");
+        let prompt = store.get("tsk_legacy").unwrap().unwrap();
+        assert_eq!(prompt.targets[0].label(), "alice/Ops_team");
+        assert_eq!(prompt.session_ids["alice/Ops_team"], "$3 4200:99");
         assert_eq!(
-            task.updated_at.to_string(),
+            prompt.updated_at.to_string(),
             "2026-06-27T14:00:00.123456789Z"
         );
-        let receipt = &task.recent_runs[0].targets[0];
+        let receipt = &prompt.recent_sends[0].targets[0];
         assert!(receipt.submit_key_dispatched);
         assert_eq!(receipt.message, SUBMIT_KEY_DISPATCHED);
-        assert_eq!(task.attempt.as_ref().unwrap().run_id, "run2");
+        assert_eq!(prompt.sending.as_ref().unwrap().send_id, "run2");
 
         let saved = std::fs::read(&path).unwrap();
         let document: Value = serde_json::from_slice(&saved).unwrap();
         assert_eq!(document["targets"][0]["session_name"], "Ops_team");
         assert_eq!(document["schedule"]["every_minutes"], 15);
         assert_eq!(
-            document["recent_runs"][0]["targets"][0]["submit_key_dispatched"],
+            document["recent_sends"][0]["targets"][0]["submit_key_dispatched"],
             true
         );
         for old in [
@@ -315,6 +419,9 @@ mod tests {
             "recentRuns",
             "submitted",
             "runId",
+            "recent_runs",
+            "attempt",
+            "run_id",
         ] {
             assert!(!String::from_utf8_lossy(&saved).contains(&format!("\"{old}\"")));
         }
@@ -322,7 +429,7 @@ mod tests {
         // A subsequent read preserves the formatting.
         let compact = document.to_string();
         std::fs::write(&path, &compact).unwrap();
-        assert_eq!(store.get("tsk_legacy").unwrap(), Some(task));
+        assert_eq!(store.get("tsk_legacy").unwrap(), Some(prompt));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -342,8 +449,25 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Both folders there is refused and moves nothing: the prompts in
+    /// each stay where they are until the operator merges them.
     #[test]
-    fn ids_are_task_names_only() {
+    fn an_old_folder_beside_the_new_one_is_refused_and_left_alone() {
+        let node = ahjo_testkit::fresh_dir("scheduled-both-folders");
+        std::fs::create_dir_all(node.join(OLD_FOLDER)).unwrap();
+        std::fs::create_dir_all(node.join(FOLDER)).unwrap();
+        std::fs::write(node.join(OLD_FOLDER).join("tsk_a.json"), "{}").unwrap();
+        let error = format!("{:#}", move_old_folder(&node).unwrap_err());
+        assert!(
+            error.contains(OLD_FOLDER) && error.contains(FOLDER),
+            "{error}"
+        );
+        assert!(node.join(OLD_FOLDER).join("tsk_a.json").exists());
+        std::fs::remove_dir_all(node).unwrap();
+    }
+
+    #[test]
+    fn ids_are_prompt_names_only() {
         assert!(safe_id("tsk_mbx1_ab12"));
         assert!(!safe_id("tsk_"));
         assert!(!safe_id("tsk_../x"));

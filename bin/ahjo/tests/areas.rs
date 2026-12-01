@@ -94,6 +94,7 @@ const VERBS: &[&str] = &[
     "apply",
     "approve",
     "arrange",
+    "change",
     "copy",
     "diff",
     "export",

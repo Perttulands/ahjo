@@ -1,7 +1,7 @@
-//! CHROTE's scheduled-task routes, envelope and guards (`api/scheduled.go`):
+//! CHROTE's scheduled-prompt routes, envelope and guards (`api/scheduled.go`):
 //! `{success, data, timestamp}` or `{success: false, error: {code,
 //! message}, timestamp}`; every mutation carries `X-Chrote-Intent:
-//! scheduled-task`, and a create or patch is JSON.
+//! scheduled-prompt`, and a create or patch is JSON.
 
 use std::sync::Arc;
 
@@ -80,7 +80,7 @@ fn guarded(headers: &HeaderMap, json_body: bool) -> Option<Response> {
         return Some(refuse(
             StatusCode::FORBIDDEN,
             FORBIDDEN,
-            "scheduled task mutations require X-Chrote-Intent: scheduled-task",
+            "scheduled prompt mutations require X-Chrote-Intent: scheduled-prompt",
         ));
     }
     let media = headers
@@ -92,7 +92,7 @@ fn guarded(headers: &HeaderMap, json_body: bool) -> Option<Response> {
         return Some(refuse(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             UNSUPPORTED_MEDIA_TYPE,
-            "scheduled task mutations require Content-Type: application/json",
+            "scheduled prompt mutations require Content-Type: application/json",
         ));
     }
     None
@@ -117,7 +117,7 @@ fn targets(retired: &Option<Value>, many: Vec<TargetRequest>) -> Result<Vec<Targ
 }
 
 fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, String> {
-    serde_json::from_slice(body).map_err(|e| format!("invalid scheduled task JSON: {e}"))
+    serde_json::from_slice(body).map_err(|e| format!("invalid scheduled prompt JSON: {e}"))
 }
 
 fn bad(message: String) -> Response {
@@ -126,9 +126,9 @@ fn bad(message: String) -> Response {
 
 async fn list(State(s): State<Arc<Scheduled>>) -> Response {
     match s.list() {
-        Ok(mut tasks) => {
-            s.with_replaced(&mut tasks).await;
-            success(json!({ "tasks": tasks }))
+        Ok(mut prompts) => {
+            s.with_replaced(&mut prompts).await;
+            success(json!({ "scheduled_prompts": prompts }))
         }
         Err(e) => failed(e),
     }
@@ -136,11 +136,11 @@ async fn list(State(s): State<Arc<Scheduled>>) -> Response {
 
 async fn read(State(s): State<Arc<Scheduled>>, Path(id): Path<String>) -> Response {
     match s.get(&id) {
-        Ok(task) => {
-            let mut said = [task];
+        Ok(prompt) => {
+            let mut said = [prompt];
             s.with_replaced(&mut said).await;
-            let [task] = said;
-            success(json!({ "task": task }))
+            let [prompt] = said;
+            success(json!({ "scheduled_prompt": prompt }))
         }
         Err(e) => failed(e),
     }
@@ -169,7 +169,7 @@ async fn create(State(s): State<Arc<Scheduled>>, headers: HeaderMap, body: Bytes
         updated_by: b.updated_by,
     };
     match s.create(request).await {
-        Ok(task) => success(json!({ "task": task })),
+        Ok(prompt) => success(json!({ "scheduled_prompt": prompt })),
         Err(e) => failed(e),
     }
 }
@@ -207,7 +207,7 @@ async fn patch(
         updated_by: b.updated_by,
     };
     match s.patch(&id, request).await {
-        Ok(task) => success(json!({ "task": task })),
+        Ok(prompt) => success(json!({ "scheduled_prompt": prompt })),
         Err(e) => failed(e),
     }
 }
@@ -245,12 +245,17 @@ async fn act(
     };
     let who = actor.updated_by.trim();
     let done = match action.as_str() {
-        "pause" => s.pause(&id, who).map(|task| json!({ "task": task })),
-        "resume" => s.resume(&id, who).await.map(|task| json!({ "task": task })),
-        "run-now" => s
-            .run_now(&id, who)
+        "pause" => s
+            .pause(&id, who)
+            .map(|prompt| json!({ "scheduled_prompt": prompt })),
+        "resume" => s
+            .resume(&id, who)
             .await
-            .map(|(task, run)| json!({ "task": task, "run": run })),
+            .map(|prompt| json!({ "scheduled_prompt": prompt })),
+        "send-now" => s
+            .send_now(&id, who)
+            .await
+            .map(|(prompt, send)| json!({ "scheduled_prompt": prompt, "send": send })),
         _ => return refuse(StatusCode::NOT_FOUND, NOT_FOUND, "no such action"),
     };
     match done {

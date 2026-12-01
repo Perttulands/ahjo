@@ -1,6 +1,6 @@
-//! When a task fires: an interval, or five cron fields read in an IANA time
+//! When a prompt fires: an interval, or five cron fields read in an IANA time
 //! zone, as CHROTE's `schedule.go` reads them (both day fields must match;
-//! 7 is Sunday too). The node keeps each task's next run by it, and the app
+//! 7 is Sunday too). The node keeps each prompt's next send by it, and the app
 //! lays out the coming week by it, so both read a schedule the same way.
 
 use jiff::tz::TimeZone;
@@ -25,7 +25,7 @@ impl std::fmt::Display for Invalid {
 }
 
 /// Trims and defaults the fields, and checks that the trigger can name a
-/// future run.
+/// future send.
 pub fn normalize(mut s: Schedule) -> Result<Schedule, Invalid> {
     s.kind = s.kind.trim().to_lowercase();
     s.expression = s.expression.trim().to_string();
@@ -51,7 +51,7 @@ pub fn normalize(mut s: Schedule) -> Result<Schedule, Invalid> {
 }
 
 /// The next firing strictly after `after`.
-pub fn next_run(s: &Schedule, after: Timestamp) -> Result<Timestamp, Invalid> {
+pub fn next_send(s: &Schedule, after: Timestamp) -> Result<Timestamp, Invalid> {
     let s = normalize(s.clone())?;
     if s.kind == "interval" {
         return after
@@ -68,10 +68,10 @@ pub fn next_run(s: &Schedule, after: Timestamp) -> Result<Timestamp, Invalid> {
 }
 
 /// Every firing in `[from, until)`, the first at `first` where it is known
-/// (a task's `next_run`, which may differ from the schedule's own reading
-/// after a missed run); at most `most`, which also says when it stopped
+/// (a prompt's `next_send`, which may differ from the schedule's own reading
+/// after a missed send); at most `most`, which also says when it stopped
 /// short. A schedule that does not read fires never.
-pub fn runs_between(
+pub fn sends_between(
     s: &Schedule,
     first: Option<Timestamp>,
     from: Timestamp,
@@ -87,7 +87,7 @@ pub fn runs_between(
         _ => from
             .checked_sub(SignedDuration::from_secs(1))
             .ok()
-            .and_then(|before| next_run(&s, before).ok()),
+            .and_then(|before| next_send(&s, before).ok()),
     };
     if s.kind == "interval" {
         let Ok(step) = interval(&s) else {
@@ -334,16 +334,16 @@ mod tests {
 
     /// CHROTE's TestNextRunComputesIntervalAndCron.
     #[test]
-    fn next_run_computes_interval_and_cron() {
+    fn next_send_computes_interval_and_cron() {
         let after = at("2026-06-27T14:29:30Z");
         assert_eq!(
-            next_run(&sched("interval", "", 15), after).unwrap(),
+            next_send(&sched("interval", "", 15), after).unwrap(),
             at("2026-06-27T14:44:30Z")
         );
         let cron = sched("cron", "30 14 * * *", 0);
-        assert_eq!(next_run(&cron, after).unwrap(), at("2026-06-27T14:30:00Z"));
+        assert_eq!(next_send(&cron, after).unwrap(), at("2026-06-27T14:30:00Z"));
         assert_eq!(
-            next_run(&cron, at("2026-06-27T14:30:00Z")).unwrap(),
+            next_send(&cron, at("2026-06-27T14:30:00Z")).unwrap(),
             at("2026-06-28T14:30:00Z")
         );
     }
@@ -362,7 +362,7 @@ mod tests {
             sched("solar", "sunrise", 0),
         ] {
             assert!(
-                next_run(&s, at("2026-06-27T14:00:00Z")).is_err(),
+                next_send(&s, at("2026-06-27T14:00:00Z")).is_err(),
                 "{s:?} is refused"
             );
         }
@@ -374,39 +374,39 @@ mod tests {
         helsinki.timezone = "Europe/Helsinki".into();
         // 16:00 in Helsinki in summer is 13:00 UTC.
         assert_eq!(
-            next_run(&helsinki, at("2026-06-27T12:00:00Z")).unwrap(),
+            next_send(&helsinki, at("2026-06-27T12:00:00Z")).unwrap(),
             at("2026-06-27T13:00:00Z")
         );
         // 2026-06-28 is a Sunday.
         assert_eq!(
-            next_run(&sched("cron", "0 9 * * 7", 0), at("2026-06-27T00:00:00Z")).unwrap(),
+            next_send(&sched("cron", "0 9 * * 7", 0), at("2026-06-27T00:00:00Z")).unwrap(),
             at("2026-06-28T09:00:00Z")
         );
         assert_eq!(
-            next_run(
+            next_send(
                 &sched("cron", "*/20 9-10 * * 1-5", 0),
                 at("2026-06-29T09:41:00Z")
             )
             .unwrap(),
             at("2026-06-29T10:00:00Z")
         );
-        assert!(next_run(&sched("cron", "0 0 31 2 *", 0), at("2026-01-01T00:00:00Z")).is_err());
+        assert!(next_send(&sched("cron", "0 0 31 2 *", 0), at("2026-01-01T00:00:00Z")).is_err());
         let mut nowhere = helsinki.clone();
         nowhere.timezone = "Mars/Olympus".into();
         assert!(normalize(nowhere).is_err());
     }
 
     #[test]
-    fn the_runs_in_a_week_start_at_the_known_next_run_and_stop_at_the_cap() {
+    fn the_sends_in_a_week_start_at_the_known_next_send_and_stop_at_the_cap() {
         let from = at("2026-06-27T12:00:00Z");
         let until = at("2026-07-04T12:00:00Z");
         // Weekdays at 09:00: Mon 29 to Fri 3, five of them.
-        let (runs, short) = runs_between(&sched("cron", "0 9 * * 1-5", 0), None, from, until, 100);
+        let (runs, short) = sends_between(&sched("cron", "0 9 * * 1-5", 0), None, from, until, 100);
         assert_eq!(runs.first(), Some(&at("2026-06-29T09:00:00Z")));
         assert_eq!(runs.len(), 5);
         assert!(!short);
-        // An interval counts from the node's next run, not from now.
-        let (runs, _) = runs_between(
+        // An interval counts from the node's next send, not from now.
+        let (runs, _) = sends_between(
             &sched("interval", "", 60 * 24),
             Some(at("2026-06-27T18:30:00Z")),
             from,
@@ -416,20 +416,20 @@ mod tests {
         assert_eq!(runs.first(), Some(&at("2026-06-27T18:30:00Z")));
         assert_eq!(runs.len(), 7);
         // Every minute is cut short and says so.
-        let (runs, short) = runs_between(&sched("cron", "* * * * *", 0), None, from, until, 50);
+        let (runs, short) = sends_between(&sched("cron", "* * * * *", 0), None, from, until, 50);
         assert_eq!(runs.len(), 50);
         assert!(short);
         // A schedule that does not read fires never.
-        let (runs, _) = runs_between(&sched("cron", "61 * * * *", 0), None, from, until, 50);
+        let (runs, _) = sends_between(&sched("cron", "61 * * * *", 0), None, from, until, 50);
         assert!(runs.is_empty());
     }
 
     #[test]
-    fn a_cron_run_falls_on_the_wall_clock_across_a_clock_change() {
+    fn a_cron_send_falls_on_the_wall_clock_across_a_clock_change() {
         // Europe/Helsinki goes from +3 to +2 on 2026-10-25 at 04:00.
         let mut daily = sched("cron", "30 0 * * *", 0);
         daily.timezone = "Europe/Helsinki".into();
-        let (runs, _) = runs_between(
+        let (runs, _) = sends_between(
             &daily,
             None,
             at("2026-10-24T12:00:00Z"),
@@ -451,7 +451,7 @@ mod tests {
         let mut s = sched("interval", "", 0);
         s.duration = "1h30m".into();
         assert_eq!(
-            next_run(&s, at("2026-06-27T14:00:00Z")).unwrap(),
+            next_send(&s, at("2026-06-27T14:00:00Z")).unwrap(),
             at("2026-06-27T15:30:00Z")
         );
         assert_eq!(go_duration("1.5s"), Some(SignedDuration::from_millis(1500)));

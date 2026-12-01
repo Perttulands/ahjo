@@ -43,7 +43,7 @@ pub const CHATGPT: ToolSet = ToolSet {
         "file_read_image",
         "swarm_search",
         "swarm_read",
-        "swarm_run",
+        "swarm_change",
     ],
     instructions: "Ahjo Swarm runs coding agents (Codex, Claude Code) in terminal sessions \
         and handles Beads and GitHub issues, relays and services. \
@@ -51,7 +51,7 @@ pub const CHATGPT: ToolSet = ToolSet {
         on its own; follow with session_show (wait long-polls) and answer with \
         session_reply. The company brain is the Context Citadel app, not this one. \
         swarm_search finds any other Swarm command; run it with swarm_read if it only \
-        reads, swarm_run if it changes something.\n\n\
+        reads, swarm_change if it changes something.\n\n\
         Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
@@ -84,14 +84,14 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "brain_write",
         "swarm_search",
         "swarm_read",
-        "swarm_run",
+        "swarm_change",
     ],
     instructions: "Ahjo Swarm runs coding agents (Claude Code, Grok Build, Codex) in terminal \
         sessions, handles Beads and GitHub issues, relays and services, and holds the \
         company brain. To hand work to an agent: project_search, then session_launch with a \
         brief that stands on its own; follow with session_show (wait long-polls) and answer \
         with session_reply. swarm_search finds any other Swarm command; run it with \
-        swarm_read if it only reads, swarm_run if it changes something.\n\n\
+        swarm_read if it only reads, swarm_change if it changes something.\n\n\
         Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \

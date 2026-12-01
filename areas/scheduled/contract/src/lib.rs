@@ -1,5 +1,5 @@
 //! The scheduled area's commands, events and HTTP types. The node and the
-//! app share the same task document and request types. HTTP carries
+//! app share the same prompt document and request types. HTTP carries
 //! [`Envelope`], with errors in the one shape `ahjo_core::Error` defines.
 
 use std::collections::BTreeMap;
@@ -11,28 +11,28 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Watch task changes while the Scheduled page is shown.
+/// Watch prompt changes while the Scheduled page is shown.
 pub const WATCH: u8 = 0xc8;
-/// The node's tasks changed; the page should read them again.
+/// The node's prompts changed; the page should read them again.
 pub const CHANGED: u8 = 0xc0;
 pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
 
-/// The tasks' HTTP root: `GET` lists, `POST` creates; `/{id}` reads,
-/// patches and deletes; `POST /{id}/pause`, `/resume` and `/run-now` act.
-pub const PATH: &str = "/api/scheduled-tasks";
+/// The prompts' HTTP root: `GET` lists, `POST` creates; `/{id}` reads,
+/// patches and deletes; `POST /{id}/pause`, `/resume` and `/send-now` act.
+pub const PATH: &str = "/api/scheduled-prompts";
 
 /// Every mutation carries this header with [`INTENT_VALUE`], CHROTE's guard
 /// against a page that posts by accident; a create or patch is also JSON.
 pub const INTENT: &str = "x-chrote-intent";
-pub const INTENT_VALUE: &str = "scheduled-task";
+pub const INTENT_VALUE: &str = "scheduled-prompt";
 
-/// The task does not exist.
+/// The prompt does not exist.
 pub const NOT_FOUND: &str = "not_found";
-/// A request that cannot be kept: a bad task, schedule or JSON.
+/// A request that cannot be kept: a bad prompt, schedule or JSON.
 pub const BAD_REQUEST: &str = "bad_request";
 /// A target names a session this node does not have.
 pub const TARGET_NOT_FOUND: &str = "target_not_found";
-/// The task is being modified or run by another call.
+/// The prompt is being modified or sent by another call.
 pub const CONFLICT: &str = "conflict";
 /// A mutation without [`INTENT`].
 pub const FORBIDDEN: &str = "forbidden";
@@ -54,9 +54,9 @@ pub struct Envelope {
 }
 
 pub const SUCCESS: &str = "success";
-/// How a run refused because its task is held begins; why follows the
-/// colon, as the task's `held` says it.
-pub const HELD: &str = "nothing was sent and the task is held";
+/// How a send refused because its prompt is held begins; why follows the
+/// colon, as the prompt's `held` says it.
+pub const HELD: &str = "nothing was sent and the prompt is held";
 pub const ERROR: &str = "error";
 /// Some targets took the prompt and others did not.
 pub const PARTIAL: &str = "partial";
@@ -106,10 +106,10 @@ fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
-/// One target's part of a run.
+/// One target's part of a send.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TargetRun {
+pub struct TargetSend {
     pub session_name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unix_user: String,
@@ -124,7 +124,7 @@ pub struct TargetRun {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RunEntry {
+pub struct SendEntry {
     pub id: String,
     pub trigger: String,
     pub started_at: Timestamp,
@@ -133,7 +133,7 @@ pub struct RunEntry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub targets: Vec<TargetRun>,
+    pub targets: Vec<TargetSend>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -147,10 +147,10 @@ pub struct AuditEntry {
     pub message: String,
 }
 
-/// The persisted task document, also returned by the node.
+/// The persisted prompt document, also returned by the node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Task {
+pub struct ScheduledPrompt {
     pub id: String,
     pub name: String,
     pub prompt: String,
@@ -159,19 +159,19 @@ pub struct Task {
     /// target was chosen: its id and the server it was on,
     /// `<session id> <server pid>:<server start>` (see [`tied_session`]).
     /// On the same server a session that has the name but not the id is
-    /// another one, and the task is held rather than typed into it. On
+    /// another one, and the prompt is held rather than typed into it. On
     /// another server (tmux restarted, as at a reboot, and ids began
     /// again) the session that has the name is the one meant. Not
-    /// CHROTE's; a target without one learns it at its next run.
+    /// CHROTE's; a target without one learns it at its next send.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_ids: BTreeMap<String, String>,
     pub schedule: Schedule,
     pub enabled: bool,
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_run: Option<Timestamp>,
+    pub next_send: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_run: Option<Timestamp>,
+    pub last_send: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_status: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -181,48 +181,48 @@ pub struct Task {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub recent_runs: Vec<RunEntry>,
+    pub recent_sends: Vec<SendEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audit: Vec<AuditEntry>,
-    /// Why the node holds the task back and will not fire it (its run could
-    /// not be written ahead or recorded, it was mid-run when the node
+    /// Why the node holds the prompt back and will not fire it (its send could
+    /// not be written ahead or recorded, it was mid-send when the node
     /// stopped, or its file stopped reading) until it is edited or resumed.
     /// Not CHROTE's; said by the API, never written to the file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub held: String,
     /// The targets, by label, whose name another session has now on the
-    /// server the task was tied on, so a run would not send to them until
-    /// the task is saved again ([`Task::session_ids`]). Said by the API as
+    /// server the prompt was tied on, so a send would not reach them until
+    /// the prompt is saved again ([`ScheduledPrompt::session_ids`]). Said by the API as
     /// the sessions stand when it is asked, never written to the file. A
     /// session that has the name on a restarted server is the one meant
     /// and is not here. Not CHROTE's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaced: Vec<String>,
-    /// A run begun and not yet recorded, written before anything is sent:
-    /// found on a task as the node starts, it means the node stopped
-    /// mid-run, and the task is held rather than sent again. Not CHROTE's;
+    /// A send begun and not yet recorded, written before anything is sent:
+    /// found on a prompt as the node starts, it means the node stopped
+    /// mid-send, and the prompt is held rather than sent again. Not CHROTE's;
     /// CHROTE ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attempt: Option<Attempt>,
+    pub sending: Option<Sending>,
 }
 
-impl Task {
+impl ScheduledPrompt {
     /// Whether the schedule is keeping it.
     pub fn live(&self) -> bool {
         self.enabled && !self.paused
     }
 }
 
-/// A run in progress, as written ahead of its delivery.
+/// A send in progress, as written ahead of its delivery.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Attempt {
-    pub run_id: String,
+pub struct Sending {
+    pub send_id: String,
     pub trigger: String,
     pub started_at: Timestamp,
 }
 
-/// The session id of a [`Task::session_ids`] entry, without its server.
+/// The session id of a [`ScheduledPrompt::session_ids`] entry, without its server.
 pub fn tied_session(tie: &str) -> &str {
     tie.split_once(' ').map_or(tie, |(session, _)| session)
 }
@@ -255,7 +255,7 @@ pub struct TargetRequest {
     pub socket: String,
 }
 
-/// `POST /api/scheduled-tasks`.
+/// `POST /api/scheduled-prompts`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRequest {
@@ -280,7 +280,7 @@ pub struct CreateRequest {
     pub updated_by: String,
 }
 
-/// `PATCH /api/scheduled-tasks/{id}`: what is absent stays.
+/// `PATCH /api/scheduled-prompts/{id}`: what is absent stays.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PatchRequest {
@@ -303,7 +303,7 @@ pub struct PatchRequest {
     pub updated_by: String,
 }
 
-/// Attribution for a pause, resume or immediate run.
+/// Attribution for a pause, resume or immediate send.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRequest {
@@ -315,16 +315,16 @@ pub struct ActionRequest {
 mod tests {
     use super::*;
 
-    /// What the API says of a task reaches the app: why it is held, and
+    /// What the API says of a prompt reaches the app: why it is held, and
     /// which session each target was chosen as.
     #[test]
-    fn a_held_task_reads_back_as_held_with_its_sessions() {
+    fn a_held_prompt_reads_back_as_held_with_its_sessions() {
         let said = r#"{"id":"tsk_1","name":"n","prompt":"p","targets":[{"session_name":"ops"}],
             "session_ids":{"ops":"$3"},"schedule":{"type":"interval","every_minutes":5},
             "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z",
             "updated_at":"2026-06-27T14:00:00Z","held":"session ops is another session now"}"#;
-        let task: Task = serde_json::from_str(said).unwrap();
-        assert_eq!(task.held, "session ops is another session now");
-        assert_eq!(task.session_ids["ops"], "$3");
+        let prompt: ScheduledPrompt = serde_json::from_str(said).unwrap();
+        assert_eq!(prompt.held, "session ops is another session now");
+        assert_eq!(prompt.session_ids["ops"], "$3");
     }
 }

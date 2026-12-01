@@ -1,20 +1,20 @@
-//! Scheduled prompts (#189): tasks that paste a prompt into named sessions
+//! Scheduled prompts (#189): each pasted into named sessions
 //! on a schedule, CHROTE's scheduler ported (`src/internal/scheduled/`,
-//! `docs/scheduled-tasks.md`). The node and app share Ahjo's task document
+//! `docs/scheduled-tasks.md`). The node and app share Ahjo's prompt document
 //! and keep CHROTE's HTTP envelope and intent header.
 //!
-//! What differs: CHROTE re-reads every task every 30 seconds. Here the node
-//! keeps when each task is next due, and its one timer sleeps until the
-//! earliest of them; with nothing scheduled there is no timer at all. Task
-//! files are read when the API is asked and when a task falls due. A task's
+//! What differs: CHROTE re-reads every prompt every 30 seconds. Here the node
+//! keeps when each prompt is next due, and its one timer sleeps until the
+//! earliest of them; with nothing scheduled there is no timer at all. Prompt
+//! files are read when the API is asked and when a prompt falls due. A prompt's
 //! targets are this node's sessions.
 //!
-//! A run is never repeated: it is written ahead into the task's file before
-//! anything is sent, and nothing is sent if that write fails. A task whose
-//! file will not read, whose run could not be written ahead or recorded, or
-//! which the node finds still mid-run as it starts, is held back (`held` in
+//! A send is never repeated: it is written ahead into the prompt's file before
+//! anything is sent, and nothing is sent if that write fails. A prompt whose
+//! file will not read, whose send could not be written ahead or recorded, or
+//! which the node finds still mid-send as it starts, is held back (`held` in
 //! the API, an event on the Fleet floor) until it is edited or resumed. A due
-//! task another call holds waits for that claim to be given back, which
+//! prompt another call holds waits for that claim to be given back, which
 //! wakes the timer.
 
 use std::collections::{HashMap, HashSet};
@@ -25,8 +25,8 @@ use std::time::Duration;
 use ahjo_node_kit::BoxFuture;
 use ahjo_node_kit::events::Log;
 use ahjo_scheduled_contract::{
-    Attempt, AuditEntry, BAD_REQUEST, CONFLICT, ERROR, INTERNAL, NOT_FOUND, PARTIAL, RunEntry,
-    SUBMIT_KEY_DISPATCHED, SUCCESS, Schedule, TARGET_NOT_FOUND, Target, TargetRun, Task,
+    AuditEntry, BAD_REQUEST, CONFLICT, ERROR, INTERNAL, NOT_FOUND, PARTIAL, SUBMIT_KEY_DISPATCHED,
+    SUCCESS, Schedule, ScheduledPrompt, SendEntry, Sending, TARGET_NOT_FOUND, Target, TargetSend,
     normalize_targets, tied_session,
 };
 use ahjo_term::Sessions;
@@ -37,23 +37,23 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::store::{self, Store};
 use ahjo_scheduled_contract::schedule;
 
-/// The kind of event the area records when it holds a task back.
+/// The kind of event the area records when it holds a prompt back.
 const EVENT: &str = "scheduled";
 
-const MAX_RECENT_RUNS: usize = 20;
+const MAX_RECENT_SENDS: usize = 20;
 const MAX_AUDIT: usize = 50;
-const RUN_TIMEOUT: Duration = Duration::from_secs(5);
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const VALIDATE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TARGETS: usize = 32;
 const MAX_PROMPT: usize = 64 * 1024;
-/// Deliveries of one run at once, as CHROTE's production service allows.
+/// Deliveries of one send at once, as CHROTE's production service allows.
 const CONCURRENT_DELIVERIES: usize = 8;
-/// The longest the timer sleeps while a task waits: a machine that slept
+/// The longest the timer sleeps while a prompt waits: a machine that slept
 /// through a due time fires it within this of waking, since the timer's
 /// clock does not count the sleep.
 const LONGEST_SLEEP: Duration = Duration::from_secs(300);
 
-/// A schedule or task that cannot be kept, in CHROTE's words.
+/// A schedule or prompt that cannot be kept, in CHROTE's words.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invalid(String);
 
@@ -71,7 +71,7 @@ impl From<schedule::Invalid> for Invalid {
 
 impl std::fmt::Display for Invalid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid scheduled task: {}", self.0)
+        write!(f, "invalid scheduled prompt: {}", self.0)
     }
 }
 
@@ -81,7 +81,7 @@ pub enum Error {
     Invalid(Invalid),
     TargetNotFound(String),
     Conflict(String),
-    /// The task is held and nothing was sent: why, in full.
+    /// The prompt is held and nothing was sent: why, in full.
     Held(String),
     Internal(anyhow::Error),
 }
@@ -89,10 +89,10 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotFound => f.write_str("scheduled task not found"),
+            Error::NotFound => f.write_str("scheduled prompt not found"),
             Error::Invalid(i) => i.fmt(f),
-            Error::TargetNotFound(m) => write!(f, "scheduled task target not found: {m}"),
-            Error::Conflict(id) => write!(f, "scheduled task is already being modified: {id}"),
+            Error::TargetNotFound(m) => write!(f, "scheduled prompt target not found: {m}"),
+            Error::Conflict(id) => write!(f, "scheduled prompt is already being modified: {id}"),
             Error::Held(why) => write!(f, "{}: {why}", ahjo_scheduled_contract::HELD),
             Error::Internal(e) => write!(f, "{e:#}"),
         }
@@ -129,7 +129,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Checks targets and pastes prompts into them.
 pub trait Runner: Send + Sync {
     /// The session the target names now, tied to its server
-    /// ([`Task::session_ids`]): `$3 4242:1731920000`.
+    /// ([`ScheduledPrompt::session_ids`]): `$3 4242:1731920000`.
     fn validate<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<String, String>>;
     /// Pastes the prompt and presses Enter; the pane it went to. Only into
     /// the session tied as `session` where one is given: one that is
@@ -146,11 +146,11 @@ pub trait Runner: Send + Sync {
 }
 
 /// Why a target is not sent to: a session has its name, but not the id of
-/// the one the task was made for.
+/// the one the prompt was made for.
 pub(crate) fn replaced(target: &Target) -> String {
     format!(
-        "session {} is another session now: the one this task was made for was closed or \
-         renamed. Edit the task and save it to send to the session of that name now",
+        "session {} is another session now: the one this prompt was made for was closed or \
+         renamed. Edit the prompt and save it to send to the session of that name now",
         target.label()
     )
 }
@@ -205,18 +205,18 @@ pub struct Scheduled {
     runner: Arc<dyn Runner>,
     now: Box<dyn Fn() -> Timestamp + Send + Sync>,
     validate_targets: bool,
-    run_timeout: Duration,
-    /// Tasks whose mutation or run is under way: one at a time each.
+    send_timeout: Duration,
+    /// Prompts whose mutation or send is under way: one at a time each.
     claims: Mutex<HashSet<String>>,
-    /// When each waiting task is next due; the timer sleeps to the earliest.
+    /// When each waiting prompt is next due; the timer sleeps to the earliest.
     due: Mutex<HashMap<String, Timestamp>>,
-    /// Tasks held back, and why: out of `due` until saved again.
+    /// Prompts held back, and why: out of `due` until saved again.
     held: Mutex<HashMap<String, String>>,
     changed: Notify,
     updates: watch::Sender<u64>,
 }
 
-/// A task's claim, given back when dropped.
+/// A prompt's claim, given back when dropped.
 struct Claim<'a> {
     owner: &'a Scheduled,
     id: String,
@@ -225,7 +225,7 @@ struct Claim<'a> {
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
         self.owner.claims.lock().unwrap().remove(&self.id);
-        // A due task the timer passed over while this was held is due now.
+        // A due prompt the timer passed over while this was held is due now.
         self.owner.changed.notify_one();
     }
 }
@@ -243,7 +243,7 @@ impl Scheduled {
             runner,
             now: Box::new(Timestamp::now),
             validate_targets: true,
-            run_timeout: RUN_TIMEOUT,
+            send_timeout: SEND_TIMEOUT,
             claims: Mutex::default(),
             due: Mutex::default(),
             held: Mutex::default(),
@@ -266,18 +266,18 @@ impl Scheduled {
         })
     }
 
-    fn get_task(&self, id: &str) -> Result<Task> {
+    fn get_prompt(&self, id: &str) -> Result<ScheduledPrompt> {
         if !store::safe_id(id) {
-            return Err(Invalid::new("invalid task id").into());
+            return Err(Invalid::new("invalid prompt id").into());
         }
         self.store.get(id)?.ok_or(Error::NotFound)
     }
 
-    /// Writes the task and tells the timer when it is next due.
-    fn save(&self, task: &Task) -> Result<()> {
-        self.store.save(task)?;
-        self.held.lock().unwrap().remove(&task.id);
-        self.track(task);
+    /// Writes the prompt and tells the timer when it is next due.
+    fn save(&self, prompt: &ScheduledPrompt) -> Result<()> {
+        self.store.save(prompt)?;
+        self.held.lock().unwrap().remove(&prompt.id);
+        self.track(prompt);
         self.announce();
         Ok(())
     }
@@ -290,72 +290,75 @@ impl Scheduled {
         self.updates.subscribe()
     }
 
-    /// Holds a task back: it will not fire until saved again, and the
+    /// Holds a prompt back: it will not fire until saved again, and the
     /// operator is told.
     fn hold(&self, id: &str, why: String) {
         self.due.lock().unwrap().remove(id);
         let name = match self.store.get(id) {
-            Ok(Some(task)) => format!("{:?}", task.name),
+            Ok(Some(prompt)) => format!("{:?}", prompt.name),
             _ => id.to_owned(),
         };
         self.events.record(
             EVENT,
             true,
-            format!("Scheduled task {name} held back: {why}"),
+            format!("Scheduled prompt {name} held back: {why}"),
         );
-        eprintln!("ahjo: scheduled task {id} held back: {why}");
+        eprintln!("ahjo: scheduled prompt {id} held back: {why}");
         self.held.lock().unwrap().insert(id.to_string(), why);
         self.announce();
         self.changed.notify_one();
     }
 
-    /// The task as the API says it: with why it is held, if it is.
-    fn said(&self, mut task: Task) -> Task {
-        if let Some(why) = self.held.lock().unwrap().get(&task.id) {
-            task.held = why.clone();
+    /// The prompt as the API says it: with why it is held, if it is.
+    fn said(&self, mut prompt: ScheduledPrompt) -> ScheduledPrompt {
+        if let Some(why) = self.held.lock().unwrap().get(&prompt.id) {
+            prompt.held = why.clone();
         }
-        task
+        prompt
     }
 
-    fn track(&self, task: &Task) {
+    fn track(&self, prompt: &ScheduledPrompt) {
         let mut due = self.due.lock().unwrap();
-        match task.next_run.filter(|_| task.enabled && !task.paused) {
-            Some(at) => due.insert(task.id.clone(), at),
-            None => due.remove(&task.id),
+        match prompt
+            .next_send
+            .filter(|_| prompt.enabled && !prompt.paused)
+        {
+            Some(at) => due.insert(prompt.id.clone(), at),
+            None => due.remove(&prompt.id),
         };
         drop(due);
         self.changed.notify_one();
     }
 
-    /// Every task, and after them each file that does not read, said as
-    /// a held task of its own so one bad file hides nothing else.
-    pub fn list(&self) -> Result<Vec<Task>> {
-        let (tasks, broken) = self.store.list_all()?;
-        Ok(tasks
+    /// Every prompt, and after them each file that does not read, said as
+    /// a held prompt of its own so one bad file hides nothing else.
+    pub fn list(&self) -> Result<Vec<ScheduledPrompt>> {
+        let (prompts, broken) = self.store.list_all()?;
+        Ok(prompts
             .into_iter()
             .map(|t| self.said(t))
             .chain(broken.into_iter().map(|(id, e)| unreadable(id, &e)))
             .collect())
     }
 
-    pub fn get(&self, id: &str) -> Result<Task> {
-        self.get_task(id).map(|t| self.said(t))
+    pub fn get(&self, id: &str) -> Result<ScheduledPrompt> {
+        self.get_prompt(id).map(|t| self.said(t))
     }
 
-    /// Says, on each task, which targets' names another session has now
-    /// ([`Task::replaced`]), as a run would find them. Each tied target's
+    /// Says, on each prompt, which targets' names another session has now
+    /// ([`ScheduledPrompt::replaced`]), as a send would find them. Each tied target's
     /// session is looked up for this ask, so only a reader pays for it.
-    pub async fn with_replaced(&self, tasks: &mut [Task]) {
+    pub async fn with_replaced(&self, prompts: &mut [ScheduledPrompt]) {
         if !self.validate_targets {
             return;
         }
         let gate = Semaphore::new(CONCURRENT_DELIVERIES);
-        let checks = tasks
+        let checks = prompts
             .iter()
             .enumerate()
-            .flat_map(|(i, task)| {
-                task.targets.iter().filter_map(move |target| {
-                    let kept = task.session_ids.get(&target.label())?;
+            .flat_map(|(i, prompt)| {
+                prompt.targets.iter().filter_map(move |target| {
+                    let kept = prompt.session_ids.get(&target.label())?;
                     Some((i, target, kept))
                 })
             })
@@ -372,14 +375,14 @@ impl Scheduled {
             .into_iter()
             .flatten()
         {
-            tasks[i].replaced.push(label);
+            prompts[i].replaced.push(label);
         }
     }
 
     /// Points every target that named `from` on `user`'s server ("" for the
-    /// node's own) at `to`, so a renamed session keeps its tasks (#237).
-    /// A task mid-run is rewritten once its run gives it back. Answers the
-    /// tasks it rewrote.
+    /// node's own) at `to`, so a renamed session keeps its prompts (#237).
+    /// A prompt mid-send is rewritten once its send gives it back. Answers the
+    /// prompts it rewrote.
     pub async fn follow_rename(&self, user: &str, from: &str, to: &str) -> Result<Vec<String>> {
         let own = crate::runner::own_user();
         let names = |t: &Target| {
@@ -398,26 +401,26 @@ impl Scheduled {
                     Err(e) => return Err(e),
                 }
             };
-            let mut task = self.get_task(&listed.id)?;
-            for target in task.targets.iter_mut().filter(|t| names(t)) {
-                let id = task.session_ids.remove(&target.label());
+            let mut prompt = self.get_prompt(&listed.id)?;
+            for target in prompt.targets.iter_mut().filter(|t| names(t)) {
+                let id = prompt.session_ids.remove(&target.label());
                 target.session_name = to.to_string();
                 if let Some(id) = id {
-                    task.session_ids.insert(target.label(), id);
+                    prompt.session_ids.insert(target.label(), id);
                 }
             }
             let now = self.now();
-            task.updated_at = now;
+            prompt.updated_at = now;
             audit(
-                &mut task,
+                &mut prompt,
                 now,
                 "ahjo",
                 "updated",
                 &format!("session {from} renamed to {to}"),
             );
-            self.save(&task)?;
+            self.save(&prompt)?;
             drop(claim);
-            rewrote.push(task.id);
+            rewrote.push(prompt.id);
         }
         Ok(rewrote)
     }
@@ -450,7 +453,7 @@ impl Scheduled {
                             scheduled.events.record(
                                 EVENT,
                                 true,
-                                format!("Scheduled tasks did not follow {from} renamed to {to}: {e}"),
+                                format!("Scheduled prompts did not follow {from} renamed to {to}: {e}"),
                             );
                         }
                     }
@@ -459,14 +462,14 @@ impl Scheduled {
             .collect()
     }
 
-    pub async fn create(&self, r: Create) -> Result<Task> {
+    pub async fn create(&self, r: Create) -> Result<ScheduledPrompt> {
         let now = self.now();
         let created_by = r.created_by.trim().to_string();
         let updated_by = match r.updated_by.trim() {
             "" => created_by.clone(),
             u => u.to_string(),
         };
-        let mut task = Task {
+        let mut prompt = ScheduledPrompt {
             id: new_id("tsk", now),
             name: r.name.trim().to_string(),
             prompt: r.prompt,
@@ -475,64 +478,64 @@ impl Scheduled {
             schedule: r.schedule,
             enabled: r.enabled.unwrap_or(true),
             paused: r.paused,
-            next_run: None,
-            last_run: None,
+            next_send: None,
+            last_send: None,
             last_status: String::new(),
             created_by,
             updated_by: updated_by.clone(),
             created_at: now,
             updated_at: now,
-            recent_runs: vec![],
+            recent_sends: vec![],
             audit: vec![],
             held: String::new(),
-            attempt: None,
+            sending: None,
             replaced: vec![],
         };
-        self.prepare(&mut task, true, now).await?;
-        audit(&mut task, now, &updated_by, "created", "");
-        self.save(&task)?;
-        Ok(task)
+        self.prepare(&mut prompt, true, now).await?;
+        audit(&mut prompt, now, &updated_by, "created", "");
+        self.save(&prompt)?;
+        Ok(prompt)
     }
 
-    pub async fn patch(&self, id: &str, r: Patch) -> Result<Task> {
+    pub async fn patch(&self, id: &str, r: Patch) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut task = self.get_task(id)?;
+        let mut prompt = self.get_prompt(id)?;
         let now = self.now();
         let targets_changed = r.targets.is_some();
         if let Some(name) = r.name {
-            task.name = name.trim().to_string();
+            prompt.name = name.trim().to_string();
         }
-        if let Some(prompt) = r.prompt {
-            task.prompt = prompt;
+        if let Some(text) = r.prompt {
+            prompt.prompt = text;
         }
         if let Some(targets) = r.targets {
-            task.targets = normalize_targets(targets);
+            prompt.targets = normalize_targets(targets);
         }
         if let Some(schedule) = r.schedule {
-            task.schedule = schedule;
+            prompt.schedule = schedule;
         }
         if let Some(enabled) = r.enabled {
-            task.enabled = enabled;
+            prompt.enabled = enabled;
         }
         if let Some(paused) = r.paused {
-            task.paused = paused;
+            prompt.paused = paused;
         }
         if !r.updated_by.is_empty() {
-            task.updated_by = r.updated_by.trim().to_string();
+            prompt.updated_by = r.updated_by.trim().to_string();
         }
-        task.updated_at = now;
-        task.attempt = None;
-        self.prepare(&mut task, targets_changed, now).await?;
-        let actor = task.updated_by.clone();
-        audit(&mut task, now, &actor, "updated", "");
-        self.save(&task)?;
-        Ok(task)
+        prompt.updated_at = now;
+        prompt.sending = None;
+        self.prepare(&mut prompt, targets_changed, now).await?;
+        let actor = prompt.updated_by.clone();
+        audit(&mut prompt, now, &actor, "updated", "");
+        self.save(&prompt)?;
+        Ok(prompt)
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
         let _claim = self.claim(id)?;
         if !store::safe_id(id) {
-            return Err(Invalid::new("invalid task id").into());
+            return Err(Invalid::new("invalid prompt id").into());
         }
         if !self.store.delete(id)? {
             return Err(Error::NotFound);
@@ -543,51 +546,51 @@ impl Scheduled {
         Ok(())
     }
 
-    /// Paused keeps the task enabled and clears its next run.
-    pub fn pause(&self, id: &str, actor: &str) -> Result<Task> {
+    /// Paused keeps the prompt enabled and clears its next send.
+    pub fn pause(&self, id: &str, actor: &str) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut task = self.get_task(id)?;
+        let mut prompt = self.get_prompt(id)?;
         let now = self.now();
-        task.paused = true;
-        task.next_run = None;
-        task.updated_at = now;
-        task.attempt = None;
+        prompt.paused = true;
+        prompt.next_send = None;
+        prompt.updated_at = now;
+        prompt.sending = None;
         if !actor.trim().is_empty() {
-            task.updated_by = actor.trim().to_string();
+            prompt.updated_by = actor.trim().to_string();
         }
-        let actor = task.updated_by.clone();
-        audit(&mut task, now, &actor, "paused", "");
-        self.save(&task)?;
-        Ok(task)
+        let actor = prompt.updated_by.clone();
+        audit(&mut prompt, now, &actor, "paused", "");
+        self.save(&prompt)?;
+        Ok(prompt)
     }
 
-    pub async fn resume(&self, id: &str, actor: &str) -> Result<Task> {
+    pub async fn resume(&self, id: &str, actor: &str) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut task = self.get_task(id)?;
+        let mut prompt = self.get_prompt(id)?;
         let now = self.now();
-        task.paused = false;
-        task.updated_at = now;
-        task.attempt = None;
+        prompt.paused = false;
+        prompt.updated_at = now;
+        prompt.sending = None;
         if !actor.trim().is_empty() {
-            task.updated_by = actor.trim().to_string();
+            prompt.updated_by = actor.trim().to_string();
         }
-        self.prepare(&mut task, false, now).await?;
-        let actor = task.updated_by.clone();
-        audit(&mut task, now, &actor, "resumed", "");
-        self.save(&task)?;
-        Ok(task)
+        self.prepare(&mut prompt, false, now).await?;
+        let actor = prompt.updated_by.clone();
+        audit(&mut prompt, now, &actor, "resumed", "");
+        self.save(&prompt)?;
+        Ok(prompt)
     }
 
-    /// Sends the prompt now and records the run; the schedule stays.
-    pub async fn run_now(&self, id: &str, actor: &str) -> Result<(Task, RunEntry)> {
+    /// Sends the prompt now and records the send; the schedule stays.
+    pub async fn send_now(&self, id: &str, actor: &str) -> Result<(ScheduledPrompt, SendEntry)> {
         let _claim = self.claim(id)?;
-        let mut task = self.get_task(id)?;
-        if let Err(why) = self.same_sessions(&mut task).await {
+        let mut prompt = self.get_prompt(id)?;
+        if let Err(why) = self.same_sessions(&mut prompt).await {
             self.hold(id, why.clone());
             return Err(Error::Held(why));
         }
-        let run = match self.fire(&mut task, "manual").await {
-            Ok(run) => run,
+        let send = match self.fire(&mut prompt, "manual").await {
+            Ok(send) => send,
             Err(e) => {
                 self.hold(id, format!("{NOT_SENT}: {e}"));
                 return Err(e);
@@ -595,62 +598,62 @@ impl Scheduled {
         };
         let now = self.now();
         if !actor.trim().is_empty() {
-            task.updated_by = actor.trim().to_string();
+            prompt.updated_by = actor.trim().to_string();
         }
-        task.updated_at = now;
-        let actor = task.updated_by.clone();
-        audit(&mut task, now, &actor, "run-now", &run.status.clone());
-        if let Err(e) = self.save(&task) {
+        prompt.updated_at = now;
+        let actor = prompt.updated_by.clone();
+        audit(&mut prompt, now, &actor, "send-now", &send.status.clone());
+        if let Err(e) = self.save(&prompt) {
             self.hold(
                 id,
                 format!(
-                    "a manual run ran ({}) but its record could not be saved: {e}",
-                    run.status
+                    "a manual send went out ({}) but its record could not be saved: {e}",
+                    send.status
                 ),
             );
             return Err(e);
         }
-        Ok((task, run))
+        Ok((prompt, send))
     }
 
-    /// Reads every task once, as the node starts: gives an enabled task
-    /// without a next run its next run, and learns when each is due. A task
-    /// that does not read, cannot be saved, or was mid-run when the node
+    /// Reads every prompt once, as the node starts: gives an enabled prompt
+    /// without a next send its next send, and learns when each is due. A prompt
+    /// that does not read, cannot be saved, or was mid-send when the node
     /// stopped is held, and the rest start; only a folder that cannot be
     /// read stops the node.
     pub fn prime(&self) -> anyhow::Result<()> {
         let now = self.now();
-        let (tasks, broken) = self
+        let (prompts, broken) = self
             .store
             .list_all()
-            .context("reading the scheduled tasks")?;
+            .context("reading the scheduled prompts")?;
         for (id, e) in broken {
             self.hold(&id, unreadable_reason(&e));
         }
-        for mut task in tasks {
-            if let Some(attempt) = &task.attempt {
-                self.hold(&task.id, unconfirmed(attempt));
+        for mut prompt in prompts {
+            if let Some(sending) = &prompt.sending {
+                self.hold(&prompt.id, unconfirmed(sending));
                 continue;
             }
-            if task.enabled
-                && !task.paused
-                && task.next_run.is_none()
-                && let Ok(next) = schedule::next_run(&task.schedule, now)
+            if prompt.enabled
+                && !prompt.paused
+                && prompt.next_send.is_none()
+                && let Ok(next) = schedule::next_send(&prompt.schedule, now)
             {
-                task.next_run = Some(next);
-                if let Err(e) = self.save(&task) {
-                    self.hold(&task.id, format!("its next run could not be saved: {e}"));
+                prompt.next_send = Some(next);
+                if let Err(e) = self.save(&prompt) {
+                    self.hold(&prompt.id, format!("its next send could not be saved: {e}"));
                 }
                 continue;
             }
-            self.track(&task);
+            self.track(&prompt);
         }
         Ok(())
     }
 
-    /// Fires every task due by now, each under its claim; a task claimed by
-    /// a mutation or a manual run is left for that to finish.
-    pub async fn run_due(&self) -> Result<Vec<RunEntry>> {
+    /// Fires every prompt due by now, each under its claim; a prompt claimed by
+    /// a mutation or a manual send is left for that to finish.
+    pub async fn send_due(&self) -> Result<Vec<SendEntry>> {
         let now = self.now();
         let due: Vec<String> = {
             let due = self.due.lock().unwrap();
@@ -659,29 +662,29 @@ impl Scheduled {
             ids.sort_by_key(|(id, at)| (**at, (*id).clone()));
             ids.into_iter().map(|(id, _)| id.clone()).collect()
         };
-        let mut runs = vec![];
+        let mut sends = vec![];
         let mut failed = None;
         for id in due {
-            // A claimed task is left to its claim, whose release wakes the
+            // A claimed prompt is left to its claim, whose release wakes the
             // timer again.
             let Ok(_claim) = self.claim(&id) else {
                 continue;
             };
-            // One task that fails never holds up the rest.
-            match self.run_due_task(&id, now).await {
-                Ok(run) => runs.extend(run),
+            // One prompt that fails never holds up the rest.
+            match self.send_due_prompt(&id, now).await {
+                Ok(send) => sends.extend(send),
                 Err(e) => failed = Some(e),
             }
         }
         match failed {
             Some(e) => Err(e),
-            None => Ok(runs),
+            None => Ok(sends),
         }
     }
 
-    async fn run_due_task(&self, id: &str, now: Timestamp) -> Result<Option<RunEntry>> {
-        let mut task = match self.store.get(id) {
-            Ok(Some(task)) => task,
+    async fn send_due_prompt(&self, id: &str, now: Timestamp) -> Result<Option<SendEntry>> {
+        let mut prompt = match self.store.get(id) {
+            Ok(Some(prompt)) => prompt,
             Ok(None) => {
                 self.due.lock().unwrap().remove(id);
                 return Ok(None);
@@ -692,114 +695,126 @@ impl Scheduled {
                 return Err(e.into());
             }
         };
-        if let Some(attempt) = &task.attempt {
-            self.hold(id, unconfirmed(attempt));
+        if let Some(sending) = &prompt.sending {
+            self.hold(id, unconfirmed(sending));
             return Ok(None);
         }
-        let was = task.updated_at;
-        let due = task.enabled && !task.paused && task.next_run.is_some_and(|at| at <= now);
+        let was = prompt.updated_at;
+        let due = prompt.enabled && !prompt.paused && prompt.next_send.is_some_and(|at| at <= now);
         if !due {
-            self.track(&task);
+            self.track(&prompt);
             return Ok(None);
         }
-        let mut run = None;
-        match self.prepare(&mut task, false, now).await {
+        let mut send = None;
+        match self.prepare(&mut prompt, false, now).await {
             Err(e) => {
-                task.last_status = ERROR.into();
-                task.updated_at = now;
+                prompt.last_status = ERROR.into();
+                prompt.updated_at = now;
                 // Not CHROTE: its 30 s tick tries again; this timer would
-                // spin on a time in the past, so the task waits for its
+                // spin on a time in the past, so the prompt waits for its
                 // next time, or for an edit when its schedule does not read.
-                task.next_run = schedule::next_run(&task.schedule, now).ok();
-                audit(&mut task, now, "", "scheduler-error", &e.to_string());
+                prompt.next_send = schedule::next_send(&prompt.schedule, now).ok();
+                audit(&mut prompt, now, "", "scheduler-error", &e.to_string());
             }
             Ok(()) => {
-                if let Err(why) = self.same_sessions(&mut task).await {
+                if let Err(why) = self.same_sessions(&mut prompt).await {
                     self.hold(id, why);
                     return Ok(None);
                 }
-                let fired = match self.fire(&mut task, "scheduled").await {
+                let fired = match self.fire(&mut prompt, "scheduled").await {
                     Ok(fired) => fired,
                     Err(e) => {
                         self.hold(id, format!("{NOT_SENT}: {e}"));
                         return Err(e);
                     }
                 };
-                task.updated_at = now;
-                audit(&mut task, now, "", "scheduled-run", &fired.status.clone());
-                run = Some(fired);
+                prompt.updated_at = now;
+                audit(
+                    &mut prompt,
+                    now,
+                    "",
+                    "scheduled-send",
+                    &fired.status.clone(),
+                );
+                send = Some(fired);
             }
         }
         // What was sent is never sent again for the same due time: if the
-        // run cannot be recorded, the task is held back instead.
-        let sent = |run: &Option<RunEntry>| {
-            run.as_ref().map_or("it did not run".to_string(), |r| {
-                format!("it ran ({})", r.status)
+        // send cannot be recorded, the prompt is held back instead.
+        let sent = |send: &Option<SendEntry>| {
+            send.as_ref().map_or("nothing was sent".to_string(), |r| {
+                format!("it was sent ({})", r.status)
             })
         };
-        // A task deleted while it fired stays deleted; one changed outside
+        // A prompt deleted while it fired stays deleted; one changed outside
         // its claim (by hand, in its file) is not overwritten.
         match self.store.get(id) {
             Ok(None) => {
                 self.due.lock().unwrap().remove(id);
-                return Ok(run);
+                return Ok(send);
             }
             Ok(Some(latest)) if latest.updated_at != was => {
-                if latest.next_run.is_some_and(|at| at <= now) {
+                if latest.next_send.is_some_and(|at| at <= now) {
                     self.hold(
                         id,
-                        format!("{} while its file was changed by hand", sent(&run)),
+                        format!("{} while its file was changed by hand", sent(&send)),
                     );
                 } else {
                     self.track(&latest);
                 }
                 return Err(Error::Conflict(format!(
-                    "{id} changed outside its task claim"
+                    "{id} changed outside its prompt claim"
                 )));
             }
             Ok(Some(_)) => {}
             Err(e) => {
                 self.hold(
                     id,
-                    format!("{} but its file then did not read: {e:#}", sent(&run)),
+                    format!("{} but its file then did not read: {e:#}", sent(&send)),
                 );
                 return Err(e.into());
             }
         }
-        if let Err(e) = self.save(&task) {
+        if let Err(e) = self.save(&prompt) {
             self.hold(
                 id,
-                format!("{} but its record could not be saved: {e}", sent(&run)),
+                format!("{} but its record could not be saved: {e}", sent(&send)),
             );
             return Err(e);
         }
-        Ok(run)
+        Ok(send)
     }
 
-    async fn prepare(&self, task: &mut Task, check_targets: bool, now: Timestamp) -> Result<()> {
+    async fn prepare(
+        &self,
+        prompt: &mut ScheduledPrompt,
+        check_targets: bool,
+        now: Timestamp,
+    ) -> Result<()> {
         let invalid = |m: &str| Err(Error::Invalid(Invalid::new(m)));
-        if task.name.is_empty() {
+        if prompt.name.is_empty() {
             return invalid("name is required");
         }
-        if task.prompt.trim().is_empty() {
+        if prompt.prompt.trim().is_empty() {
             return invalid("prompt is required");
         }
-        if task.prompt.contains('\0') {
+        if prompt.prompt.contains('\0') {
             return invalid("prompt must not contain NUL bytes");
         }
-        if task.prompt.len() > MAX_PROMPT {
+        if prompt.prompt.len() > MAX_PROMPT {
             return invalid("prompt is too large");
         }
-        task.targets = normalize_targets(std::mem::take(&mut task.targets));
-        if task.targets.is_empty() {
+        prompt.targets = normalize_targets(std::mem::take(&mut prompt.targets));
+        if prompt.targets.is_empty() {
             return invalid("at least one target session is required");
         }
-        if task.targets.len() > MAX_TARGETS {
-            return Err(
-                Invalid::new(format!("a task may target at most {MAX_TARGETS} sessions")).into(),
-            );
+        if prompt.targets.len() > MAX_TARGETS {
+            return Err(Invalid::new(format!(
+                "a prompt may target at most {MAX_TARGETS} sessions"
+            ))
+            .into());
         }
-        for t in &task.targets {
+        for t in &prompt.targets {
             if !safe_session(&t.session_name) {
                 return invalid(
                     "target session_name is required and must contain only letters, numbers, dashes, and underscores",
@@ -809,42 +824,42 @@ impl Scheduled {
                 return invalid("target unix_user contains invalid characters");
             }
         }
-        task.schedule = schedule::normalize(task.schedule.clone()).map_err(Invalid::from)?;
-        recompute(task, now)?;
-        let labels: HashSet<String> = task.targets.iter().map(Target::label).collect();
-        task.session_ids.retain(|label, _| labels.contains(label));
+        prompt.schedule = schedule::normalize(prompt.schedule.clone()).map_err(Invalid::from)?;
+        recompute(prompt, now)?;
+        let labels: HashSet<String> = prompt.targets.iter().map(Target::label).collect();
+        prompt.session_ids.retain(|label, _| labels.contains(label));
         if check_targets && self.validate_targets {
             let gate = Semaphore::new(CONCURRENT_DELIVERIES);
-            let checks = task.targets.iter().map(|t| async {
+            let checks = prompt.targets.iter().map(|t| async {
                 let _turn = gate.acquire().await;
                 self.validate(t).await
             });
             let found = futures_util::future::join_all(checks).await;
             // Chosen now: each target is the session that has its name now.
-            task.session_ids.clear();
-            for (target, id) in task.targets.iter().zip(found) {
-                task.session_ids.insert(target.label(), id?);
+            prompt.session_ids.clear();
+            for (target, id) in prompt.targets.iter().zip(found) {
+                prompt.session_ids.insert(target.label(), id?);
             }
         }
         Ok(())
     }
 
     /// Refused, naming them, where a session that has a target's name is
-    /// not the one the task was made for ([`Tie::Other`]). A target
+    /// not the one the prompt was made for ([`Tie::Other`]). A target
     /// without its session's tie (made before ties were kept) learns it
     /// here, and one whose server restarted is tied again to the session
     /// that has its name there; one whose session is gone is left for its
     /// delivery to say so.
-    async fn same_sessions(&self, task: &mut Task) -> Result<(), String> {
+    async fn same_sessions(&self, prompt: &mut ScheduledPrompt) -> Result<(), String> {
         if !self.validate_targets {
             return Ok(());
         }
         let mut others = vec![];
-        for target in &task.targets {
+        for target in &prompt.targets {
             let Ok(now) = self.validate(target).await else {
                 continue;
             };
-            match task
+            match prompt
                 .session_ids
                 .get(&target.label())
                 .map(|kept| tie(kept, &now))
@@ -852,7 +867,7 @@ impl Scheduled {
                 Some(Tie::Same) => {}
                 Some(Tie::Other) => others.push(replaced(target)),
                 None | Some(Tie::Moved) => {
-                    task.session_ids.insert(target.label(), now);
+                    prompt.session_ids.insert(target.label(), now);
                 }
             }
         }
@@ -870,23 +885,23 @@ impl Scheduled {
         }
     }
 
-    /// Writes the attempt ahead, then delivers to every target; one gone
+    /// Writes the send ahead, then delivers to every target; one gone
     /// session is recorded against that target alone and never holds up
-    /// the rest. If the attempt cannot be written nothing is sent: a send
+    /// the rest. If the send cannot be written nothing is sent: a send
     /// the node could not remember could be sent again after a restart.
-    async fn fire(&self, task: &mut Task, trigger: &str) -> Result<RunEntry> {
+    async fn fire(&self, prompt: &mut ScheduledPrompt, trigger: &str) -> Result<SendEntry> {
         let started = self.now();
-        let id = new_id("run", started);
-        task.attempt = Some(Attempt {
-            run_id: id.clone(),
+        let id = new_id("send", started);
+        prompt.sending = Some(Sending {
+            send_id: id.clone(),
             trigger: trigger.into(),
             started_at: started,
         });
-        if let Err(e) = self.store.save(task) {
-            task.attempt = None;
+        if let Err(e) = self.store.save(prompt) {
+            prompt.sending = None;
             return Err(e.into());
         }
-        let mut run = RunEntry {
+        let mut send = SendEntry {
             id,
             trigger: trigger.into(),
             started_at: started,
@@ -895,64 +910,64 @@ impl Scheduled {
             message: String::new(),
             targets: vec![],
         };
-        let targets = normalize_targets(task.targets.clone());
+        let targets = normalize_targets(prompt.targets.clone());
         if targets.is_empty() {
-            run.status = ERROR.into();
-            run.message = "task has no targets".into();
+            send.status = ERROR.into();
+            send.message = "prompt has no targets".into();
         } else {
             let gate = Semaphore::new(CONCURRENT_DELIVERIES);
             let deliveries = targets.iter().map(|t| async {
                 let _turn = gate.acquire().await;
-                let session = task.session_ids.get(&t.label()).map(String::as_str);
-                self.deliver(t, session, &task.prompt).await
+                let session = prompt.session_ids.get(&t.label()).map(String::as_str);
+                self.deliver(t, session, &prompt.prompt).await
             });
-            run.targets = futures_util::future::join_all(deliveries).await;
-            let failures: Vec<String> = run
+            send.targets = futures_util::future::join_all(deliveries).await;
+            let failures: Vec<String> = send
                 .targets
                 .iter()
                 .zip(&targets)
                 .filter(|(r, _)| r.status != SUCCESS)
                 .map(|(r, t)| format!("{}: {}", t.label(), r.message))
                 .collect();
-            run.status = match failures.len() {
+            send.status = match failures.len() {
                 0 => SUCCESS,
                 n if n == targets.len() => ERROR,
                 _ => PARTIAL,
             }
             .into();
-            run.message = failures.join("; ");
+            send.message = failures.join("; ");
         }
         let finished = self.now();
-        run.finished_at = finished;
-        task.last_run = Some(finished);
-        task.last_status = run.status.clone();
-        task.recent_runs.insert(0, run.clone());
-        task.recent_runs.truncate(MAX_RECENT_RUNS);
-        task.attempt = None;
-        let _ = recompute(task, finished);
-        Ok(run)
+        send.finished_at = finished;
+        prompt.last_send = Some(finished);
+        prompt.last_status = send.status.clone();
+        prompt.recent_sends.insert(0, send.clone());
+        prompt.recent_sends.truncate(MAX_RECENT_SENDS);
+        prompt.sending = None;
+        let _ = recompute(prompt, finished);
+        Ok(send)
     }
 
     /// One target, validation and paste within one deadline. The runner
     /// owns the deadline once the paste is queued, so a send given up on is
     /// withdrawn, never left to paste after a failure was recorded.
-    async fn deliver(&self, target: &Target, session: Option<&str>, prompt: &str) -> TargetRun {
-        let mut result = TargetRun {
+    async fn deliver(&self, target: &Target, session: Option<&str>, prompt: &str) -> TargetSend {
+        let mut result = TargetSend {
             session_name: target.session_name.clone(),
             unix_user: target.unix_user.clone(),
             status: SUCCESS.into(),
-            ..TargetRun::default()
+            ..TargetSend::default()
         };
         let start = tokio::time::Instant::now();
         let exceeded = || {
             format!(
                 "delivery deadline exceeded after {} s",
-                self.run_timeout.as_secs_f32()
+                self.send_timeout.as_secs_f32()
             )
         };
-        let attempt = async {
+        let delivery = async {
             if self.validate_targets {
-                match tokio::time::timeout(self.run_timeout, self.validate(target)).await {
+                match tokio::time::timeout(self.send_timeout, self.validate(target)).await {
                     Err(_) => return Err(exceeded()),
                     Ok(Err(e)) => return Err(e.to_string()),
                     Ok(Ok(now)) if session.is_some_and(|kept| tie(kept, &now) == Tie::Other) => {
@@ -961,13 +976,13 @@ impl Scheduled {
                     Ok(Ok(_)) => {}
                 }
             }
-            let left = self.run_timeout.saturating_sub(start.elapsed());
+            let left = self.send_timeout.saturating_sub(start.elapsed());
             if left.is_zero() {
                 return Err(exceeded());
             }
             self.runner.send(target, session, prompt, left).await
         };
-        match attempt.await {
+        match delivery.await {
             Ok(pane) => {
                 result.pane = pane;
                 result.submit_key_dispatched = true;
@@ -981,13 +996,13 @@ impl Scheduled {
         result
     }
 
-    /// The node's one scheduling timer: sleeps to the earliest due task,
-    /// fires what is due, and sleeps again; wakes early when a task changes.
+    /// The node's one scheduling timer: sleeps to the earliest due prompt,
+    /// fires what is due, and sleeps again; wakes early when a prompt changes.
     /// With nothing waiting it only waits for a change.
     pub async fn run(self: Arc<Self>) {
         loop {
             let changed = self.changed.notified();
-            // A claimed task waits for its claim, whose release notifies.
+            // A claimed prompt waits for its claim, whose release notifies.
             let next = {
                 let claims = self.claims.lock().unwrap();
                 let due = self.due.lock().unwrap();
@@ -1006,8 +1021,8 @@ impl Scheduled {
                         .min(LONGEST_SLEEP);
                     tokio::select! {
                         _ = tokio::time::sleep(wait) => {
-                            if let Err(e) = self.run_due().await {
-                                eprintln!("ahjo: scheduled tasks: {e}");
+                            if let Err(e) = self.send_due().await {
+                                eprintln!("ahjo: scheduled prompts: {e}");
                             }
                         }
                         _ = changed => {}
@@ -1018,25 +1033,25 @@ impl Scheduled {
     }
 }
 
-/// Why a task whose run was not written ahead is held.
-const NOT_SENT: &str = "its run could not be written ahead, so nothing was sent";
+/// Why a prompt whose send was not written ahead is held.
+const NOT_SENT: &str = "its send could not be written ahead, so nothing was sent";
 
 fn unreadable_reason(e: &anyhow::Error) -> String {
     format!("its file does not read: {e:#}")
 }
 
-/// Why a task found mid-run as the node starts is held, not sent again.
-fn unconfirmed(a: &Attempt) -> String {
+/// Why a prompt found mid-send as the node starts is held, not sent again.
+fn unconfirmed(a: &Sending) -> String {
     format!(
-        "unconfirmed: a {} run began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the task",
+        "unconfirmed: a {} send began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the prompt",
         a.trigger, a.started_at
     )
 }
 
-/// A file that does not read, listed as a held task of its own.
-fn unreadable(id: String, e: &anyhow::Error) -> Task {
-    Task {
-        name: format!("Unreadable task {id}"),
+/// A file that does not read, listed as a held prompt of its own.
+fn unreadable(id: String, e: &anyhow::Error) -> ScheduledPrompt {
+    ScheduledPrompt {
+        name: format!("Unreadable prompt {id}"),
         id,
         prompt: String::new(),
         targets: vec![],
@@ -1044,39 +1059,39 @@ fn unreadable(id: String, e: &anyhow::Error) -> Task {
         schedule: Schedule::default(),
         enabled: false,
         paused: true,
-        next_run: None,
-        last_run: None,
+        next_send: None,
+        last_send: None,
         last_status: ERROR.into(),
         created_by: String::new(),
         updated_by: String::new(),
         created_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,
-        recent_runs: vec![],
+        recent_sends: vec![],
         audit: vec![],
         held: unreadable_reason(e),
-        attempt: None,
+        sending: None,
         replaced: vec![],
     }
 }
 
-fn recompute(task: &mut Task, now: Timestamp) -> Result<(), Invalid> {
-    task.next_run = if task.enabled && !task.paused {
-        Some(schedule::next_run(&task.schedule, now)?)
+fn recompute(prompt: &mut ScheduledPrompt, now: Timestamp) -> Result<(), Invalid> {
+    prompt.next_send = if prompt.enabled && !prompt.paused {
+        Some(schedule::next_send(&prompt.schedule, now)?)
     } else {
         None
     };
     Ok(())
 }
 
-fn audit(task: &mut Task, at: Timestamp, actor: &str, action: &str, message: &str) {
-    task.audit.push(AuditEntry {
+fn audit(prompt: &mut ScheduledPrompt, at: Timestamp, actor: &str, action: &str, message: &str) {
+    prompt.audit.push(AuditEntry {
         at,
         actor: actor.into(),
         action: action.into(),
         message: message.into(),
     });
-    let over = task.audit.len().saturating_sub(MAX_AUDIT);
-    task.audit.drain(..over);
+    let over = prompt.audit.len().saturating_sub(MAX_AUDIT);
+    prompt.audit.drain(..over);
 }
 
 fn safe_session(name: &str) -> bool {
