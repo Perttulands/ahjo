@@ -68,13 +68,14 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
         let body = text(&msg["content"]);
         let cwd = s(r, "cwd");
         let sid = s(r, "sessionId");
-        let mut human = kind == "user" && !body.is_empty() && r["isMeta"] != true;
+        let mut typed = kind == "user" && !body.is_empty() && r["isMeta"] != true;
         let origin = s(&r["origin"], "kind");
         let source = s(r, "promptSource");
-        if human && (!origin.is_empty() || !source.is_empty()) {
-            human = origin == "human" || (origin.is_empty() && source == "typed");
+        // "human" is Claude Code's own word for a typed prompt's origin.
+        if typed && (!origin.is_empty() || !source.is_empty()) {
+            typed = origin == "human" || (origin.is_empty() && source == "typed");
         }
-        if human
+        if typed
             && pointer_matches(&body, &pointer.text)
             && std::path::Path::new(cwd) == pointer.cwd
             && !sid.is_empty()
@@ -99,7 +100,7 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
         {
             return Err(changed("Claude model or effort changed"));
         }
-        if human
+        if typed
             || (kind == "user" && body.starts_with("[Request interrupted by user"))
             || (kind == "queue-operation"
                 && s(r, "operation") == "enqueue"

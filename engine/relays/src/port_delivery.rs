@@ -130,7 +130,7 @@ pub(crate) fn render_inputs(inputs: &[RoutedInput]) -> String {
         while let Some(item) = response {
             let _ = write!(
                 text,
-                "\nuser answer from {}, attempt {}:\nverdict: pass\ndecided by: {}\nreason:\n{}\napproved input ref: {}\napproved input: {}\n\n",
+                "\nuser verdict from {}, attempt {}:\nverdict: pass\ndecided by: {}\nreason:\n{}\napproved input ref: {}\napproved input: {}\n\n",
                 item.gate_id,
                 item.gate_attempt,
                 item.decided_by,

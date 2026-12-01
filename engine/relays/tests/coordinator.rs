@@ -1457,6 +1457,85 @@ fn a_schema_two_frozen_relay_and_selected_step_run_replay_after_upgrade() {
 }
 
 #[test]
+fn a_run_recorded_with_human_words_is_upgraded_once_when_the_coordinator_opens() {
+    let dir = Scratch::new();
+    let path = dir.0.join("relays/hello.relay.toml");
+    let relay = std::fs::read_to_string(&path).unwrap()
+        .replace("[[end]]", "[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\n\n[[end]]")
+        .replace("to = \"end_done:in\"", "to = \"gate_review:in\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"");
+    let relay = format!(
+        "{relay}\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"\n"
+    );
+    std::fs::write(path, relay).unwrap();
+    let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
+    let id = c.start_relay(request()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while c.run(&id).unwrap().status != "waiting_user" {
+        assert!(Instant::now() < deadline, "the run never reached its gate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    c.shutdown(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    let before = c.run(&id).unwrap();
+    drop(c);
+    let state_lock = dir.lock_state();
+
+    let runs = dir.0.join("runs");
+    let ledger_path = runs.join(format!("{id}.ndjson"));
+    let ledger = std::fs::read_to_string(&ledger_path).unwrap();
+    assert!(ledger.contains("\"user_input_requested\""), "{ledger}");
+    std::fs::write(
+        &ledger_path,
+        ledger.replace("\"user_input_requested\"", "\"human_input_requested\""),
+    )
+    .unwrap();
+    let snapshot = runs.join(format!("{id}.snapshot.toml"));
+    let frozen = std::fs::read_to_string(&snapshot).unwrap();
+    let old = frozen.replace("schema = 9", "schema = 8").replacen(
+        "[[input_card]]\n",
+        "[[input_card]]\nhuman_channel = \"notify\"\n",
+        1,
+    );
+    assert!(
+        old.contains("human_channel") && old.contains("schema = 8"),
+        "{old}"
+    );
+    std::fs::write(&snapshot, old).unwrap();
+
+    state_lock.unlock().unwrap();
+    let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
+    assert_eq!(
+        serde_json::to_value(c.run(&id).unwrap()).unwrap(),
+        serde_json::to_value(&before).unwrap()
+    );
+    assert_eq!(
+        c.frozen_relay(&id).unwrap().input_cards[0].user_channel,
+        ahjo_relay_model::UserChannel::Notify
+    );
+    c.shutdown(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    drop(c);
+    let ledger = std::fs::read_to_string(&ledger_path).unwrap();
+    let frozen = std::fs::read_to_string(&snapshot).unwrap();
+    assert!(!ledger.contains("human"), "{ledger}");
+    assert!(ledger.contains("\"user_input_requested\""), "{ledger}");
+    assert!(frozen.contains("schema = 9"), "{frozen}");
+    assert!(frozen.contains("user_channel = \"notify\""), "{frozen}");
+    assert!(!frozen.contains("human"), "{frozen}");
+
+    // Opening again rewrites nothing: the upgrade has been done.
+    let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();
+    assert_eq!(std::fs::read_to_string(&snapshot).unwrap(), frozen);
+    assert!(
+        std::fs::read_to_string(&ledger_path)
+            .unwrap()
+            .starts_with(&ledger)
+    );
+    c.shutdown(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+}
+
+#[test]
 fn subscribers_receive_each_durable_projection_in_order() {
     let dir = Scratch::new();
     let c = Coordinator::open(&dir.0, RunSettings::default(), Box::new(LabExecutor)).unwrap();

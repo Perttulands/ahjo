@@ -214,7 +214,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         changed |= rename_seat_event(&mut event, "type")?;
         changed |= rename_card_event(&mut event, "type")?;
         changed |= rename_relay_words(&mut event, "type")?;
-        changed |= rename_saved_agent_codes(&mut event);
+        changed |= rename_codes(&mut event);
         changed |= rename_user_words(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
@@ -418,41 +418,59 @@ pub(crate) fn rename_relay_words(event: &mut Value, kind_field: &str) -> io::Res
     Ok(changed)
 }
 
-/// The codes that named a saved agent a persona, renamed on 2026-12-01
-/// (ahjo-biq.38.3), wherever a recorded event carries one as its `code`.
-/// What a run was given or made (`inputs`, `outputs`, `payload`) stays.
-const SAVED_AGENT_CODES: [(&str, &str); 3] = [
-    ("retired_persona", "archived_saved_agent"),
-    ("unavailable_persona", "unavailable_saved_agent"),
-    ("persona_snapshot_invalid", "saved_agent_snapshot_invalid"),
-];
-
-fn rename_saved_agent_codes(value: &mut Value) -> bool {
+/// Applies `apply` to every object an event records, the event first, and
+/// whether any changed. What a run was given or made (`inputs`, `outputs`,
+/// `payload`) is left as it was written.
+fn each_recorded_object(
+    value: &mut Value,
+    apply: &mut impl FnMut(&mut Map<String, Value>) -> bool,
+) -> bool {
     match value {
         Value::Object(fields) => {
-            let mut changed = false;
+            let mut changed = apply(fields);
             for (key, value) in fields.iter_mut() {
-                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
-                    continue;
-                }
-                let renamed = (key == "code")
-                    .then(|| value.as_str())
-                    .flatten()
-                    .and_then(|code| SAVED_AGENT_CODES.iter().find(|(old, _)| *old == code));
-                if let Some((_, new)) = renamed {
-                    *value = Value::String((*new).to_owned());
-                    changed = true;
-                } else {
-                    changed |= rename_saved_agent_codes(value);
+                if !["inputs", "outputs", "payload"].contains(&key.as_str()) {
+                    changed |= each_recorded_object(value, apply);
                 }
             }
             changed
         }
         Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
-            rename_saved_agent_codes(item) | changed
+            each_recorded_object(item, apply) | changed
         }),
         _ => false,
     }
+}
+
+/// Sets `value` to its new name where `renames` has its old one.
+fn swap(value: &mut Value, renames: &[(&str, &str)]) -> bool {
+    let Some((_, new)) = value
+        .as_str()
+        .and_then(|old| renames.iter().find(|(from, _)| *from == old))
+    else {
+        return false;
+    };
+    *value = Value::String((*new).to_owned());
+    true
+}
+
+/// Renamed codes, wherever a recorded event carries one as its `code`: a
+/// saved agent was a persona until ahjo-biq.38.3, and the input card's
+/// channel was the human channel until ahjo-biq.38.9.
+const CODES: [(&str, &str); 5] = [
+    ("retired_persona", "archived_saved_agent"),
+    ("unavailable_persona", "unavailable_saved_agent"),
+    ("persona_snapshot_invalid", "saved_agent_snapshot_invalid"),
+    ("invalid_human_channel", "invalid_user_channel"),
+    ("unsupported_human_channel", "unsupported_user_channel"),
+];
+
+fn rename_codes(event: &mut Value) -> bool {
+    each_recorded_object(event, &mut |fields| {
+        fields
+            .get_mut("code")
+            .is_some_and(|code| swap(code, &CODES))
+    })
 }
 
 /// Fields that name who acted.
@@ -460,14 +478,22 @@ fn names_an_actor(key: &str) -> bool {
     matches!(key, "actor" | "author" | "by") || key.ends_with("_by")
 }
 
-/// The words settled on 2026-12-01 (ahjo-biq.38.7): the user, recorded as
-/// `human:<name>` before, is `user`; the gate kind `human` is `user`; and an
-/// abort records no reason it was not given (it was "operator abort", then
-/// "user abort"). What a run was given or made (`inputs`, `outputs`,
-/// `payload`) stays as it was.
+/// The user's gate events said human until ahjo-biq.38.9.
+const USER_EVENTS: [(&str, &str); 2] = [
+    ("human_input_requested", "user_input_requested"),
+    ("human_verdict_recorded", "user_verdict_recorded"),
+];
+
+/// The words settled on 2026-12-01 (ahjo-biq.38.7 and .9): the user,
+/// recorded as `human:<name>` before, is `user`; the gate kind `human` is
+/// `user`; the user's gate events say user; and an abort records no reason
+/// it was not given (it was "operator abort", then "user abort").
 fn rename_user_words(event: &mut Value) -> bool {
     let canceled = event.get("type").and_then(Value::as_str) == Some("run_canceled");
-    let mut changed = name_the_user(event) | rename_user_events(event);
+    let typed = event
+        .get_mut("type")
+        .is_some_and(|kind| swap(kind, &USER_EVENTS));
+    let mut changed = each_recorded_object(event, &mut name_the_user) | typed;
     if canceled
         && let Some(reason) = event.pointer_mut("/data/reason")
         && matches!(reason.as_str(), Some("operator abort" | "user abort"))
@@ -478,94 +504,38 @@ fn rename_user_words(event: &mut Value) -> bool {
     changed
 }
 
-/// The user's gate events and the input card's channel codes said human
-/// until ahjo-biq.38.9: an event's `type`, and a finding's `code` wherever an
-/// event carries one. What a run was given or made stays as it was.
-fn rename_user_events(event: &mut Value) -> bool {
-    const TYPES: [(&str, &str); 2] = [
-        ("human_input_requested", "user_input_requested"),
-        ("human_verdict_recorded", "user_verdict_recorded"),
-    ];
-    const CODES: [(&str, &str); 2] = [
-        ("invalid_human_channel", "invalid_user_channel"),
-        ("unsupported_human_channel", "unsupported_user_channel"),
-    ];
-    fn swap(value: &mut Value, renames: &[(&str, &str)]) -> bool {
-        let Some((_, new)) = value
-            .as_str()
-            .and_then(|old| renames.iter().find(|(from, _)| *from == old))
-        else {
-            return false;
-        };
-        *value = Value::String((*new).to_owned());
-        true
-    }
-    fn codes(value: &mut Value) -> bool {
-        match value {
-            Value::Object(fields) => fields.iter_mut().fold(false, |changed, (key, value)| {
-                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
-                    changed
-                } else if key == "code" {
-                    swap(value, &CODES) | changed
-                } else {
-                    codes(value) | changed
-                }
-            }),
-            Value::Array(items) => items
-                .iter_mut()
-                .fold(false, |changed, item| codes(item) | changed),
-            _ => false,
+/// One object's fields that named the user or their gate kind as human.
+fn name_the_user(fields: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    for field in ["per_kind", "kind_result_seqs", "code_per_kind"] {
+        if let Some(kinds) = fields.get_mut(field).and_then(Value::as_object_mut)
+            && let Some(previous) = kinds.remove("human")
+        {
+            kinds.insert("user".into(), previous);
+            changed = true;
         }
     }
-    let typed = event.get_mut("type").is_some_and(|kind| swap(kind, &TYPES));
-    codes(event) | typed
-}
-
-fn name_the_user(value: &mut Value) -> bool {
-    match value {
-        Value::Object(fields) => {
-            let mut changed = false;
-            for field in ["per_kind", "kind_result_seqs", "code_per_kind"] {
-                if let Some(kinds) = fields.get_mut(field).and_then(Value::as_object_mut)
-                    && let Some(previous) = kinds.remove("human")
-                {
-                    kinds.insert("user".into(), previous);
-                    changed = true;
-                }
+    for (key, value) in fields.iter_mut() {
+        if names_an_actor(key)
+            && value
+                .as_str()
+                .is_some_and(crate::document_migrate::is_old_user)
+        {
+            *value = Value::String(ahjo_relay_model::USER.into());
+            changed = true;
+        } else if key == "kind" && value == "human" {
+            *value = Value::String("user".into());
+            changed = true;
+        } else if key == "kinds"
+            && let Value::Array(kinds) = value
+        {
+            for kind in kinds.iter_mut().filter(|kind| *kind == "human") {
+                *kind = Value::String("user".into());
+                changed = true;
             }
-            for (key, value) in fields.iter_mut() {
-                if ["inputs", "outputs", "payload"].contains(&key.as_str()) {
-                    continue;
-                }
-                let old = |value: &Value| {
-                    value
-                        .as_str()
-                        .is_some_and(crate::document_migrate::is_old_user)
-                };
-                if names_an_actor(key) && old(value) {
-                    *value = Value::String(ahjo_relay_model::USER.into());
-                    changed = true;
-                } else if key == "kind" && value == "human" {
-                    *value = Value::String("user".into());
-                    changed = true;
-                } else if key == "kinds"
-                    && let Value::Array(kinds) = value
-                {
-                    for kind in kinds.iter_mut().filter(|kind| *kind == "human") {
-                        *kind = Value::String("user".into());
-                        changed = true;
-                    }
-                } else {
-                    changed |= name_the_user(value);
-                }
-            }
-            changed
         }
-        Value::Array(items) => items
-            .iter_mut()
-            .fold(false, |changed, item| name_the_user(item) | changed),
-        _ => false,
     }
+    changed
 }
 
 /// Sets `kind` to `new` where it is `old`; whether it did.
