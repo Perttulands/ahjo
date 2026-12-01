@@ -419,7 +419,7 @@ impl Launcher {
     /// The launcher's first row: every device and environment the app
     /// knows, the one launched on marked, an away one dimmed and still.
     /// One node alone has nothing to choose, and no row.
-    fn places(
+    fn nodes(
         &self,
         devices: &[devices::DeviceRows],
         target: Option<&str>,
@@ -473,7 +473,7 @@ impl Launcher {
 /// each saying whether it answers now.
 fn where_rows(shell: &Terminals) -> Vec<devices::DeviceRows> {
     let fleet = &shell.fleet;
-    devices::devices(&shell.places, &shell.settings.kept, fleet.here_id(), |n| {
+    devices::devices(&shell.nodes, &shell.settings.kept, fleet.here_id(), |n| {
         (
             fleet.get(n).is_some_and(|c| c.state == LinkState::Open),
             None,
@@ -522,8 +522,8 @@ impl Render for Launcher {
             .unwrap_or_default();
         let notify_on = shell.settings.install_completion_hooks;
         let values = self.values(shell, cx);
-        let places = self.places(&rows, target.as_deref(), cx);
-        let alone = |places: Option<gpui::AnyElement>, note: String| {
+        let nodes = self.nodes(&rows, target.as_deref(), cx);
+        let alone = |nodes: Option<gpui::AnyElement>, note: String| {
             kit::panel(&t)
                 .w(px(size::LAUNCHER))
                 .max_w_full()
@@ -531,14 +531,14 @@ impl Render for Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(places)
+                .children(nodes)
                 .child(kit::note(&t, note, None))
         };
         let Some(conf) = conf else {
-            return alone(places, waiting.unwrap_or_default());
+            return alone(nodes, waiting.unwrap_or_default());
         };
         let Some((harness, folder, flags, name, command)) = values else {
-            return alone(places, "The node offers no harness.".into());
+            return alone(nodes, "The node offers no harness.".into());
         };
         // Keep the fields showing what a launch would use.
         if !self.flags_touched && self.flags.read(cx).text != flags {
@@ -821,7 +821,7 @@ impl Render for Launcher {
             .p(px(16.))
             .pb(px(8.))
             .gap(px(8.))
-            .children(places)
+            .children(nodes)
             .child(kit::label(&t, "Launch"))
             .child(harnesses)
             .child(div().mt(px(6.)).child(kit::label(&t, "Folder")))

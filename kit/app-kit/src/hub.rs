@@ -275,7 +275,7 @@ impl Hub {
     pub fn handle(&mut self, ev: Event, cx: &mut Context<Self>) {
         let was = self.fleet.here().state;
         let links = self.links();
-        for (node, n) in self.fleet.handle(ev, &self.settings.places) {
+        for (node, n) in self.fleet.handle(ev, &self.settings.nodes) {
             self.notice(node, n, cx);
         }
         self.links_changed(links, cx);
@@ -307,7 +307,7 @@ impl Hub {
             Notice::Serving(Some(through)) => {
                 let name = self
                     .settings
-                    .places
+                    .nodes
                     .get(&through)
                     .map(|p| format!("{} ({})", p.device, p.environment))
                     .unwrap_or(through);
@@ -384,24 +384,24 @@ impl Hub {
             .unwrap_or_else(|| self.settings.node.clone())
     }
 
-    /// Keeps `places` the last known fleet: each node's device, environment
+    /// Keeps `nodes` the last known fleet: each node's device, environment
     /// and address. Nodes the configured node no longer lists go.
     fn remember_fleet(&mut self, cx: &mut Context<Self>) {
-        let places = &mut self.settings.places;
-        let before = places.clone();
+        let nodes = &mut self.settings.nodes;
+        let before = nodes.clone();
         for c in self.fleet.clients() {
             let node = c.node();
             if node.is_empty() {
                 continue;
             }
-            let p = places.entry(node).or_default();
+            let p = nodes.entry(node).or_default();
             if let Some(h) = &c.hello {
                 p.device = h.device.clone();
                 p.environment = h.environment.clone();
             }
         }
         for peer in &self.fleet.peers {
-            let p = places.entry(peer.node.clone()).or_default();
+            let p = nodes.entry(peer.node.clone()).or_default();
             p.device = peer.device.clone();
             p.environment = peer.environment.clone();
             if !peer.address.is_empty() {
@@ -416,9 +416,9 @@ impl Hub {
             && let Some(here) = self.fleet.here_id()
         {
             let peers = &self.fleet.peers;
-            places.retain(|n, _| n == here || peers.iter().any(|p| p.node == *n));
+            nodes.retain(|n, _| n == here || peers.iter().any(|p| p.node == *n));
         }
-        if *places != before {
+        if *nodes != before {
             self.save(cx);
         }
     }
@@ -443,7 +443,7 @@ impl Hub {
             if state == LinkState::Open {
                 self.heard.insert(node);
             } else if self.heard.remove(&node)
-                && let Some(p) = self.settings.places.get_mut(&node)
+                && let Some(p) = self.settings.nodes.get_mut(&node)
             {
                 p.seen = Some(now);
                 stamped = true;
@@ -452,7 +452,7 @@ impl Hub {
         if stamped {
             self.save(cx);
         }
-        let (gone, came) = devices::changed(&self.settings.places, &before, &self.heard);
+        let (gone, came) = devices::changed(&self.settings.nodes, &before, &self.heard);
         let serving = self.fleet.here().hello.as_ref().map(|h| h.device.clone());
         for device in gone {
             let line = devices::away_line(&device, Some(&hhmm(now)));

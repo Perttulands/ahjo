@@ -11,7 +11,7 @@ use crate::link::http;
 use crate::link::socket::Tap;
 use crate::menu::{Menu, MenuRow};
 use crate::popup::{Popup, PopupId, Spot};
-use crate::settings::Place;
+use crate::settings::KnownNode;
 use ahjo_core::frame::{Kinds, owns};
 use ahjo_core::{Error, NodeId, TypedCommand};
 use gpui::{AnyView, App, Context, Entity, Pixels, Point, SystemNotification, Task, WeakEntity};
@@ -368,8 +368,8 @@ impl Host {
 
     /// The fleet as last seen, by node: each node's device and environment,
     /// also while it is away.
-    pub fn places(&self, cx: &App) -> BTreeMap<String, Place> {
-        self.read(cx, |h| h.settings.places.clone())
+    pub fn known_nodes(&self, cx: &App) -> BTreeMap<String, KnownNode> {
+        self.read(cx, |h| h.settings.nodes.clone())
             .unwrap_or_default()
     }
 

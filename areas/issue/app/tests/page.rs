@@ -28,7 +28,15 @@ const WORK: Listing = Listing {
     build: build_work,
     ..ahjo_issue::LISTING
 };
-const AREAS: &[Listing] = &[ahjo_terminals::LISTING, WORK];
+/// Terminals reading the projects' stores with the same stand-in `bd`.
+const TERMINALS_AREA: Listing = Listing {
+    build: build_terminals,
+    ..ahjo_terminals::LISTING
+};
+fn build_terminals(setup: &Setup) -> anyhow::Result<Built> {
+    ahjo_terminals::build_with(setup, Default::default(), BD.get().unwrap())
+}
+const AREAS: &[Listing] = &[TERMINALS_AREA, WORK];
 thread_local! { static TERMINALS: RefCell<Option<Entity<Terminals>>> = const { RefCell::new(None) }; }
 fn terminals(host: Host, window: &mut Window, cx: &mut gpui::App) -> Mounted {
     mount(host, window, cx, |host, window, cx| {
@@ -92,7 +100,7 @@ fn start() -> Option<Served<Fixture>> {
         let launch = dir.join("launch.conf");
         std::fs::write(&launch, format!("folder {}\n", dir.display())).unwrap();
         let config = format!(
-            "[terminals]\nsocket = {:?}\nlaunch = {:?}\n[issue]\nprojects = [{:?}, {:?}]\n",
+            "[terminals]\nsocket = {:?}\nlaunch = {:?}\n[issue]\nprojects = [{:?}]\nrepositories = [{:?}]\n",
             tmux.socket_path(),
             launch,
             format!("beads {}", dir.display()),

@@ -514,7 +514,7 @@ impl BrainApp {
             .app_size
             .unwrap_or_else(|| (ahjo_app_kit::theme::chosen_scale() * 100.).round() as u16);
         window.set_ui_scale(zoom::app::scale(app_size), cx);
-        let others = crate::swarm::places();
+        let others = crate::swarm::nodes();
         let mut app = BrainApp {
             updates,
             app_size,
@@ -789,7 +789,7 @@ impl BrainApp {
     /// Opens the list of machines whose brain can be read, beside the
     /// switch: this one, and the others Ahjo Swarm knows.
     fn choose_from(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.others = crate::swarm::places();
+        self.others = crate::swarm::nodes();
         let me = cx.entity().downgrade();
         let pick = |remote: Option<Remote>| {
             let me = me.clone();

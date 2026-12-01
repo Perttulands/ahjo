@@ -755,6 +755,7 @@ name = "ahjo-terminals"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",
+ "ahjo-issue-ref",
  "ahjo-node-kit",
  "ahjo-term",
  "ahjo-terminals-contract",
@@ -790,6 +791,7 @@ dependencies = [
  "ahjo-terminals-contract",
  "ahjo-testkit",
  "alacritty_terminal",
+ "anyhow",
  "async-channel",
  "gpui-pre",
  "image",

@@ -61,7 +61,7 @@ impl HarnessPage {
                     .debug_selector(|| "agents-frame-error".into())
                     .pb(px(size::HEAD_GAP))
                     .text_color(t.error)
-                    .child(format!("{}: {error}", self.place_name(node)))
+                    .child(format!("{}: {error}", self.node_name(node)))
             })
             .collect();
         if !reports.is_empty() {
@@ -165,11 +165,11 @@ impl HarnessPage {
                 div().flex().flex_col().children(errors),
             )
         } else if reports.is_empty() {
-            let places: Vec<String> = self.places.keys().map(|n| self.place_name(n)).collect();
-            let words = if places.is_empty() {
+            let nodes: Vec<String> = self.nodes.keys().map(|n| self.node_name(n)).collect();
+            let words = if nodes.is_empty() {
                 "No device answers yet.".to_string()
             } else {
-                format!("Reading the agents on {}…", places.join(", "))
+                format!("Reading the agents on {}…", nodes.join(", "))
             };
             pane::detail(
                 &t,
@@ -281,7 +281,7 @@ impl HarnessPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let subject = if several {
-            format!("{} on {}", o.subject, self.place_name(node))
+            format!("{} on {}", o.subject, self.node_name(node))
         } else {
             o.subject.clone()
         };
@@ -491,7 +491,7 @@ impl HarnessPage {
                 .filter(|o| o.checkout.is_none() && o.subject == tl.name)
                 .collect();
             let mut part = if several {
-                pane::section(t, self.place_name(node))
+                pane::section(t, self.node_name(node))
             } else {
                 div().flex().flex_col()
             };
@@ -594,7 +594,7 @@ impl HarnessPage {
                 lines = div().flex().flex_col().child(line).child(lines);
             }
             body = body.child(if several {
-                pane::section(t, self.place_name(node)).child(lines)
+                pane::section(t, self.node_name(node)).child(lines)
             } else {
                 lines
             });

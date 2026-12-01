@@ -1,13 +1,14 @@
-//! Which projects the Issues module reads, and with which tracker: a Beads
-//! store in a project folder, or a GitHub repository and where it is checked
-//! out on this node. See `docs/work.md`, Configuration.
+//! Which projects the Issues module reads, and with which tracker: a
+//! project's Beads store in its folder (`projects`), or a GitHub repository
+//! and where it is checked out on this node (`repositories`). See
+//! `docs/work.md`, Configuration.
 
 use anyhow::{Context, Result, bail};
 
 /// How a project is added, for answers that find none.
 pub const ADDING: &str = "add it to the node's config file, which ahjo config show names, \
     as [issue] projects = [\"beads /abs/folder\"] (a folder holding .beads) \
-    or [\"github owner/name\"], then restart the node";
+    or repositories = [\"github owner/name\"], then restart the node";
 
 /// The projects to read, in the order the tab offers them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,44 +46,60 @@ impl Repo {
 }
 
 impl Config {
-    /// Parses lines of `beads <folder>` and `github <owner>/<name>
-    /// [checkout folder]`. `#` starts a comment line.
-    pub fn parse(text: &str) -> Result<Config> {
-        let mut projects: Vec<Project> = Vec::new();
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let at = || format!("line {}", number + 1);
-            let (key, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            let rest = rest.trim();
+    /// Reads `[issue]`: `projects`, each `beads <folder>`, then
+    /// `repositories`, each `github <owner>/<name> [checkout folder]`. A
+    /// line starting with `#` is a comment.
+    pub fn parse(projects: &[String], repositories: &[String]) -> Result<Config> {
+        let mut read: Vec<Project> = Vec::new();
+        let lines = |list: &'static str, lines: &[String]| -> Vec<(String, String)> {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, line)| (format!("{list} line {}", i + 1), line.trim().to_owned()))
+                .filter(|(_, line)| !line.is_empty() && !line.starts_with('#'))
+                .collect()
+        };
+        for (at, line) in lines("projects", projects) {
+            let (key, rest) = line
+                .split_once(char::is_whitespace)
+                .unwrap_or((line.as_str(), ""));
             let project = match key {
                 "beads" => {
-                    let folder = trim_separators(rest);
+                    let folder = trim_separators(rest.trim());
                     if !ahjo_issue_ref::is_absolute(folder) {
-                        bail!(
-                            "{}: a Beads store is named by its absolute project folder",
-                            at()
-                        );
+                        bail!("{at}: a Beads store is named by its absolute project folder");
                     }
                     Project::Beads(Store {
                         folder: folder.to_owned(),
                     })
                 }
-                "github" => Project::GitHub(repo(rest).with_context(at)?),
-                _ => bail!(
-                    "{}: unknown setting {key:?}; projects are beads or github lines",
-                    at()
+                "github" => bail!(
+                    "{at}: a GitHub repository is not a project; move the line to repositories"
                 ),
+                _ => bail!("{at}: unknown setting {key:?}; a project is a beads line"),
             };
-            if let Some(twice) = projects.iter().find(|p| p.same(&project)) {
-                bail!("{}: {} is named twice", at(), twice.name());
-            }
-            projects.push(project);
+            add(&mut read, project, &at)?;
         }
-        Ok(Config { projects })
+        for (at, line) in lines("repositories", repositories) {
+            let (key, rest) = line
+                .split_once(char::is_whitespace)
+                .unwrap_or((line.as_str(), ""));
+            if key != "github" {
+                bail!("{at}: unknown setting {key:?}; a repository is a github line");
+            }
+            let repo = repo(rest.trim()).with_context(|| at.clone())?;
+            add(&mut read, Project::GitHub(repo), &at)?;
+        }
+        Ok(Config { projects: read })
     }
+}
+
+fn add(read: &mut Vec<Project>, project: Project, at: &str) -> Result<()> {
+    if let Some(twice) = read.iter().find(|p| p.same(&project)) {
+        bail!("{at}: {} is named twice", twice.name());
+    }
+    read.push(project);
+    Ok(())
 }
 
 /// The folder without trailing separators, except a root's own: `/`,
@@ -164,10 +181,19 @@ mod tests {
         })
     }
 
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_owned).collect()
+    }
+
+    fn parse(projects: &str, repositories: &str) -> Result<Config> {
+        Config::parse(&lines(projects), &lines(repositories))
+    }
+
     #[test]
-    fn parses_stores_and_repositories_in_order() {
-        let config = Config::parse(
-            "# mine\nbeads /srv/example-project\ngithub example-owner/ahjo ~/ahjo\n\ngithub cli/cli\nbeads /srv/my project/\n",
+    fn parses_stores_then_repositories_in_order() {
+        let config = parse(
+            "# mine\nbeads /srv/example-project\n\nbeads /srv/my project/",
+            "github example-owner/ahjo ~/ahjo\ngithub cli/cli",
         )
         .unwrap();
         assert_eq!(
@@ -176,25 +202,32 @@ mod tests {
                 Project::Beads(Store {
                     folder: "/srv/example-project".into()
                 }),
-                github("example-owner/ahjo", Some("~/ahjo")),
-                github("cli/cli", None),
                 Project::Beads(Store {
                     folder: "/srv/my project".into()
                 }),
+                github("example-owner/ahjo", Some("~/ahjo")),
+                github("cli/cli", None),
             ]
         );
     }
 
     #[test]
+    fn a_repository_among_the_projects_says_where_it_goes() {
+        let error = parse("github a/b ~/b", "").unwrap_err().to_string();
+        assert!(error.contains("move the line to repositories"), "{error}");
+    }
+
+    #[test]
     fn accepts_paths_with_spaces_and_windows_roots() {
-        let c = Config::parse(
-            "github a/b /srv/my checkout\ngithub c/d C:\\work\\my checkout\nbeads C:\\work\\x",
+        let c = parse(
+            "beads C:\\work\\x",
+            "github a/b /srv/my checkout\ngithub c/d C:\\work\\my checkout",
         )
         .unwrap();
-        assert_eq!(c.projects[0], github("a/b", Some("/srv/my checkout")));
-        assert_eq!(c.projects[1], github("c/d", Some("C:\\work\\my checkout")));
-        assert_eq!(c.projects[2].name(), "C:\\work\\x");
-        assert!(Config::parse("github a/b C:relative").is_err());
+        assert_eq!(c.projects[0].name(), "C:\\work\\x");
+        assert_eq!(c.projects[1], github("a/b", Some("/srv/my checkout")));
+        assert_eq!(c.projects[2], github("c/d", Some("C:\\work\\my checkout")));
+        assert!(parse("", "github a/b C:relative").is_err());
     }
 
     #[test]
@@ -208,7 +241,7 @@ mod tests {
             ("beads /srv/x//", "/srv/x"),
             ("beads \\\\host\\share\\", "\\\\host\\share"),
         ] {
-            let config = Config::parse(line).unwrap();
+            let config = parse(line, "").unwrap();
             assert_eq!(config.projects[0].name(), folder, "{line}");
         }
     }
@@ -222,14 +255,20 @@ mod tests {
             "github -F/x",
             "github a/b relative/path",
             "github a/b\ngithub A/B",
-            "repo a/b",
             "github a/$(rm)",
+            "a/b",
+            "beads /srv/x",
+        ] {
+            assert!(parse("", bad).is_err(), "{bad}");
+        }
+        for bad in [
+            "repo a/b",
             "beads",
             "beads ~/x",
             "beads relative",
             "beads /srv/x\nbeads /srv/x/",
         ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
+            assert!(parse(bad, "").is_err(), "{bad}");
         }
     }
 }

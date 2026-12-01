@@ -118,7 +118,7 @@ impl Terminals {
         let fleet = &self.fleet;
         let devices =
             devices::devices(
-                &self.places,
+                &self.nodes,
                 &self.settings.kept,
                 fleet.here_id(),
                 |n| match fleet.get(n) {

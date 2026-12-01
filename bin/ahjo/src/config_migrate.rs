@@ -1,4 +1,6 @@
-//! Rename retired config sections when the updated node starts successfully.
+//! Bring an older config up to this node's words when the updated node
+//! starts successfully: retired sections take their new names, and GitHub
+//! repositories leave `[issue] projects` for `[issue] repositories`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,7 @@ impl ConfigRename {
             doc.insert(new, section);
             changed = true;
         }
+        changed |= move_repositories(&mut doc);
         if !changed {
             return Ok((Config::parse_file(&original, path.to_owned())?, None));
         }
@@ -83,6 +86,43 @@ impl ConfigRename {
     }
 }
 
+/// Moves `github` lines from `[issue] projects` to the end of `[issue]
+/// repositories`: a repository is not a project. Whether any moved.
+fn move_repositories(doc: &mut DocumentMut) -> bool {
+    let Some(issue) = doc.get_mut("issue").and_then(|i| i.as_table_like_mut()) else {
+        return false;
+    };
+    let Some(projects) = issue.get_mut("projects").and_then(|p| p.as_array_mut()) else {
+        return false;
+    };
+    let is_repository = |v: &toml_edit::Value| {
+        v.as_str()
+            .is_some_and(|line| line.trim_start().starts_with("github "))
+    };
+    let moved: Vec<toml_edit::Value> = projects
+        .iter()
+        .filter(|v| is_repository(v))
+        .cloned()
+        .collect();
+    if moved.is_empty() {
+        return false;
+    }
+    projects.retain(|v| !is_repository(v));
+    let repositories = issue
+        .entry("repositories")
+        .or_insert(toml_edit::value(toml_edit::Array::new()));
+    match repositories.as_array_mut() {
+        Some(list) => {
+            for line in moved {
+                list.push_formatted(line);
+            }
+        }
+        // Not a list: the node refuses it, naming it, and nothing moves.
+        None => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +146,30 @@ mod tests {
         let after = std::fs::read_to_string(&path).unwrap();
         assert!(after.contains("[harness]") && after.contains("[issue]"));
         assert!(after.contains("# Keep this comment") && after.contains("# Leave it off"));
+        assert!(ConfigRename::load(&path).unwrap().1.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn repositories_leave_the_projects_for_their_own_key() {
+        let dir = ahjo_testkit::fresh_dir("repositories-config");
+        let path = dir.join("config.toml");
+        let before = "[issue]\n# The stores\nprojects = [\"beads /srv/a\", \"github o/r ~/r\", \"beads /srv/b\"]\n";
+        std::fs::write(&path, before).unwrap();
+        let (config, rename) = ConfigRename::load(&path).unwrap();
+        let shown = config.show(Some("issue"), &["issue"]).unwrap();
+        assert_eq!(
+            shown.sections["issue"]["projects"],
+            serde_json::json!(["beads /srv/a", "beads /srv/b"])
+        );
+        assert_eq!(
+            shown.sections["issue"]["repositories"],
+            serde_json::json!(["github o/r ~/r"])
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        rename.unwrap().save().unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# The stores"), "{after}");
         assert!(ConfigRename::load(&path).unwrap().1.is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }

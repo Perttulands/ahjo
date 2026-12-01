@@ -252,19 +252,11 @@ fn detail(info: &SessionInfo, look: &Look, lines: usize) -> AgentDetail {
 pub async fn find_project(ctx: Arc<Ctx>, args: ProjectSearch) -> Result<ProjectsFound> {
     let query = &args.query;
     let projects = ctx.projects.list().await;
-    let found = projects::matching(&projects, query);
+    let found = projects::matching(&projects, query, args.retired);
     let listed = found
         .iter()
         .take(FOUND)
-        .map(|&(_, path)| {
-            let (git, beads) = projects::kinds(Path::new(path));
-            ProjectSummary {
-                path: path.into(),
-                name: path.rsplit(['/', '\\']).next().unwrap_or(path).into(),
-                git,
-                beads,
-            }
-        })
+        .map(|&(_, project)| project.clone())
         .collect();
     let none = found.is_empty().then(|| {
         let roots: Vec<_> = ctx
@@ -287,25 +279,25 @@ pub async fn find_project(ctx: Arc<Ctx>, args: ProjectSearch) -> Result<Projects
 }
 
 /// The folder `project` names: a path as it is, else the one project the
-/// walk ranks best for it.
+/// walk ranks best for it. A retired project is named by its path.
 async fn folder(ctx: &Ctx, project: &str) -> Result<String> {
     let project = project.trim();
     if project.starts_with('~') || Path::new(project).is_absolute() {
         return Ok(project.to_owned());
     }
     let projects = ctx.projects.list().await;
-    let found = projects::matching(&projects, project);
+    let found = projects::matching(&projects, project, false);
     match found.as_slice() {
         [] => bail!("no project matches {project:?}; project search lists them, or give its path"),
-        [(best, path), rest @ ..] if rest.first().is_none_or(|(next, _)| next > best) => {
-            Ok((*path).to_owned())
+        [(best, p), rest @ ..] if rest.first().is_none_or(|(next, _)| next > best) => {
+            Ok(p.path.clone())
         }
         tied => {
             let best = tied[0].0;
             let paths: Vec<&str> = tied
                 .iter()
                 .take_while(|(rank, _)| *rank == best)
-                .map(|(_, path)| *path)
+                .map(|(_, p)| p.path.as_str())
                 .collect();
             bail!("{project:?} could be {}; give the path", paths.join(" or "))
         }

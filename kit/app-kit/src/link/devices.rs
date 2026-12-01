@@ -1,24 +1,24 @@
 //! Devices coming and going, as the status line tells them. A device is
 //! away when none of its environments answers.
 
-use crate::settings::Place;
+use crate::settings::KnownNode;
 use std::collections::{BTreeMap, HashSet};
 
 /// Devices whose last answering environment stopped answering, and
 /// devices none of whose environments answered before and one does now,
 /// given the nodes heard before and now: (gone, came), each by name once.
 pub fn changed(
-    places: &BTreeMap<String, Place>,
+    nodes: &BTreeMap<String, KnownNode>,
     before: &HashSet<String>,
     now: &HashSet<String>,
 ) -> (Vec<String>, Vec<String>) {
     let live = |heard: &HashSet<String>, device: &str| {
-        places
+        nodes
             .iter()
             .any(|(n, p)| p.device == device && heard.contains(n))
     };
     let devices: std::collections::BTreeSet<&str> =
-        places.values().map(|p| p.device.as_str()).collect();
+        nodes.values().map(|p| p.device.as_str()).collect();
     let (mut gone, mut came) = (vec![], vec![]);
     for d in devices {
         match (live(before, d), live(now, d)) {
@@ -40,8 +40,8 @@ pub fn away_line(device: &str, since: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    fn place(device: &str, environment: &str) -> Place {
-        Place {
+    fn known(device: &str, environment: &str) -> KnownNode {
+        KnownNode {
             device: device.into(),
             environment: environment.into(),
             ..Default::default()
@@ -50,30 +50,30 @@ mod tests {
 
     #[test]
     fn a_device_goes_when_its_last_environment_does_and_comes_with_its_first() {
-        let places = BTreeMap::from([
-            ("rig-win".to_string(), place("rig", "windows")),
-            ("rig-wsl".to_string(), place("rig", "wsl")),
-            ("vps".to_string(), place("vps", "linux")),
+        let nodes = BTreeMap::from([
+            ("rig-win".to_string(), known("rig", "windows")),
+            ("rig-wsl".to_string(), known("rig", "wsl")),
+            ("vps".to_string(), known("vps", "linux")),
         ]);
         let heard =
             |nodes: &[&str]| -> HashSet<String> { nodes.iter().map(|n| n.to_string()).collect() };
         let all = heard(&["rig-win", "rig-wsl", "vps"]);
         let none: (Vec<String>, Vec<String>) = (vec![], vec![]);
         assert_eq!(
-            changed(&places, &all, &heard(&["rig-wsl", "vps"])),
+            changed(&nodes, &all, &heard(&["rig-wsl", "vps"])),
             none,
             "one environment of a device going is not the device going"
         );
         assert_eq!(
-            changed(&places, &heard(&["rig-wsl", "vps"]), &heard(&["rig-wsl"])),
+            changed(&nodes, &heard(&["rig-wsl", "vps"]), &heard(&["rig-wsl"])),
             (vec!["vps".to_string()], vec![])
         );
         assert_eq!(
-            changed(&places, &heard(&["rig-wsl"]), &heard(&[])),
+            changed(&nodes, &heard(&["rig-wsl"]), &heard(&[])),
             (vec!["rig".to_string()], vec![])
         );
         assert_eq!(
-            changed(&places, &heard(&[]), &all),
+            changed(&nodes, &heard(&[]), &all),
             (vec![], vec!["rig".to_string(), "vps".to_string()])
         );
     }

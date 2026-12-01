@@ -112,6 +112,12 @@ pub fn build(setup: &Setup) -> Result<Built> {
 /// [`build`] with waits of the caller's: a test lists the area with a
 /// `build` of its own that calls this.
 pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
+    build_with(setup, timings, "bd")
+}
+
+/// [`build_timed`] with the program that reads the projects' Beads stores:
+/// `bd` on the path, or a test's stand-in.
+pub fn build_with(setup: &Setup, timings: Timings, bd: &str) -> Result<Built> {
     let section: Section = setup.config.section(NAME)?;
     if section.socket.is_some() && section.socket_name.is_some() {
         bail!("{NAME}: give socket or socket_name, not both");
@@ -150,7 +156,7 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
         ctx: Arc::new(Ctx {
             node: setup.node.id.clone(),
             hub,
-            projects: Arc::new(projects::Projects::new(launcher.clone())),
+            projects: Arc::new(projects::Projects::new(launcher.clone(), bd.to_owned())),
             flags: Arc::new(flags::Catalogue::new(launcher.clone())),
             launcher,
             timings,

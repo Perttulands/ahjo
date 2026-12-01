@@ -96,7 +96,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
             let config = format!(
-                "[issue]\nprojects = [{:?}, {:?}]\n",
+                "[issue]\nprojects = [{:?}]\nrepositories = [{:?}]\n",
                 format!("beads {}", store.display()),
                 "github o/r"
             );

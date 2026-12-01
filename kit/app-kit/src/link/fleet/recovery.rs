@@ -9,7 +9,7 @@ use super::Fleet;
 use crate::link::client::{LinkState, Notice};
 use crate::link::frames::NODES;
 use crate::link::socket::{Event, Net};
-use crate::settings::Place;
+use crate::settings::KnownNode;
 use ahjo_core::PROTOCOL;
 use ahjo_core::frame::HELLO;
 use futures_util::{SinkExt, StreamExt};
@@ -211,7 +211,7 @@ async fn pipe(client: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
 struct App {
     fleet: Fleet,
     events: async_channel::Receiver<Event>,
-    places: BTreeMap<String, Place>,
+    nodes: BTreeMap<String, KnownNode>,
     /// The area frames heard, by node and kind, for a page.
     heard: Vec<(String, u8)>,
 }
@@ -224,7 +224,7 @@ impl App {
         App {
             fleet,
             events,
-            places: BTreeMap::new(),
+            nodes: BTreeMap::new(),
             heard: vec![],
         }
     }
@@ -253,7 +253,7 @@ impl App {
     fn step(&mut self) {
         match self.events.try_recv() {
             Ok(ev) => {
-                for (node, n) in self.fleet.handle(ev, &self.places) {
+                for (node, n) in self.fleet.handle(ev, &self.nodes) {
                     if let Notice::Frame { kind, .. } = n {
                         self.heard.push((node, kind));
                     }
@@ -330,9 +330,9 @@ fn while_the_serving_node_is_away_another_serves_and_then_it_goes_home() {
     let vps = Fake::start(&rt, VPS, None);
     let mut wsl = Fake::start(&rt, WSL, Some(&vps));
     let mut app = App::new(wsl.address);
-    app.places.insert(
+    app.nodes.insert(
         "vps".into(),
-        Place {
+        KnownNode {
             device: "vps".into(),
             environment: "linux".into(),
             address: vps.address.to_string(),

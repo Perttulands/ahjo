@@ -137,12 +137,15 @@ pub struct SessionMarkSeen {
     pub session: String,
 }
 
-/// Find project folders on this node by name or path, best match first.
+/// Find project folders on this node by name or path, best match first. Retired projects are left out.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSearch {
     /// A fragment of the project's name or words in its path.
     pub query: String,
+    /// Search the retired projects too.
+    #[serde(default)]
+    pub retired: bool,
 }
 
 /// Show where a session's agent is: working, needing input with its question, finished or idle, with its last report and the bottom of its screen.
@@ -310,12 +313,27 @@ pub struct ProjectsFound {
     pub none: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// A project: a folder holding a Beads store.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct ProjectSummary {
     pub path: String,
+    /// The name its store gives (`custom.project.name`), else its folder's.
     pub name: String,
+    /// `paused` or `retired`, as its store says (`custom.project.status`);
+    /// none for an active project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// The folder is a Git repository too.
     pub git: bool,
-    pub beads: bool,
+    /// Why its store's name and status could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
+}
+
+impl ProjectSummary {
+    pub fn retired(&self) -> bool {
+        self.status.as_deref() == Some("retired")
+    }
 }
 
 /// Where a session's agent is, as session show, launch and reply say.
@@ -423,10 +441,14 @@ pub struct SessionListFolders {
     pub path: String,
 }
 
-/// List projects under the launcher's configured search roots.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// List the projects under the launcher's search roots: each folder holding a Beads store, with the name and status its store gives. Retired projects are left out.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ListProjects {}
+pub struct ListProjects {
+    /// List the retired projects too.
+    #[serde(default)]
+    pub retired: bool,
+}
 
 /// List the windows and active panes of a session.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -454,7 +476,7 @@ pub struct SessionFoldersListed {
 }
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ProjectsListed {
-    pub projects: Vec<String>,
+    pub projects: Vec<ProjectSummary>,
 }
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SessionWindowsListed {

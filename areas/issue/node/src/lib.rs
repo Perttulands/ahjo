@@ -30,8 +30,10 @@ pub const LISTING: Listing = Listing {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Section {
-    /// Project lines in the same form as the former work.conf.
+    /// The projects' Beads stores: `beads <folder>` lines.
     projects: Vec<String>,
+    /// GitHub repositories: `github <owner>/<name> [checkout folder]` lines.
+    repositories: Vec<String>,
 }
 
 pub fn build(setup: &Setup) -> Result<Built> {
@@ -41,7 +43,7 @@ pub fn build(setup: &Setup) -> Result<Built> {
 /// Build with tracker programs supplied by a test or embedding node.
 pub fn build_with(setup: &Setup, bd: Bd, gh: Gh) -> Result<Built> {
     let section: Section = setup.config.section("issue")?;
-    let config = Config::parse(&section.projects.join("\n"))?;
+    let config = Config::parse(&section.projects, &section.repositories)?;
     let reads = migrate_reads(&setup.dir)?;
     let work = Issues::keeping(config, setup.node.id.as_str(), gh, bd, Some(reads));
     setup

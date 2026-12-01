@@ -142,11 +142,16 @@ fn session_list_folders() -> Command {
 
 fn project_list(ctx: &Arc<Ctx>) -> Command {
     let projects = ctx.projects.clone();
-    Command::typed("project_list", Effect::Reads, move |_: ListProjects| {
+    Command::typed("project_list", Effect::Reads, move |args: ListProjects| {
         let projects = projects.clone();
         async move {
+            let projects = projects.list().await;
             Ok(ProjectsListed {
-                projects: (*projects.list().await).clone(),
+                projects: projects
+                    .iter()
+                    .filter(|p| args.retired || !p.retired())
+                    .cloned()
+                    .collect(),
             })
         }
     })

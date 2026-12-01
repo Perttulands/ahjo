@@ -1,15 +1,24 @@
-//! The launcher's folder search: every project under the search roots,
-//! so a fragment of a name finds it (`kor` is `/srv/games/korpi`). A
-//! project is a folder holding `.git` or a Beads store, found three levels
-//! deep, as CHROTE's workspace walk finds them.
+//! The node's projects: every folder holding a Beads store under the
+//! launcher's search roots, found three levels deep, as CHROTE's workspace
+//! walk finds them, so a fragment of a name finds it (`kor` is
+//! `/srv/games/korpi`). The stores are the register: each may give its
+//! project a name and a status (`custom.project.name`, and
+//! `custom.project.status` paused or retired), which `bd` reads from it.
 //!
 //! Walked when asked, never on a timer: the first ask walks; a later one
 //! answers the last walk at once and, if it is older than [`FRESH`], walks
-//! again behind it, so a project made since shows on the next ask.
+//! again behind it, so a project made since shows on the next ask. A
+//! store's name and status are read again only once it changed (its Dolt
+//! manifests' bytes, [`ahjo_issue_ref::store::marker`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use ahjo_terminals_contract::commands::ProjectSummary;
+use futures_util::StreamExt;
+use tokio::process::Command;
 
 use crate::launcher::Launcher;
 
@@ -19,6 +28,12 @@ const DEPTH: usize = 3;
 
 /// How long a walk answers without another behind it.
 const FRESH: Duration = Duration::from_secs(10);
+
+/// How long one store's `bd` may take.
+const BD_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How many stores' `bd` run at once.
+const BD_AT_ONCE: usize = 6;
 
 /// Words that, anywhere in a folder's name, say it was set aside: a copy
 /// kept for safety, retired work, a throwaway, another project's code, or
@@ -51,8 +66,10 @@ fn skipped(name: &str) -> bool {
         .any(|word| SET_ASIDE.contains(&word))
 }
 
+/// A project is a folder holding a Beads store; a Git repository alone is
+/// not one.
 fn holds_project(dir: &Path) -> bool {
-    dir.join(".git").symlink_metadata().is_ok() || dir.join(".beads").is_dir()
+    dir.join(".beads").is_dir()
 }
 
 /// Every project from `dir` down to the depth limit. A symlinked folder is
@@ -75,7 +92,7 @@ fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The projects under `roots`, each once, by path.
+/// The projects' folders under `roots`, each once, by path.
 pub fn find(roots: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for root in roots {
@@ -90,26 +107,105 @@ pub fn find(roots: &[PathBuf]) -> Vec<String> {
     paths
 }
 
+/// What a store says of its project.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Register {
+    name: Option<String>,
+    status: Option<String>,
+}
+
+/// Reads `folder`'s store's name and status with `bd`, run in the folder
+/// with the environment's store overrides dropped, so it reads that store
+/// and no other.
+async fn register(bd: &str, folder: &str) -> Result<Register, String> {
+    let mut command = Command::new(bd);
+    command
+        .args(["--json", "--readonly", "config", "list"])
+        .current_dir(folder)
+        .env_remove("BEADS_DIR")
+        .env_remove("BEADS_DB")
+        .env_remove("BD_DB")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // `bd` may be a wrapper whose children outlive it: in a group of its
+    // own, a read that takes too long ends with all it started.
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = command
+        .spawn()
+        .map_err(|error| format!("running {bd}: {error}"))?;
+    #[cfg(unix)]
+    let group = child.id();
+    let output = match tokio::time::timeout(BD_TIMEOUT, child.wait_with_output()).await {
+        Ok(output) => output.map_err(|error| format!("running {bd}: {error}"))?,
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
+                // SAFETY: signals only the group this read started.
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+            return Err(format!("{bd} took longer than {}s", BD_TIMEOUT.as_secs()));
+        }
+    };
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.lines().map(str::trim).find(|l| !l.is_empty());
+        return Err(match said {
+            Some(line) => line.strip_prefix("Error: ").unwrap_or(line).to_owned(),
+            None => format!("{bd} failed without saying why ({})", output.status),
+        });
+    }
+    let config: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("{bd} config list is not JSON: {error}"))?;
+    let value = |key: &str| {
+        config[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    Ok(Register {
+        name: value("custom.project.name"),
+        status: value("custom.project.status"),
+    })
+}
+
+/// A folder's own name, the last part of its path.
+fn folder_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+}
+
 struct Walked {
     roots: Vec<PathBuf>,
     at: Instant,
-    projects: Arc<Vec<String>>,
+    projects: Arc<Vec<ProjectSummary>>,
 }
 
 /// The projects under the launcher's search roots, as last walked.
 pub struct Projects {
     launcher: Arc<Launcher>,
+    /// The `bd` program.
+    bd: String,
     last: Mutex<Option<Walked>>,
     /// A walk behind an answer is running.
     walking: Mutex<bool>,
+    /// Each store's register as last read, with its marker then.
+    registers: Mutex<HashMap<String, (Vec<u8>, Register)>>,
 }
 
 impl Projects {
-    pub fn new(launcher: Arc<Launcher>) -> Projects {
+    pub fn new(launcher: Arc<Launcher>, bd: String) -> Projects {
         Projects {
             launcher,
+            bd,
             last: Mutex::new(None),
             walking: Mutex::new(false),
+            registers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -121,10 +217,10 @@ impl Projects {
             .search_roots(crate::launch::own_home().as_deref())
     }
 
-    /// Every project under the search roots: the last walk if there was
-    /// one of these roots, walking again behind it once it is older than
-    /// [`FRESH`]; else a walk now.
-    pub async fn list(self: &Arc<Self>) -> Arc<Vec<String>> {
+    /// Every project under the search roots, retired ones too: the last
+    /// walk if there was one of these roots, walking again behind it once
+    /// it is older than [`FRESH`]; else a walk now.
+    pub async fn list(self: &Arc<Self>) -> Arc<Vec<ProjectSummary>> {
         let roots = self.roots();
         let (known, stale) = {
             let last = self.last.lock().unwrap();
@@ -136,23 +232,30 @@ impl Projects {
         if let Some(projects) = known {
             if stale && !std::mem::replace(&mut *self.walking.lock().unwrap(), true) {
                 let search = self.clone();
-                tokio::task::spawn_blocking(move || {
-                    let projects = Arc::new(find(&roots));
-                    *search.last.lock().unwrap() = Some(Walked {
-                        roots,
-                        at: Instant::now(),
-                        projects,
-                    });
+                tokio::spawn(async move {
+                    search.walk(roots).await;
                     *search.walking.lock().unwrap() = false;
                 });
             }
             return projects;
         }
-        let walked = {
+        self.walk(roots).await
+    }
+
+    /// Walks `roots` and reads each store found, keeping the answer.
+    async fn walk(self: &Arc<Self>, roots: Vec<PathBuf>) -> Arc<Vec<ProjectSummary>> {
+        let paths = {
             let roots = roots.clone();
-            tokio::task::spawn_blocking(move || find(&roots)).await
+            tokio::task::spawn_blocking(move || find(&roots))
+                .await
+                .unwrap_or_default()
         };
-        let projects = Arc::new(walked.unwrap_or_default());
+        let projects: Vec<ProjectSummary> = futures_util::stream::iter(paths)
+            .map(|path| self.project(path))
+            .buffered(BD_AT_ONCE)
+            .collect()
+            .await;
+        let projects = Arc::new(projects);
         *self.last.lock().unwrap() = Some(Walked {
             roots,
             at: Instant::now(),
@@ -160,27 +263,64 @@ impl Projects {
         });
         projects
     }
+
+    /// The project in `path`, its store read again only if it changed
+    /// since it was last read. A store whose change Ahjo cannot see is read
+    /// each time; one `bd` could not read is tried again next time.
+    async fn project(&self, path: String) -> ProjectSummary {
+        let marker = ahjo_issue_ref::store::marker(&path).ok();
+        let kept = marker.as_ref().and_then(|m| {
+            let registers = self.registers.lock().unwrap();
+            registers
+                .get(&path)
+                .filter(|(at, _)| at == m)
+                .map(|(_, r)| r.clone())
+        });
+        let read = match kept {
+            Some(register) => Ok(register),
+            None => {
+                let read = register(&self.bd, &path).await;
+                if let (Some(marker), Ok(register)) = (marker, &read) {
+                    self.registers
+                        .lock()
+                        .unwrap()
+                        .insert(path.clone(), (marker, register.clone()));
+                }
+                read
+            }
+        };
+        let (register, unread) = match read {
+            Ok(register) => (register, None),
+            Err(why) => (Register::default(), Some(why)),
+        };
+        ProjectSummary {
+            name: register
+                .name
+                .unwrap_or_else(|| folder_name(&path).to_owned()),
+            status: register.status,
+            git: Path::new(&path).join(".git").symlink_metadata().is_ok(),
+            unread,
+            path,
+        }
+    }
 }
 
-/// How well a project's path answers a query, best first; `None` if not
-/// at all. Its folder's name equal to the query, then starting with it,
-/// then holding it, then its whole path holding every word.
-pub fn rank(path: &str, query: &str) -> Option<u8> {
+/// How well a project answers a query, best first; `None` if not at
+/// all. Its folder's name, or the name its store gives, equal to the
+/// query, then starting with it, then holding it, then its whole path
+/// holding every word.
+pub fn rank(path: &str, name: &str, query: &str) -> Option<u8> {
     let query = query.trim().to_lowercase();
     let lower = path.to_lowercase();
-    let name = lower
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default();
     if query.is_empty() {
         return Some(4);
     }
-    if name == query {
+    let names = [folder_name(&lower).to_owned(), name.to_lowercase()];
+    if names.contains(&query) {
         Some(0)
-    } else if name.starts_with(&query) {
+    } else if names.iter().any(|n| n.starts_with(&query)) {
         Some(1)
-    } else if name.contains(&query) {
+    } else if names.iter().any(|n| n.contains(&query)) {
         Some(2)
     } else if query.split_whitespace().all(|word| lower.contains(word)) {
         Some(3)
@@ -189,25 +329,21 @@ pub fn rank(path: &str, query: &str) -> Option<u8> {
     }
 }
 
-/// The projects among `paths` that answer `query`, best first, then
-/// shortest path, with each one's rank.
-pub fn matching<'a>(paths: &'a [String], query: &str) -> Vec<(u8, &'a str)> {
-    let mut found: Vec<(u8, &str)> = paths
+/// The projects among `projects` that answer `query`, best first, then
+/// shortest path, with each one's rank. Retired projects only when asked.
+pub fn matching<'a>(
+    projects: &'a [ProjectSummary],
+    query: &str,
+    retired: bool,
+) -> Vec<(u8, &'a ProjectSummary)> {
+    let mut found: Vec<(u8, &ProjectSummary)> = projects
         .iter()
-        .filter_map(|path| Some((rank(path, query)?, path.as_str())))
+        .filter(|p| retired || !p.retired())
+        .filter_map(|p| Some((rank(&p.path, &p.name, query)?, p)))
         .collect();
     // Among equals, the shortest folder name is nearest what was typed.
-    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).len();
-    found.sort_by_key(|&(rank, path)| (rank, name(path), path.len(), path));
+    found.sort_by_key(|&(rank, p)| (rank, folder_name(&p.path).len(), p.path.len(), &p.path));
     found
-}
-
-/// Whether a folder holds a project: Git, Beads, or both.
-pub fn kinds(path: &Path) -> (bool, bool) {
-    (
-        path.join(".git").symlink_metadata().is_ok(),
-        path.join(".beads").is_dir(),
-    )
 }
 
 #[cfg(test)]
@@ -219,14 +355,17 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ahjo-projects-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for (dir, marker) in [
+            ("games/korpi", ".beads"),
             ("games/korpi", ".git"),
             ("wealth", ".beads"),
-            ("a/b/c", ".git"),
-            ("a/b/c/d", ".git"),
-            ("old-backup/thing", ".git"),
-            ("web/node_modules/pkg", ".git"),
-            (".cache/thing", ".git"),
+            ("a/b/c", ".beads"),
+            ("a/b/c/d", ".beads"),
+            ("old-backup/thing", ".beads"),
+            ("web/node_modules/pkg", ".beads"),
+            (".cache/thing", ".beads"),
             ("plain/folder", "readme"),
+            // A Git repository with no store is no project.
+            ("code/git-only", ".git"),
         ] {
             std::fs::create_dir_all(root.join(dir).join(marker)).unwrap();
         }
@@ -250,20 +389,35 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    fn project(path: &str, name: Option<&str>, status: Option<&str>) -> ProjectSummary {
+        ProjectSummary {
+            path: path.into(),
+            name: name.unwrap_or(folder_name(path)).into(),
+            status: status.map(Into::into),
+            git: false,
+            unread: None,
+        }
+    }
+
     #[test]
     fn a_query_finds_its_name_first_then_names_holding_it_then_paths() {
-        let paths: Vec<String> = [
+        let projects: Vec<ProjectSummary> = [
             "/srv/games/korpi-old",
             "/srv/games/korpi",
             "/srv/korpikuusi",
             "/home/me/notes",
             "/srv/games/kauri",
         ]
-        .map(String::from)
+        .map(|p| project(p, None, None))
         .to_vec();
-        let found: Vec<&str> = matching(&paths, "Korpi").iter().map(|f| f.1).collect();
+        let paths = |query: &str| -> Vec<String> {
+            matching(&projects, query, false)
+                .iter()
+                .map(|f| f.1.path.clone())
+                .collect()
+        };
         assert_eq!(
-            found,
+            paths("Korpi"),
             [
                 "/srv/games/korpi",
                 "/srv/games/korpi-old",
@@ -271,11 +425,90 @@ mod tests {
             ],
             "its own name first, then the shortest names holding it"
         );
-        assert_eq!(matching(&paths, "korpi")[0].0, 0);
-        let games: Vec<&str> = matching(&paths, "games kau").iter().map(|f| f.1).collect();
-        assert_eq!(games, ["/srv/games/kauri"]);
-        assert!(matching(&paths, "nothing").is_empty());
-        assert_eq!(matching(&paths, "").len(), paths.len());
+        assert_eq!(matching(&projects, "korpi", false)[0].0, 0);
+        assert_eq!(paths("games kau"), ["/srv/games/kauri"]);
+        assert!(paths("nothing").is_empty());
+        assert_eq!(paths("").len(), projects.len());
+    }
+
+    #[test]
+    fn the_stores_name_finds_it_and_a_retired_one_only_when_asked() {
+        let projects = vec![
+            project("/srv/ctx", Some("Context Citadel"), None),
+            project("/srv/archon", None, Some("retired")),
+            project("/srv/games/valjas", None, Some("paused")),
+        ];
+        let found = matching(&projects, "citadel", false);
+        assert_eq!((found[0].0, found[0].1.path.as_str()), (2, "/srv/ctx"));
+        assert!(matching(&projects, "archon", false).is_empty());
+        assert_eq!(matching(&projects, "archon", true)[0].1.path, "/srv/archon");
+        assert_eq!(
+            matching(&projects, "valjas", false)[0].1.path,
+            "/srv/games/valjas"
+        );
+        assert_eq!(matching(&projects, "", false).len(), 2);
+    }
+
+    /// A stand-in `bd` that prints `.beads/config.json` and counts its
+    /// reads in `.beads/reads`; with `.beads/broken` it fails.
+    #[cfg(unix)]
+    const FAKE_BD: &str = r#"#!/bin/sh
+echo read >> .beads/reads
+[ -f .beads/broken ] && { echo "Error: database is locked" >&2; exit 1; }
+cat .beads/config.json
+"#;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_store_is_read_again_only_once_it_changed() {
+        let dir = ahjo_testkit::fresh_dir("projects-register");
+        let bd = dir.join("bd");
+        ahjo_testkit::tmux::write_script(&bd, FAKE_BD);
+        let folder = dir.join("store");
+        let beads = folder.join(".beads");
+        let noms = beads.join("embeddeddolt/store/.dolt/noms");
+        std::fs::create_dir_all(&noms).unwrap();
+        // A write to the store changes its manifest; a read leaves it.
+        let store = |manifest: &str, config: &str| {
+            std::fs::write(noms.join("manifest"), manifest).unwrap();
+            std::fs::write(beads.join("config.json"), config).unwrap();
+        };
+        let reads = || {
+            std::fs::read_to_string(beads.join("reads"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let launcher = Arc::new(Launcher::load(dir.join("launch.conf")).unwrap());
+        let projects = Projects::new(launcher, bd.display().to_string());
+        let path = folder.display().to_string();
+
+        store("1", r#"{"custom.project.name": "Store"}"#);
+        let first = projects.project(path.clone()).await;
+        assert_eq!(
+            (first.name.as_str(), first.status.as_deref()),
+            ("Store", None)
+        );
+        assert_eq!(projects.project(path.clone()).await, first);
+        assert_eq!(reads(), 1, "an unchanged store is not read again");
+
+        store("2", r#"{"custom.project.status": "paused"}"#);
+        let changed = projects.project(path.clone()).await;
+        assert_eq!(
+            (changed.name.as_str(), changed.status.as_deref()),
+            ("store", Some("paused"))
+        );
+        assert_eq!(reads(), 2);
+
+        // A store bd cannot read says why, and is tried again next time.
+        std::fs::write(beads.join("broken"), "").unwrap();
+        store("3", "{}");
+        let broken = projects.project(path.clone()).await;
+        assert_eq!(broken.unread.as_deref(), Some("database is locked"));
+        assert_eq!(broken.name, "store");
+        projects.project(path.clone()).await;
+        assert_eq!(reads(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

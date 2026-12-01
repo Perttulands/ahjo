@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 ahjo-core = { path = "../../../kit/core" }
+ahjo-issue-ref = { path = "../../../engine/issue-ref" }
 ahjo-node-kit = { path = "../../../kit/node-kit" }
 ahjo-term = { path = "../../../engine/term" }
 ahjo-terminals-contract = { path = "../contract" }
@@ -21,6 +22,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std", "display"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 libc = "0.2"

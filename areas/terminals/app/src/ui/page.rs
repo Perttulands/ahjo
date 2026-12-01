@@ -17,7 +17,7 @@ use ahjo_app_kit::chords::Chord;
 use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::{self, Popup, Spot};
-use ahjo_app_kit::settings::Place;
+use ahjo_app_kit::settings::KnownNode;
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::widgets::inline_edit::{InlineEdit, InlineEditEvent};
 use ahjo_app_kit::{Answers, Ask, Page, Setting};
@@ -284,7 +284,7 @@ pub struct Terminals {
     pub fleet: Remotes,
     pub settings: Settings,
     /// The fleet as the app last saw it, by node.
-    pub places: BTreeMap<String, Place>,
+    pub nodes: BTreeMap<String, KnownNode>,
     /// The page is the one shown.
     pub shown: bool,
     /// The diagram last shown in the window's panel, for its chip to take
@@ -476,7 +476,7 @@ impl Terminals {
         });
         // What the page asks of the nodes, and says, leaves as it redraws.
         cx.observe_self(|p, cx| p.flush(cx)).detach();
-        let places = host.places(cx);
+        let nodes = host.known_nodes(cx);
         let mut s = Self {
             host,
             me: weak,
@@ -485,7 +485,7 @@ impl Terminals {
             peek_focus: cx.focus_handle(),
             fleet,
             settings,
-            places,
+            nodes,
             shown: false,
             diagram: None,
             send_area: cx.focus_handle(),
@@ -712,7 +712,7 @@ impl Terminals {
             // A look told while the link was down may not have arrived.
             self.seen_sent.clear();
         }
-        self.places = self.host.places(cx);
+        self.nodes = self.host.known_nodes(cx);
         for n in self.fleet.link(node.as_str(), state, first.as_deref()) {
             self.notice(node.as_str(), n, window, cx);
         }
@@ -765,8 +765,8 @@ impl Terminals {
     }
 
     /// Where a node is, as it said last.
-    pub fn where_is(&self, node: &str) -> Option<Place> {
-        self.places.get(node).cloned()
+    pub fn where_is(&self, node: &str) -> Option<KnownNode> {
+        self.nodes.get(node).cloned()
     }
 
     /// When a node that does not answer now was last heard, as a clock
@@ -779,7 +779,7 @@ impl Terminals {
         {
             return None;
         }
-        self.places.get(node)?.seen.map(ahjo_app_kit::clock::hhmm)
+        self.nodes.get(node)?.seen.map(ahjo_app_kit::clock::hhmm)
     }
 
     /// Keeps each node's session names, so an away device keeps its rows
@@ -799,8 +799,8 @@ impl Terminals {
                 .collect();
             kept.insert(c.node.clone(), list);
         }
-        if !self.places.is_empty() {
-            kept.retain(|n, _| self.places.contains_key(n));
+        if !self.nodes.is_empty() {
+            kept.retain(|n, _| self.nodes.contains_key(n));
         }
         let changed = *kept != before;
         let before_restarts = self.settings.restarts.clone();

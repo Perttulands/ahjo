@@ -4,7 +4,7 @@
 //! which opens Send to Session holding it, so the session is picked where
 //! the sessions are.
 //!
-//! The other machines whose brains can be read are Swarm's too: the places
+//! The other machines whose brains can be read are Swarm's too: the nodes
 //! its fleet last saw, by device, each with the address its node answered at.
 
 use crate::citadel::{post_to, split_answer};
@@ -26,7 +26,7 @@ pub fn node() -> String {
 
 /// The other machines Ahjo Swarm knows, one a device, by name: each read
 /// through the first of its nodes with an address.
-pub fn places() -> Vec<Remote> {
+pub fn nodes() -> Vec<Remote> {
     let Some(settings) = settings::swarm() else {
         return vec![];
     };
@@ -35,10 +35,10 @@ pub fn places() -> Vec<Remote> {
 
 fn others(s: &Settings, here: Option<&str>) -> Vec<Remote> {
     let mut out: Vec<Remote> = vec![];
-    for place in s.places.values() {
-        let device = place.device.trim();
+    for known in s.nodes.values() {
+        let device = known.device.trim();
         if device.is_empty()
-            || place.address.is_empty()
+            || known.address.is_empty()
             || here.is_some_and(|h| h.eq_ignore_ascii_case(device))
             || out.iter().any(|r| r.name.eq_ignore_ascii_case(device))
         {
@@ -46,7 +46,7 @@ fn others(s: &Settings, here: Option<&str>) -> Vec<Remote> {
         }
         out.push(Remote {
             name: device.to_string(),
-            url: format!("http://{}", place.address),
+            url: format!("http://{}", known.address),
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -182,8 +182,8 @@ mod tests {
     }
 
     #[test]
-    fn the_other_machines_are_swarms_places_but_this_one() {
-        let s: Settings = serde_json::from_value(json!({"places": {
+    fn the_other_machines_are_swarms_nodes_but_this_one() {
+        let s: Settings = serde_json::from_value(json!({"nodes": {
             "n1": {"device": "landmass", "environment": "wsl", "address": "100.64.0.1:7300"},
             "n2": {"device": "rig", "environment": "linux", "address": "100.64.0.2:7300"},
             "n3": {"device": "rig", "environment": "windows", "address": "100.64.0.3:7300"},

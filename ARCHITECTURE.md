@@ -29,7 +29,7 @@ search, a reader and an editor.
   inbox, Brain reads the brain's git history to show which notes agents filed,
   and where.
 - Brain can read another machine's brain through that machine's node. The
-  other machine is one of Swarm's places, or is named with `--from <node>`.
+  other machine is one of Swarm's nodes, or is named with `--from <node>`.
   That node's brain area lists its page files and returns their text.
 - Brain keeps a copy of a remote brain in its cache. Each time its window comes
   forward, it fetches only what changed. It reads the copy as a read-only brain
@@ -212,7 +212,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   schemas and can still reach every command.
 - **One node at a time.** A request names its node with `?node=`, on any route
   and on `/ws`. A command call names its node with the `node` argument. The
-  node does not relay requests to other nodes. It refuses a request that names
+  node does not forward requests to other nodes. It refuses a request that names
   another node as `unknown_node` (HTTP 421) and never runs it locally.
 - **Config.** `config.toml` in the node's folder has a `[node]` section and one
   section per area. Each area reads its own section.

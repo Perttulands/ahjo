@@ -9,7 +9,7 @@ use super::client::{Client, LinkState, Notice};
 use super::frames::Peer;
 use super::serving::{self, Candidate, Move, Situation};
 use super::socket::{Event, Net, Tap};
-use crate::settings::Place;
+use crate::settings::KnownNode;
 use std::collections::{BTreeMap, HashSet};
 
 pub struct Fleet {
@@ -137,9 +137,13 @@ impl Fleet {
     }
 
     /// Hands an event to the client whose link it came from, then decides
-    /// which node serves, among the nodes last seen in `places`. Notices
+    /// which node serves, among the nodes last seen in `nodes`. Notices
     /// come back with the node they are about.
-    pub fn handle(&mut self, ev: Event, places: &BTreeMap<String, Place>) -> Vec<(String, Notice)> {
+    pub fn handle(
+        &mut self,
+        ev: Event,
+        nodes: &BTreeMap<String, KnownNode>,
+    ) -> Vec<(String, Notice)> {
         let id = match &ev {
             Event::Opened(i, _)
             | Event::Refused(i, _)
@@ -162,14 +166,14 @@ impl Fleet {
         }
         let mut out: Vec<_> = notices.into_iter().map(|n| (node.clone(), n)).collect();
         if !frame {
-            out.extend(self.steer(places).map(|n| (String::new(), n)));
+            out.extend(self.steer(nodes).map(|n| (String::new(), n)));
         }
         out
     }
 
     /// Fails over to another node, or goes home, when `store::serving`
     /// says so.
-    fn steer(&mut self, places: &BTreeMap<String, Place>) -> Option<Notice> {
+    fn steer(&mut self, nodes: &BTreeMap<String, KnownNode>) -> Option<Notice> {
         let decided = {
             let home = self.homeward.as_ref().unwrap_or(&self.clients[0]);
             let situation = Situation {
@@ -186,7 +190,7 @@ impl Fleet {
                     0
                 },
             };
-            serving::decide(&situation, &self.candidates(places))
+            serving::decide(&situation, &self.candidates(nodes))
         };
         match decided {
             Move::Stay => None,
@@ -226,8 +230,8 @@ impl Fleet {
     }
 
     /// The nodes last seen that a client can dial directly.
-    fn candidates(&self, places: &BTreeMap<String, Place>) -> Vec<Candidate> {
-        places
+    fn candidates(&self, nodes: &BTreeMap<String, KnownNode>) -> Vec<Candidate> {
+        nodes
             .iter()
             .filter(|(_, p)| !p.address.is_empty())
             .map(|(node, p)| Candidate {

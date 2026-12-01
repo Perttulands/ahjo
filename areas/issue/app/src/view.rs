@@ -112,7 +112,7 @@ impl Issue {
             return "Reading issues…".into();
         }
         if self.board.projects.is_empty() {
-            return "No projects are configured on this node: add a `beads` or `github` line to its issue settings.".into();
+            return "No projects are configured on this node: add a `beads` line to its issue projects, or a `github` line to its repositories.".into();
         }
         if !self.query.trim().is_empty() {
             return format!("Nothing matches “{}”.", self.query.trim());

@@ -6,7 +6,7 @@
 //!   that has it, through `\\wsl.localhost\<distro>\srv\data\context`.
 //! - Another machine's brain: `--from <node url>` (`BRAIN_FROM`, `from` in
 //!   the settings, which the Windows installer writes), or one of Ahjo
-//!   Swarm's places chosen in the app, read through its node into a copy
+//!   Swarm's nodes chosen in the app, read through its node into a copy
 //!   kept in the cache (`mirror`), read only.
 //! - Context Citadel, for ranked search: `--citadel <url>` or
 //!   `BRAIN_CITADEL`; otherwise `http://127.0.0.1:3200`, which on Windows

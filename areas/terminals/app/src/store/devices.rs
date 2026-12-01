@@ -3,7 +3,7 @@
 //! keeps its place and its last list, so nothing moves when it comes back.
 
 use super::settings::Kept;
-use ahjo_app_kit::settings::Place;
+use ahjo_app_kit::settings::KnownNode;
 use ahjo_terminals_contract::Session;
 use std::collections::BTreeMap;
 
@@ -42,13 +42,13 @@ pub fn visible_in_search(device: &DeviceRows, query: &str) -> bool {
 /// the others by name; environments by name. A node not heard from now
 /// shows the sessions it listed last (`kept`).
 pub fn devices<'a>(
-    places: &BTreeMap<String, Place>,
+    nodes: &BTreeMap<String, KnownNode>,
     kept: &BTreeMap<String, Vec<Kept>>,
     here: Option<&str>,
     heard: impl Fn(&str) -> Heard<'a>,
 ) -> Vec<DeviceRows> {
     let mut out: Vec<DeviceRows> = Vec::new();
-    for (node, place) in places {
+    for (node, known) in nodes {
         let (live, listed) = heard(node);
         let sessions = match listed {
             Some(list) => list.to_vec(),
@@ -66,23 +66,23 @@ pub fn devices<'a>(
         };
         let rows = NodeRows {
             node: node.clone(),
-            environment: place.environment.clone(),
+            environment: known.environment.clone(),
             live,
             sessions,
         };
-        match out.iter_mut().find(|d| d.device == place.device) {
+        match out.iter_mut().find(|d| d.device == known.device) {
             Some(d) => {
                 d.live |= live;
                 d.nodes.push(rows);
             }
             None => out.push(DeviceRows {
-                device: place.device.clone(),
+                device: known.device.clone(),
                 live,
                 nodes: vec![rows],
             }),
         }
     }
-    let home = here.and_then(|h| places.get(h)).map(|p| p.device.clone());
+    let home = here.and_then(|h| nodes.get(h)).map(|p| p.device.clone());
     out.sort_by(|a, b| {
         (Some(&b.device) == home.as_ref(), &a.device)
             .cmp(&(Some(&a.device) == home.as_ref(), &b.device))
@@ -100,19 +100,19 @@ mod tests {
     /// Remembered nodes, each (node, device, environment, sessions kept).
     type Fixture<'a> = &'a [(&'a str, &'a str, &'a str, &'a [&'a str])];
 
-    fn fleet(nodes: Fixture) -> (BTreeMap<String, Place>, BTreeMap<String, Vec<Kept>>) {
-        let places = nodes
+    fn fleet(fixture: Fixture) -> (BTreeMap<String, KnownNode>, BTreeMap<String, Vec<Kept>>) {
+        let nodes = fixture
             .iter()
             .map(|(node, device, environment, _)| {
-                let place = Place {
+                let known = KnownNode {
                     device: device.to_string(),
                     environment: environment.to_string(),
                     ..Default::default()
                 };
-                (node.to_string(), place)
+                (node.to_string(), known)
             })
             .collect();
-        let kept = nodes
+        let kept = fixture
             .iter()
             .map(|(node, .., names)| {
                 let kept = names
@@ -125,12 +125,12 @@ mod tests {
                 (node.to_string(), kept)
             })
             .collect();
-        (places, kept)
+        (nodes, kept)
     }
 
     #[test]
     fn an_away_device_keeps_its_place_and_last_sessions() {
-        let (places, kept) = fleet(&[
+        let (nodes, kept) = fleet(&[
             ("a-win", "rig", "windows", &["pwsh"]),
             ("a-wsl", "rig", "wsl", &["claude"]),
             ("b", "devbox", "wsl", &["stale"]),
@@ -147,7 +147,7 @@ mod tests {
                 (false, None)
             }
         };
-        let d = devices(&places, &kept, Some("b"), heard);
+        let d = devices(&nodes, &kept, Some("b"), heard);
         let names = |d: &DeviceRows| -> Vec<(String, Vec<String>)> {
             d.nodes
                 .iter()
@@ -187,13 +187,13 @@ mod tests {
 
     #[test]
     fn search_hides_devices_without_matches_but_keeps_empty_devices_when_cleared() {
-        let (places, kept) = fleet(&[
+        let (nodes, kept) = fleet(&[
             ("win", "rig", "windows", &["pwsh"]),
             ("wsl", "rig", "wsl", &["claude-2"]),
             ("vps", "vps", "linux", &["shell"]),
             ("empty", "empty", "linux", &[]),
         ]);
-        let devices = devices(&places, &kept, None, |_| (false, None));
+        let devices = devices(&nodes, &kept, None, |_| (false, None));
         let visible = |query: &str| {
             devices
                 .iter()

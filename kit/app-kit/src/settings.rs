@@ -22,7 +22,7 @@ pub const DEFAULT_NODE: &str = "http://127.0.0.1:7300";
 pub const DEFAULT_NODE: &str = "http://127.0.0.1:7301";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct Settings {
     pub node: String,
     /// Keys on: chords and the leader are intercepted.
@@ -45,14 +45,15 @@ pub struct Settings {
     /// away device keeps its name until it answers again, across restarts
     /// too, and an address to serve through while the configured node is
     /// away.
-    pub places: BTreeMap<String, Place>,
+    pub nodes: BTreeMap<String, KnownNode>,
     /// Each page's section, by its id, and whatever else the file holds.
     #[serde(flatten)]
     pub sections: Map<String, Value>,
 }
 
+/// A node as the app last saw it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Place {
+pub struct KnownNode {
     pub device: String,
     pub environment: String,
     /// When its link last went, Unix ms: an away device says since when.
@@ -67,6 +68,29 @@ pub struct Place {
     pub rest: Map<String, Value>,
 }
 
+impl Serialize for Settings {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Settings::serialize(self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut file = Map::<String, Value>::deserialize(d)?;
+        upgrade(&mut file);
+        Settings::deserialize(Value::Object(file)).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Brings a file an older app wrote up to this one's words: the fleet it
+/// kept as `places` is `nodes`. Should both be there (an older app wrote
+/// beside a newer one), `nodes` is the newer and stands.
+fn upgrade(file: &mut Map<String, Value>) {
+    if let Some(places) = file.remove("places") {
+        file.entry("nodes").or_insert(places);
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -78,7 +102,7 @@ impl Default for Settings {
             side_open: true,
             panel_edge: "right".into(),
             panel_width: crate::theme::size::PANEL,
-            places: Default::default(),
+            nodes: Default::default(),
             sections: Map::new(),
         }
     }
@@ -186,9 +210,9 @@ mod tests {
             keys: false,
             ..Default::default()
         };
-        s.places.insert(
+        s.nodes.insert(
             "n".into(),
-            Place {
+            KnownNode {
                 device: "rig".into(),
                 environment: "wsl".into(),
                 ..Default::default()
@@ -217,7 +241,32 @@ mod tests {
         assert!(s.keys, "keys default on");
         let again: Value = serde_json::to_value(&s).unwrap();
         assert_eq!(again["font_size"], 16);
-        assert_eq!(again["places"]["n"]["sessions"][0]["name"], "a");
+        assert_eq!(again["nodes"]["n"]["sessions"][0]["name"], "a");
         assert!(Settings::parse("[1]").is_none());
+    }
+
+    #[test]
+    fn an_old_file_loads_with_its_nodes() {
+        // An app before the word was nodes kept the fleet as places.
+        let old = r#"{"places":{"rig-wsl":{"device":"rig","environment":"wsl","address":"100.64.0.1:7300","seen":5}}}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        let node = &s.nodes["rig-wsl"];
+        assert_eq!(
+            (node.device.as_str(), node.environment.as_str()),
+            ("rig", "wsl")
+        );
+        assert_eq!(
+            (node.address.as_str(), node.seen),
+            ("100.64.0.1:7300", Some(5))
+        );
+        assert!(!s.sections.contains_key("places"), "{:?}", s.sections);
+        let again = serde_json::to_value(&s).unwrap();
+        assert!(again.get("places").is_none(), "saved under the new word");
+        assert_eq!(again["nodes"]["rig-wsl"]["device"], "rig");
+        // Both, as an older app writing beside a newer one leaves them:
+        // the newer word's fleet stands, and the file still reads.
+        let both = r#"{"nodes":{"a":{"device":"new","environment":"wsl"}},"places":{"b":{"device":"old","environment":"wsl"}}}"#;
+        let s = Settings::parse(both).unwrap();
+        assert_eq!(s.nodes.keys().collect::<Vec<_>>(), ["a"]);
     }
 }

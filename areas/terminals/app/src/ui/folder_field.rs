@@ -336,7 +336,7 @@ impl FolderField {
         self.asking = Some(node.to_string());
         let task = self
             .host
-            .call(NodeId(node.to_string()), ListProjects {}, cx);
+            .call(NodeId(node.to_string()), ListProjects::default(), cx);
         let node = node.to_string();
         cx.spawn(async move |this, cx| {
             let answer = task.await;
@@ -346,7 +346,7 @@ impl FolderField {
                 }
                 // A node that could not say keeps what it said last.
                 if let Ok(answer) = answer {
-                    let projects = answer.projects;
+                    let projects = answer.projects.into_iter().map(|p| p.path).collect();
                     f.projects = Some((node, projects));
                     cx.notify();
                 }

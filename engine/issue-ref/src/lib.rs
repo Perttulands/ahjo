@@ -11,6 +11,8 @@
 
 use std::fmt;
 
+pub mod store;
+
 /// A resolved reference.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum IssueRef {

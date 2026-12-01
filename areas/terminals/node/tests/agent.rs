@@ -5,7 +5,8 @@
 //! without tmux unless `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use ahjo_node_kit::{Built, Listing, Setup};
@@ -41,6 +42,29 @@ while IFS= read -r line; do
 done
 "#;
 
+/// A stand-in for `bd`: `config list` prints the store's config as
+/// `.beads/config.json` holds it (none, `{}`), and each read is counted in
+/// `.beads/reads`.
+const FAKE_BD: &str = r#"#!/bin/sh
+case "$*" in
+  *"config list"*) ;;
+  *) echo "Error: unexpected bd $*" >&2; exit 2 ;;
+esac
+[ -d .beads ] || { echo "Error: no beads database found" >&2; exit 1; }
+echo read >> .beads/reads
+if [ -f .beads/config.json ]; then cat .beads/config.json; else echo '{}'; fi
+"#;
+
+/// The stand-in `bd`, written once for the process.
+fn fake_bd() -> &'static str {
+    static BD: OnceLock<String> = OnceLock::new();
+    BD.get_or_init(|| {
+        let path = ahjo_testkit::fresh_dir("fake-bd").join("bd");
+        write_script(&path, FAKE_BD);
+        path.display().to_string()
+    })
+}
+
 /// The area with its waits shortened to what the stand-in needs: it
 /// writes at least every 0.2 s while it works, so a second's quiet is idle.
 const TERMINALS: Listing = Listing {
@@ -58,7 +82,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
             look_every: Duration::from_millis(100),
         },
     };
-    ahjo_terminals::build_timed(setup, timings)
+    ahjo_terminals::build_with(setup, timings, fake_bd())
 }
 
 struct Agents {
@@ -73,8 +97,9 @@ impl Agents {
         let dir = tmux.dir().canonicalize().unwrap();
         let projects = dir.join("projects");
         for project in ["games/korpi", "korpikuusi", "games/kauri"] {
-            std::fs::create_dir_all(projects.join(project).join(".git")).unwrap();
+            std::fs::create_dir_all(projects.join(project).join(".beads")).unwrap();
         }
+        std::fs::create_dir_all(projects.join("games/korpi/.git")).unwrap();
         let stand_in = dir.join("stand-in");
         write_script(&stand_in, STAND_IN);
         let launch = dir.join("launch.conf");
@@ -115,6 +140,91 @@ impl Agents {
 
 fn screen(answer: &Value) -> &str {
     answer["screen"].as_str().unwrap_or_default()
+}
+
+/// Gives `folder`'s store a config, as the stand-in `bd` prints it.
+fn register(folder: &Path, config: Value) {
+    std::fs::create_dir_all(folder.join(".beads")).unwrap();
+    std::fs::write(folder.join(".beads/config.json"), config.to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_project_list_is_the_stores_with_their_names_and_status() {
+    let Some(h) = Agents::start("project-register").await else {
+        return;
+    };
+    register(
+        &h.projects.join("games/korpi"),
+        json!({"custom.project.name": "Korpi RPG", "custom.project.status": "paused"}),
+    );
+    register(
+        &h.projects.join("games/archon"),
+        json!({"custom.project.status": "retired"}),
+    );
+    // A Git repository without a store is no project.
+    std::fs::create_dir_all(h.projects.join("code/git-only/.git")).unwrap();
+
+    let listed = |answer: &Value| -> Vec<(String, String, String)> {
+        answer["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let path = p["path"].as_str().unwrap();
+                let at = Path::new(path).strip_prefix(&h.projects).unwrap();
+                (
+                    at.display().to_string(),
+                    p["name"].as_str().unwrap().to_owned(),
+                    p["status"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect()
+    };
+    let list = h.call("project_list", json!({})).await.unwrap();
+    let row =
+        |at: &str, name: &str, status: &str| (at.to_owned(), name.to_owned(), status.to_owned());
+    assert_eq!(
+        listed(&list),
+        [
+            row("games/kauri", "kauri", ""),
+            row("games/korpi", "Korpi RPG", "paused"),
+            row("korpikuusi", "korpikuusi", ""),
+        ],
+        "{list}"
+    );
+    let all = h
+        .call("project_list", json!({ "retired": true }))
+        .await
+        .unwrap();
+    assert!(
+        listed(&all).contains(&row("games/archon", "archon", "retired")),
+        "{all}"
+    );
+
+    // The store's name finds its project; a retired one only when asked.
+    let found = h
+        .call("project_search", json!({ "query": "rpg" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        found["projects"][0]["path"],
+        h.project("games/korpi"),
+        "{found}"
+    );
+    let retired = h
+        .call("project_search", json!({ "query": "archon" }))
+        .await
+        .unwrap();
+    assert_eq!(retired["projects"], json!([]), "{retired}");
+    let asked = h
+        .call(
+            "project_search",
+            json!({ "query": "archon", "retired": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asked["projects"][0]["status"], "retired", "{asked}");
+    h.node.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -54,7 +54,7 @@ pub struct HarnessPage {
     host: Host,
     sub: Sub,
     state: HarnessState,
-    places: BTreeMap<String, String>,
+    nodes: BTreeMap<String, String>,
     shape: shape_state::ShapeView,
     kept: shape_state::Kept,
     inputs: shape_view::Inputs,
@@ -83,7 +83,7 @@ impl HarnessPage {
             host,
             sub: Sub::Agent,
             state: HarnessState::default(),
-            places: BTreeMap::new(),
+            nodes: BTreeMap::new(),
             shape,
             kept,
             sessions,
@@ -132,8 +132,8 @@ impl HarnessPage {
         }
         cx.notify();
     }
-    fn place_name(&self, node: &str) -> String {
-        self.places
+    fn node_name(&self, node: &str) -> String {
+        self.nodes
             .get(node)
             .cloned()
             .unwrap_or_else(|| node.to_owned())
@@ -254,7 +254,7 @@ impl Page for HarnessPage {
 }
 impl Render for HarnessPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.places = self
+        self.nodes = self
             .host
             .nodes(cx)
             .into_iter()
@@ -265,7 +265,7 @@ impl Render for HarnessPage {
                 )
             })
             .collect();
-        if !self.started && !self.places.is_empty() {
+        if !self.started && !self.nodes.is_empty() {
             self.started = true;
             // The folder looked at last; on first use a running session's,
             // else the home folder: what every agent here starts with.
