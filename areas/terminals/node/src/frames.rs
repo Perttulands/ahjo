@@ -103,16 +103,7 @@ pub fn sessions(sessions: &[SessionInfo], events: &HashMap<String, Event>, me: u
 /// here, if it doesn't; and `"home"`: the folder `~` names for the node's
 /// own user, so a launcher can tell `~/work` and its full path are one
 /// folder.
-pub fn launcher(config: &Config, users: &[String], notify_off: Option<&str>) -> Vec<u8> {
-    launcher_at(
-        config,
-        users,
-        notify_off,
-        crate::launch::own_home().as_deref(),
-    )
-}
-
-fn launcher_at(
+pub fn launcher(
     config: &Config,
     users: &[String],
     notify_off: Option<&str>,
@@ -194,12 +185,12 @@ mod tests {
     fn the_launcher_names_other_users_only_if_there_are_any() {
         let config = Config::default();
         assert_eq!(
-            launcher_at(&config, &[], None, None)[1..],
+            launcher(&config, &[], None, None)[1..],
             *config.json().as_bytes()
         );
         let users = ["alice".into(), "bob".into()];
         let json = String::from_utf8(
-            launcher_at(
+            launcher(
                 &config,
                 &users,
                 Some("no \"hooks\""),

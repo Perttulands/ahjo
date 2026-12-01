@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ahjo_terminals_contract::commands::ProjectSummary;
+use ahjo_terminals_contract::commands::{ProjectStatus, ProjectSummary};
 use futures_util::StreamExt;
 use tokio::process::Command;
 
@@ -111,12 +111,13 @@ pub fn find(roots: &[PathBuf]) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Register {
     name: Option<String>,
-    status: Option<String>,
+    status: Option<ProjectStatus>,
 }
 
 /// Reads `folder`'s store's name and status with `bd`, run in the folder
 /// with the environment's store overrides dropped, so it reads that store
-/// and no other.
+/// and no other. A status other than paused or retired is refused, as a
+/// store that could not be read.
 async fn register(bd: &str, folder: &str) -> Result<Register, String> {
     let mut command = Command::new(bd);
     command
@@ -168,7 +169,9 @@ async fn register(bd: &str, folder: &str) -> Result<Register, String> {
     };
     Ok(Register {
         name: value("custom.project.name"),
-        status: value("custom.project.status"),
+        status: value("custom.project.status")
+            .map(|word| word.parse())
+            .transpose()?,
     })
 }
 
@@ -191,6 +194,8 @@ pub struct Projects {
     launcher: Arc<Launcher>,
     /// The `bd` program.
     bd: String,
+    /// The folder `~` names, where the walk looks unless the launcher says.
+    home: Option<PathBuf>,
     last: Mutex<Option<Walked>>,
     /// A walk behind an answer is running.
     walking: Mutex<bool>,
@@ -199,10 +204,11 @@ pub struct Projects {
 }
 
 impl Projects {
-    pub fn new(launcher: Arc<Launcher>, bd: String) -> Projects {
+    pub fn new(launcher: Arc<Launcher>, bd: String, home: Option<PathBuf>) -> Projects {
         Projects {
             launcher,
             bd,
+            home,
             last: Mutex::new(None),
             walking: Mutex::new(false),
             registers: Mutex::new(HashMap::new()),
@@ -212,9 +218,7 @@ impl Projects {
     /// The roots the walk looks under now.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.launcher.look();
-        self.launcher
-            .get()
-            .search_roots(crate::launch::own_home().as_deref())
+        self.launcher.get().search_roots(self.home.as_deref())
     }
 
     /// Every project under the search roots, retired ones too: the last
@@ -289,7 +293,7 @@ impl Projects {
                 read
             }
         };
-        let (register, unread) = match read {
+        let (register, unreadable) = match read {
             Ok(register) => (register, None),
             Err(why) => (Register::default(), Some(why)),
         };
@@ -299,7 +303,7 @@ impl Projects {
                 .unwrap_or_else(|| folder_name(&path).to_owned()),
             status: register.status,
             git: Path::new(&path).join(".git").symlink_metadata().is_ok(),
-            unread,
+            unreadable,
             path,
         }
     }
@@ -389,13 +393,13 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn project(path: &str, name: Option<&str>, status: Option<&str>) -> ProjectSummary {
+    fn project(path: &str, name: Option<&str>, status: Option<ProjectStatus>) -> ProjectSummary {
         ProjectSummary {
             path: path.into(),
             name: name.unwrap_or(folder_name(path)).into(),
-            status: status.map(Into::into),
+            status,
             git: false,
-            unread: None,
+            unreadable: None,
         }
     }
 
@@ -435,8 +439,8 @@ mod tests {
     fn the_stores_name_finds_it_and_a_retired_one_only_when_asked() {
         let projects = vec![
             project("/srv/ctx", Some("Context Citadel"), None),
-            project("/srv/archon", None, Some("retired")),
-            project("/srv/games/valjas", None, Some("paused")),
+            project("/srv/archon", None, Some(ProjectStatus::Retired)),
+            project("/srv/games/valjas", None, Some(ProjectStatus::Paused)),
         ];
         let found = matching(&projects, "citadel", false);
         assert_eq!((found[0].0, found[0].1.path.as_str()), (2, "/srv/ctx"));
@@ -449,21 +453,11 @@ mod tests {
         assert_eq!(matching(&projects, "", false).len(), 2);
     }
 
-    /// A stand-in `bd` that prints `.beads/config.json` and counts its
-    /// reads in `.beads/reads`; with `.beads/broken` it fails.
-    #[cfg(unix)]
-    const FAKE_BD: &str = r#"#!/bin/sh
-echo read >> .beads/reads
-[ -f .beads/broken ] && { echo "Error: database is locked" >&2; exit 1; }
-cat .beads/config.json
-"#;
-
     #[cfg(unix)]
     #[tokio::test]
     async fn a_store_is_read_again_only_once_it_changed() {
         let dir = ahjo_testkit::fresh_dir("projects-register");
-        let bd = dir.join("bd");
-        ahjo_testkit::tmux::write_script(&bd, FAKE_BD);
+        let bd = ahjo_testkit::beads::fake_bd(&dir);
         let folder = dir.join("store");
         let beads = folder.join(".beads");
         let noms = beads.join("embeddeddolt/store/.dolt/noms");
@@ -480,34 +474,42 @@ cat .beads/config.json
                 .count()
         };
         let launcher = Arc::new(Launcher::load(dir.join("launch.conf")).unwrap());
-        let projects = Projects::new(launcher, bd.display().to_string());
+        let projects = Projects::new(launcher, bd.display().to_string(), None);
         let path = folder.display().to_string();
 
         store("1", r#"{"custom.project.name": "Store"}"#);
         let first = projects.project(path.clone()).await;
-        assert_eq!(
-            (first.name.as_str(), first.status.as_deref()),
-            ("Store", None)
-        );
+        assert_eq!((first.name.as_str(), first.status), ("Store", None));
         assert_eq!(projects.project(path.clone()).await, first);
         assert_eq!(reads(), 1, "an unchanged store is not read again");
 
         store("2", r#"{"custom.project.status": "paused"}"#);
         let changed = projects.project(path.clone()).await;
         assert_eq!(
-            (changed.name.as_str(), changed.status.as_deref()),
-            ("store", Some("paused"))
+            (changed.name.as_str(), changed.status),
+            ("store", Some(ProjectStatus::Paused))
         );
         assert_eq!(reads(), 2);
 
+        // A status that is neither is refused with the ones there are.
+        store("3", r#"{"custom.project.status": "archived"}"#);
+        let unknown = projects.project(path.clone()).await;
+        assert_eq!(unknown.status, None);
+        let why = unknown.unreadable.unwrap();
+        assert!(
+            why.contains("\"archived\"") && why.contains("paused or retired"),
+            "{why}"
+        );
+        assert_eq!(reads(), 3);
+
         // A store bd cannot read says why, and is tried again next time.
         std::fs::write(beads.join("broken"), "").unwrap();
-        store("3", "{}");
+        store("4", "{}");
         let broken = projects.project(path.clone()).await;
-        assert_eq!(broken.unread.as_deref(), Some("database is locked"));
+        assert_eq!(broken.unreadable.as_deref(), Some("database is locked"));
         assert_eq!(broken.name, "store");
         projects.project(path.clone()).await;
-        assert_eq!(reads(), 4);
+        assert_eq!(reads(), 5);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

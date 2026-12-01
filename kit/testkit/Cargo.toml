@@ -19,6 +19,7 @@ ahjo-core = { path = "../core" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std", "display"] }
 tokio = { version = "1", features = ["full"] }
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"], optional = true }
 

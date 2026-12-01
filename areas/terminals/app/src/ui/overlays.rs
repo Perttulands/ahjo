@@ -346,69 +346,69 @@ impl Terminals {
                 }
             };
             let waiting = sessions::waiting(s);
-            grid = grid.child(
-                div()
-                    .id(("ov", i))
-                    .debug_selector(move || format!("overview-card-{i}"))
-                    .w(px(grid_of.card.0))
-                    .h(px(grid_of.card.1))
-                    .flex()
-                    .flex_col()
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(if i == self.overview_cursor || waiting.is_some() {
-                        t.accent
-                    } else {
-                        t.divider
-                    })
-                    .cursor_pointer()
-                    .hover(|d| d.border_color(t.accent))
-                    .child(
-                        div()
-                            .h(px(26.))
-                            .flex_none()
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .bg(t.raised)
-                            .children(
-                                self.where_is(&s.node)
-                                    .map(|p| super::place::passport(&t, &p.device, &p.environment)),
-                            )
-                            .when(waiting.is_some(), |d| d.child(kit::waiting_dot(&t)))
-                            .when(i == self.overview_cursor, |d| {
-                                d.child(div().text_color(t.accent).child("›"))
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(s.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(size::TINY))
-                                    .text_color(t.dim)
-                                    .child(sessions::activity(s, super::page::now_ms())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .p(px(6.))
-                            .bg(t.term_bg)
-                            .child(body),
-                    )
-                    .on_click(cx.listener(move |sh, _, window, cx| {
-                        sh.close(surface::OVERVIEW, cx);
-                        sh.place(key.clone(), window, cx);
-                    })),
-            );
+            grid =
+                grid.child(
+                    div()
+                        .id(("ov", i))
+                        .debug_selector(move || format!("overview-card-{i}"))
+                        .w(px(grid_of.card.0))
+                        .h(px(grid_of.card.1))
+                        .flex()
+                        .flex_col()
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(if i == self.overview_cursor || waiting.is_some() {
+                            t.accent
+                        } else {
+                            t.divider
+                        })
+                        .cursor_pointer()
+                        .hover(|d| d.border_color(t.accent))
+                        .child(
+                            div()
+                                .h(px(26.))
+                                .flex_none()
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .bg(t.raised)
+                                .children(self.where_is(&s.node).map(|p| {
+                                    super::node_mark::passport(&t, &p.device, &p.environment)
+                                }))
+                                .when(waiting.is_some(), |d| d.child(kit::waiting_dot(&t)))
+                                .when(i == self.overview_cursor, |d| {
+                                    d.child(div().text_color(t.accent).child("›"))
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(s.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(size::TINY))
+                                        .text_color(t.dim)
+                                        .child(sessions::activity(s, super::page::now_ms())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .p(px(6.))
+                                .bg(t.term_bg)
+                                .child(body),
+                        )
+                        .on_click(cx.listener(move |sh, _, window, cx| {
+                            sh.close(surface::OVERVIEW, cx);
+                            sh.place(key.clone(), window, cx);
+                        })),
+                );
         }
         div()
             .absolute()

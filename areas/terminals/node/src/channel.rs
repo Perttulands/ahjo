@@ -66,6 +66,7 @@ impl Terminal {
             &launcher_changes.borrow_and_update(),
             &hub.users(),
             hub.notify_off(),
+            hub.home(),
         );
         let _ = outbox.try_send(sessions(&hub, client.id));
         let _ = outbox.try_send(first);
@@ -247,7 +248,12 @@ impl Channel for Terminal {
                 changed = self.launcher_changes.changed() => {
                     changed.ok()?;
                     let config = self.launcher_changes.borrow_and_update().clone();
-                    Some(frames::launcher(&config, &self.hub.users(), self.hub.notify_off()))
+                    Some(frames::launcher(
+                        &config,
+                        &self.hub.users(),
+                        self.hub.notify_off(),
+                        self.hub.home(),
+                    ))
                 }
             }
         })

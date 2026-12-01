@@ -264,8 +264,12 @@ pub async fn find_project(ctx: Arc<Ctx>, args: ProjectSearch) -> Result<Projects
             .iter()
             .map(|r| r.display().to_string())
             .collect();
+        let retired = match args.retired {
+            true => "",
+            false => " (retired ones only with --retired)",
+        };
         format!(
-            "no project under {} matches {query:?}; give the folder's absolute path",
+            "no project under {} matches {query:?}{retired}; give the folder's absolute path",
             roots.join(", ")
         )
     });
@@ -278,7 +282,9 @@ pub async fn find_project(ctx: Arc<Ctx>, args: ProjectSearch) -> Result<Projects
 }
 
 /// The folder `folder` names: a path as it is, else the one project the
-/// walk ranks best for it. A retired project is named by its path.
+/// walk ranks best for it. A retired project is named by its path, and so
+/// is one whose store could not be read: whether it is retired is not
+/// known.
 async fn folder(ctx: &Ctx, folder: &str) -> Result<String> {
     let project = folder.trim();
     if project.starts_with('~') || Path::new(project).is_absolute() {
@@ -295,12 +301,20 @@ async fn folder(ctx: &Ctx, folder: &str) -> Result<String> {
                 .map(|r| r.display().to_string())
                 .collect();
             bail!(
-                "no project under {} matches {project:?}; give the folder's path",
+                "no project under {} matches {project:?}; retired projects are left out \
+                 (project search {project:?} --retired lists them) and launch by their path",
                 roots.join(", ")
             )
         }
         [(best, p), rest @ ..] if rest.first().is_none_or(|(next, _)| next > best) => {
-            Ok(p.path.clone())
+            match &p.unreadable {
+                Some(why) => bail!(
+                    "{project:?} is {}, whose store could not be read ({why}); give its path to \
+                     launch there anyway",
+                    p.path
+                ),
+                None => Ok(p.path.clone()),
+            }
         }
         tied => {
             let best = tied[0].0;

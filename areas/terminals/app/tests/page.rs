@@ -28,18 +28,8 @@ use gpui::{
     Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, Window, div, prelude::*, px,
 };
 
-/// Terminals with no `bd` to run: the launcher's projects are listed by
-/// their folders' names, and no test reads a real store.
-const TERMINALS: Listing = Listing {
-    build: build_terminals,
-    ..ahjo_terminals::LISTING
-};
-fn build_terminals(setup: &ahjo_node_kit::Setup) -> anyhow::Result<ahjo_node_kit::Built> {
-    let none = setup.dir.join("no-bd");
-    ahjo_terminals::build_with(setup, Default::default(), &none.display().to_string())
-}
-const AREAS: &[Listing] = &[TERMINALS];
-const AREAS_WITH_FILES: &[Listing] = &[TERMINALS, ahjo_files::LISTING];
+const AREAS: &[Listing] = &[ahjo_terminals::LISTING];
+const AREAS_WITH_FILES: &[Listing] = &[ahjo_terminals::LISTING, ahjo_files::LISTING];
 
 thread_local! {
     static PAGE: RefCell<Option<Entity<Terminals>>> = const { RefCell::new(None) };

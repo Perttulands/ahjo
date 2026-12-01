@@ -124,6 +124,7 @@ async fn start_with(areas: &[Listing], sets: &[ToolSet], config: &str) -> anyhow
     let config = Config::parse(config, dir.clone())?;
     ahjo_node_kit::start_with(
         Options {
+            home: Some(dir.join("home")),
             dir,
             config,
             listen: Some("127.0.0.1:0".into()),

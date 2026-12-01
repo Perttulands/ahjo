@@ -64,6 +64,8 @@ pub struct Hub {
     events: Events,
     /// How launches install completion hooks, or why they can't.
     hooks: Result<Hooks, String>,
+    /// The folder `~` names for the node's own user.
+    home: Option<std::path::PathBuf>,
 }
 
 /// How a mouse change went: on how many servers, and why not on the rest.
@@ -120,6 +122,7 @@ impl Hub {
             forwarders,
             events: Events::default(),
             hooks: Err("this node was started without completion hooks".into()),
+            home: None,
         })
     }
 
@@ -127,6 +130,16 @@ impl Hub {
     pub fn with_hooks(mut self, hooks: Result<Hooks, String>) -> Hub {
         self.hooks = hooks;
         self
+    }
+
+    /// The folder `~` names for the node's own user.
+    pub fn with_home(mut self, home: Option<std::path::PathBuf>) -> Hub {
+        self.home = home;
+        self
+    }
+
+    pub fn home(&self) -> Option<&std::path::Path> {
+        self.home.as_deref()
     }
 
     /// The engine following the service user's own server.
@@ -349,7 +362,7 @@ impl Hub {
             hooks.prune(&live);
         }
         let launch::Launched { id, warning } =
-            launch::launch(&server.engine, launcher, launch, hooks).await?;
+            launch::launch(&server.engine, launcher, launch, hooks, self.home()).await?;
         let session = self.session_id(server, &id);
         let listed = async {
             while !self

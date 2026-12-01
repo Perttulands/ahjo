@@ -6,13 +6,15 @@
 
 #[cfg(feature = "app")]
 pub mod app;
+#[cfg(unix)]
+pub mod beads;
 pub mod node;
 pub mod process;
 pub mod sessions;
 #[cfg(unix)]
 pub mod tmux;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -47,6 +49,47 @@ pub fn fresh_dir(label: &str) -> PathBuf {
             Ok(()) => return dir,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => panic!("creating {}: {error}", dir.display()),
+        }
+    }
+}
+
+/// Makes `home` the process's home: `HOME` (and `USERPROFILE`) and the XDG
+/// folders under it, made if missing, so whatever the test runs, in this
+/// process or a child, reads and writes there and never in the operator's
+/// home. The toolchain's own folders stay where they were found, so a test
+/// may still compile. Each node a test starts calls it with its own home;
+/// the latest one started is the process's.
+pub fn home(home: &Path) {
+    let xdg = [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_STATE_HOME", ".local/state"),
+        ("XDG_CACHE_HOME", ".cache"),
+    ];
+    for (_, dir) in xdg {
+        std::fs::create_dir_all(home.join(dir))
+            .unwrap_or_else(|error| panic!("making {}: {error}", home.join(dir).display()));
+    }
+    let toolchain = |name: &str, under: &str| {
+        let own = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        std::env::var_os(name).or_else(|| Some(PathBuf::from(own?).join(under).into_os_string()))
+    };
+    let toolchains = [
+        ("CARGO_HOME", toolchain("CARGO_HOME", ".cargo")),
+        ("RUSTUP_HOME", toolchain("RUSTUP_HOME", ".rustup")),
+    ];
+    // SAFETY: tests change the environment only here, before the node they
+    // start reads it; Rust's own reads of it take the same lock.
+    unsafe {
+        for (name, value) in toolchains {
+            if let Some(value) = value {
+                std::env::set_var(name, value);
+            }
+        }
+        std::env::set_var("HOME", home);
+        std::env::set_var("USERPROFILE", home);
+        for (name, dir) in xdg {
+            std::env::set_var(name, home.join(dir));
         }
     }
 }

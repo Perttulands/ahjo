@@ -442,6 +442,7 @@ status = "retired"
             dir: dir.clone(),
             config,
             listen: Some("127.0.0.1:0".into()),
+            home: Some(dir.join("home")),
         },
         &[sessions::LISTING, ahjo_harness::LISTING],
     )

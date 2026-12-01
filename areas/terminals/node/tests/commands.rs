@@ -7,23 +7,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ahjo_node_kit::{Built, Listing, Setup};
 use ahjo_testkit::node::Node as TestNode;
 use ahjo_testkit::tmux::{Server, capture, compile_program, eventually, session_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// The area with no `bd` to run: a project's store goes unread, and its
-/// project is listed by its folder's name.
-const TERMINALS: Listing = Listing {
-    build,
-    ..ahjo_terminals::LISTING
-};
-
-fn build(setup: &Setup) -> anyhow::Result<Built> {
-    let none = setup.dir.join("no-bd");
-    ahjo_terminals::build_with(setup, Default::default(), &none.display().to_string())
-}
 
 /// A node with only terminals over a scratch tmux holding `alpha` at
 /// 100x30, with `folder` as the launcher's one folder and `other` beside it.
@@ -52,7 +39,9 @@ impl Node {
             tmux.socket_path(),
             launch
         );
-        let node = TestNode::start(&[TERMINALS], &config).await.unwrap();
+        let node = TestNode::start(&[ahjo_terminals::LISTING], &config)
+            .await
+            .unwrap();
         let sessions = node.sessions();
         eventually("alpha's pane read", || {
             let text = session_text(sessions.as_ref(), "alpha")?;
@@ -1088,9 +1077,14 @@ async fn launcher_lists_accessible_folders_and_explains_missing_ones() {
         .iter()
         .find(|p| p["path"] == project.to_string_lossy().as_ref())
         .unwrap_or_else(|| panic!("{projects}"));
+    // A test's node has no bd of the operator's: one that names none is
+    // refused it, and the store says it could not be read.
     assert_eq!(listed["name"], "project");
     assert!(
-        listed["unread"].as_str().unwrap().contains("no-bd"),
+        listed["unreadable"]
+            .as_str()
+            .unwrap()
+            .contains("bd-is-a-stand-in-in-tests"),
         "{listed}"
     );
 

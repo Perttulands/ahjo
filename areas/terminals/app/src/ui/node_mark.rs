@@ -1,9 +1,9 @@
-//! Where a terminal runs, drawn as two different kinds of thing: the device
-//! is a solid plate in the device's colour, the environment a named strip
-//! with its own texture. The one component for it; its values are tokens
-//! in `theme::place`.
+//! The node a terminal runs on, drawn as two different kinds of thing: the
+//! device is a solid plate in the device's colour, the environment a named
+//! strip with its own texture. The one component for it; its values are
+//! tokens in `theme::node_mark`.
 
-use crate::theme::place::{self, Texture};
+use crate::theme::node_mark::{self, Texture};
 use crate::theme::{Theme, alpha, rgb, size};
 use gpui::{Bounds, Div, FontWeight, Hsla, PathBuilder, canvas, div, point, prelude::*, px};
 
@@ -12,12 +12,12 @@ use gpui::{Bounds, Div, FontWeight, Hsla, PathBuilder, canvas, div, point, prelu
 /// would sink into it, so there the plate is the same hue made bright and
 /// the ink is the ground, as on the primary button.
 fn plate_colours(t: &Theme, device: &str) -> (Hsla, Hsla) {
-    let deep = rgb(place::device_colour(device));
+    let deep = rgb(node_mark::device_colour(device));
     if t.light {
-        return (deep, rgb(place::PLATE_INK_LIGHT));
+        return (deep, rgb(node_mark::PLATE_INK_LIGHT));
     }
     let bright = Hsla {
-        l: place::PLATE_BRIGHT,
+        l: node_mark::PLATE_BRIGHT,
         ..deep
     };
     (bright, t.bg)
@@ -28,7 +28,7 @@ pub fn plate(t: &Theme, device: &str) -> Div {
     let (fill, ink) = plate_colours(t, device);
     div()
         .flex_none()
-        .h(px(place::PLATE_H))
+        .h(px(node_mark::PLATE_H))
         .px(px(6.))
         .flex()
         .items_center()
@@ -42,18 +42,18 @@ pub fn plate(t: &Theme, device: &str) -> Div {
 
 /// The environment strip: its word, then its texture.
 pub fn strip(t: &Theme, environment: &str, width: f32) -> Div {
-    let (word, texture) = place::environment(environment);
-    let ink = alpha(t.text2, place::TEXTURE_INK);
+    let (word, texture) = node_mark::environment(environment);
+    let ink = alpha(t.text2, node_mark::TEXTURE_INK);
     div()
         .flex_none()
-        .h(px(place::STRIP_H))
+        .h(px(node_mark::STRIP_H))
         .pl(px(6.))
         .pr(px(4.))
         .flex()
         .items_center()
         .gap(px(6.))
         .border_1()
-        .border_color(alpha(t.text2, place::STRIP_EDGE))
+        .border_color(alpha(t.text2, node_mark::STRIP_EDGE))
         .rounded(px(size::RADIUS_TAG))
         .text_size(px(size::TINY))
         .text_color(t.text2)

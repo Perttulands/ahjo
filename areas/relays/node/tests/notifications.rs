@@ -23,6 +23,7 @@ async fn start(root: &Path, config: &str) -> Running {
             dir: root.into(),
             config: Config::parse(config, root.into()).unwrap(),
             listen: Some("127.0.0.1:0".into()),
+            home: Some(root.join("home")),
         },
         &[sessions::LISTING, ahjo_issue::LISTING, LAB],
     )

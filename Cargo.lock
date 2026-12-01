@@ -791,7 +791,6 @@ dependencies = [
  "ahjo-terminals-contract",
  "ahjo-testkit",
  "alacritty_terminal",
- "anyhow",
  "async-channel",
  "gpui-pre",
  "image",
@@ -830,6 +829,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tokio",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

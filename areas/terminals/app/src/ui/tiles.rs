@@ -2,8 +2,8 @@
 //! the windows themselves, each a session's terminal, a state, or the
 //! launcher. The terminal takes every key and the mouse.
 
+use super::node_mark;
 use super::page::{Act, Geo, MenuItem, PEEK_SLOT, Terminals};
-use super::place;
 use super::surface::NameAt;
 use crate::remote::SharedScreen;
 use crate::remotes::PaneAt;
@@ -877,7 +877,7 @@ impl Terminals {
             return None;
         }
         let p = self.where_is(&self.window_node(i)?)?;
-        Some(place::passport(t, &p.device, &p.environment))
+        Some(node_mark::passport(t, &p.device, &p.environment))
     }
 
     /// A window's head: its device's passport, a tag for each session bound

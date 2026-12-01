@@ -5,6 +5,7 @@
 
 use ahjo_app_kit::text::fuzzy;
 use ahjo_terminals_contract::Session;
+use ahjo_terminals_contract::commands::ProjectSummary;
 
 /// What a launch types into the new session's shell. Empty for the shell.
 pub fn command_line(command: &str, flags: &str) -> String {
@@ -136,7 +137,7 @@ pub fn harness_label(id: &str) -> String {
 
 /// The node a launcher launches on: the one picked, while the app still
 /// knows it, else the serving node.
-pub fn place(
+pub fn launch_node(
     picked: Option<&str>,
     here: Option<&str>,
     known: impl Fn(&str) -> bool,
@@ -192,6 +193,9 @@ pub struct Suggestion {
     /// The letters of `path` (character indices) that what was typed found
     /// it by, to be marked.
     pub at: Vec<usize>,
+    /// A few dim words at the row's end: why the project there is not
+    /// simply active ([`project_note`]).
+    pub note: Option<String>,
 }
 
 /// The folders in `dir` whose name starts with `segment`, case aside, in
@@ -212,6 +216,7 @@ pub fn inside(dir: &str, segment: &str, folders: &[String]) -> Vec<Suggestion> {
                 path: format!("{dir}{n}"),
                 complete: format!("{dir}{n}{sep}"),
                 at: (from..from + segment.chars().count()).collect(),
+                note: None,
             }
         })
         .collect()
@@ -266,6 +271,7 @@ pub fn matching(fragment: &str, offered: &[String]) -> Vec<Suggestion> {
             path: f.clone(),
             complete: f.clone(),
             at: hit.at,
+            note: None,
         })
         .collect()
 }
@@ -323,6 +329,29 @@ pub fn searched(offered: &[String], projects: &[String], home: Option<&str>) -> 
         }
     }
     all
+}
+
+/// What a project's row says at its end: that it is paused or retired, or
+/// that its store could not be read, and why; nothing for an active one.
+pub fn project_note(project: &ProjectSummary) -> Option<String> {
+    match (&project.unreadable, project.status) {
+        (Some(why), _) => Some(format!("unreadable: {why}")),
+        (None, Some(status)) => Some(status.word().into()),
+        (None, None) => None,
+    }
+}
+
+/// Gives each row that is one of `projects` its [`project_note`]; a row
+/// is a project's folder as [`tilde`] writes it under `home`, with or
+/// without a closing separator.
+pub fn note_projects(rows: &mut [Suggestion], projects: &[ProjectSummary], home: Option<&str>) {
+    let same = |f: &str| f.trim_end_matches(['/', '\\']).to_string();
+    for row in rows {
+        row.note = projects
+            .iter()
+            .find(|p| same(&tilde(&p.path, home)) == same(&row.path))
+            .and_then(project_note);
+    }
 }
 
 /// The row lit before the arrows move: the best match for a fragment, and
@@ -466,22 +495,56 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_row_ends_saying_it_is_paused_or_could_not_be_read() {
+        use ahjo_terminals_contract::commands::ProjectStatus;
+        let project = |path: &str, status, unreadable: Option<&str>| ProjectSummary {
+            path: path.into(),
+            name: String::new(),
+            status,
+            git: false,
+            unreadable: unreadable.map(Into::into),
+        };
+        let projects = [
+            project("/home/me/korpi", Some(ProjectStatus::Paused), None),
+            project("/srv/broken", None, Some("database is locked")),
+            project("/srv/kauri", None, None),
+        ];
+        let mut rows: Vec<Suggestion> = ["~/korpi/", "/srv/broken", "/srv/kauri", "/srv/other"]
+            .map(|path| Suggestion {
+                path: path.into(),
+                ..Default::default()
+            })
+            .into();
+        note_projects(&mut rows, &projects, Some("/home/me"));
+        let notes: Vec<Option<&str>> = rows.iter().map(|r| r.note.as_deref()).collect();
+        assert_eq!(
+            notes,
+            [
+                Some("paused"),
+                Some("unreadable: database is locked"),
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
     fn a_launch_goes_where_it_was_pointed_while_that_node_is_known() {
         let known = |n: &str| n == "rig-win" || n == "rig-wsl";
         assert_eq!(
-            place(Some("rig-win"), Some("rig-wsl"), known).as_deref(),
+            launch_node(Some("rig-win"), Some("rig-wsl"), known).as_deref(),
             Some("rig-win")
         );
         assert_eq!(
-            place(Some("gone"), Some("rig-wsl"), known).as_deref(),
+            launch_node(Some("gone"), Some("rig-wsl"), known).as_deref(),
             Some("rig-wsl"),
             "a node the fleet no longer lists gives way to the serving one"
         );
         assert_eq!(
-            place(None, Some("rig-wsl"), known).as_deref(),
+            launch_node(None, Some("rig-wsl"), known).as_deref(),
             Some("rig-wsl")
         );
-        assert_eq!(place(None, None, known), None);
+        assert_eq!(launch_node(None, None, known), None);
     }
 
     // CHROTE's FolderField tests, on the rules under the Ahjo field.

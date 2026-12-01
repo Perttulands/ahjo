@@ -6,7 +6,6 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use ahjo_node_kit::{Built, Listing, Setup};
@@ -42,29 +41,6 @@ while IFS= read -r line; do
 done
 "#;
 
-/// A stand-in for `bd`: `config list` prints the store's config as
-/// `.beads/config.json` holds it (none, `{}`), and each read is counted in
-/// `.beads/reads`.
-const FAKE_BD: &str = r#"#!/bin/sh
-case "$*" in
-  *"config list"*) ;;
-  *) echo "Error: unexpected bd $*" >&2; exit 2 ;;
-esac
-[ -d .beads ] || { echo "Error: no beads database found" >&2; exit 1; }
-echo read >> .beads/reads
-if [ -f .beads/config.json ]; then cat .beads/config.json; else echo '{}'; fi
-"#;
-
-/// The stand-in `bd`, written once for the process.
-fn fake_bd() -> &'static str {
-    static BD: OnceLock<String> = OnceLock::new();
-    BD.get_or_init(|| {
-        let path = ahjo_testkit::fresh_dir("fake-bd").join("bd");
-        write_script(&path, FAKE_BD);
-        path.display().to_string()
-    })
-}
-
 /// The area with its waits shortened to what the stand-in needs: it
 /// writes at least every 0.2 s while it works, so a second's quiet is idle.
 const TERMINALS: Listing = Listing {
@@ -82,7 +58,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
             look_every: Duration::from_millis(100),
         },
     };
-    ahjo_terminals::build_with(setup, timings, fake_bd())
+    ahjo_terminals::build_timed(setup, timings)
 }
 
 struct Agents {
@@ -113,10 +89,12 @@ impl Agents {
             ),
         )
         .unwrap();
+        let bd = ahjo_testkit::beads::fake_bd(&dir);
         let config = format!(
-            "[terminals]\nsocket = {:?}\nlaunch = {:?}\n",
+            "[terminals]\nsocket = {:?}\nlaunch = {:?}\nbd = {:?}\n",
             tmux.socket_path(),
-            launch
+            launch,
+            bd
         );
         let node = Node::start(&[TERMINALS], &config).await.unwrap();
         Some(Agents {
@@ -163,6 +141,9 @@ async fn the_project_list_is_the_stores_with_their_names_and_status() {
     );
     // A Git repository without a store is no project.
     std::fs::create_dir_all(h.projects.join("code/git-only/.git")).unwrap();
+    let broken = h.projects.join("games/broken");
+    register(&broken, json!({}));
+    std::fs::write(broken.join(".beads/broken"), "").unwrap();
 
     let listed = |answer: &Value| -> Vec<(String, String, String)> {
         answer["projects"]
@@ -186,6 +167,7 @@ async fn the_project_list_is_the_stores_with_their_names_and_status() {
     assert_eq!(
         listed(&list),
         [
+            row("games/broken", "broken", ""),
             row("games/kauri", "kauri", ""),
             row("games/korpi", "Korpi RPG", "paused"),
             row("korpikuusi", "korpikuusi", ""),
@@ -224,6 +206,43 @@ async fn the_project_list_is_the_stores_with_their_names_and_status() {
         .await
         .unwrap();
     assert_eq!(asked["projects"][0]["status"], "retired", "{asked}");
+
+    // Launched by name, a retired project is not found, and the refusal
+    // says how to find it; by its path it launches.
+    let by_name = h
+        .call("session_launch", json!({ "folder": "archon" }))
+        .await
+        .unwrap_err();
+    assert!(
+        by_name.contains("no project") && by_name.contains("--retired"),
+        "{by_name}"
+    );
+    let by_path = h
+        .call(
+            "session_launch",
+            json!({ "folder": h.project("games/archon") }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_path["folder"], h.project("games/archon"), "{by_path}");
+
+    // A store that cannot be read lists as unreadable, with why, and is not
+    // launched by name: whether it is retired is not known.
+    let broken = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == h.project("games/broken"))
+        .unwrap();
+    assert_eq!(broken["unreadable"], "database is locked", "{list}");
+    let launched = h
+        .call("session_launch", json!({ "folder": "broken" }))
+        .await
+        .unwrap_err();
+    assert!(
+        launched.contains("could not be read") && launched.contains("database is locked"),
+        "{launched}"
+    );
     h.node.stop().await;
 }
 

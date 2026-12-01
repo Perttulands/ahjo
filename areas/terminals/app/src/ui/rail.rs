@@ -6,8 +6,8 @@
 //! on another page a click goes to the session here. Peek is the session's
 //! terminal over the page, used as in a window, without sizing it.
 
+use super::node_mark;
 use super::page::{Act, MenuItem, PEEK_SLOT, Terminals};
-use super::place;
 use super::session_acts::Gesture;
 use super::surface::NameAt;
 use super::tiles::{DragPreview, Dragged};
@@ -219,7 +219,7 @@ impl Terminals {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(place::plate(t, device))
+            .child(node_mark::plate(t, device))
             .child(div().flex_1())
             .child(waiting_word(t, !live))
             .into_any_element()
@@ -234,7 +234,7 @@ impl Terminals {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(place::strip(t, environment, 60.))
+            .child(node_mark::strip(t, environment, 60.))
             .child(div().flex_1())
             .child(waiting_word(t, !quiet))
             .into_any_element()
@@ -594,7 +594,7 @@ impl Terminals {
             .border_color(t.divider)
             .children(
                 self.where_is(&key.node)
-                    .map(|p| place::passport(&t, &p.device, &p.environment)),
+                    .map(|p| node_mark::passport(&t, &p.device, &p.environment)),
             )
             .child(
                 div()

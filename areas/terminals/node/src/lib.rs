@@ -11,6 +11,7 @@
 //! users = { alice = "/tmp/tmux-1001/default" }  # other users' servers
 //! launch = "launch.conf"         # the launcher's file
 //! holder = "scratch"             # Windows: a scratch holder by this name
+//! bd = "/usr/local/bin/bd"       # what reads the projects' stores; bd on the path
 //! ```
 
 #[cfg(all(test, unix))]
@@ -89,6 +90,9 @@ struct Section {
     /// On Windows, a scratch session holder by this name instead of the
     /// user's own.
     holder: Option<String>,
+    /// The program that reads the projects' Beads stores; `bd` on the path
+    /// if absent.
+    bd: Option<String>,
 }
 
 struct Terminals {
@@ -112,12 +116,6 @@ pub fn build(setup: &Setup) -> Result<Built> {
 /// [`build`] with waits of the caller's: a test lists the area with a
 /// `build` of its own that calls this.
 pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
-    build_with(setup, timings, "bd")
-}
-
-/// [`build_timed`] with the program that reads the projects' Beads stores:
-/// `bd` on the path, or a test's stand-in.
-pub fn build_with(setup: &Setup, timings: Timings, bd: &str) -> Result<Built> {
     let section: Section = setup.config.section(NAME)?;
     if section.socket.is_some() && section.socket_name.is_some() {
         bail!("{NAME}: give socket or socket_name, not both");
@@ -145,7 +143,7 @@ pub fn build_with(setup: &Setup, timings: Timings, bd: &str) -> Result<Built> {
     if let Err(error) = &hooks {
         eprintln!("ahjo: launches run without completion hooks: {error}");
     }
-    let hub = Arc::new(hub.with_hooks(hooks));
+    let hub = Arc::new(hub.with_hooks(hooks).with_home(setup.home.clone()));
     setup
         .provided
         .provide::<dyn Sessions>(Arc::new(sessions::Provided {
@@ -156,7 +154,11 @@ pub fn build_with(setup: &Setup, timings: Timings, bd: &str) -> Result<Built> {
         ctx: Arc::new(Ctx {
             node: setup.node.id.clone(),
             hub,
-            projects: Arc::new(projects::Projects::new(launcher.clone(), bd.to_owned())),
+            projects: Arc::new(projects::Projects::new(
+                launcher.clone(),
+                section.bd.clone().unwrap_or_else(|| "bd".into()),
+                setup.home.clone(),
+            )),
             flags: Arc::new(flags::Catalogue::new(launcher.clone())),
             launcher,
             timings,

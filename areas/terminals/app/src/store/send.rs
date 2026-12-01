@@ -98,8 +98,8 @@ pub fn go_words(targets: &[String]) -> String {
 /// act on: `ahjo session read <name> --node <device/environment>` reads
 /// it. Where the device is not known the node's id stands in, which
 /// `--node` takes as well.
-pub fn session_reference(name: &str, place: Option<(&str, &str)>, node: &str) -> String {
-    match place.filter(|(device, _)| !device.is_empty()) {
+pub fn session_reference(name: &str, named: Option<(&str, &str)>, node: &str) -> String {
+    match named.filter(|(device, _)| !device.is_empty()) {
         Some((device, "")) => format!("session {name} on {device}"),
         Some((device, environment)) => format!("session {name} on {device}/{environment}"),
         None => format!("session {name} on node {node}"),

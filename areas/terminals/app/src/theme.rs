@@ -101,8 +101,8 @@ pub mod fade {
 /// Devices and environments (the operator's direction, 2026-11-08): a
 /// device is the frame, a solid plate in its own colour; an environment is
 /// the material inside, a named strip with its own texture. Change the
-/// treatment here and in `view/place.rs`, nowhere else.
-pub mod place {
+/// treatment here and in `ui/node_mark.rs`, nowhere else.
+pub mod node_mark {
     /// Plate colours, picked per device name.
     pub const DEVICES: [u32; 6] = [0x3d5a80, 0x7a4f2e, 0x3f6b4a, 0x6a4a7d, 0x7d4a55, 0x2f6b6b];
     /// How light a plate is on a dark ground, where its ink is the ground.

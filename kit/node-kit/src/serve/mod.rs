@@ -52,6 +52,10 @@ pub struct Options {
     pub config: Config,
     /// Overrides `[node] listen`.
     pub listen: Option<String>,
+    /// The folder `~` names for the node's areas; the user's own (`HOME`,
+    /// on Windows `USERPROFILE`) if none. A test's node has one of the
+    /// test's own.
+    pub home: Option<PathBuf>,
 }
 
 /// What every connection and request shares.
@@ -104,6 +108,7 @@ pub async fn start_with_config_commit(
         dir,
         config,
         listen,
+        home,
     } = options;
     listing::check(areas)?;
     mcp::check(sets, areas)?;
@@ -123,9 +128,11 @@ pub async fn start_with_config_commit(
     let setup = Setup {
         node: node.clone(),
         dir: dir.clone(),
-        home: std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from),
+        home: home.or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from)
+        }),
         config,
         address,
         events: events.clone(),

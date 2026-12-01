@@ -83,6 +83,7 @@ async fn a_silent_client_is_let_go_and_an_answering_one_kept() {
     let node = ahjo_node_kit::start(
         Options {
             config: Config::parse("", dir.clone()).unwrap(),
+            home: Some(dir.join("home")),
             dir,
             listen: Some("127.0.0.1:0".into()),
         },

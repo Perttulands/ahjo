@@ -324,20 +324,56 @@ pub struct ProjectSummary {
     pub path: String,
     /// The name its store gives (`custom.project.name`), else its folder's.
     pub name: String,
-    /// `paused` or `retired`, as its store says (`custom.project.status`);
-    /// none for an active project.
+    /// As its store says (`custom.project.status`); none for an active
+    /// project, or one whose store could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
+    pub status: Option<ProjectStatus>,
     /// The folder is a Git repository too.
     pub git: bool,
-    /// Why its store's name and status could not be read.
+    /// Why its store could not be read: its name and status are unknown,
+    /// and a launch must name its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unread: Option<String>,
+    pub unreadable: Option<String>,
 }
 
 impl ProjectSummary {
     pub fn retired(&self) -> bool {
-        self.status.as_deref() == Some("retired")
+        self.status == Some(ProjectStatus::Retired)
+    }
+}
+
+/// A project that is not active, as its store says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectStatus {
+    /// Set aside for now; still listed and launched.
+    Paused,
+    /// Done with: listed and found only when asked for.
+    Retired,
+}
+
+impl ProjectStatus {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+            Self::Retired => "retired",
+        }
+    }
+}
+
+impl std::str::FromStr for ProjectStatus {
+    type Err = String;
+
+    /// `paused` or `retired`; any other word is refused, saying which
+    /// there are.
+    fn from_str(word: &str) -> Result<Self, String> {
+        match word {
+            "paused" => Ok(Self::Paused),
+            "retired" => Ok(Self::Retired),
+            other => Err(format!(
+                "custom.project.status is {other:?}; it is paused or retired, or unset for an active project"
+            )),
+        }
     }
 }
 

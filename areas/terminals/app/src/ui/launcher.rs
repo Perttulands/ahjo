@@ -3,8 +3,8 @@
 //! `store::launch`; what the chosen node offers comes in its launcher frame.
 
 use super::folder_field::{FolderEvent, FolderField};
+use super::node_mark;
 use super::page::Terminals;
-use super::place;
 use crate::remote::Remote;
 use crate::store::settings::launched_in;
 use crate::store::workspace::LinkState;
@@ -164,7 +164,7 @@ impl Launcher {
 
     /// The node a launch goes to now.
     pub fn node(&self, shell: &Terminals) -> Option<String> {
-        launch::place(self.picked.as_deref(), shell.fleet.here_id(), |n| {
+        launch::launch_node(self.picked.as_deref(), shell.fleet.here_id(), |n| {
             shell.fleet.get(n).is_some()
         })
     }
@@ -436,7 +436,7 @@ impl Launcher {
                 let chosen = target == Some(n.node.as_str());
                 let node = n.node.clone();
                 let chip = div()
-                    .id(gpui::SharedString::from(format!("place-{i}-{}", n.node)))
+                    .id(gpui::SharedString::from(format!("node-{i}-{}", n.node)))
                     .h(px(28.))
                     .px(px(6.))
                     .flex()
@@ -445,7 +445,7 @@ impl Launcher {
                     .border_1()
                     .border_color(if chosen { t.accent } else { t.divider })
                     .when(chosen, |c| c.bg(t.accent_soft()))
-                    .child(place::passport(&t, &d.device, &n.environment));
+                    .child(node_mark::passport(&t, &d.device, &n.environment));
                 row = row.child(if n.live {
                     chip.cursor_pointer()
                         .on_click(cx.listener(move |l, _, _, cx| l.point_at(&node, cx)))

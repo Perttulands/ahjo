@@ -1,5 +1,15 @@
 //! Issues's tracker readers, commands and watched snapshot channel, and
 //! reference resolution for other areas ([`ahjo_issue_contract::Resolver`]).
+//!
+//! Its config section, `[issue]`, names what it reads: each project's Beads
+//! store by the folder holding `.beads`, and each GitHub repository with
+//! where it is checked out on this node, if it is:
+//!
+//! ```toml
+//! [issue]
+//! projects = ["beads /srv/games/korpi", "beads ~/notes"]
+//! repositories = ["github owner/name /srv/name"]
+//! ```
 mod issues;
 
 use ahjo_core::{Error, NodeId};

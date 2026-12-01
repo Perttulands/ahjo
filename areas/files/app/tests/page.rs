@@ -84,9 +84,15 @@ fn toy(
 }
 
 fn start(root: std::path::PathBuf) -> Served<()> {
-    start_with_terminal(root, None)
+    start_with_terminal(root, None, None)
 }
-fn start_with_terminal(root: std::path::PathBuf, socket: Option<std::path::PathBuf>) -> Served<()> {
+/// A node serving files under `root`, and the sessions on `socket`, with
+/// `home` as its home if given.
+fn start_with_terminal(
+    root: std::path::PathBuf,
+    socket: Option<std::path::PathBuf>,
+    home: Option<std::path::PathBuf>,
+) -> Served<()> {
     serve(move || async move {
         let mut config = format!(
             "[files]\nroots = [{}]\n",
@@ -98,8 +104,11 @@ fn start_with_terminal(root: std::path::PathBuf, socket: Option<std::path::PathB
         } else {
             vec![ahjo_files::LISTING]
         };
-        let node = Node::start(&areas, &config).await.unwrap();
-        Started::new(node, ())
+        let node = match home {
+            Some(home) => Node::start_at_home(home, &areas, &config).await,
+            None => Node::start(&areas, &config).await,
+        };
+        Started::new(node.unwrap(), ())
     })
 }
 
@@ -326,7 +335,7 @@ fn a_printed_path_opens_the_one_files_panel_and_the_windows_make_room(cx: &mut T
         &sub,
         "env PS1='$ ' sh",
     ]);
-    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()));
+    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()), None);
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
     let url = running.url.clone();
@@ -518,9 +527,6 @@ fn printed_paths_with_spaces_unicode_home_and_ellipsis_open_whole(cx: &mut TestA
     let cache = home.join(".cache/audit");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join("home.txt"), "HOME TARGET\n").unwrap();
-    // SAFETY: before the node or any other thread of this test's own
-    // process starts; the node reads its home from here.
-    unsafe { std::env::set_var("HOME", &home) };
     let out = root.join("out");
     for dir in ["deep/long-directory-aaaa", "two/a-x", "two/a-y"] {
         std::fs::create_dir_all(out.join(dir)).unwrap();
@@ -553,7 +559,7 @@ fn printed_paths_with_spaces_unicode_home_and_ellipsis_open_whole(cx: &mut TestA
         &home.to_string_lossy(),
         "env PS1='$ ' LC_ALL=C.UTF-8 sh",
     ]);
-    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()));
+    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()), Some(home.clone()));
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
     let url = running.url.clone();
@@ -733,7 +739,7 @@ fn browse_find_edit_save_and_send_to_a_session(cx: &mut TestAppContext) {
         &format!("cat > '{}'", received.display()),
         "Enter",
     ]);
-    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()));
+    let running = start_with_terminal(root.clone(), Some(tmux.socket_path()), None);
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
     let url = running.url.clone();

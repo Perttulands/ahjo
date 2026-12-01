@@ -1,7 +1,7 @@
 //! Which projects the Issues module reads, and with which tracker: a
 //! project's Beads store in its folder (`projects`), or a GitHub repository
-//! and where it is checked out on this node (`repositories`). See
-//! `docs/work.md`, Configuration.
+//! and where it is checked out on this node (`repositories`), as the
+//! section's doc in this crate's `lib.rs` shows them.
 
 use anyhow::{Context, Result, bail};
 

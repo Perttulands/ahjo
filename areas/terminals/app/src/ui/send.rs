@@ -127,10 +127,10 @@ impl Terminals {
     /// The line naming session `key` in a message: its name and where it
     /// runs.
     fn session_reference(&self, key: &Key) -> String {
-        let place = self.where_is(&key.node);
+        let named = self.where_is(&key.node);
         send::session_reference(
             &key.name,
-            place
+            named
                 .as_ref()
                 .map(|p| (p.device.as_str(), p.environment.as_str())),
             &key.node,

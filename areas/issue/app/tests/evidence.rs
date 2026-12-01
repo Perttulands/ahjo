@@ -30,15 +30,7 @@ const WORK: Listing = Listing {
     build: build_work,
     ..ahjo_issue::LISTING
 };
-/// Terminals reading the projects' stores with the same stand-in `bd`.
-const TERMINALS_AREA: Listing = Listing {
-    build: build_terminals,
-    ..ahjo_terminals::LISTING
-};
-fn build_terminals(setup: &Setup) -> anyhow::Result<Built> {
-    ahjo_terminals::build_with(setup, Default::default(), BD.get().unwrap())
-}
-const AREAS: &[Listing] = &[TERMINALS_AREA, ahjo_files::LISTING, WORK];
+const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_files::LISTING, WORK];
 
 struct Toy;
 impl Page for Toy {

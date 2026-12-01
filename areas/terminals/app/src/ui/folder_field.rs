@@ -15,7 +15,7 @@ use ahjo_app_kit::widgets::field::{FieldEvent, TextField};
 use ahjo_app_kit::widgets::finder::marked_letters;
 use ahjo_app_kit::widgets::{kit, pane};
 use ahjo_core::NodeId;
-use ahjo_terminals_contract::commands::{ListProjects, SessionListFolders};
+use ahjo_terminals_contract::commands::{ListProjects, ProjectSummary, SessionListFolders};
 use gpui::{Context, Entity, EventEmitter, Window, div, prelude::*, px};
 
 /// Rows the list shows at once, at most.
@@ -64,7 +64,9 @@ pub struct FolderField {
     reading: Vec<(String, String)>,
     /// Every project on the node, which a fragment searches with what is
     /// offered: the node's last walk, for the node it came from.
-    projects: Option<(String, Vec<String>)>,
+    projects: Option<(String, Vec<ProjectSummary>)>,
+    /// Why the node last asked could not say its projects.
+    projects_failed: Option<(String, String)>,
     /// The node whose projects are being asked for.
     asking: Option<String>,
 }
@@ -102,6 +104,7 @@ impl FolderField {
             listings: Vec::new(),
             reading: Vec::new(),
             projects: None,
+            projects_failed: None,
             asking: None,
         }
     }
@@ -154,33 +157,50 @@ impl FolderField {
         launch::folder_list(&self.value(cx), self.editing)
     }
 
-    /// The rows for what is typed now.
+    /// The node's projects, as it last said them.
+    fn projects(&self) -> &[ProjectSummary] {
+        match &self.projects {
+            Some((node, projects)) if *node == self.node => projects,
+            _ => &[],
+        }
+    }
+
+    /// Why the node could not say its projects, if it could not.
+    fn projects_failed(&self) -> Option<&str> {
+        match &self.projects_failed {
+            Some((node, why)) if *node == self.node => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The rows for what is typed now, a project's ending in its note.
     fn suggestions(&self, list: &FolderList, cx: &gpui::App) -> Vec<Suggestion> {
-        match list {
+        let projects = self.projects();
+        let home = self.home.as_deref();
+        let mut rows = match list {
             FolderList::Offered => self
                 .offered
                 .iter()
                 .map(|p| Suggestion {
                     path: p.clone(),
                     complete: p.clone(),
-                    at: vec![],
+                    ..Default::default()
                 })
                 .collect(),
             FolderList::Matching => {
-                let projects = match &self.projects {
-                    Some((node, projects)) if *node == self.node => &projects[..],
-                    _ => &[],
-                };
+                let paths: Vec<String> = projects.iter().map(|p| p.path.clone()).collect();
                 launch::matching(
                     &self.value(cx),
-                    &launch::searched(&self.offered, projects, self.home.as_deref()),
+                    &launch::searched(&self.offered, &paths, home),
                 )
             }
             FolderList::Inside { dir, segment } => match self.listed(dir) {
                 Some(l) => launch::inside(dir, segment, l.folders.as_deref().unwrap_or_default()),
                 None => vec![],
             },
-        }
+        };
+        launch::note_projects(&mut rows, projects, home);
+        rows
     }
 
     fn lit(&self, list: &FolderList, rows: usize, cx: &gpui::App) -> Option<usize> {
@@ -344,12 +364,16 @@ impl FolderField {
                 if f.asking.as_deref() == Some(node.as_str()) {
                     f.asking = None;
                 }
-                // A node that could not say keeps what it said last.
-                if let Ok(answer) = answer {
-                    let projects = answer.projects.into_iter().map(|p| p.path).collect();
-                    f.projects = Some((node, projects));
-                    cx.notify();
+                // A node that could not say keeps what it said last, and the
+                // list says why it has nothing newer.
+                match answer {
+                    Ok(answer) => {
+                        f.projects_failed = None;
+                        f.projects = Some((node, answer.projects));
+                    }
+                    Err(error) => f.projects_failed = Some((node, error.message)),
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -434,9 +458,30 @@ impl Render for FolderField {
                             .text_ellipsis_middle()
                             .child(marked_letters(&row.path, &row.at, &t)),
                     )
+                    // A note cut short reads whole on hover.
+                    .when_some(row.note.clone(), |d, note| {
+                        d.tooltip(kit::tip(note.clone())).child(
+                            div()
+                                .flex_none()
+                                .max_w(px(size::FINDER_FOUND_BY))
+                                .pl(px(8.))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(px(size::SMALL))
+                                .text_color(t.dim)
+                                .child(note),
+                        )
+                    })
                     .on_click(cx.listener(move |f, _, _, cx| f.pick(&path, cx))),
             );
         }
+        // Projects the node could not say are not quietly missing.
+        let failed = match list {
+            FolderList::Inside { .. } => None,
+            _ => self
+                .projects_failed()
+                .map(|why| kit::note(&t, format!("Projects unavailable: {why}"), Some(t.dim))),
+        };
         div()
             .flex()
             .flex_col()
@@ -444,6 +489,7 @@ impl Render for FolderField {
             .child(self.field.clone())
             .child(kit::label(&t, label))
             .child(body)
+            .children(failed)
     }
 }
 

@@ -736,7 +736,8 @@ impl Coordinator {
             .ledger(id)?
             .append(event)
             .map_err(crate::error::to_io)?;
-        self.changed(id, event.seq);
+        // A block is told before anyone waiting hears of the change, so
+        // whoever sees the run blocked finds it told.
         if event.kind == "run_blocked"
             && let Some(OnBlock(tell)) = &self.inner.settings.on_block
             && let Ok(run) = self.run(id).map_err(crate::error::to_io)
@@ -744,6 +745,7 @@ impl Coordinator {
             let reason = event.data.get("reason").and_then(|v| v.as_str());
             tell(&run, reason.unwrap_or(&run.block_code));
         }
+        self.changed(id, event.seq);
         Ok(())
     }
 }

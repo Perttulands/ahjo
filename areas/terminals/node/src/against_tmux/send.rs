@@ -316,6 +316,7 @@ async fn launched_shell(server: &Server, engine: &Engine, startup: &str) -> u32 
         &crate::launch::Config::default(),
         &launch,
         Err("none"),
+        None,
     )
     .await
     .unwrap();
@@ -600,7 +601,7 @@ async fn an_unrecognised_harness_question_receives_nothing() {
         install_completion_hooks: false,
         size: None,
     };
-    let result = crate::launch::launch(&engine, &config, &request, Err("none"))
+    let result = crate::launch::launch(&engine, &config, &request, Err("none"), None)
         .await
         .unwrap();
     assert!(result.warning.is_none(), "{:?}", result.warning);

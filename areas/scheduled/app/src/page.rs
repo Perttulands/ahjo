@@ -204,7 +204,7 @@ impl ScheduledPage {
     }
 
     /// A node's device and environment, for words.
-    pub(crate) fn place_name(&self, node: &str, cx: &gpui::App) -> String {
+    pub(crate) fn node_name(&self, node: &str, cx: &gpui::App) -> String {
         self.host
             .nodes(cx)
             .into_iter()
@@ -492,9 +492,9 @@ impl ScheduledPage {
         };
         if form.node != node {
             if form.id.is_some() {
-                let place = self.place_name(&form.node.clone(), cx);
+                let named = self.node_name(&form.node.clone(), cx);
                 self.state.notice = Some(format!(
-                    "This prompt is kept on {place}; its sessions are there."
+                    "This prompt is kept on {named}; its sessions are there."
                 ));
                 cx.notify();
                 return;
@@ -505,9 +505,9 @@ impl ScheduledPage {
                 f.targets = vec![target];
             });
             if moved {
-                let place = self.place_name(node, cx);
+                let named = self.node_name(node, cx);
                 self.state.notice = Some(format!(
-                    "A prompt sends into one place's sessions: now {place}."
+                    "A prompt sends into one node's sessions: now {named}."
                 ));
             }
             cx.notify();

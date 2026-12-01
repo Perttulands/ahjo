@@ -28,7 +28,7 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
     };
     let engine = ahjo_term::engine::Engine::start(server.socket());
     let started = std::time::Instant::now();
-    let first = crate::launch::launch(&engine, &config, &launch, NO_HOOKS)
+    let first = crate::launch::launch(&engine, &config, &launch, NO_HOOKS, None)
         .await
         .unwrap();
     // ahjo-cdi: a fresh shell takes the command line as soon as it reads,
@@ -78,7 +78,7 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
         install_completion_hooks: true,
         ..launch.clone()
     };
-    let launched = crate::launch::launch(&engine, &claude, &hooked, Ok(&hooks))
+    let launched = crate::launch::launch(&engine, &claude, &hooked, Ok(&hooks), None)
         .await
         .unwrap();
     let warning = launched.warning.unwrap();
@@ -91,7 +91,7 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
         name: "off".into(),
         ..hooked.clone()
     };
-    let launched = crate::launch::launch(&engine, &claude, &off, Err("no hooks here"))
+    let launched = crate::launch::launch(&engine, &claude, &off, Err("no hooks here"), None)
         .await
         .unwrap();
     assert_eq!(
@@ -107,7 +107,7 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
         size: Some((97, 31)),
         ..launch.clone()
     };
-    crate::launch::launch(&engine, &config, &fitted, NO_HOOKS)
+    crate::launch::launch(&engine, &config, &fitted, NO_HOOKS, None)
         .await
         .unwrap();
     assert_eq!(server.window_size("fitted"), "97x31");
@@ -118,7 +118,7 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
     server.run(&["kill-session", "-t", "fitted"]);
 
     // A taken name is refused with tmux's reason.
-    let again = crate::launch::launch(&engine, &config, &launch, NO_HOOKS).await;
+    let again = crate::launch::launch(&engine, &config, &launch, NO_HOOKS, None).await;
     assert!(format!("{:#}", again.unwrap_err()).contains("duplicate"));
 
     // For another user, the server must run as them, and ~ is the home that
@@ -133,10 +133,10 @@ async fn launches_in_the_folder_at_the_size_and_deletes_exactly_one() {
         install_completion_hooks: false,
         size: None,
     };
-    let refused = crate::launch::launch(&engine, &config, &theirs, NO_HOOKS).await;
+    let refused = crate::launch::launch(&engine, &config, &theirs, NO_HOOKS, None).await;
     assert!(format!("{:#}", refused.unwrap_err()).contains("runs as"));
     theirs.user = whoami();
-    crate::launch::launch(&engine, &config, &theirs, NO_HOOKS)
+    crate::launch::launch(&engine, &config, &theirs, NO_HOOKS, None)
         .await
         .unwrap();
     assert_eq!(

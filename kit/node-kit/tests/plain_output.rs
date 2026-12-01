@@ -64,6 +64,7 @@ async fn plain_cli_formats_nested_responses_and_json_stays_the_same() {
             config: Config::parse("", dir.clone()).unwrap(),
             dir: dir.clone(),
             listen: Some("127.0.0.1:0".into()),
+            home: Some(dir.join("home")),
         },
         &[AREA],
     )

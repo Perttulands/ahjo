@@ -58,6 +58,7 @@ async fn start(name: &str, build: fn(&Setup) -> anyhow::Result<Built>) -> (Runni
     let node = ahjo_node_kit::start(
         Options {
             config: Config::parse("", dir.clone()).unwrap(),
+            home: Some(dir.join("home")),
             dir,
             listen: Some("127.0.0.1:0".into()),
         },

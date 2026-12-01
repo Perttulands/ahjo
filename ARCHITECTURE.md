@@ -215,7 +215,10 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   node does not forward requests to other nodes. It refuses a request that names
   another node as `unknown_node` (HTTP 421) and never runs it locally.
 - **Config.** `config.toml` in the node's folder has a `[node]` section and one
-  section per area. Each area reads its own section.
+  section per area. Each area reads its own section and describes it at the
+  top of its node crate: `[issue]`, its projects' stores and GitHub
+  repositories, in `areas/issue/node/src/lib.rs`; `[terminals]` in
+  `areas/terminals/node/src/lib.rs`.
   - `enabled = false` leaves an area unbuilt. `/api/health` lists it as off.
   - When the file has a section that no area reads, the node refuses to start.
   - `ahjo config show [--section]` prints the file's path and each section as
@@ -762,5 +765,9 @@ session of its own.
 ## Tests
 
 An area's tests live in its crates and run against `testkit`. `testkit` starts
-a node with only the named areas, on a port and a tmux server of its own.
+a node with only the named areas, on a port and a tmux server of its own. The
+node's home is the test's own, and so is the test process's (`HOME` and the
+XDG folders). A program an area runs on the operator's own state (`[terminals]
+bd`) is one that is not there unless the test's config names a stand-in, so a
+test that forgets fails rather than reading the operator's stores.
 `bin/ahjo` holds the few tests that need the whole binary.

@@ -1,6 +1,11 @@
 //! A node in the test's own process, holding only the areas the test names,
 //! with its config folder in a directory of the test's own and listening on
-//! a port of its own.
+//! a port of its own. Its home is a folder of the test's own too, and so is
+//! the process's (`HOME` and the XDG folders, [`crate::home`]); every
+//! program an area runs on the operator's own state is a stand-in that
+//! refuses, unless the test's config names one (`[terminals] bd`,
+//! [`DEFAULTS`]). A test that forgets fails; it never reaches the
+//! operator's files.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -31,12 +36,34 @@ impl Node {
     /// made and filled first, as an older node left it. The node owns it
     /// from here and removes it when it drops.
     pub async fn start_in(dir: PathBuf, areas: &[Listing], config: &str) -> anyhow::Result<Node> {
+        let home = dir.join("home");
+        Node::start_homed(dir, home, areas, config).await
+    }
+
+    /// Like [`Node::start`], with `home` as its home and the process's: a
+    /// folder of the test's own it filled first, for what `~` names.
+    pub async fn start_at_home(
+        home: PathBuf,
+        areas: &[Listing],
+        config: &str,
+    ) -> anyhow::Result<Node> {
+        Node::start_homed(fresh_dir("ahjo-node"), home, areas, config).await
+    }
+
+    async fn start_homed(
+        dir: PathBuf,
+        home: PathBuf,
+        areas: &[Listing],
+        config: &str,
+    ) -> anyhow::Result<Node> {
         let started = async {
-            let config = Config::parse(config, dir.clone())?;
+            crate::home(&home);
+            let config = Config::parse(&defaulted(config, areas, &dir)?, dir.clone())?;
             let options = Options {
                 dir: dir.clone(),
                 config,
                 listen: Some("127.0.0.1:0".into()),
+                home: Some(home),
             };
             ahjo_node_kit::start(options, areas).await
         };
@@ -129,6 +156,32 @@ impl Node {
             running.stop().await.expect("stopping the node");
         }
     }
+}
+
+/// The programs an area runs on the operator's own state, as
+/// `(area, key)`: a test's node is given one that is not there, so the area
+/// says it could not run it, unless the test's config names its own.
+pub const DEFAULTS: &[(&str, &str)] = &[("terminals", "bd")];
+
+/// `config` with [`DEFAULTS`] filled in for the listed areas: each a path in
+/// `dir` that holds nothing.
+fn defaulted(config: &str, areas: &[Listing], dir: &Path) -> anyhow::Result<String> {
+    let mut table: toml::Table = toml::from_str(config)?;
+    for (area, key) in DEFAULTS {
+        if !areas.iter().any(|listed| listed.name == *area) {
+            continue;
+        }
+        let section = table
+            .entry(*area)
+            .or_insert_with(|| toml::Table::new().into());
+        if let Some(section) = section.as_table_mut() {
+            let refusing = dir.join(format!("{key}-is-a-stand-in-in-tests"));
+            section
+                .entry(*key)
+                .or_insert_with(|| refusing.display().to_string().into());
+        }
+    }
+    Ok(toml::to_string(&table)?)
 }
 
 impl Drop for Node {

@@ -391,6 +391,7 @@ async fn serve(args: &[String]) -> Result<()> {
             dir,
             config,
             listen,
+            home: None,
         },
         AREAS,
         TOOL_SETS,

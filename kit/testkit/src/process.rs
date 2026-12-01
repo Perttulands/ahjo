@@ -12,6 +12,8 @@ pub struct Node {
     pub child: Child,
     /// Where the node said it serves.
     pub address: SocketAddr,
+    /// Its home, a folder of the test's own.
+    home: std::path::PathBuf,
 }
 
 impl Node {
@@ -19,9 +21,21 @@ impl Node {
     /// returns once the node reports serving there. Port 0 takes the port the
     /// node binds, so no port is picked and released before it binds. A node
     /// that exits first, as one that cannot bind does, fails the test rather
-    /// than leaving it to reach whatever answers on that port.
+    /// than leaving it to reach whatever answers on that port. Its home and
+    /// XDG folders are of the test's own, gone when it drops.
     pub fn start(command: &mut Command, listen: SocketAddr) -> Node {
+        let home = crate::fresh_dir("ahjo-serve-home");
+        for (name, dir) in [
+            ("XDG_CONFIG_HOME", ".config"),
+            ("XDG_DATA_HOME", ".local/share"),
+            ("XDG_STATE_HOME", ".local/state"),
+            ("XDG_CACHE_HOME", ".cache"),
+        ] {
+            command.env(name, home.join(dir));
+        }
         let mut child = command
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .arg("--listen")
             .arg(listen.to_string())
             .stdout(Stdio::null())
@@ -44,6 +58,7 @@ impl Node {
         let mut node = Node {
             child,
             address: listen,
+            home,
         };
         match serving.recv_timeout(crate::timeout(Duration::from_secs(30))) {
             Ok(address) => {
@@ -75,6 +90,7 @@ impl Node {
 impl Drop for Node {
     fn drop(&mut self) {
         self.stop();
+        let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
