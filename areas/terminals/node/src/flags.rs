@@ -26,9 +26,7 @@ pub(crate) async fn get_flags(catalogue: &Catalogue, id: &str) -> Result<Vec<Fla
     catalogue.launcher.look();
     let config = catalogue.launcher.get();
     let harness = config
-        .harnesses
-        .iter()
-        .find(|h| h.id == id)
+        .harness(id)
         .ok_or_else(|| Error::new(ahjo_terminals_contract::UNKNOWN_HARNESS, "Unknown harness"))?;
     if harness.command.is_empty() {
         return Ok(vec![]);

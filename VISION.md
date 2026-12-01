@@ -42,6 +42,10 @@ through the `ahjo` command and can do everything you can.
 - **Agents do the big jobs; Swarm gives them simple tools.** An agent does a
   job by running a few `ahjo` commands in a row. Do not add setup screens or
   rule systems for one kind of job.
+- **The natural name works.** When an agent calls a command or names a thing
+  by the name it would naturally reach for, that call succeeds: `claude` finds
+  the `claude-code` harness. A failed call that only says the name is wrong is
+  a bug in Swarm, not in the agent.
 - **One configuration.** Every setting lives in one place that an agent can
   edit. The Settings page shows the same settings.
 - **No permissions inside Swarm.** An agent has the access it already has on

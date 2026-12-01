@@ -43,7 +43,7 @@ pub struct SessionSend {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionLaunch {
-    /// A harness id from the node's launcher, such as shell, claude or codex.
+    /// A harness from the node's launcher, by its id or its program's name, such as shell, claude or codex.
     pub harness: String,
     /// An absolute folder or one under ~.
     pub folder: String,
@@ -148,7 +148,7 @@ pub struct HandoffLaunch {
     pub project: String,
     /// The first message. Include the goal, decisions, constraints, what counts as done and links.
     pub brief: String,
-    /// A configured agent harness. Defaults to the first agent in the launcher.
+    /// A configured agent harness, by its id or its program's name, such as claude, codex or grok. Defaults to the first agent in the launcher.
     pub harness: Option<String>,
     /// Letters, digits, _ and -. Defaults to a free name based on the folder.
     pub name: Option<String>,

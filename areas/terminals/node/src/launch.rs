@@ -163,6 +163,25 @@ impl Config {
             .collect()
     }
 
+    /// The harness a caller names: by its id, or else by its program's
+    /// name when only one harness runs that program, so `claude` finds
+    /// `claude-code` and `grok` finds `grok-build` (VISION.md, the
+    /// natural name works).
+    pub fn harness(&self, name: &str) -> Option<&Harness> {
+        let name = name.trim();
+        if let Some(harness) = self.harnesses.iter().find(|h| h.id == name) {
+            return Some(harness);
+        }
+        let mut runs = self
+            .harnesses
+            .iter()
+            .filter(|h| !h.command.is_empty() && program(&h.command).eq_ignore_ascii_case(name));
+        match (runs.next(), runs.next()) {
+            (Some(harness), None) => Some(harness),
+            _ => None,
+        }
+    }
+
     /// `{"harnesses":[{"id":…,"command":…,"flags":…}],"folders":[…],"cols":…,"rows":…}`
     pub fn json(&self) -> String {
         let mut json = String::from("{\"harnesses\":[");
@@ -191,6 +210,16 @@ impl Config {
         ));
         json
     }
+}
+
+/// A command's program name: no folder, no `.exe`.
+fn program(command: &str) -> &str {
+    let file = command
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    file.strip_suffix(".exe").unwrap_or(file)
 }
 
 /// What a launch types into the new session's shell: the command and the
@@ -303,21 +332,17 @@ pub async fn launch(
 ) -> Result<Launched> {
     let backend = engine.backend().as_ref();
     let mut changes = engine.watch();
-    let harness = config
-        .harnesses
-        .iter()
-        .find(|h| h.id == launch.harness)
-        .with_context(|| {
-            let known: Vec<&str> = config.harnesses.iter().map(|h| h.id.as_str()).collect();
-            match known.is_empty() {
-                true => format!("no harness {:?}; this node has none", launch.harness),
-                false => format!(
-                    "no harness {:?}; this node's harnesses are {} (ahjo session launch --help)",
-                    launch.harness,
-                    known.join(", ")
-                ),
-            }
-        })?;
+    let harness = config.harness(&launch.harness).with_context(|| {
+        let known: Vec<&str> = config.harnesses.iter().map(|h| h.id.as_str()).collect();
+        match known.is_empty() {
+            true => format!("no harness {:?}; this node has none", launch.harness),
+            false => format!(
+                "no harness {:?}; this node's harnesses are {} (ahjo session launch --help)",
+                launch.harness,
+                known.join(", ")
+            ),
+        }
+    })?;
     check_name(&launch.name)?;
     check_flags(&launch.flags)?;
     let own = launch.user.is_empty();
@@ -576,6 +601,28 @@ mod tests {
                 "no completion notices: hooks failed; the terminal engine did not attach before shell startup; harness did not start"
             )
         );
+    }
+
+    #[test]
+    fn a_harness_answers_to_its_id_or_its_programs_name() {
+        let config = Config::parse(
+            "harness claude-code claude --dangerously-skip-permissions\n\
+             harness codex /usr/local/bin/codex\n\
+             harness grok-build grok --always-approve\n\
+             harness grok-fast grok --fast\n",
+        )
+        .unwrap();
+        let id = |name| config.harness(name).map(|h| h.id.as_str());
+        assert_eq!(id("claude-code"), Some("claude-code"));
+        assert_eq!(id("claude"), Some("claude-code"));
+        assert_eq!(id("Claude"), Some("claude-code"));
+        assert_eq!(id("codex"), Some("codex"));
+        assert_eq!(id("grok-fast"), Some("grok-fast"));
+        // Two harnesses run grok: the name alone does not say which.
+        assert_eq!(id("grok"), None);
+        assert_eq!(id("shell"), Some("shell"));
+        assert_eq!(id(""), None);
+        assert_eq!(id("gemini"), None);
     }
 
     #[test]

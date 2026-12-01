@@ -364,9 +364,9 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
         .filter(|h| h.id != SHELL)
         .collect();
     let harness = match args.harness.as_deref() {
-        Some(id) => *agents
-            .iter()
-            .find(|h| h.id == id)
+        Some(id) => launcher
+            .harness(id)
+            .filter(|h| h.id != SHELL)
             .with_context(|| harness_choice(id, &agents))?,
         None => *agents
             .first()

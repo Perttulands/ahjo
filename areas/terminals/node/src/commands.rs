@@ -355,16 +355,12 @@ async fn launch_agent(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunc
         (Some(cols), Some(rows)) => Some((cols.get(), rows.get())),
         _ => bail!("cols and rows must be supplied together"),
     };
-    let flags = args.flags.unwrap_or_else(|| {
-        launcher
-            .harnesses
-            .iter()
-            .find(|h| h.id == args.harness)
-            .map(|h| h.flags.clone())
-            .unwrap_or_default()
-    });
+    let configured = launcher.harness(&args.harness);
+    let flags = args
+        .flags
+        .unwrap_or_else(|| configured.map(|h| h.flags.clone()).unwrap_or_default());
     let launch = Launch {
-        harness: args.harness,
+        harness: configured.map_or(args.harness, |h| h.id.clone()),
         // The launcher resolves ~ and checks the folder, as for the app.
         folder: args.folder,
         name: args.name,
