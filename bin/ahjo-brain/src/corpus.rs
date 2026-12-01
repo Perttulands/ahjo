@@ -66,9 +66,11 @@ pub struct Page {
 }
 
 impl Page {
-    /// A record kept as evidence rather than understanding.
+    /// A record kept as evidence rather than understanding: anything in
+    /// `evidence/`, and the kinds Context Citadel counts as records wherever
+    /// they sit (a source, the user's note).
     pub fn is_evidence(&self) -> bool {
-        self.kind == "source" || self.path.starts_with("evidence/")
+        matches!(self.kind.as_str(), "source" | "user-note") || self.path.starts_with("evidence/")
     }
 }
 
@@ -723,6 +725,29 @@ mod tests {
         assert_eq!(e.updated, julian("2026-10-22"));
         // The title's line counts too: "# Night sky" is three.
         assert_eq!(e.words, 6);
+    }
+
+    #[test]
+    fn records_are_evidence_wherever_they_sit_as_the_citadel_counts_them() {
+        let corpus = Corpus::new(vec![
+            parse(
+                "knowledge/_inbox/said.md",
+                "---\nkind: user-note\n---\n# Said\n",
+            ),
+            parse("knowledge/sky/found.md", "---\nkind: note\n---\n# Found\n"),
+            parse("evidence/desk/a1.md", "---\nkind: note\n---\n# A1\n"),
+        ]);
+        let evidence = |path: &str| {
+            corpus
+                .pages
+                .iter()
+                .find(|p| p.path == path)
+                .unwrap()
+                .is_evidence()
+        };
+        assert!(evidence("knowledge/_inbox/said.md"));
+        assert!(!evidence("knowledge/sky/found.md"));
+        assert!(evidence("evidence/desk/a1.md"));
     }
 
     #[test]

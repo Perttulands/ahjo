@@ -3,7 +3,7 @@
 //!
 //! Writing, the header is out of the way: the writer sees the words, and
 //! the header is put back on save exactly as it was read, but for the
-//! fields filled in for him. A note caught in the app is filed in the
+//! fields filled in for him. The user's note caught in the app is filed in the
 //! brain's inbox (`knowledge/_inbox/`, Context Citadel's place for what
 //! has no place yet), named by its first line, its header written for it:
 //! `kind: user-note` (the user's own words, as `/srv/GLOSSARY.md` says,
@@ -267,6 +267,10 @@ pub fn fill_note(
     if field(&f, "origin").is_none() {
         f = set_field(&f, "origin", ORIGIN);
     }
+    // Its own notes from before the kind existed are the user's words too.
+    if field(&f, "origin") == Some(ORIGIN) && field(&f, "kind") == Some("note") {
+        f = set_field(&f, "kind", KIND);
+    }
     let now = field(&f, "summary").unwrap_or("").to_string();
     let mut auto = None;
     if now.is_empty() || filled == Some(now.as_str()) {
@@ -383,6 +387,9 @@ mod tests {
         let (f, _) = fill_note("kind: note\norigin: chatgpt", body, "2026-11-20", None);
         assert_eq!(field(&f, "origin"), Some("chatgpt"));
         assert_eq!(field(&f, "kind"), Some("note"));
+        // A note this app wrote as `kind: note` before is the user's note.
+        let (f, _) = fill_note("kind: note\norigin: ahjo-brain", body, "2026-11-20", None);
+        assert_eq!(field(&f, "kind"), Some(KIND));
         // A day's list reads as one line.
         assert_eq!(
             summary("# Friday\n\n- Bench: vent test\n- Call the chandler\n"),
