@@ -321,3 +321,28 @@ fn a_click_on_a_wire_opens_its_panel_where_it_comes_off(cx: &mut TestAppContext)
     });
     until(cx, "its panel put away", |cx| !has(cx, "card-panel"));
 }
+
+/// A narrow head keeps the relay's name, Start and its menu: what has no
+/// room beside them goes into the menu, Activity first, rather than being
+/// cut off at the window's edge.
+#[gpui::test]
+fn a_narrow_head_puts_what_has_no_room_into_its_menu(cx: &mut TestAppContext) {
+    let running = start(false);
+    let cx = open(cx, &running);
+    open_relay(cx, &running);
+    until(cx, "Activity in the head", |cx| has(cx, "relay-flow"));
+    cx.simulate_resize(size(px(560.), px(768.)));
+    until(cx, "Activity in the menu", |cx| {
+        !has(cx, "relay-flow") && has(cx, "relay-more")
+    });
+    let edge = cx.update(|window, _| window.viewport_size().width);
+    let more = bounds(cx, "relay-more").unwrap();
+    assert!(more.right() <= edge, "{more:?} past {edge:?}");
+    click(cx, "relay-more");
+    until(cx, "Activity among the menu's rows", |cx| {
+        has(cx, "menu-label-Activity") || has(cx, "menu-label-Hide activity")
+    });
+    cx.simulate_resize(size(px(1366.), px(768.)));
+    cx.simulate_keystrokes("escape");
+    until(cx, "Activity back in the head", |cx| has(cx, "relay-flow"));
+}

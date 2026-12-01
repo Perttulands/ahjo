@@ -12,6 +12,75 @@ const RUNS_SHOWN: usize = 20;
 const RUN_NO_W: f32 = 48.;
 const OUTCOME_W: f32 = 100.;
 const WHEN_W: f32 = 110.;
+/// The least of the relay's name a narrow head keeps beside its actions.
+const NAME_LEAST: f32 = 96.;
+
+/// What the relay's head measured as it was last drawn: its width, its
+/// actions' together, and each action that can go into its menu.
+#[derive(Default)]
+pub(super) struct HeadMeasure {
+    width: f32,
+    actions: f32,
+    each: std::collections::HashMap<&'static str, f32>,
+    /// The actions in [`FOLDS`] that were drawn in the head.
+    drawn: Vec<&'static str>,
+}
+
+pub(super) type HeadRoom = std::rc::Rc<std::cell::RefCell<HeadMeasure>>;
+
+/// The actions that go into the head's menu when it is narrow, the last
+/// first: Activity, then Redo and Undo, then adding.
+const FOLDS: [&str; 5] = ["relay-flow", "redo", "undo", "new-step", "new-input"];
+
+/// Which of `shown` (ids in [`FOLDS`]) stay in a head `measure` says is
+/// that wide; the rest go into its menu.
+fn kept(measure: &HeadMeasure, shown: &[&'static str]) -> Vec<&'static str> {
+    if measure.width <= 0. {
+        return shown.to_vec();
+    }
+    let gap = size::HEAD_GAP;
+    let width = |id: &str| measure.each.get(id).copied().unwrap_or(0.);
+    // What stays whatever the room: Start and the menu.
+    let fixed = measure.actions - measure.drawn.iter().map(|id| width(id) + gap).sum::<f32>();
+    let room = measure.width - 2. * size::HEAD_PAD - NAME_LEAST - gap - fixed;
+    let mut used: f32 = shown.iter().map(|id| width(id) + gap).sum();
+    let mut kept = shown.to_vec();
+    for id in FOLDS {
+        if used <= room {
+            break;
+        }
+        if let Some(at) = kept.iter().position(|k| *k == id) {
+            kept.remove(at);
+            used -= width(id) + gap;
+        }
+    }
+    kept
+}
+
+/// Records a width in the head's measure as `set` puts it, which says
+/// whether it changed, and draws again when it did.
+fn record(
+    room: HeadRoom,
+    set: impl Fn(&mut HeadMeasure, f32) -> bool + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, window, cx| {
+            if set(&mut room.borrow_mut(), f32::from(bounds.size.width)) {
+                // A refresh asked for while drawing is dropped, so ask after it.
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn changed(slot: &mut f32, width: f32) -> bool {
+    let changed = (*slot - width).abs() > 0.5;
+    *slot = width;
+    changed
+}
 
 impl RelaysPage {
     /// What an empty relay says in Flow and on the canvas: how to begin.
@@ -232,12 +301,109 @@ impl RelaysPage {
             }
         };
         let failed = self.validation_failed();
-        let add = |id: &'static str, text: &'static str, kind: board::Kind| {
-            pane::act(t, id, text)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |p, _, _, cx| p.add_card(kind, cx)))
+        // What a narrow head has no room for goes into its menu (FOLDS),
+        // so no action's words are cut off at the window's edge.
+        let room = self.head_room.clone();
+        let mut shown = Vec::new();
+        if relay.input_cards.is_empty() {
+            shown.push("new-input");
+        }
+        shown.push("new-step");
+        if self.history.can_undo() {
+            shown.push("undo");
+        }
+        if self.history.can_redo() {
+            shown.push("redo");
+        }
+        shown.push("relay-flow");
+        let keep = kept(&room.borrow(), &shown);
+        room.borrow_mut().drawn.clone_from(&keep);
+        let folded: Vec<&'static str> = shown.into_iter().filter(|id| !keep.contains(id)).collect();
+        let measured = |id: &'static str, act: gpui::Stateful<Div>| {
+            act.relative().child(record(room.clone(), move |m, w| {
+                changed(m.each.entry(id).or_default(), w)
+            }))
         };
+        let add = |id: &'static str, text: &'static str, kind: board::Kind| {
+            measured(
+                id,
+                pane::act(t, id, text)
+                    .debug_selector(move || id.into())
+                    .on_click(cx.listener(move |p, _, _, cx| p.add_card(kind, cx))),
+            )
+        };
+        let flow_label = if flow_shown {
+            "Hide activity"
+        } else {
+            "Activity"
+        };
+        let actions = div()
+            .flex_none()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(size::HEAD_GAP))
+            .child(record(room.clone(), |m, w| changed(&mut m.actions, w)))
+            .child(
+                div()
+                    .debug_selector(move || {
+                        if ready {
+                            "relay-run-ready".into()
+                        } else {
+                            "relay-run-quiet".into()
+                        }
+                    })
+                    .child(start),
+            )
+            .when(keep.contains(&"new-input"), |d| {
+                d.child(add("new-input", "Add input", board::Kind::Input))
+            })
+            .when(keep.contains(&"new-step"), |d| {
+                d.child(add("new-step", "Add step", board::Kind::Step))
+            })
+            // Undo and Redo only when there is something to undo or redo.
+            .when(keep.contains(&"undo"), |d| {
+                d.child(measured(
+                    "undo",
+                    pane::act(t, "undo", "Undo")
+                        .debug_selector(move || {
+                            if busy {
+                                "undo-busy".into()
+                            } else {
+                                "undo".into()
+                            }
+                        })
+                        .on_click(cx.listener(|p, _, _, cx| p.undo(false, cx))),
+                ))
+            })
+            .when(keep.contains(&"redo"), |d| {
+                d.child(measured(
+                    "redo",
+                    pane::act(t, "redo", "Redo")
+                        .debug_selector(move || {
+                            if busy {
+                                "redo-busy".into()
+                            } else {
+                                "redo".into()
+                            }
+                        })
+                        .on_click(cx.listener(|p, _, _, cx| p.undo(true, cx))),
+                ))
+            })
+            .when(keep.contains(&"relay-flow"), |d| {
+                d.child(measured(
+                    "relay-flow",
+                    pane::act(t, "relay-flow", flow_label)
+                        .debug_selector(|| "relay-flow".into())
+                        .tooltip(kit::tip(
+                            "What it is for, who changed what, and the comments",
+                        ))
+                        .on_click(cx.listener(move |p, _, _, cx| p.toggle_flow(flow_shown, cx))),
+                ))
+            });
         pane::head(t)
+            .relative()
+            .child(record(room.clone(), |m, w| changed(&mut m.width, w)))
             .child(
                 self.relay_title(t, title)
                     .child(div().debug_selector(move || {
@@ -256,72 +422,7 @@ impl RelaysPage {
                     })),
             )
             .child(
-                div()
-                    .debug_selector(move || {
-                        if ready {
-                            "relay-run-ready".into()
-                        } else {
-                            "relay-run-quiet".into()
-                        }
-                    })
-                    .child(start),
-            )
-            .when(relay.input_cards.is_empty(), |d| {
-                d.child(add("new-input", "Add input", board::Kind::Input))
-            })
-            .child(add("new-step", "Add step", board::Kind::Step))
-            // Undo and Redo only when there is something to undo or redo.
-            .when(self.history.can_undo(), |d| {
-                d.child(
-                    pane::act(t, "undo", "Undo")
-                        .debug_selector(move || {
-                            if busy {
-                                "undo-busy".into()
-                            } else {
-                                "undo".into()
-                            }
-                        })
-                        .on_click(cx.listener(|p, _, _, cx| p.undo(false, cx))),
-                )
-            })
-            .when(self.history.can_redo(), |d| {
-                d.child(
-                    pane::act(t, "redo", "Redo")
-                        .debug_selector(move || {
-                            if busy {
-                                "redo-busy".into()
-                            } else {
-                                "redo".into()
-                            }
-                        })
-                        .on_click(cx.listener(|p, _, _, cx| p.undo(true, cx))),
-                )
-            })
-            .child(
-                pane::act(
-                    t,
-                    "relay-flow",
-                    if flow_shown {
-                        "Hide activity"
-                    } else {
-                        "Activity"
-                    },
-                )
-                .debug_selector(|| "relay-flow".into())
-                .tooltip(kit::tip(
-                    "What it is for, who changed what, and the comments",
-                ))
-                .on_click(cx.listener(move |p, _, _, cx| {
-                    p.flow_open = Some(!flow_shown);
-                    p.canvas.room_changed();
-                    // A step open in the editor gives way to Flow.
-                    if !flow_shown && p.unsaved(cx).is_none() {
-                        p.editor = None;
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
+                actions.child(
                 // Gates, limits, ends and comments on the relay are rarer than
                 // steps; renaming and deleting rarer still.
                 pane::act(t, "relay-more", "…")
@@ -337,11 +438,35 @@ impl RelaysPage {
                                 let _ = page.update(cx, |p, cx| p.add_card(kind, cx));
                             })
                         };
-                        let mut rows = vec![
+                        // First what the head had no room for, as it says it.
+                        let mut rows: Vec<MenuRow> = folded
+                            .iter()
+                            .map(|id| {
+                                let page = page.clone();
+                                let label = match *id {
+                                    "new-input" => "Add input",
+                                    "new-step" => "Add step",
+                                    "undo" => "Undo",
+                                    "redo" => "Redo",
+                                    _ => flow_label,
+                                };
+                                let id = *id;
+                                MenuRow::new(label, move |_, cx| {
+                                    let _ = page.update(cx, |p, cx| match id {
+                                        "new-input" => p.add_card(board::Kind::Input, cx),
+                                        "new-step" => p.add_card(board::Kind::Step, cx),
+                                        "undo" => p.undo(false, cx),
+                                        "redo" => p.undo(true, cx),
+                                        _ => p.toggle_flow(flow_shown, cx),
+                                    });
+                                })
+                            })
+                            .collect();
+                        rows.extend([
                             add("Add gate", board::Kind::Gate),
                             add("Add limit", board::Kind::Limit),
                             add("Add end", board::Kind::End),
-                        ];
+                        ]);
                         let arrange = page.clone();
                         rows.push(MenuRow::new("Arrange", move |_, cx| {
                             let _ = arrange.update(cx, |p, cx| p.arrange(cx));
@@ -390,7 +515,19 @@ impl RelaysPage {
                         }));
                         p.host.menu(rows, e.position(), cx);
                     })),
+                ),
             )
+    }
+
+    /// Shows Activity beside the board, or hides it.
+    fn toggle_flow(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.flow_open = Some(!shown);
+        self.canvas.room_changed();
+        // A step open in the editor gives way to Flow.
+        if !shown && self.unsaved(cx).is_none() {
+            self.editor = None;
+        }
+        cx.notify();
     }
 
     /// One step as read: its number and name, who does it, its brief, and
