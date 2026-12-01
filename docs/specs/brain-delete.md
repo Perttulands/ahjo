@@ -25,7 +25,7 @@ them is right:
   the node entirely, and the corpus on this machine would then diverge
   from its remote. In the ahjo-2gs attempt Grok's GitHub connector could
   not see the private repository at all.
-- **`handoff_launch`** to a local agent that runs `git rm` and
+- **`session_launch`** with a brief to a local agent that runs `git rm` and
   `brain commit` works (it is how ahjo-2gs was cleaned up), but it spends
   a whole agent session on a single commit.
 

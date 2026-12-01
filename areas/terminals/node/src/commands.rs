@@ -18,7 +18,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::launch::Launch;
 use crate::launcher::Launcher;
-use crate::{handoff, hub::Hub};
+use crate::{agent, hub::Hub};
 use ahjo_term::control::PaneId;
 use ahjo_term::engine::SessionInfo;
 use ahjo_term::search::{self, Target};
@@ -74,7 +74,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
         command(ctx, "session_list", Effect::Reads, list_sessions),
         command(ctx, "session_read", Effect::Reads, read),
         command(ctx, "session_send", Effect::Writes, send_text),
-        command(ctx, "session_launch", Effect::Writes, launch_agent),
+        command(ctx, "session_launch", Effect::Writes, agent::launch),
         command(ctx, "session_copy", Effect::Writes, copy),
         command(ctx, "session_search", Effect::Reads, search),
         command(ctx, "session_send_keys", Effect::Writes, keys),
@@ -82,10 +82,9 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
         command(ctx, "session_delete", Effect::Destroys, kill),
         command(ctx, "session_edit_mouse", Effect::Sets, mouse),
         command(ctx, "session_mark_seen", Effect::Sets, seen),
-        command(ctx, "project_search", Effect::Reads, handoff::find_project),
-        command(ctx, "handoff_launch", Effect::Writes, handoff::start),
-        command(ctx, "handoff_show", Effect::Reads, handoff::status),
-        command(ctx, "handoff_reply", Effect::Writes, handoff::reply),
+        command(ctx, "session_show", Effect::Reads, agent::show),
+        command(ctx, "session_reply", Effect::Writes, agent::reply),
+        command(ctx, "project_search", Effect::Reads, agent::find_project),
     ]
 }
 
@@ -221,6 +220,7 @@ async fn copy(ctx: Arc<Ctx>, args: SessionCopy) -> Result<SessionLaunched> {
         node: ctx.node.clone(),
         session,
         warning,
+        brief: None,
     })
 }
 
@@ -246,7 +246,7 @@ async fn session_summary(
     info: SessionInfo,
     report: Option<crate::agent_events::Event>,
 ) -> SessionSummary {
-    let (harness, state) = handoff::session_state(ctx, &info).await;
+    let (harness, state) = agent::session_state(ctx, &info).await;
     let panes = info
         .panes
         .iter()
@@ -276,7 +276,7 @@ async fn session_summary(
         state,
         panes,
         report: report.map(|event| SessionReport {
-            report: handoff::report_summary(&event),
+            report: agent::report_summary(&event),
             seen: event.seen,
         }),
     }
@@ -345,35 +345,6 @@ async fn send_text(ctx: Arc<Ctx>, args: SessionSend) -> Result<SessionSent> {
         session: session.id,
         pane,
         sent: true,
-    })
-}
-
-async fn launch_agent(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunched> {
-    let launcher = ctx.launcher.get();
-    let size = match (args.cols, args.rows) {
-        (None, None) => None,
-        (Some(cols), Some(rows)) => Some((cols.get(), rows.get())),
-        _ => bail!("cols and rows must be supplied together"),
-    };
-    let configured = launcher.harness(&args.harness);
-    let flags = args
-        .flags
-        .unwrap_or_else(|| configured.map(|h| h.flags.clone()).unwrap_or_default());
-    let launch = Launch {
-        harness: configured.map_or(args.harness, |h| h.id.clone()),
-        // The launcher resolves ~ and checks the folder, as for the app.
-        folder: args.folder,
-        name: args.name,
-        flags,
-        user: args.user.unwrap_or_default(),
-        install_completion_hooks: args.install_completion_hooks.unwrap_or_default(),
-        size,
-    };
-    let (session, warning) = ctx.hub.launch(&launcher, &launch).await?;
-    Ok(SessionLaunched {
-        node: ctx.node.clone(),
-        session,
-        warning,
     })
 }
 

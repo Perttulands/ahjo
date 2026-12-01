@@ -1,15 +1,14 @@
-//! Handing work to a coding agent in a session of its own, from a
-//! conversation elsewhere (ChatGPT through the node's MCP, or another
-//! agent through `ahjo`): find the project, start the agent with a brief,
-//! follow it, answer it. Built from what the session commands use: the
-//! launcher's project walk and harnesses, a launch with notices on, the
-//! send that waits for a fresh pane to be ready, the screen's waiting
-//! question and the agents' reports.
+//! The agent in a session: start one with a brief, see where it is, answer
+//! it, from a conversation elsewhere (ChatGPT through the node's MCP, or
+//! another agent through `ahjo`). Built from what the other session
+//! commands use: the launcher's project walk and harnesses, a launch with
+//! notices on, the send that waits for a fresh pane to be ready, the
+//! screen's waiting question and the agents' reports.
 //!
-//! Nothing runs between calls. `handoff launch` and `handoff reply` wait a
-//! bounded time to see the agent take what they sent, and `handoff show`
-//! waits only when asked, at most [`MAX_WAIT`]: each well under the 120 s a
-//! ChatGPT tunnel request may take.
+//! Nothing runs between calls. `session launch` with a brief and `session
+//! reply` wait a bounded time to see the agent take what they sent, and
+//! `session show` waits only when asked, at most [`MAX_WAIT`]: each well
+//! under the 120 s a ChatGPT tunnel request may take.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +20,7 @@ use ahjo_term::waiting::harness::{self, Harness};
 use ahjo_terminals_contract::session_copy::next_name;
 use ahjo_terminals_contract::{
     MAX_SEND,
-    commands::{HandoffState as State, *},
+    commands::{AgentState as State, *},
 };
 use anyhow::{Context, Result, bail};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -31,13 +30,13 @@ use crate::commands::{Ctx, find, target, visible};
 use crate::launch::{Launch, SHELL, check_name};
 use crate::projects;
 
-/// How long `handoff launch` waits in all for the agent to take its brief.
+/// How long `session launch` with a brief waits in all for the agent to take its brief.
 const START_WAIT: Duration = Duration::from_secs(60);
 
-/// The longest `handoff show` waits while the agent works.
+/// The longest `session show` waits while the agent works.
 const MAX_WAIT: u64 = 90;
 
-/// How long `handoff reply` waits to see the agent take the reply.
+/// How long `session reply` waits to see the agent take the reply.
 const REPLY_WAIT: Duration = Duration::from_secs(20);
 
 /// How many lines of the screen a status shows, from the bottom.
@@ -46,19 +45,20 @@ const TAIL: usize = 40;
 /// The most projects `project search` lists.
 const FOUND: usize = 12;
 
-/// A handoff's waits that a test may want shorter than a person needs.
+/// The waits of following an agent that a test may want shorter than a
+/// person needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HandoffTimings {
+pub struct AgentTimings {
     /// How long a question must stay on a starting agent's screen before
-    /// `handoff launch` stops waiting to send the brief and says so.
+    /// `session launch` stops waiting to send the brief and says so.
     pub asks_for: Duration,
     /// How often a wait looks again, besides when the sessions change.
     pub look_every: Duration,
 }
 
-impl Default for HandoffTimings {
-    fn default() -> HandoffTimings {
-        HandoffTimings {
+impl Default for AgentTimings {
+    fn default() -> AgentTimings {
+        AgentTimings {
             asks_for: Duration::from_millis(1500),
             look_every: Duration::from_millis(500),
         }
@@ -140,7 +140,7 @@ fn session_harness(info: &SessionInfo) -> Option<Harness> {
 }
 
 /// The active pane's harness and state, using the same screen recognition
-/// as a handoff. Wait for the screen of a recognized harness on a cold node.
+/// as session show. Wait for the screen of a recognized harness on a cold node.
 pub(crate) async fn session_state(ctx: &Ctx, info: &SessionInfo) -> (SessionHarness, SessionState) {
     let kind = session_harness(info);
     let pane = if kind.is_some() || !info.waiting.is_empty() {
@@ -212,7 +212,7 @@ fn last_output(info: &SessionInfo) -> Option<u64> {
 /// Waits for the next change to the sessions or the next look, whichever
 /// is first.
 async fn next_look(ctx: &Ctx, changed: &mut tokio::sync::watch::Receiver<u64>) {
-    let _ = timeout(ctx.timings.handoff.look_every, changed.changed()).await;
+    let _ = timeout(ctx.timings.agent.look_every, changed.changed()).await;
 }
 
 /// The newest `lines` lines of a screen.
@@ -221,8 +221,8 @@ fn tail(screen: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-pub(crate) fn report_summary(event: &Event) -> HandoffReport {
-    HandoffReport {
+pub(crate) fn report_summary(event: &Event) -> Report {
+    Report {
         kind: match event.kind {
             Kind::Finished => ReportKind::Finished,
             Kind::NeedsInput => ReportKind::NeedsInput,
@@ -232,9 +232,9 @@ pub(crate) fn report_summary(event: &Event) -> HandoffReport {
     }
 }
 
-/// The details shared by each handoff answer about a session it observed.
-fn detail(info: &SessionInfo, look: &Look, lines: usize) -> HandoffDetail {
-    HandoffDetail {
+/// The details shared by each answer about a session's agent.
+fn detail(info: &SessionInfo, look: &Look, lines: usize) -> AgentDetail {
+    AgentDetail {
         name: info.name.clone(),
         question: look.question.clone(),
         report: look.report.as_ref().map(report_summary),
@@ -308,8 +308,8 @@ async fn folder(ctx: &Ctx, project: &str) -> Result<String> {
 }
 
 /// A session name from a folder's: its letters, digits, `_` and `-`, free
-/// on the node's own server, numbered if taken.
-fn session_name(ctx: &Ctx, folder: &str) -> String {
+/// on `user`'s server (none: the node's own), numbered if taken.
+fn session_name(ctx: &Ctx, folder: &str, user: Option<&str>) -> String {
     let base: String = folder
         .trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
@@ -333,7 +333,7 @@ fn session_name(ctx: &Ctx, folder: &str) -> String {
     let sessions = ctx.hub.sessions();
     let taken: Vec<&str> = sessions
         .iter()
-        .filter(|s| s.user.is_none())
+        .filter(|s| s.user.as_deref() == user)
         .map(|s| s.name.as_str())
         .collect();
     if taken.contains(&base.as_str()) {
@@ -343,50 +343,75 @@ fn session_name(ctx: &Ctx, folder: &str) -> String {
     }
 }
 
-/// `handoff launch`: a coding agent in a session of its own, in the
-/// project's folder, given the brief as its first message.
-pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted> {
+/// `session launch`: a session running a harness in a folder; with a
+/// brief, a coding agent with notices on, given the brief as its first
+/// message once it is ready, and followed until it has taken it.
+pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunched> {
     let begun = Instant::now();
     let deadline = begun + START_WAIT;
-    let brief = args.brief.trim();
-    if brief.is_empty() {
-        bail!("brief is empty: say what the agent is to do");
-    }
-    let brief = match args.issue.as_deref() {
-        Some(issue) => format!("{brief}\n\nYour issue: {}", issue.trim()),
-        None => brief.to_owned(),
+    let brief = match (args.brief.as_deref().map(str::trim), &args.issue) {
+        (None, None) => None,
+        (None, Some(_)) => bail!("an issue goes with a brief: say what the agent is to do"),
+        (Some(""), _) => bail!("brief is empty: say what the agent is to do"),
+        (Some(brief), None) => Some(brief.to_owned()),
+        (Some(brief), Some(issue)) => Some(format!("{brief}\n\nYour issue: {}", issue.trim())),
     };
-    if brief.len() > MAX_SEND {
+    if brief.as_ref().is_some_and(|brief| brief.len() > MAX_SEND) {
         bail!("the brief is longer than {MAX_SEND} bytes");
     }
+    let size = match (args.cols, args.rows) {
+        (None, None) => None,
+        (Some(cols), Some(rows)) => Some((cols.get(), rows.get())),
+        _ => bail!("cols and rows must be supplied together"),
+    };
     let launcher = ctx.launcher.get();
     let agents: Vec<&crate::launch::Harness> = launcher
         .harnesses
         .iter()
         .filter(|h| h.id != SHELL)
         .collect();
-    let harness = match args.harness.as_deref() {
-        Some(id) => launcher
-            .harness(id)
-            .filter(|h| h.id != SHELL)
-            .with_context(|| harness_choice(id, &agents))?,
-        None => *agents
-            .first()
-            .context("the launcher has no agent harness; add one to launch.conf")?,
+    let named = args.harness.as_deref().map(str::trim);
+    let harness = match named {
+        Some(id) => launcher.harness(id),
+        None => Some(*agents.first().context(
+            "the launcher has no agent harness; add one to launch.conf, or name a harness",
+        )?),
     };
-    let folder = folder(&ctx, &args.project).await?;
-    let name = args.name.unwrap_or_else(|| session_name(&ctx, &folder));
+    // A brief is for an agent, which only a configured harness is known to be.
+    let agent = match (&brief, harness) {
+        (None, _) => None,
+        (Some(_), Some(harness)) if harness.id != SHELL => Some(harness),
+        (Some(_), _) => bail!("{}", harness_choice(named.unwrap_or_default(), &agents)),
+    };
+    let folder = folder(&ctx, &args.folder).await?;
+    let user = args.user.unwrap_or_default();
+    let name = match args.name {
+        Some(name) => name,
+        None => session_name(&ctx, &folder, Some(user.as_str()).filter(|u| !u.is_empty())),
+    };
     check_name(&name)?;
     let launch = Launch {
-        harness: harness.id.clone(),
+        // A harness the launcher does not know goes to it as given, so its
+        // error lists the harnesses it has.
+        harness: harness.map_or_else(|| named.unwrap_or_default().to_owned(), |h| h.id.clone()),
         folder: folder.clone(),
         name,
-        flags: harness.flags.clone(),
-        user: String::new(),
-        install_completion_hooks: true,
-        size: None,
+        flags: args
+            .flags
+            .unwrap_or_else(|| harness.map(|h| h.flags.clone()).unwrap_or_default()),
+        user,
+        install_completion_hooks: args.install_completion_hooks.unwrap_or(brief.is_some()),
+        size,
     };
     let (session, warning) = ctx.hub.launch(&launcher, &launch).await?;
+    let (Some(brief), Some(harness)) = (brief, agent) else {
+        return Ok(SessionLaunched {
+            node: ctx.node.clone(),
+            session,
+            warning,
+            brief: None,
+        });
+    };
     let info = find(&ctx, &session)?;
     let pane = ctx.hub.active_pane(&session).await?;
     // A launcher line may start the harness through another command
@@ -417,7 +442,7 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
                 let now = look(&ctx, &session, pane, kind);
                 match (now.state, asked_since) {
                     (State::Gone, _) => break Err("the session ended before it took the brief".into()),
-                    (State::NeedsInput, Some(since)) if since.elapsed() >= ctx.timings.handoff.asks_for => {
+                    (State::NeedsInput, Some(since)) if since.elapsed() >= ctx.timings.agent.asks_for => {
                         break Err("the agent asks something before it can take the brief".into());
                     }
                     (State::NeedsInput, None) => asked_since = Some(Instant::now()),
@@ -440,8 +465,8 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
         }
     }
     let follow = format!(
-        "Follow it with handoff_show (session {}, wait up to {MAX_WAIT} seconds while it works) \
-         and answer it with handoff_reply; from a shell, ahjo handoff show {} --wait 60.",
+        "Follow it with session_show (session {}, wait up to {MAX_WAIT} seconds while it works) \
+         and answer it with session_reply; from a shell, ahjo session show {} --wait 60.",
         info.name, info.name
     );
     let said = match (&sent, &now.state) {
@@ -460,46 +485,48 @@ pub async fn start(ctx: Arc<Ctx>, args: HandoffLaunch) -> Result<HandoffStarted>
         ),
         (Err(why), _) => format!(
             "Opened {} in Swarm, but the brief was not sent: {why}.{} Send the brief with \
-             handoff_reply once it is answered.",
+             session_reply once it is answered.",
             info.name,
             match &now.question {
                 Some(question) => format!(
-                    " It asks: {question:?}; answer with handoff_reply and the option's number."
+                    " It asks: {question:?}; answer with session_reply and the option's number."
                 ),
                 None => String::new(),
             }
         ),
     };
-    Ok(HandoffStarted {
+    Ok(SessionLaunched {
         node: ctx.node.clone(),
-        detail: detail(&info, &now, TAIL),
-        session: info.id,
-        state: now.state,
-        folder,
-        harness: harness.id.clone(),
+        session: info.id.clone(),
         warning,
-        brief_sent: sent.is_ok(),
-        say: said,
-        follow,
+        brief: Some(BriefTaken {
+            state: now.state,
+            detail: detail(&info, &now, TAIL),
+            folder,
+            harness: harness.id.clone(),
+            brief_sent: sent.is_ok(),
+            say: said,
+            follow,
+        }),
     })
 }
 
 fn harness_choice(id: &str, agents: &[&crate::launch::Harness]) -> String {
     let ids: Vec<&str> = agents.iter().map(|h| h.id.as_str()).collect();
     format!(
-        "no agent harness {id:?}; the launcher has {}",
+        "a brief is for an agent, and {id:?} is no agent harness; the launcher has {}",
         ids.join(", ")
     )
 }
 
-/// `handoff show`: where the agent is; with `wait`, once it stops
+/// `session show`: where the agent is; with `wait`, once it stops
 /// working or the wait ends.
-pub async fn status(ctx: Arc<Ctx>, args: HandoffShow) -> Result<HandoffStatusResult> {
+pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
     let wait = args.wait.unwrap_or_default().min(MAX_WAIT);
     let lines = args.lines.map_or(TAIL, |lines| lines.get());
     let wanted = args.session;
     let Ok(info) = find(&ctx, &wanted) else {
-        return Ok(HandoffStatusResult {
+        return Ok(SessionShown {
             node: ctx.node.clone(),
             say: Some(format!(
                 "no session {wanted} on this node: it has ended, or never was; session_list shows those there are"
@@ -524,7 +551,7 @@ pub async fn status(ctx: Arc<Ctx>, args: HandoffShow) -> Result<HandoffStatusRes
         }
         now = look(&ctx, &info.id, pane, None);
     }
-    Ok(HandoffStatusResult {
+    Ok(SessionShown {
         node: ctx.node.clone(),
         detail: Some(detail(&info, &now, lines)),
         session: info.id,
@@ -534,9 +561,9 @@ pub async fn status(ctx: Arc<Ctx>, args: HandoffShow) -> Result<HandoffStatusRes
     })
 }
 
-/// `handoff reply`: the text typed into the agent and submitted, or, while
+/// `session reply`: the text typed into the agent and submitted, or, while
 /// its screen asks with a menu, the option's key pressed.
-pub async fn reply(ctx: Arc<Ctx>, args: HandoffReply) -> Result<HandoffReplied> {
+pub async fn reply(ctx: Arc<Ctx>, args: SessionReply) -> Result<SessionReplied> {
     let text = args.text;
     if text.trim().is_empty() {
         bail!("text is empty");
@@ -563,7 +590,7 @@ pub async fn reply(ctx: Arc<Ctx>, args: HandoffReply) -> Result<HandoffReplied> 
             } else if !(key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric())) {
                 bail!(
                     "{} asks {question:?} and waits on its menu: reply with the number of an \
-                     option, as handoff_show shows the screen",
+                     option, as session_show shows the screen",
                     info.name
                 );
             } else {
@@ -589,10 +616,10 @@ pub async fn reply(ctx: Arc<Ctx>, args: HandoffReply) -> Result<HandoffReplied> 
     }
     // A moment more for a menu's answer to be drawn over.
     if pressed && now.state == State::NeedsInput {
-        sleep(ctx.timings.handoff.look_every).await;
+        sleep(ctx.timings.agent.look_every).await;
         now = look(&ctx, &info.id, pane, None);
     }
-    Ok(HandoffReplied {
+    Ok(SessionReplied {
         node: ctx.node.clone(),
         detail: detail(&info, &now, TAIL),
         session: info.id,

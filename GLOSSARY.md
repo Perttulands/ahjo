@@ -54,8 +54,11 @@ The program an agent runs in, such as Claude Code, Codex, Grok Build or
 Antigravity, and the files in a folder that shape it.
 
 **Session**:
-A tmux session. During a run, a seat's agent works in one.
-_Avoid_: session stem
+A tmux session. During a run, a seat's agent works in one. `session launch`
+starts one, with a brief when an agent is to work in it; `session show` says
+where the agent in any session is, and `session reply` answers it.
+_Avoid_: session stem, handoff (for launching or following an agent; a handoff
+is a note on an issue)
 
 **Node**:
 A machine running Ahjo. Nothing else is called a node.

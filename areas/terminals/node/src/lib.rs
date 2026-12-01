@@ -15,12 +15,12 @@
 
 #[cfg(all(test, unix))]
 mod against_tmux;
+mod agent;
 mod agent_events;
 mod channel;
 mod commands;
 mod flags;
 mod frames;
-mod handoff;
 mod hub;
 mod launch;
 mod launcher;
@@ -38,10 +38,10 @@ use anyhow::{Context, Result, bail};
 use axum::Router;
 use serde::Deserialize;
 
+pub use agent::AgentTimings;
 use agent_events::hooks::{self, Hooks};
 pub use ahjo_term::engine::EngineTimings;
 use commands::Ctx;
-pub use handoff::HandoffTimings;
 use hub::{Hub, Server};
 use launcher::Launcher;
 
@@ -68,10 +68,9 @@ pub const LISTING: Listing = Listing {
         "session_delete",
         "session_edit_mouse",
         "session_mark_seen",
+        "session_show",
+        "session_reply",
         "project_search",
-        "handoff_launch",
-        "handoff_show",
-        "handoff_reply",
     ],
     build,
 };
@@ -101,7 +100,7 @@ struct Terminals {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timings {
     pub engine: EngineTimings,
-    pub handoff: HandoffTimings,
+    pub agent: AgentTimings,
 }
 
 /// Builds the area from `[terminals]`, and provides the node's

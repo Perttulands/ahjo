@@ -200,7 +200,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - The command line reads `/mcp`, so it sees every command in one request.
 - **Tool sets.** A binary may name tool sets, as `ahjo` does in `TOOL_SETS`.
   Each set is an MCP server at `/mcp/<set>`. It holds chosen commands from any
-  area, shaped for one client. For example, `chatgpt` holds the handoff, issue, image
+  area, shaped for one client. For example, `chatgpt` holds the agent session, issue, image
   and host tools. A set may also add three tools that exist only in tool sets:
   - `swarm_search` finds any other command by words.
   - `swarm_read` runs a command that reads. It never needs confirming.

@@ -18,10 +18,6 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 `ahjo file copy`, `ahjo file delete`, `ahjo file diff`, `ahjo file list`, `ahjo file search-paths`, `ahjo file create-folder`, `ahjo file move`, `ahjo file read`, `ahjo file list-recent`, `ahjo file resume`, `ahjo file search`, `ahjo file stat`, `ahjo file list-changes`, `ahjo file show-transfer`, `ahjo file write`, `ahjo file list-images`, `ahjo file read-image`.
 
-## handoff
-
-`ahjo handoff reply`, `ahjo handoff launch`, `ahjo handoff show`.
-
 ## harness
 
 `ahjo harness create-hook`, `ahjo harness delete-hook`, `ahjo harness edit-hook`, `ahjo harness switch-hook`, `ahjo harness link`, `ahjo harness read`, `ahjo harness edit-setting`, `ahjo harness show-shape`, `ahjo harness show`, `ahjo harness sync`, `ahjo harness write`.
@@ -56,7 +52,7 @@ These are the commands advertised by the enabled areas. Run `ahjo <noun> <verb> 
 
 ## session
 
-`ahjo session copy`, `ahjo session list-folders`, `ahjo session send-keys`, `ahjo session delete`, `ahjo session launch`, `ahjo session list-launch-flags`, `ahjo session list`, `ahjo session edit-mouse`, `ahjo session read`, `ahjo session edit`, `ahjo session search`, `ahjo session mark-seen`, `ahjo session send`, `ahjo session list-windows`.
+`ahjo session copy`, `ahjo session list-folders`, `ahjo session send-keys`, `ahjo session delete`, `ahjo session launch`, `ahjo session list-launch-flags`, `ahjo session list`, `ahjo session edit-mouse`, `ahjo session read`, `ahjo session reply`, `ahjo session edit`, `ahjo session search`, `ahjo session mark-seen`, `ahjo session send`, `ahjo session show`, `ahjo session list-windows`.
 
 ## view
 

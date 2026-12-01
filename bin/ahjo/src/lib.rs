@@ -23,16 +23,16 @@ pub const AREAS: &[Listing] = &[
 /// `/mcp/<name>`.
 pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, ASSISTANT];
 
-/// ChatGPT's: handing work to a coding agent and following it, the issues and the host, the images agents leave (screenshots, renders), and the rest of Swarm through `swarm_search`.
+/// ChatGPT's: launching a coding agent with a brief and following it, the issues and the host, the images agents leave (screenshots, renders), and the rest of Swarm through `swarm_search`.
 /// The brain is left to Context Citadel's own connector, so ChatGPT has one
 /// brain interface, not two.
 pub const CHATGPT: ToolSet = ToolSet {
     name: "chatgpt",
     tools: &[
         "project_search",
-        "handoff_launch",
-        "handoff_show",
-        "handoff_reply",
+        "session_launch",
+        "session_show",
+        "session_reply",
         "session_list",
         "issue_list",
         "issue_search",
@@ -47,12 +47,12 @@ pub const CHATGPT: ToolSet = ToolSet {
     ],
     instructions: "Ahjo Swarm runs coding agents (Codex, Claude Code) in terminal sessions \
         and handles Beads and GitHub issues, missions and services. \
-        To hand work to an agent: project_search, then handoff_launch with a brief that stands \
-        on its own; follow with handoff_show (wait long-polls) and answer with \
-        handoff_reply. The company brain is the Context Citadel app, not this one. \
+        To hand work to an agent: project_search, then session_launch with a brief that stands \
+        on its own; follow with session_show (wait long-polls) and answer with \
+        session_reply. The company brain is the Context Citadel app, not this one. \
         swarm_search finds any other Swarm command; run it with swarm_read if it only \
         reads, swarm_run if it changes something.\n\n\
-        Every tool runs on the user's machine as the user. A handoff session shows in the \
+        Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
         To see a screenshot or render an agent made, file_list_images in the folder it \
@@ -66,9 +66,9 @@ pub const ASSISTANT: ToolSet = ToolSet {
     name: "assistant",
     tools: &[
         "project_search",
-        "handoff_launch",
-        "handoff_show",
-        "handoff_reply",
+        "session_launch",
+        "session_show",
+        "session_reply",
         "session_list",
         "issue_list",
         "issue_search",
@@ -88,11 +88,11 @@ pub const ASSISTANT: ToolSet = ToolSet {
     ],
     instructions: "Ahjo Swarm runs coding agents (Claude Code, Grok Build, Codex) in terminal \
         sessions, handles Beads and GitHub issues, missions and services, and holds the \
-        company brain. To hand work to an agent: project_search, then handoff_launch with a \
-        brief that stands on its own; follow with handoff_show (wait long-polls) and answer \
-        with handoff_reply. swarm_search finds any other Swarm command; run it with \
+        company brain. To hand work to an agent: project_search, then session_launch with a \
+        brief that stands on its own; follow with session_show (wait long-polls) and answer \
+        with session_reply. swarm_search finds any other Swarm command; run it with \
         swarm_read if it only reads, swarm_run if it changes something.\n\n\
-        Every tool runs on the user's machine as the user. A handoff session shows in the \
+        Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
         brain_search and brain_read find what we already know; brain_write saves a page. \

@@ -163,10 +163,9 @@ async fn speaks_the_mcp_lifecycle_and_offers_every_session_tool() {
             "session_delete",
             "session_edit_mouse",
             "session_mark_seen",
+            "session_show",
+            "session_reply",
             "project_search",
-            "handoff_launch",
-            "handoff_show",
-            "handoff_reply",
         ]
     );
     // `node` is taken by every tool but listed by none: an MCP client names
@@ -811,7 +810,16 @@ async fn launches_an_agent_in_any_folder() {
     ] {
         let folder = node.folder.to_str().unwrap();
         let url = node.node.url();
-        let mut args = vec!["launch", "shell", folder, name, "--node", &url];
+        let mut args = vec![
+            "launch",
+            folder,
+            "--harness",
+            "shell",
+            "--name",
+            name,
+            "--node",
+            &url,
+        ];
         args.extend(dimensions);
         let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
         assert_eq!(
@@ -952,8 +960,10 @@ async fn cli_manages_and_reads_a_session_on_the_test_node() {
     };
     run(vec![
         "launch".into(),
-        "shell".into(),
         node.folder.to_string_lossy().into_owned(),
+        "--harness".into(),
+        "shell".into(),
+        "--name".into(),
         "cli-journey".into(),
     ])
     .await;
@@ -1035,8 +1045,10 @@ async fn cli_launches_on_the_offered_users_scratch_server() {
     let url = node.url();
     let args = [
         "launch",
-        "shell",
         "/tmp",
+        "--harness",
+        "shell",
+        "--name",
         "other-cli",
         "--user",
         &user,

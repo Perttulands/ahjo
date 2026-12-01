@@ -1,6 +1,6 @@
-//! A handoff end to end, as ChatGPT drives it over MCP: find the project,
-//! start an agent on it with a brief, follow it with the long poll, answer
-//! its menu and send it more. The agent is a stand-in script; a real
+//! An agent given work end to end, as ChatGPT drives it over MCP: find the
+//! project, launch an agent on it with a brief, follow it with the long
+//! poll, answer its menu and send it more. The agent is a stand-in script; a real
 //! Claude Code or Codex needs a sign-in. Linux and macOS only; skips
 //! without tmux unless `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
@@ -53,7 +53,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
         engine: ahjo_terminals::EngineTimings {
             active_for: Duration::from_secs(1),
         },
-        handoff: ahjo_terminals::HandoffTimings {
+        agent: ahjo_terminals::AgentTimings {
             asks_for: Duration::from_millis(500),
             look_every: Duration::from_millis(100),
         },
@@ -61,14 +61,14 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
     ahjo_terminals::build_timed(setup, timings)
 }
 
-struct Handoff {
+struct Agents {
     node: Node,
     projects: PathBuf,
     tmux: Server,
 }
 
-impl Handoff {
-    async fn start(name: &str) -> Option<Handoff> {
+impl Agents {
+    async fn start(name: &str) -> Option<Agents> {
         let tmux = Server::start_in(name)?;
         let dir = tmux.dir().canonicalize().unwrap();
         let projects = dir.join("projects");
@@ -94,7 +94,7 @@ impl Handoff {
             launch
         );
         let node = Node::start(&[TERMINALS], &config).await.unwrap();
-        Some(Handoff {
+        Some(Agents {
             node,
             projects,
             tmux,
@@ -119,7 +119,7 @@ fn screen(answer: &Value) -> &str {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
-    let Some(h) = Handoff::start("handoff").await else {
+    let Some(h) = Agents::start("agent-brief").await else {
         return;
     };
 
@@ -158,8 +158,8 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
     // A fragment two projects answer as well is refused, naming both.
     let tied = h
         .call(
-            "handoff_launch",
-            json!({ "project": "kor", "brief": "Fix the build." }),
+            "session_launch",
+            json!({ "folder": "kor", "brief": "Fix the build." }),
         )
         .await
         .unwrap_err();
@@ -168,11 +168,29 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
         "{tied}"
     );
 
+    // A brief is for an agent: a shell is not given one, nor an issue alone.
+    let shell = h
+        .call(
+            "session_launch",
+            json!({ "folder": "korpi", "brief": "Fix the build.", "harness": "shell" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(shell.contains("no agent harness"), "{shell}");
+    let issue = h
+        .call(
+            "session_launch",
+            json!({ "folder": "korpi", "issue": "korpi-7" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(issue.contains("goes with a brief"), "{issue}");
+
     // The agent starts in the project, takes the brief and works on it.
     let started = h
         .call(
-            "handoff_launch",
-            json!({ "project": "korpi", "brief": "Fix the build.", "issue": "korpi-7" }),
+            "session_launch",
+            json!({ "folder": "korpi", "brief": "Fix the build.", "issue": "korpi-7" }),
         )
         .await
         .unwrap();
@@ -196,7 +214,7 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
     // The long poll answers once the agent stops working, not at its end.
     let begun = Instant::now();
     let done = h
-        .call("handoff_show", json!({ "session": "korpi", "wait": 60 }))
+        .call("session_show", json!({ "session": "korpi", "wait": 60 }))
         .await
         .unwrap();
     assert_eq!(done["state"], "idle", "{done}");
@@ -207,7 +225,7 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
     assert!(begun.elapsed() < Duration::from_secs(30), "{done}");
     let quick = Instant::now();
     let again = h
-        .call("handoff_show", json!({ "session": "korpi", "wait": 60 }))
+        .call("session_show", json!({ "session": "korpi", "wait": 60 }))
         .await
         .unwrap();
     assert_eq!(again["state"], "idle");
@@ -219,14 +237,14 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
     // A follow-up that brings a menu: the poll stops at the question.
     let replied = h
         .call(
-            "handoff_reply",
+            "session_reply",
             json!({ "session": "korpi", "text": "show me the menu" }),
         )
         .await
         .unwrap();
     assert_eq!(replied["sent"], "text");
     let asked = h
-        .call("handoff_show", json!({ "session": "korpi", "wait": 30 }))
+        .call("session_show", json!({ "session": "korpi", "wait": 30 }))
         .await
         .unwrap();
     assert_eq!(asked["state"], "needs-input", "{asked}");
@@ -235,29 +253,29 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
     // A menu takes an option's number, not words.
     let words = h
         .call(
-            "handoff_reply",
+            "session_reply",
             json!({ "session": "korpi", "text": "yes, go on" }),
         )
         .await
         .unwrap_err();
     assert!(words.contains("number of an option"), "{words}");
     let picked = h
-        .call("handoff_reply", json!({ "session": "korpi", "text": "1" }))
+        .call("session_reply", json!({ "session": "korpi", "text": "1" }))
         .await
         .unwrap();
     assert_eq!(picked["sent"], "key");
     let after = h
-        .call("handoff_show", json!({ "session": "korpi", "wait": 30 }))
+        .call("session_show", json!({ "session": "korpi", "wait": 30 }))
         .await
         .unwrap();
     assert_eq!(after["state"], "idle", "{after}");
     assert!(screen(&after).contains("picked 1"), "{after}");
 
-    // A second handoff to the project gets a session of its own.
+    // A second agent in the project gets a session of its own.
     let second = h
         .call(
-            "handoff_launch",
-            json!({ "project": h.project("games/korpi"), "brief": "Write the notes." }),
+            "session_launch",
+            json!({ "folder": h.project("games/korpi"), "brief": "Write the notes." }),
         )
         .await
         .unwrap();
@@ -268,7 +286,7 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
         .await
         .unwrap();
     let gone = h
-        .call("handoff_show", json!({ "session": "korpi-2" }))
+        .call("session_show", json!({ "session": "korpi-2" }))
         .await
         .unwrap();
     assert_eq!(gone["state"], "gone");
@@ -279,14 +297,14 @@ async fn a_brief_is_handed_to_an_agent_followed_and_answered() {
 /// to trust a folder, is not sent the brief: the answer is the operator's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_brief_waits_for_no_question_and_says_so() {
-    let Some(h) = Handoff::start("handoff-ask").await else {
+    let Some(h) = Agents::start("agent-ask").await else {
         return;
     };
     let begun = Instant::now();
     let started = h
         .call(
-            "handoff_launch",
-            json!({ "project": "kauri", "brief": "Tidy the island.", "harness": "asker", "name": "kauri-ask" }),
+            "session_launch",
+            json!({ "folder": "kauri", "brief": "Tidy the island.", "harness": "asker", "name": "kauri-ask" }),
         )
         .await
         .unwrap();
@@ -305,25 +323,25 @@ async fn a_brief_waits_for_no_question_and_says_so() {
 
     // Answered, the agent comes to its prompt and the brief goes as a reply.
     h.call(
-        "handoff_reply",
+        "session_reply",
         json!({ "session": "kauri-ask", "text": "1" }),
     )
     .await
     .unwrap();
     let ready = h
-        .call("handoff_show", json!({ "session": "kauri-ask" }))
+        .call("session_show", json!({ "session": "kauri-ask" }))
         .await
         .unwrap();
     assert_ne!(ready["state"], "needs-input", "{ready}");
     h.call(
-        "handoff_reply",
+        "session_reply",
         json!({ "session": "kauri-ask", "text": "Tidy the island." }),
     )
     .await
     .unwrap();
     let done = h
         .call(
-            "handoff_show",
+            "session_show",
             json!({ "session": "kauri-ask", "wait": 30 }),
         )
         .await
@@ -332,7 +350,7 @@ async fn a_brief_waits_for_no_question_and_says_so() {
     h.node.stop().await;
 }
 
-/// A stand-in Claude Code, laid out as a live pane was when `handoff show`
+/// A stand-in Claude Code, laid out as a live pane was when `session show`
 /// read it as idle mid-turn (ahjo-xb6): its editor between rules, a footer
 /// saying `esc to interrupt` while a turn runs, and its background agents
 /// listed under the footer. Idle, it is quiet. A message starts a turn,
@@ -391,11 +409,11 @@ fn main() {
 "#;
 
 /// A Claude Code session is working from a send until its turn ends, and
-/// `handoff show --wait` waits that long, whatever spinner frame or rows
+/// `session show --wait` waits that long, whatever spinner frame or rows
 /// under the footer it shows when looked at (ahjo-xb6).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claude_turn_is_working_until_it_ends() {
-    let Some(h) = Handoff::start("handoff-claude").await else {
+    let Some(h) = Agents::start("agent-claude").await else {
         return;
     };
     // A real executable named claude, so tmux reports the harness; the
@@ -445,7 +463,7 @@ async fn a_claude_turn_is_working_until_it_ends() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let idle = h
-        .call("handoff_show", json!({ "session": "claude" }))
+        .call("session_show", json!({ "session": "claude" }))
         .await
         .unwrap();
     assert_eq!(idle["state"], "idle", "{idle}");
@@ -465,7 +483,7 @@ async fn a_claude_turn_is_working_until_it_ends() {
     // Looked at many times over the spinner's frames, it is always working.
     for _ in 0..12 {
         let now = h
-            .call("handoff_show", json!({ "session": "claude" }))
+            .call("session_show", json!({ "session": "claude" }))
             .await
             .unwrap();
         assert_eq!(now["state"], "working", "{now}");
@@ -474,14 +492,14 @@ async fn a_claude_turn_is_working_until_it_ends() {
     // A wait lasts while the turn runs.
     let begun = Instant::now();
     let waited = h
-        .call("handoff_show", json!({ "session": "claude", "wait": 2 }))
+        .call("session_show", json!({ "session": "claude", "wait": 2 }))
         .await
         .unwrap();
     assert_eq!(waited["state"], "working", "{waited}");
     assert!(begun.elapsed() >= Duration::from_secs(2), "{waited}");
 
     // The turn ends during a wait: the wait ends with it.
-    let show = h.call("handoff_show", json!({ "session": "claude", "wait": 20 }));
+    let show = h.call("session_show", json!({ "session": "claude", "wait": 20 }));
     let stop = async {
         tokio::time::sleep(Duration::from_secs(1)).await;
         h.call(

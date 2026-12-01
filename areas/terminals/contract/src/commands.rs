@@ -1,4 +1,4 @@
-//! Requests and responses for session, handoff and project commands.
+//! Requests and responses for session and project commands.
 
 use std::num::{NonZeroU16, NonZeroUsize};
 
@@ -39,23 +39,28 @@ pub struct SessionSend {
     pub enter: Option<bool>,
 }
 
-/// Start a new session running a harness in a folder.
+/// Start a new session running a harness in a folder. With a brief, start a coding agent on it and wait up to a minute for it to begin.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionLaunch {
-    /// A harness from the node's launcher, by its id or its program's name, such as shell, claude or codex.
-    pub harness: String,
-    /// An absolute folder or one under ~.
+    /// An absolute folder, one under ~, or a fragment of a project's name as project search takes it.
     pub folder: String,
-    /// Letters, digits, _ and -, at most 50.
-    pub name: String,
+    /// The agent's first message. Include the goal, decisions, constraints, what counts as done and links.
+    #[schemars(extend("x-ahjo-cli-positional" = true))]
+    pub brief: Option<String>,
+    /// An issue the agent should own, added at the end of the brief.
+    pub issue: Option<String>,
+    /// A harness from the node's launcher, by its id or its program's name, such as shell, claude, codex or grok. Defaults to the first agent in the launcher.
+    pub harness: Option<String>,
+    /// Letters, digits, _ and -, at most 50. Defaults to a free name based on the folder.
+    pub name: Option<String>,
     /// The whole flag line. Defaults to the harness's configured flags.
     pub flags: Option<String>,
     /// Initial terminal columns. Supply with rows.
     pub cols: Option<NonZeroU16>,
     /// Initial terminal rows. Supply with cols.
     pub rows: Option<NonZeroU16>,
-    /// Install hooks that report completion and requests for input.
+    /// Install hooks that report completion and requests for input. Defaults to true with a brief, else false.
     pub install_completion_hooks: Option<bool>,
     /// Whose tmux server runs it. Defaults to the node's own.
     pub user: Option<String>,
@@ -140,26 +145,10 @@ pub struct ProjectSearch {
     pub query: String,
 }
 
-/// Start a coding agent in a project with a brief, and wait up to a minute for it to begin.
+/// Show where a session's agent is: working, needing input with its question, finished or idle, with its last report and the bottom of its screen.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HandoffLaunch {
-    /// The project's absolute folder or a fragment as project search takes it.
-    pub project: String,
-    /// The first message. Include the goal, decisions, constraints, what counts as done and links.
-    pub brief: String,
-    /// A configured agent harness, by its id or its program's name, such as claude, codex or grok. Defaults to the first agent in the launcher.
-    pub harness: Option<String>,
-    /// Letters, digits, _ and -. Defaults to a free name based on the folder.
-    pub name: Option<String>,
-    /// An issue the agent should own, added at the end of the brief.
-    pub issue: Option<String>,
-}
-
-/// Show a handoff session's state, question or last report, and the bottom of its screen.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HandoffShow {
+pub struct SessionShow {
     /// A session id or name.
     pub session: String,
     /// Wait up to this many seconds while the agent works. Defaults to zero and is capped at 90.
@@ -168,10 +157,10 @@ pub struct HandoffShow {
     pub lines: Option<NonZeroUsize>,
 }
 
-/// Reply to an agent's menu with an option key or send the text as a follow-up.
+/// Reply to an agent's menu with an option key or send the text as a follow-up, and wait to see the agent take it.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HandoffReply {
+pub struct SessionReply {
     /// A session id or name.
     pub session: String,
     /// The option key or the text to paste and submit.
@@ -228,7 +217,7 @@ pub struct PaneSummary {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SessionReport {
     #[serde(flatten)]
-    pub report: HandoffReport,
+    pub report: Report,
     pub seen: bool,
 }
 
@@ -258,6 +247,9 @@ pub struct SessionLaunched {
     pub node: NodeId,
     pub session: String,
     pub warning: Option<String>,
+    /// What came of the brief, when the launch had one.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<BriefTaken>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -326,9 +318,10 @@ pub struct ProjectSummary {
     pub beads: bool,
 }
 
+/// Where a session's agent is, as session show, launch and reply say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-pub enum HandoffState {
+pub enum AgentState {
     Working,
     NeedsInput,
     Finished,
@@ -336,7 +329,7 @@ pub enum HandoffState {
     Gone,
 }
 
-impl HandoffState {
+impl AgentState {
     pub fn word(self) -> &'static str {
         match self {
             Self::Working => "working",
@@ -348,8 +341,9 @@ impl HandoffState {
     }
 }
 
+/// What an agent said when it last stopped.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoffReport {
+pub struct Report {
     pub kind: ReportKind,
     pub summary: String,
     pub at: u64,
@@ -363,12 +357,12 @@ pub enum ReportKind {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoffStatusResult {
+pub struct SessionShown {
     pub node: NodeId,
     pub session: String,
-    pub state: HandoffState,
+    pub state: AgentState,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<HandoffDetail>,
+    pub detail: Option<AgentDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -376,36 +370,35 @@ pub struct HandoffStatusResult {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoffDetail {
+pub struct AgentDetail {
     pub name: String,
     pub question: Option<String>,
-    pub report: Option<HandoffReport>,
+    pub report: Option<Report>,
     pub last_output_seconds_ago: Option<u64>,
     pub screen: Option<String>,
 }
 
+/// A launched agent and its brief: whether it went in, and where the agent
+/// is since.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoffStarted {
-    pub node: NodeId,
-    pub session: String,
-    pub state: HandoffState,
+pub struct BriefTaken {
+    pub state: AgentState,
     #[serde(flatten)]
-    pub detail: HandoffDetail,
+    pub detail: AgentDetail,
     pub folder: String,
     pub harness: String,
-    pub warning: Option<String>,
     pub brief_sent: bool,
     pub say: String,
     pub follow: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct HandoffReplied {
+pub struct SessionReplied {
     pub node: NodeId,
     pub session: String,
-    pub state: HandoffState,
+    pub state: AgentState,
     #[serde(flatten)]
-    pub detail: HandoffDetail,
+    pub detail: AgentDetail,
     pub sent: ReplyKind,
 }
 

@@ -7,7 +7,7 @@ comes from:
   - `claude-trust.txt`: Claude Code 2.1.174's folder-trust prompt.
   - `top.txt`, `vim.txt`, `shell.txt` and `man-page.txt`: programs that never wait.
   - `codex-update.txt`: Codex 0.167's update menu at start, at 94x43.
-  - `codex-update-wide.txt`: Codex 0.170's update menu, met by `ahjo handoff start --harness codex`, its first option on one row.
+  - `codex-update-wide.txt`: Codex 0.170's update menu, met by `ahjo session launch` with a brief and `--harness codex`, its first option on one row.
 - **Captured mid-turn**, for `src/waiting/harness.rs`'s `working()`:
   - `claude-working.txt`: Claude Code on its `·` spinner frame, 8 minutes into a turn.
   - `claude-agents.txt`: Claude Code mid-turn with three background agents listed under its footer, the editor eight rows above the bottom (ahjo-xb6). The bottom of a live 72-column pane, captured 2026-12-01 with `capture-pane -p`, a scratch path shortened.
