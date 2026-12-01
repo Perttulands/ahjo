@@ -1,0 +1,118 @@
+# The shape of the operator's review-before-desk relay (ahjo-biq dogfood,
+# 2026-11-20), rebuilt with command steps: no step has a seat. The tests
+# put fakes of ui-check and desk in the run's folder.
+schema = 7
+id = "rel_review_before_desk"
+slug = "review-before-desk"
+title = "Review before desk"
+rev = 1
+
+[[input_card]]
+id = "inp_review"
+title = "Input"
+goal = "Check the screenshots of a draft desk ask, then post it or send it back with the findings."
+inputs = [
+    { name = "ask", description = "The draft desk ask as JSON (desk ask --file)", kind = "file", required = true },
+    { name = "desk_env", description = "Environment for the desk command, such as DESK_SESSION=<session>", kind = "text", required = true },
+    { name = "project", description = "The desk to post to", kind = "text", required = true },
+]
+
+[[step]]
+id = "stp_noise"
+title = "Noise check"
+command = './ui-check --check noise --ask "$ask"'
+timeout_seconds = 300
+input = [{ id = "port_in", label = "Input" }]
+output = [{ id = "port_out", label = "Output" }]
+
+[[step]]
+id = "stp_clip"
+title = "Clip check"
+command = './ui-check --check clip --ask "$ask"'
+timeout_seconds = 300
+input = [{ id = "port_in", label = "Input" }]
+output = [{ id = "port_out", label = "Output" }]
+
+[[step]]
+id = "stp_post"
+title = "Post to desk"
+# desk_env is several NAME=value words: unquoted, the shell splits it into
+# words (and never runs what is in it).
+command = 'env $desk_env ./desk ask --project "$project" --file "$ask"'
+input = [{ id = "port_in", label = "Input" }]
+output = [{ id = "port_out", label = "Output" }]
+
+[[gate]]
+id = "gate_noise"
+title = "Noise clean?"
+kinds = ["code"]
+criterion = "The noise check exits 0"
+check = "exit_code"
+check_version = "1"
+check_value = "0"
+
+[[gate]]
+id = "gate_clip"
+title = "Clip clean?"
+kinds = ["code"]
+criterion = "The clip check reports UI-CHECK: CLEAN"
+check = "output_contains"
+check_version = "1"
+check_value = "UI-CHECK: CLEAN"
+
+[[end]]
+id = "end_posted"
+title = "Posted"
+outcome = "done"
+
+[[end]]
+id = "end_sent_back"
+title = "Sent back"
+outcome = "rejected"
+
+[[limit]]
+id = "lim_relay"
+title = "Limit"
+scope = "inp_review"
+seconds = 900
+when_spent = "fail"
+
+[[wire]]
+id = "edge_start"
+from = "inp_review:out"
+to = "stp_noise:port_in"
+
+[[wire]]
+id = "edge_noise_gate"
+from = "stp_noise:port_out"
+to = "gate_noise:in"
+
+[[wire]]
+id = "edge_noise_pass"
+from = "gate_noise:pass"
+to = "stp_clip:port_in"
+
+[[wire]]
+id = "edge_noise_fail"
+from = "gate_noise:fail"
+to = "end_sent_back:in"
+
+[[wire]]
+id = "edge_clip_gate"
+from = "stp_clip:port_out"
+to = "gate_clip:in"
+
+[[wire]]
+id = "edge_clip_pass"
+from = "gate_clip:pass"
+to = "stp_post:port_in"
+
+[[wire]]
+id = "edge_clip_fail"
+from = "gate_clip:fail"
+to = "end_sent_back:in"
+
+[[wire]]
+id = "edge_posted"
+from = "stp_post:port_out"
+to = "end_posted:in"

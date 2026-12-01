@@ -49,6 +49,12 @@ relay_enum! {
     }
 }
 
+impl Formation {
+    pub const fn is_unset(&self) -> bool {
+        matches!(self, Self::Unset)
+    }
+}
+
 relay_enum! {
     /// A comment asks for a change and is open until resolved; an
     /// annotation explains the shape and is never open.

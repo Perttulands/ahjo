@@ -1460,6 +1460,18 @@ impl RelaysPage {
         }
         let t = theme(cx).clone();
         let ed = self.editor.as_ref()?;
+        // A step that runs a command has no brief, no seat and no team: the
+        // panel shows what it runs, which `relay apply` sets.
+        let command = matches!(ed.kind, EditKind::Step)
+            .then(|| {
+                self.state
+                    .relay
+                    .as_ref()
+                    .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                    .filter(|f| f.is_command())
+                    .map(|f| (f.command.trim().to_owned(), f.command_timeout()))
+            })
+            .flatten();
         let body = pane::scroll("step-editor")
             .flex_1()
             .p(px(PAD))
@@ -1543,22 +1555,38 @@ impl RelaysPage {
                     .debug_selector(|| "step-title".into())
                     .child(self.title.clone()),
             )
-            // An end has no words of its own beyond its title.
-            .when(!matches!(ed.kind, EditKind::End), |d| {
-                d.child(kit::label(
-                    &t,
-                    match ed.kind {
-                        EditKind::Input => "Goal",
-                        EditKind::Gate => "Lets through when",
-                        _ => "Brief",
-                    },
-                ))
-                .child(
-                    div()
-                        .debug_selector(|| "step-goal".into())
-                        .child(self.goal.clone()),
-                )
+            .when_some(command.clone(), |d, (command, timeout)| {
+                d.child(kit::label(&t, "Runs"))
+                    .child(
+                        div()
+                            .debug_selector(|| "step-command".into())
+                            .font_family(ahjo_app_kit::theme::FAMILY)
+                            .child(command),
+                    )
+                    .child(div().text_color(t.text2).child(format!(
+                        "Stopped after {}",
+                        crate::store::words::duration_text(timeout)
+                    )))
             })
+            // An end has no words of its own beyond its title.
+            .when(
+                !matches!(ed.kind, EditKind::End) && command.is_none(),
+                |d| {
+                    d.child(kit::label(
+                        &t,
+                        match ed.kind {
+                            EditKind::Input => "Goal",
+                            EditKind::Gate => "Lets through when",
+                            _ => "Brief",
+                        },
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(|| "step-goal".into())
+                            .child(self.goal.clone()),
+                    )
+                },
+            )
             .children(
                 matches!(ed.kind, EditKind::End)
                     .then(|| self.end_outcome_part(&t, &ed.id, cx))
@@ -1640,32 +1668,37 @@ impl RelaysPage {
                     .flatten(),
             )
             // Who does the step comes first: it is what a new step lacks.
-            .when(matches!(ed.kind, EditKind::Step), |mut d| {
-                if let Some(f) = self
-                    .state
-                    .relay
-                    .as_ref()
-                    .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
-                {
-                    d = d.child(kit::label(&t, "Agents"));
-                    for seat in &f.seats {
-                        let id = seat.id.clone();
-                        let selected = id.clone();
-                        let selector = format!("seat-{id}");
-                        d = d.child(left(
-                            kit::button(
-                                &t,
-                                gpui::SharedString::from(format!("seat-{id}")),
-                                crate::store::words::seat_label(seat),
-                                Kind::Quiet,
-                            )
-                            .debug_selector(move || selector.clone())
-                            .on_click(cx.listener(move |p, _, _, cx| p.select_seat(&selected, cx))),
-                        ));
+            .when(
+                matches!(ed.kind, EditKind::Step) && command.is_none(),
+                |mut d| {
+                    if let Some(f) = self
+                        .state
+                        .relay
+                        .as_ref()
+                        .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                    {
+                        d = d.child(kit::label(&t, "Agents"));
+                        for seat in &f.seats {
+                            let id = seat.id.clone();
+                            let selected = id.clone();
+                            let selector = format!("seat-{id}");
+                            d = d.child(left(
+                                kit::button(
+                                    &t,
+                                    gpui::SharedString::from(format!("seat-{id}")),
+                                    crate::store::words::seat_label(seat),
+                                    Kind::Quiet,
+                                )
+                                .debug_selector(move || selector.clone())
+                                .on_click(
+                                    cx.listener(move |p, _, _, cx| p.select_seat(&selected, cx)),
+                                ),
+                            ));
+                        }
                     }
-                }
-                d
-            })
+                    d
+                },
+            )
             .when(
                 matches!(ed.kind, EditKind::Step) && self.seat.is_some(),
                 |d| d.child(self.seat_pickers(&t, cx)),
@@ -1683,56 +1716,59 @@ impl RelaysPage {
                     ))
                 },
             )
-            .when(matches!(ed.kind, EditKind::Step) && self.editor_more, |d| {
-                d.child(kit::label(&t, "Team"))
-                    .child({
-                        let current = self
-                            .state
-                            .relay
-                            .as_ref()
-                            .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
-                            .map(|f| f.formation);
-                        let pick = |id: &'static str, text: &'static str, ty: Formation| {
-                            kit::button(
-                                &t,
-                                id,
-                                text,
-                                if current == Some(ty) {
-                                    Kind::Plain
-                                } else {
-                                    Kind::Quiet
-                                },
-                            )
-                            .on_click(cx.listener(move |p, _, _, cx| p.set_formation(ty, cx)))
-                        };
-                        div()
-                            .flex()
-                            .gap(px(TAB_GAP))
-                            .child(pick("formation-solo", "Solo", Formation::Solo))
-                            .child(pick("formation-peer", "Peer", Formation::Peer))
-                            .child(pick(
-                                "formation-orchestrated",
-                                "Orchestrated",
-                                Formation::Orchestrated,
-                            ))
-                    })
-                    .child(kit::label(&t, "Environment"))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(TAB_GAP))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .debug_selector(|| "step-node".into())
-                                    .child(self.extra.clone()),
-                            )
-                            .child(left(
-                                kit::button(&t, "set-node", "Set node", Kind::Quiet)
-                                    .on_click(cx.listener(|p, _, _, cx| p.set_node(cx))),
-                            )),
-                    )
-            })
+            .when(
+                matches!(ed.kind, EditKind::Step) && self.editor_more && command.is_none(),
+                |d| {
+                    d.child(kit::label(&t, "Team"))
+                        .child({
+                            let current = self
+                                .state
+                                .relay
+                                .as_ref()
+                                .and_then(|m| m.steps.iter().find(|f| f.id == ed.id))
+                                .map(|f| f.formation);
+                            let pick = |id: &'static str, text: &'static str, ty: Formation| {
+                                kit::button(
+                                    &t,
+                                    id,
+                                    text,
+                                    if current == Some(ty) {
+                                        Kind::Plain
+                                    } else {
+                                        Kind::Quiet
+                                    },
+                                )
+                                .on_click(cx.listener(move |p, _, _, cx| p.set_formation(ty, cx)))
+                            };
+                            div()
+                                .flex()
+                                .gap(px(TAB_GAP))
+                                .child(pick("formation-solo", "Solo", Formation::Solo))
+                                .child(pick("formation-peer", "Peer", Formation::Peer))
+                                .child(pick(
+                                    "formation-orchestrated",
+                                    "Orchestrated",
+                                    Formation::Orchestrated,
+                                ))
+                        })
+                        .child(kit::label(&t, "Environment"))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(TAB_GAP))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .debug_selector(|| "step-node".into())
+                                        .child(self.extra.clone()),
+                                )
+                                .child(left(
+                                    kit::button(&t, "set-node", "Set node", Kind::Quiet)
+                                        .on_click(cx.listener(|p, _, _, cx| p.set_node(cx))),
+                                )),
+                        )
+                },
+            )
             .when(matches!(ed.kind, EditKind::Step) && self.editor_more, |d| {
                 d.child(kit::label(&t, "Repository"))
                     .child(self.repository_picker(&t, &self.repository, "repository", cx))

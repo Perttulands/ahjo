@@ -37,6 +37,7 @@ impl CodeGateBinding {
         let operation = match (profile, version) {
             ("output_contains", "1") => "string_contains",
             ("output_absent", "1") => "string_absent",
+            ("exit_code", "1") => "exit_code_equals",
             _ => return Err("unknown code gate profile".into()),
         };
         if gate.check_value.trim().is_empty() {

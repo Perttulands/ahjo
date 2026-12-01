@@ -92,7 +92,7 @@ fn route_gaps(relay: &Relay, gate: &Gate) -> Vec<String> {
             GateKind::Code if gathers => gaps.push(
                 "a judge or you in place of its code check: several steps feed it, and a check cannot pick one of their outputs".to_owned(),
             ),
-            GateKind::Code => gaps.extend(code_check_gap(gate)),
+            GateKind::Code => gaps.extend(code_check_gap(relay, gate)),
             GateKind::Judge if graph::judge_chain(relay, &gate.id).is_empty() => {
                 gaps.push(
                     "a judge chain wired from its judge port through a step and back".to_owned(),
@@ -105,7 +105,7 @@ fn route_gaps(relay: &Relay, gate: &Gate) -> Vec<String> {
 }
 
 /// Names the missing or malformed part of a gate's code check.
-fn code_check_gap(gate: &Gate) -> Option<String> {
+fn code_check_gap(relay: &Relay, gate: &Gate) -> Option<String> {
     let (check, version) = (gate.check.trim(), gate.check_version.trim());
     let registered = code_check_names().join(" or ");
     if check.is_empty() && version.is_empty() {
@@ -120,12 +120,35 @@ fn code_check_gap(gate: &Gate) -> Option<String> {
             format!("a registered code check in place of unknown {check}@{version} ({registered})")
         });
     };
-    gate.check_value.trim().is_empty().then(|| {
-        format!(
+    if gate.check_value.trim().is_empty() {
+        return Some(format!(
             "{} for code check {}@{}",
             profile.parameter.to_lowercase(),
             profile.id,
             profile.version
+        ));
+    }
+    if profile.id != "exit_code" {
+        return None;
+    }
+    if gate.check_value.trim().parse::<i64>().is_err() {
+        return Some(format!(
+            "a whole number for code check exit_code@1 in place of {:?}",
+            gate.check_value
+        ));
+    }
+    // Only a command step's output ends with its exit code.
+    let socket = format!("{}:{}", gate.id, ahjo_relay_model::GATE_IN);
+    let agents: Vec<_> = (relay.wires.iter())
+        .filter(|wire| wire.to == socket)
+        .filter_map(|wire| relay.step(graph::endpoint_card(&wire.from)))
+        .filter(|step| !step.is_command())
+        .map(|step| format!("{:?}", relay.card_name(&step.id)))
+        .collect();
+    (!agents.is_empty()).then(|| {
+        format!(
+            "a command step feeding it in place of {}: exit_code@1 reads the exit code a command step's output ends with",
+            agents.join(" and ")
         )
     })
 }

@@ -22,6 +22,7 @@ mod authoring_type;
 mod authoring_wire;
 mod code_binding;
 mod code_check;
+mod command_step;
 mod comments_authoring;
 mod contract_names;
 mod contract_outputs;

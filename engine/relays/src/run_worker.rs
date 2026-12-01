@@ -78,25 +78,42 @@ pub fn execute(
             // `restart`) only when this block names every seat left working.
             // An abort the shutdown overtook stays the operator's to finish.
             let aborted_by = control.actor.lock().unwrap().clone();
+            // A command the shutdown stopped may have done half its work, so
+            // running it again is a person's call.
+            let command = events
+                .as_deref()
+                .ok()
+                .and_then(|events| crate::command_step::cut_short(&relay, events));
             let (policy, reason) = if !aborted_by.is_empty() {
                 (
                     "explicit",
-                    "Ahjo shut down while the run was being aborted; abort it again, or resume to go on",
+                    "Ahjo shut down while the run was being aborted; abort it again, or resume to go on".to_owned(),
                 )
             } else if events.is_err() {
                 (
                     "explicit",
-                    "Ahjo shut down while the run was going and could not read which seats were working; resume to continue",
+                    "Ahjo shut down while the run was going and could not read which seats were working; resume to continue".to_owned(),
+                )
+            } else if let Some(step) = &command {
+                (
+                    "explicit",
+                    format!(
+                        "Ahjo shut down while step {:?} ran its command, and stopped it; resume to run it again",
+                        relay.card_name(step)
+                    ),
                 )
             } else {
                 (
                     "restart",
-                    "Ahjo shut down while the run was going; it goes on when Ahjo starts again, or resume to continue",
+                    "Ahjo shut down while the run was going; it goes on when Ahjo starts again, or resume to continue".to_owned(),
                 )
             };
             let mut data = json!({"code":"coordinator_shutdown","reason":reason,"resume_allowed":true,"resume_policy":policy,"open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone();
             if !aborted_by.is_empty() {
                 data.insert("aborted_by".into(), aborted_by.into());
+            }
+            if let Some(step) = command {
+                data.insert("blocked_card_id".into(), step.into());
             }
             if let Err(e) = c.append(
                 &id,
@@ -356,6 +373,8 @@ pub(crate) fn error_code(detail: &str) -> &'static str {
         "run_finalization_interrupted",
         crate::run_folder::CONFLICT,
         "folder_workspace_publish_failed",
+        "command_timed_out",
+        "command_failed_to_start",
     ]
     .into_iter()
     .find(|code| detail.contains(code))
@@ -393,8 +412,10 @@ pub(crate) fn append_live(
 ) -> io::Result<bool> {
     let _guard = control.done.lock().unwrap();
     if control.canceled.load(Ordering::Acquire)
-        || (matches!(event.kind.as_str(), "card_started" | "seat_dispatch")
-            && control.stopping.load(Ordering::Acquire))
+        || (matches!(
+            event.kind.as_str(),
+            "card_started" | "seat_dispatch" | "command_started"
+        ) && control.stopping.load(Ordering::Acquire))
     {
         return Ok(false);
     }

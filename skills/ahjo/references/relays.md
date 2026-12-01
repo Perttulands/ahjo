@@ -25,7 +25,7 @@ ahjo relay apply post.toml
 
 Give a new relay its own `slug` and `id`, or omit its `id` to assign one. Keep the exported `rev` when editing an existing relay. If apply reports a conflict, export again and merge your edits into that copy. Apply saves drafts and reports validation. Fix the errors before using its run command. Apply refuses to remove a card or wire while a comment on it is open: resolve it first. Over MCP, give `relay_apply` the TOML text in `document`.
 
-Relay files use schema 7 and layout files use schema 4. Existing relay files are upgraded when the node loads them. The relay file uses `[[input_card]]`, `[[step]]`, `[[gate]]`, `[[end]]`, `[[limit]]`, and `[[wire]]`. Each step specifies its formation as `solo`, `peer`, or `orchestrated`. A step nests `input`, `output`, and `seat` tables. Use saved ids in `from` and `to` as `card:port`, and give every card you connect an id. `ahjo relay export --json` uses the same keys.
+Relay files use schema 7 and layout files use schema 4. Existing relay files are upgraded when the node loads them. The relay file uses `[[input_card]]`, `[[step]]`, `[[gate]]`, `[[end]]`, `[[limit]]`, and `[[wire]]`. Each step specifies its formation as `solo`, `peer`, or `orchestrated`. A step nests `input`, `output`, and `seat` tables; a step that runs a command has neither formation nor seats (Command steps). Use saved ids in `from` and `to` as `card:port`, and give every card you connect an id. `ahjo relay export --json` uses the same keys.
 
 ### Individual changes
 
@@ -37,13 +37,37 @@ Read `ahjo relay show <relay> --full --json` for card and port ids. Sketch a dra
 
 A seat's `agent` picks a saved agent by id; omit it for a plain agent. Omit the seat's `harness`, `model`, or `effort` to use the saved agent's setting. Set `model = "default"` to use the harness's default model even when the saved agent names one. For a plain agent, give the seat a harness and effort. Each run starts its own session for each seat and keeps it through retries. Sessions end with the run unless started with `--keep-sessions`. `run show --seats` reports each session and its backend `session_id`. Do not type into a relay's session while its step runs.
 
+## Command steps
+
+A step with `command` and no seats runs that one command line instead of an agent, through `/bin/sh -c` on the node that coordinates the run, in the step's folder (where an agent's seat would work: the run folder's copy for the step, or its worktree in a repository run). What it changes there is the run's, as an agent's work is. The run's inputs reach it as environment variables of the same name (`$ask`), with `$issue` the run's issue, and what is wired into the step arrives on stdin. They are never put into the command line, so write `"$ask"` in double quotes; apply refuses `{ask}`. The rest of the environment is the node's. `timeout_seconds` (default 600, at most 86400) bounds it: when it runs out, or a Limit card is spent, Ahjo stops the command and everything it started (SIGTERM, then SIGKILL two seconds later), and a timeout blocks the run with `command_timed_out`. Its output, on every output port (text ports only), is what it printed: stdout, then `stderr:` and stderr when there was any, and last `exit code: N` (128 + N for signal N). Ahjo keeps the first and last 8 KiB of stdout and 4 KiB of each end of stderr and marks a cut with `[ahjo cut N bytes here]`. A non-zero exit is output, not a failure: put an `exit_code` gate after a step whose exit code matters.
+
+```toml
+[[step]]
+id = "stp_check"
+title = "Check"
+command = './check --ask "$ask"'
+timeout_seconds = 300
+input = [{ id = "port_in", label = "Input" }]
+output = [{ id = "port_out", label = "Output" }]
+
+[[gate]]
+id = "gate_clean"
+title = "Clean?"
+kinds = ["code"]
+check = "exit_code"
+check_version = "1"
+check_value = "0"
+```
+
+Wire `stp_check:port_out` to `gate_clean:in`. Limit cards count a command step's attempts and time as an agent step's. `run show --attempts` gives each attempt's `command`: the line, `exit_code`, whether its output was `truncated`, and `stopped` (`timeout`, `limit`, `abort` or `shutdown`) with what it printed when Ahjo stopped it. A command the node's stop or crash cut short is not run again by itself, as it may have done half its work: the run blocks (`coordinator_shutdown` or `command_interrupted`) until `ahjo run resume`, which runs it again as a new attempt.
+
 ## Inputs and outputs
 
 Declare inputs and outputs on the relay's Input card. With no declarations the run takes a required `brief`. Reference inputs in step briefs as `{name}`. Use `{{name}}` for literal braces. File and folder inputs are existing absolute paths on the node. File and folder outputs are copied to the attempt's evidence and the copy's path is routed. A missing required output on a done path fails the run.
 
 ## Gates
 
-Set a criterion and gate kinds in the relay file. A human-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1. Kinds execute in code, judge, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the operator picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or a human, not a code check.
+Set a criterion and gate kinds in the relay file. A human-only gate is the default. A judge uses a staffed solo step in the gate's judge chain. A code gate checks `output_contains` or `output_absent` version 1, or `exit_code` version 1 (`check_value` a whole number) after command steps only. Kinds execute in code, judge, human order and stop at failure. Wire `<gate-id>:in`, `<gate-id>:pass` and `<gate-id>:fail` to their respective ports. Cap send-back loops with a Limit card. Wire several steps' outputs into one gate's `in` and the gate waits for each, then its judge or the operator picks one output: only that step's work reaches the run, and the others stay in `run show --attempts`. Such a gate takes a judge or a human, not a code check.
 
 The runtime supplies each seat its output contract; a judge also returns a fenced verdict block containing `verdict` (`pass` or `fail`), `reason`, and `evidence`. Do not direct a seat by typing into its session. Use `ahjo run show <run-id> --evidence --seats` if a result fails to route.
 

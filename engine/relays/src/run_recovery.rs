@@ -157,23 +157,50 @@ impl Coordinator {
                     })
                     .collect();
                 let pending = pending_capture(&events);
-                let restarted = recovery_error.is_none();
+                // A command the crash cut short may have done half its work:
+                // running it again is a person's call, so no resume follows.
+                let command = (!finalizing && recovery_error.is_none())
+                    .then(|| crate::command_step::cut_short(&relay, &events))
+                    .flatten();
+                let restarted = recovery_error.is_none() && command.is_none();
                 let code = if let Some(error) = &recovery_error {
                     publication_error_code(error)
                 } else if finalizing {
                     "run_finalization_interrupted"
+                } else if command.is_some() {
+                    "command_interrupted"
                 } else {
                     "coordinator_interrupted"
+                };
+                let reason = match (&recovery_error, &command) {
+                    (Some(error), _) => error.clone(),
+                    (None, Some(step)) => format!(
+                        "Ahjo stopped while step {:?} ran its command, which stopped with it; resume to run it again",
+                        relay.card_name(step)
+                    ),
+                    (None, None) if open.is_empty() => {
+                        "Ahjo restarted between steps; resume to continue".into()
+                    }
+                    (None, None) => {
+                        "Ahjo restarted while a step was working; resume to pick it up".into()
+                    }
                 };
                 if !finalizing {
                     self.append(id, crate::RunEvent { kind:"error".into(), timestamp:crate::run_storage::now(), data:serde_json::json!({"code":"coordinator_interrupted","message":if open.is_empty() {"coordinator restarted between steps"} else {"coordinator restarted with open dispatches"},"open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>()}).as_object().unwrap().clone(), ..Default::default() })?;
                 }
-                self.append(id, crate::RunEvent {
-                    kind: "run_blocked".into(),
-                    timestamp: crate::run_storage::now(),
-                    data: serde_json::json!({"code":code,"reason":recovery_error.unwrap_or_else(|| if open.is_empty() {"Ahjo restarted between steps; resume to continue".into()} else {"Ahjo restarted while a step was working; resume to pick it up".into()}),"resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>(),"pending_output":pending}).as_object().unwrap().clone(),
-                    ..Default::default()
-                })?;
+                let mut data = serde_json::json!({"code":code,"reason":reason,"resume_allowed":true,"resume_policy":"explicit","open_dispatches":open.iter().map(|e| &e.data).collect::<Vec<_>>(),"pending_output":pending}).as_object().unwrap().clone();
+                if let Some(step) = command {
+                    data.insert("blocked_card_id".into(), step.into());
+                }
+                self.append(
+                    id,
+                    crate::RunEvent {
+                        kind: "run_blocked".into(),
+                        timestamp: crate::run_storage::now(),
+                        data,
+                        ..Default::default()
+                    },
+                )?;
                 if restarted {
                     interrupted.push(id.to_owned());
                 }

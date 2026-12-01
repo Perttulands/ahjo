@@ -143,6 +143,80 @@ pub(crate) fn execute_step(
         limits: limits.clone(),
     };
     std::fs::create_dir_all(&call.artifact_dir)?;
+    let (result, dispatches, completed) = if step.is_command() {
+        // A command step has no seat for an executor to send work to: the
+        // coordinator runs its command itself.
+        let env = crate::command_step::environment(
+            inputs,
+            &crate::run_inputs::issue_placeholder(&req.issue),
+        );
+        let result = crate::command_step::run(c, id, control, &call, &env)?;
+        (result, Default::default(), Default::default())
+    } else {
+        execute_seats(c, id, control, &step, &node, attempt, call)?
+    };
+    if control.canceled.load(Ordering::Acquire) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
+    }
+    if limits.is_spent() {
+        return Err(cut_off(c, id, relay, control, &node, attempt, &limits)?);
+    }
+    let mut result = result.map_err(io::Error::other)?;
+    if result.status != "done" {
+        return Err(io::Error::other(format!(
+            "executor_failed: step returned {:?}",
+            result.status
+        )));
+    }
+    if !dispatches.is_empty() {
+        return Err(io::Error::other("step has unfinished dispatches"));
+    }
+    if step.seats.iter().any(|seat| {
+        (step.formation != ahjo_relay_model::Formation::Orchestrated || seat.lead)
+            && !completed.contains(&seat.id)
+    }) {
+        return Err(io::Error::other("step has missing seat results"));
+    }
+    for port in &step.outputs {
+        if !result.outputs.contains_key(&port.id) {
+            return Err(io::Error::other(format!(
+                "missing_output_payload: step {} did not produce output for port {}",
+                step.id, port.id
+            )));
+        }
+    }
+    if result
+        .outputs
+        .keys()
+        .any(|id| !step.outputs.iter().any(|port| &port.id == id))
+    {
+        return Err(io::Error::other(format!(
+            "invalid_output_payloads: step {} produced an unknown output port",
+            step.id
+        )));
+    }
+
+    crate::output_refs::materialize(&step, &mut result.outputs)?;
+    Ok(result)
+}
+
+/// The step's result as the executor gave it, with the dispatches it left
+/// unfinished and the seats whose results came, once every event it sent
+/// is recorded.
+#[allow(clippy::type_complexity)]
+fn execute_seats(
+    c: &Coordinator,
+    id: &str,
+    control: &Control,
+    step: &ahjo_relay_model::Step,
+    node: &str,
+    attempt: i64,
+    call: StepExecution,
+) -> io::Result<(
+    Result<crate::StepResult, crate::Error>,
+    std::collections::BTreeMap<String, String>,
+    std::collections::HashSet<String>,
+)> {
     let (tx, rx) = mpsc::channel();
     let executor = c.inner.executor.clone();
     let thread = std::thread::spawn(move || {
@@ -162,7 +236,7 @@ pub(crate) fn execute_step(
             // identity so finalization can stop or retain that exact session.
             let mut record = event(
                 &evt.kind,
-                &node,
+                node,
                 attempt,
                 serde_json::Value::Object(evt.data),
             );
@@ -215,7 +289,7 @@ pub(crate) fn execute_step(
             if evt.kind == "limit_warning" {
                 let mut warning = event(
                     &evt.kind,
-                    &node,
+                    node,
                     attempt,
                     serde_json::Value::Object(evt.data),
                 );
@@ -227,7 +301,7 @@ pub(crate) fn execute_step(
             let seat_id = evt.seat_id.clone();
             let mut e = event(
                 &evt.kind,
-                &node,
+                node,
                 attempt,
                 serde_json::Value::Object(evt.data),
             );
@@ -263,49 +337,7 @@ pub(crate) fn execute_step(
     if let Some(e) = write_error {
         return Err(e);
     }
-    if control.canceled.load(Ordering::Acquire) {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "run canceled"));
-    }
-    if limits.is_spent() {
-        return Err(cut_off(c, id, relay, control, &node, attempt, &limits)?);
-    }
-    let mut result = result.map_err(io::Error::other)?;
-    if result.status != "done" {
-        return Err(io::Error::other(format!(
-            "executor_failed: step returned {:?}",
-            result.status
-        )));
-    }
-    if !dispatches.is_empty() {
-        return Err(io::Error::other("step has unfinished dispatches"));
-    }
-    if step.seats.iter().any(|seat| {
-        (step.formation != ahjo_relay_model::Formation::Orchestrated || seat.lead)
-            && !completed.contains(&seat.id)
-    }) {
-        return Err(io::Error::other("step has missing seat results"));
-    }
-    for port in &step.outputs {
-        if !result.outputs.contains_key(&port.id) {
-            return Err(io::Error::other(format!(
-                "missing_output_payload: step {} did not produce output for port {}",
-                step.id, port.id
-            )));
-        }
-    }
-    if result
-        .outputs
-        .keys()
-        .any(|id| !step.outputs.iter().any(|port| &port.id == id))
-    {
-        return Err(io::Error::other(format!(
-            "invalid_output_payloads: step {} produced an unknown output port",
-            step.id
-        )));
-    }
-
-    crate::output_refs::materialize(&step, &mut result.outputs)?;
-    Ok(result)
+    Ok((result, dispatches, completed))
 }
 
 /// What the Limit cards covering a just-started or reattached attempt allow

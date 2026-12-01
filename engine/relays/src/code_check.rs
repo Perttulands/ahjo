@@ -19,6 +19,11 @@ pub const CODE_CHECKS: &[CodeCheck] = &[
         version: "1",
         parameter: "Required text",
     },
+    CodeCheck {
+        id: "exit_code",
+        version: "1",
+        parameter: "Exit code",
+    },
 ];
 
 /// Evaluate a gate against its routed input without changing the ledger.
@@ -73,6 +78,9 @@ pub fn evaluate_code_check(
             format!("gate {:?} evaluator exhausted its input budget", gate.id),
         ));
     }
+    if check == "exit_code" {
+        return exit_code(gate, output);
+    }
     let contains = output.contains(&gate.check_value);
     let passed = if check == "output_contains" {
         contains
@@ -89,6 +97,38 @@ pub fn evaluate_code_check(
     let reason = format!("check {check}: output {detail} {:?}", gate.check_value);
     Ok(crate::JudgeVerdict {
         verdict: if passed { "pass" } else { "fail" }.into(),
+        evidence: vec![reason.clone()],
+        reason,
+    })
+}
+
+/// Passes when the command step's output ends with the exit code the gate
+/// names. Text that ends with no exit code came from no command step, which
+/// validation refuses, so it is an error rather than a fail.
+fn exit_code(
+    gate: &ahjo_relay_model::Gate,
+    output: &str,
+) -> Result<crate::JudgeVerdict, crate::Error> {
+    let invalid = |message: String| crate::Error::new("invalid_code_check", message);
+    let expected: i64 = gate.check_value.trim().parse().map_err(|_| {
+        invalid(format!(
+            "gate {:?} checks exit code {:?}, which is no whole number",
+            gate.id, gate.check_value
+        ))
+    })?;
+    let exited = crate::command_step::exit_code(output).ok_or_else(|| {
+        invalid(format!(
+            "gate {:?} checks an exit code, but its input does not end with one; only a command step's output does",
+            gate.id
+        ))
+    })?;
+    let reason = if exited == expected {
+        format!("check exit_code: the command exited with {exited}")
+    } else {
+        format!("check exit_code: the command exited with {exited}, not {expected}")
+    };
+    Ok(crate::JudgeVerdict {
+        verdict: if exited == expected { "pass" } else { "fail" }.into(),
         evidence: vec![reason.clone()],
         reason,
     })
@@ -119,5 +159,27 @@ mod tests {
         assert!(evaluate_code_check(&gate, &"x".repeat(256 * 1024 + 1)).is_err());
         gate.check_version = "2".into();
         assert!(evaluate_code_check(&gate, "ok").is_err());
+    }
+
+    #[test]
+    fn exit_code_reads_the_last_line_of_a_command_steps_output() {
+        let gate = Gate {
+            id: "clean".into(),
+            check: "exit_code".into(),
+            check_version: "1".into(),
+            check_value: "0".into(),
+            ..Default::default()
+        };
+        let pass = evaluate_code_check(&gate, "exit code: 1\nUI-CHECK: CLEAN\nexit code: 0");
+        assert_eq!(pass.unwrap().verdict, "pass");
+        let fail = evaluate_code_check(&gate, "UI-CHECK: FLAGGED 2\nexit code: 1").unwrap();
+        assert_eq!(fail.verdict, "fail");
+        assert_eq!(
+            fail.reason,
+            "check exit_code: the command exited with 1, not 0"
+        );
+        // An agent's text that names an exit code earlier is not a command's.
+        let error = evaluate_code_check(&gate, "exit code: 0\nall good").unwrap_err();
+        assert_eq!(error.code, "invalid_code_check");
     }
 }

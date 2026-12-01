@@ -18,7 +18,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// The names of what a run supplies: the declared inputs, or `brief`.
-fn run_input_names(relay: &Relay) -> Vec<&str> {
+pub(super) fn run_input_names(relay: &Relay) -> Vec<&str> {
     match relay.input_card() {
         Some(card) if !card.inputs.is_empty() => {
             card.inputs.iter().map(|i| i.name.as_str()).collect()

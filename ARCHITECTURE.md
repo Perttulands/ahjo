@@ -679,6 +679,14 @@ abort and a block written by a node older than this rule. A restart never asks
 a seat that stopped short to go on; that seat waits for the operator as it
 does in a live run.
 
+A command step's command is the node's own child, so it stops with the node:
+a stop ends its whole process group, and on Linux a crash kills its shell
+(what the shell started in the background may outlive it). The command may
+have done half its work, so a restart never runs it again by itself: a
+stop blocks the run with the explicit resume policy and a crash with
+`command_interrupted`, and the operator's resume runs it again as a new
+attempt.
+
 When a node attaches a control client, tmux records the session as active.
 Ahjo keeps the pane's earlier output time until the pane writes again.
 

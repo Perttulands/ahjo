@@ -87,6 +87,9 @@ pub struct StepAttempt {
     /// spent, in the order the seats were first sent work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seats: Vec<AttemptSeat>,
+    /// A command step's command and how it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<AttemptCommand>,
     /// From start to end, once the attempt ended.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wall_ms: u64,
@@ -127,6 +130,38 @@ pub struct AttemptSeat {
     /// From the first turn sent to the last one finished.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wall_ms: u64,
+}
+
+/// What a command step ran in one attempt and how it ended. A finished
+/// command's output is the attempt's output, ending with its exit code.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct AttemptCommand {
+    pub command: String,
+    pub timeout_seconds: i64,
+    /// How it exited (128 + the signal when a signal ended it); absent
+    /// while it runs, and when Ahjo stopped it or it could not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    /// Why Ahjo stopped it: `timeout`, `limit`, `abort` or `shutdown`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stopped: String,
+    /// Why it could not start.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    /// How many bytes it wrote to each stream.
+    #[serde(default)]
+    pub stdout_bytes: u64,
+    #[serde(default)]
+    pub stderr_bytes: u64,
+    /// The output keeps only the start and end of a stream this long, with
+    /// a line saying how much it cut between them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// What a stopped command had printed; a finished one's is the
+    /// attempt's output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<EvidenceText>,
 }
 
 /// Tokens as the harness counted them, raw: fresh input, input written to

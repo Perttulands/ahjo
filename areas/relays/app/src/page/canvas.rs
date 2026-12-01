@@ -1650,10 +1650,25 @@ fn step_face(
         _ => f.seats.iter().collect(),
     };
     let mut who = div().flex().items_center().gap(px(SEAT_PAD * z)).min_w_0();
+    if f.is_command() {
+        // No seat: the command it runs, in the terminal's face, cut to one
+        // line.
+        let selector = format!("canvas-command-{}", f.id);
+        who = who.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .min_w_0()
+                .truncate()
+                .font_family(ahjo_app_kit::theme::FAMILY)
+                .text_size(px(CARD_SMALL * z))
+                .text_color(t.text2)
+                .child(format!("$ {}", f.command.trim())),
+        );
+    }
     for s in &lead {
         who = who.child(seat(t, s, z, catalog));
     }
-    if lead.is_empty() && f.formation != Formation::Peer {
+    if lead.is_empty() && f.formation != Formation::Peer && !f.is_command() {
         who = who.child(empty_seat(t, z));
     }
     let mut face = div()

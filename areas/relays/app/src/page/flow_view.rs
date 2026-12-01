@@ -480,7 +480,9 @@ impl RelaysPage {
         match &step.kind {
             flow::FlowStepKind::Step { next } => {
                 if let Some(step) = relay.steps.iter().find(|f| f.id == step.id) {
-                    if step.seats.is_empty() {
+                    if step.is_command() {
+                        block = block.child(sub(format!("Runs {}", step.command.trim())));
+                    } else if step.seats.is_empty() {
                         block = block.child(
                             div()
                                 .text_color(t.error)

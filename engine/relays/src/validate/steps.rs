@@ -1,7 +1,9 @@
 //! Step types, their seat shapes, and seat ids.
 
 use super::possessive;
-use ahjo_relay_model::{Code, Finding, Formation, Relay, Step};
+use ahjo_relay_model::{
+    COMMAND_TIMEOUT_DEFAULT, COMMAND_TIMEOUT_MAX, Code, Finding, Formation, PortKind, Relay, Step,
+};
 
 /// What a seat id may be, for messages: its seat's session is named after
 /// it, and a relayed verdict names it.
@@ -46,6 +48,10 @@ pub fn node_findings(relay: &Relay) -> Vec<Finding> {
 pub fn shape_findings(relay: &Relay) -> Vec<Finding> {
     let mut findings = Vec::new();
     for step in &relay.steps {
+        if step.is_command() || step.timeout_seconds.is_some() {
+            findings.extend(command_findings(relay, step));
+            continue;
+        }
         if step.formation == Formation::Peer {
             findings.push(Finding::new(
                 Code::UnsupportedStep,
@@ -67,6 +73,75 @@ pub fn shape_findings(relay: &Relay) -> Vec<Finding> {
         }
     }
     findings
+}
+
+/// A command step runs one command line with no seat, on the coordinator,
+/// within its timeout, and gives every output port the same text. The
+/// relay's inputs reach the command as environment variables: an input's
+/// `{name}` in it would reach the shell as it is written, so it is refused.
+fn command_findings(relay: &Relay, step: &Step) -> Vec<Finding> {
+    let name = relay.card_name(&step.id);
+    let mut problems = Vec::new();
+    if !step.is_command() {
+        problems.push(format!(
+            "step {name:?} sets timeout_seconds but runs no command; give it a command, or remove timeout_seconds"
+        ));
+    }
+    if step.command.contains('\0') {
+        problems.push(format!("{} command holds a NUL byte", possessive(name)));
+    }
+    if !step.formation.is_unset() || !step.seats.is_empty() {
+        problems.push(format!(
+            "command step {name:?} runs its command with no seats; remove its formation and seats, or its command"
+        ));
+    }
+    if step.brief.is_some() {
+        problems.push(format!(
+            "command step {name:?} has a brief, which no agent reads; remove the brief, or the command"
+        ));
+    }
+    if !step.node.is_empty() {
+        problems.push(format!(
+            "command step {name:?} runs on the coordinator's node; clear its node"
+        ));
+    }
+    let timeout = step.command_timeout();
+    if !(1..=COMMAND_TIMEOUT_MAX).contains(&timeout) {
+        problems.push(format!(
+            "{} timeout_seconds is {timeout}; give 1 to {COMMAND_TIMEOUT_MAX} seconds, or remove it for {COMMAND_TIMEOUT_DEFAULT}",
+            possessive(name)
+        ));
+    }
+    for port in step
+        .outputs
+        .iter()
+        .filter(|port| port.kind() != PortKind::Text)
+    {
+        problems.push(format!(
+            "{} output {:?} is a {}; a command step's outputs are text",
+            possessive(name),
+            port.name(),
+            port.kind()
+        ));
+    }
+    let inputs = super::inputs::run_input_names(relay);
+    let mut seen = Vec::new();
+    for reference in super::inputs::references(&step.command) {
+        // Only an input's own name: `awk '{print}'` is no reference.
+        let input = inputs.contains(&reference) || reference == crate::run_inputs::ISSUE_REFERENCE;
+        if !input || seen.contains(&reference) {
+            continue;
+        }
+        seen.push(reference);
+        problems.push(format!(
+            "{} command names {{{reference}}}, which the shell reads as it is; a command gets the relay's inputs as environment variables, so write \"${reference}\"",
+            possessive(name)
+        ));
+    }
+    problems
+        .into_iter()
+        .map(|message| Finding::new(Code::InvalidCommand, &step.id, message))
+        .collect()
 }
 
 /// Solo has one seat; peer has two or more and no lead; orchestrated

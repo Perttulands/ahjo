@@ -15,8 +15,14 @@ Anything on a relay's board: an input, a step, a gate, a limit or an end.
 _Avoid_: node
 
 **Step**:
-One piece of a relay's work. Agents sitting in its seats do it.
+One piece of a relay's work. Agents sitting in its seats do it, or, in a
+command step, one command.
 _Avoid_: formation (for the step itself), node
+
+**Command step**:
+A step with no seat that runs one command line in its folder; what it printed
+and its exit code are its output.
+_Avoid_: script step, shell step
 
 **Seat**:
 A place in a step where one agent sits, with a harness, a model and an effort,

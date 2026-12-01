@@ -9,8 +9,8 @@
 //! read through Files.
 use crate::RunEvent;
 use ahjo_relay_model::{
-    AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict, EvidenceItem,
-    EvidenceText, Relay, RunAttempts, StepAttempt, StepAttempts, StepPort,
+    AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
+    EvidenceItem, EvidenceText, Relay, RunAttempts, StepAttempt, StepAttempts, StepPort,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -156,8 +156,37 @@ impl Walk<'_> {
             verdicts: Vec::new(),
             picked: None,
             seats: Vec::new(),
+            command: None,
             wall_ms: 0,
         });
+    }
+
+    /// A command step's command starts, or ends.
+    fn command(&mut self, event: &RunEvent) {
+        let Some(attempt) = self.find(&event.card_id, event.attempt.max(1)) else {
+            return;
+        };
+        let number = |key: &str| event.data.get(key).and_then(Value::as_u64).unwrap_or(0);
+        if event.kind == "command_started" {
+            attempt.command = Some(AttemptCommand {
+                command: text(event, "command"),
+                timeout_seconds: number("timeout_seconds") as i64,
+                ..AttemptCommand::default()
+            });
+            return;
+        }
+        let command = attempt.command.get_or_insert_with(AttemptCommand::default);
+        command.exit_code = event.data.get("exit_code").and_then(Value::as_i64);
+        command.stopped = text(event, "stopped");
+        command.error = text(event, "error");
+        command.stdout_bytes = number("stdout_bytes");
+        command.stderr_bytes = number("stderr_bytes");
+        command.truncated = event.data.get("truncated").and_then(Value::as_bool) == Some(true);
+        command.output = event
+            .data
+            .get("output")
+            .and_then(Value::as_str)
+            .map(EvidenceText::of);
     }
 
     /// The seat of the attempt an event of one of its dispatches belongs to.
@@ -507,6 +536,7 @@ pub fn project_attempts(
                 "run_resumed" => walk.resumed(event),
                 "seat_dispatch" => walk.dispatched(event),
                 "seat_result" => walk.seat_finished(event),
+                "command_started" | "command_ended" => walk.command(event),
                 _ => {}
             }
         }
@@ -572,6 +602,9 @@ fn spend_budget(steps: &mut [StepAttempts]) {
         }
         if let Some(p) = &mut attempt.picked {
             spend(&mut p.reason);
+        }
+        if let Some(output) = attempt.command.as_mut().and_then(|c| c.output.as_mut()) {
+            spend(output);
         }
     }
 }

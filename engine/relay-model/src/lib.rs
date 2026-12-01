@@ -34,9 +34,9 @@ pub use authoring::{
 };
 pub use branches::{kept_branch, run_branch, run_tag};
 pub use cards::{
-    Brief, END_IN, End, GATE_FAIL, GATE_IN, GATE_JUDGE, GATE_PASS, Gate, HARNESS_DEFAULT_MODEL,
-    INPUT_CARD_OUT, InputCard, Limit, Port, RelayInput, RelayOutput, Seat, SeatSettings, Step,
-    Wire,
+    Brief, COMMAND_TIMEOUT_DEFAULT, COMMAND_TIMEOUT_MAX, END_IN, End, GATE_FAIL, GATE_IN,
+    GATE_JUDGE, GATE_PASS, Gate, HARNESS_DEFAULT_MODEL, INPUT_CARD_OUT, InputCard, Limit, Port,
+    RelayInput, RelayOutput, Seat, SeatSettings, Step, Wire,
 };
 pub use comments::{COMMENTS_SCHEMA, Comment, Comments, ON_RELAY, Reply, valid_author};
 pub use examples::{EXAMPLES, Example, example};
@@ -49,8 +49,8 @@ pub use run::{
     RunStart, RunSummary,
 };
 pub use run_attempts::{
-    AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict, EvidenceItem,
-    EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
+    AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
+    EvidenceItem, EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
 };
 pub use run_evidence::{RunArtifact, RunBrief, RunEvidence, RunProblem, WrittenFile};
 pub use run_gates::{

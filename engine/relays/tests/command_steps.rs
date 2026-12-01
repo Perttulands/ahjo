@@ -1,0 +1,499 @@
+//! A command step's command as the coordinator runs it: in the step's
+//! folder with the inputs in its environment, within its timeout and Limit
+//! cards, its output capped, and cut short by a stop or a crash of the node
+//! without running again until a person says so. The executor refuses
+//! every seat: only the coordinator runs a command.
+#[allow(dead_code)]
+mod run_support;
+
+use ahjo_relay_engine::{Coordinator, RunEvent, RunSettings, UnavailableExecutor};
+use ahjo_relay_model::{ResumeRequest, RunProjection, RunStart};
+use run_support::Scratch;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+/// One command step between the Input card and an End, with `extra` cards.
+fn relay(command: &str, step: &str, extra: &str) -> String {
+    format!(
+        r#"schema = 7
+id = "rel_cmd"
+slug = "cmd"
+title = "Command"
+rev = 1
+
+[[input_card]]
+id = "inp"
+title = "Input"
+goal = "Run it"
+
+[[step]]
+id = "stp_run"
+title = "Run it"
+command = '''{command}'''
+{step}
+input = [{{ id = "port_in", label = "Input" }}]
+output = [{{ id = "port_out", label = "Output" }}]
+
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[wire]]
+id = "edge_start"
+from = "inp:out"
+to = "stp_run:port_in"
+{extra}"#
+    )
+}
+
+const DONE: &str = r#"
+[[wire]]
+id = "edge_done"
+from = "stp_run:port_out"
+to = "end_done:in"
+"#;
+
+struct Node {
+    root: Scratch,
+    folder: PathBuf,
+}
+
+impl Node {
+    fn new(relay: &str) -> Self {
+        let root = Scratch::new();
+        std::fs::write(root.0.join("relays/cmd.relay.toml"), relay).unwrap();
+        let folder = root.0.parent().unwrap().join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        Self { root, folder }
+    }
+
+    fn open(&self, root: &Path) -> Coordinator {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match Coordinator::open(root, RunSettings::default(), Box::new(UnavailableExecutor)) {
+                Ok(c) => return c,
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => panic!("open: {e}"),
+            }
+        }
+    }
+
+    fn start(&self, c: &Coordinator, brief: &str) -> String {
+        c.start_relay(RunStart {
+            relay: "cmd".into(),
+            input_card_id: "inp".into(),
+            expected_rev: 1,
+            cwd: self.folder.to_string_lossy().into_owned(),
+            inputs: BTreeMap::from([("brief".into(), brief.into())]),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    fn events(&self, root: &Path, id: &str) -> Vec<RunEvent> {
+        ahjo_relay_engine::Ledger::new(root.join("runs").join(format!("{id}.ndjson")), id)
+            .read()
+            .unwrap()
+    }
+
+    fn until(&self, root: &Path, id: &str, what: &str, done: impl Fn(&[RunEvent]) -> bool) {
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+        while !done(&self.events(root, id)) {
+            assert!(Instant::now() < deadline, "waited for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn settle(&self, c: &Coordinator, id: &str) -> RunProjection {
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+        loop {
+            let run = c.run(id).unwrap();
+            if run.r#final || run.status == "blocked" {
+                return run;
+            }
+            assert!(Instant::now() < deadline, "run did not settle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn started(events: &[RunEvent]) -> Vec<&RunEvent> {
+    events
+        .iter()
+        .filter(|e| e.kind == "command_started")
+        .collect()
+}
+
+fn ended(events: &[RunEvent]) -> Vec<&RunEvent> {
+    events
+        .iter()
+        .filter(|e| e.kind == "command_ended")
+        .collect()
+}
+
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[test]
+fn inputs_reach_the_command_as_values_in_its_folder_and_its_work_is_kept() {
+    let node = Node::new(&relay(
+        r#"printf '%s\n' "$brief"; cat; echo; pwd; echo made > made; echo oops >&2"#,
+        "",
+        DONE,
+    ));
+    let c = node.open(&node.root.0);
+    // Shell words in an input are never run.
+    let brief = "$(touch pwned); `touch pwned`";
+    let id = node.start(&c, brief);
+    let run = node.settle(&c, &id);
+    assert_eq!(run.status, "succeeded");
+    let events = node.events(&node.root.0, &id);
+    let folder = started(&events)[0].data["folder"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let attempts = c.attempts(&id, None).unwrap();
+    let attempt = &attempts.steps[0].attempts[0];
+    // The value as given; the routed input on stdin; the step's own folder.
+    assert_eq!(
+        attempt.outputs[0].text.text,
+        format!("{brief}\n{brief}\n{folder}\nstderr:\noops\nexit code: 0")
+    );
+    assert_ne!(Path::new(&folder), node.folder.as_path());
+    let command = attempt.command.as_ref().unwrap();
+    assert_eq!(command.exit_code, Some(0));
+    assert_eq!(
+        (command.stdout_bytes, command.stderr_bytes),
+        (2 * brief.len() as u64 + folder.len() as u64 + 3, 5)
+    );
+    // What the step made is the run's, as an agent's work is.
+    assert_eq!(
+        std::fs::read_to_string(node.folder.join("made")).unwrap(),
+        "made\n"
+    );
+    assert!(!node.folder.join("pwned").exists());
+    assert!(!Path::new(&folder).join("pwned").exists());
+}
+
+#[test]
+fn a_long_output_keeps_its_start_and_end_and_says_it_was_cut() {
+    let node = Node::new(&relay(
+        "echo first; head -c 100000 /dev/zero | tr '\\0' a; echo; echo last",
+        "",
+        DONE,
+    ));
+    let c = node.open(&node.root.0);
+    let id = node.start(&c, "go");
+    assert_eq!(node.settle(&c, &id).status, "succeeded");
+    let attempts = c.attempts(&id, None).unwrap();
+    let attempt = &attempts.steps[0].attempts[0];
+    let text = &attempt.outputs[0].text.text;
+    assert!(text.starts_with("first\naaa"), "{text:.40}");
+    assert!(text.ends_with("aaa\nlast\nexit code: 0"), "{text}");
+    assert!(
+        text.contains("\n[ahjo cut 83628 bytes here]\n"),
+        "{}",
+        text.len()
+    );
+    let command = attempt.command.as_ref().unwrap();
+    assert!(command.truncated);
+    assert_eq!(command.stdout_bytes, 100_012);
+    assert!(ended(&node.events(&node.root.0, &id))[0].data["truncated"] == true);
+}
+
+#[test]
+fn a_timeout_stops_the_whole_process_group_and_the_step_fails() {
+    let node = Node::new(&relay(
+        "sleep 300 & echo $! > child; echo working; sleep 300",
+        "timeout_seconds = 1",
+        DONE,
+    ));
+    let c = node.open(&node.root.0);
+    let began = Instant::now();
+    let id = node.start(&c, "go");
+    let run = node.settle(&c, &id);
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(run.status, "blocked");
+    assert_eq!(run.block_code, "command_timed_out");
+    assert_eq!(run.resume_policy, "explicit");
+    let events = node.events(&node.root.0, &id);
+    let folder = started(&events)[0].data["folder"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let child: i32 = std::fs::read_to_string(Path::new(&folder).join("child"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !alive(child),
+        "the command's own child outlived its timeout"
+    );
+    let attempts = c.attempts(&id, None).unwrap();
+    let command = attempts.steps[0].attempts[0].command.as_ref().unwrap();
+    assert_eq!(command.stopped, "timeout");
+    assert_eq!(command.exit_code, None);
+    assert_eq!(command.output.as_ref().unwrap().text, "working\n");
+}
+
+#[test]
+fn limit_cards_count_a_command_steps_attempts_and_time() {
+    // A send-back loop: the gate fails the exit code, the step runs again,
+    // and the step's Limit card stops it after two attempts.
+    let gate = r#"
+[[gate]]
+id = "gate_ok"
+title = "Ok?"
+kinds = ["code"]
+check = "exit_code"
+check_version = "1"
+check_value = "0"
+
+[[limit]]
+id = "lim_step"
+title = "Twice"
+scope = "stp_run"
+attempts = 2
+when_spent = "fail"
+
+[[wire]]
+id = "edge_check"
+from = "stp_run:port_out"
+to = "gate_ok:in"
+
+[[wire]]
+id = "edge_pass"
+from = "gate_ok:pass"
+to = "end_done:in"
+
+[[wire]]
+id = "edge_again"
+from = "gate_ok:fail"
+to = "stp_run:port_in"
+"#;
+    let node = Node::new(&relay("echo not yet; exit 3", "", gate));
+    let c = node.open(&node.root.0);
+    let id = node.start(&c, "go");
+    let run = node.settle(&c, &id);
+    assert_eq!(run.status, "failed");
+    assert_eq!(started(&node.events(&node.root.0, &id)).len(), 2);
+
+    // A time card stops a command that runs past it.
+    let timed = r#"
+[[limit]]
+id = "lim_time"
+title = "A second"
+scope = "stp_run"
+seconds = 1
+when_spent = "fail"
+"#;
+    let node = Node::new(&relay("sleep 300", "", &format!("{DONE}{timed}")));
+    let c = node.open(&node.root.0);
+    let began = Instant::now();
+    let id = node.start(&c, "go");
+    let run = node.settle(&c, &id);
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(run.status, "failed");
+    let events = node.events(&node.root.0, &id);
+    assert_eq!(ended(&events)[0].data["stopped"], "limit");
+}
+
+/// The command waits until the file its input names is there.
+const WAITS: &str = r#"while [ ! -e "$brief" ]; do sleep 0.05; done; echo went"#;
+
+fn resume(c: &Coordinator, id: &str) {
+    c.resume(
+        id,
+        ResumeRequest {
+            reason: "run it again".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_command_the_node_stopped_runs_again_only_when_a_person_resumes() {
+    let node = Node::new(&relay(WAITS, "", DONE));
+    let c = node.open(&node.root.0);
+    let go = node.folder.parent().unwrap().join("go");
+    let id = node.start(&c, go.to_str().unwrap());
+    node.until(&node.root.0, &id, "the command to start", |e| {
+        !started(e).is_empty()
+    });
+    c.shutdown(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    let run = c.run(&id).unwrap();
+    assert_eq!(run.status, "blocked");
+    assert_eq!(run.block_code, "coordinator_shutdown");
+    assert_eq!(
+        run.resume_policy, "explicit",
+        "it may have done half its work"
+    );
+    assert_eq!(
+        ended(&node.events(&node.root.0, &id))[0].data["stopped"],
+        "shutdown"
+    );
+    drop(c);
+
+    // The next node leaves it to the operator.
+    std::fs::write(&go, "").unwrap();
+    let c = node.open(&node.root.0);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(c.run(&id).unwrap().status, "blocked");
+    assert_eq!(started(&node.events(&node.root.0, &id)).len(), 1);
+
+    resume(&c, &id);
+    let run = node.settle(&c, &id);
+    assert_eq!(run.status, "succeeded");
+    let events = node.events(&node.root.0, &id);
+    assert_eq!(started(&events).len(), 2);
+    assert_eq!(started(&events)[1].attempt, 2);
+}
+
+#[test]
+fn a_command_a_crash_cut_short_waits_for_a_person() {
+    let node = Node::new(&relay(WAITS, "", DONE));
+    let c = node.open(&node.root.0);
+    let go = node.folder.parent().unwrap().join("go");
+    let id = node.start(&c, go.to_str().unwrap());
+    node.until(&node.root.0, &id, "the command to start", |e| {
+        !started(e).is_empty()
+    });
+    // The node's state as a crash leaves it: the command started and
+    // nothing after.
+    let crashed = node.root.0.parent().unwrap().join("crashed");
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(&node.root.0)
+        .arg(&crashed)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    c.abort(&id, "human:test", "the copy goes on").unwrap();
+    node.settle(&c, &id);
+    drop(c);
+
+    std::fs::write(&go, "").unwrap();
+    let c = node.open(&crashed);
+    let run = c.run(&id).unwrap();
+    assert_eq!(run.status, "blocked");
+    assert_eq!(run.block_code, "command_interrupted");
+    assert_eq!(run.resume_policy, "explicit");
+    std::thread::sleep(Duration::from_millis(200));
+    let events = node.events(&crashed, &id);
+    assert!(!events.iter().any(|e| e.kind == "run_resumed"));
+    assert_eq!(started(&events).len(), 1);
+
+    resume(&c, &id);
+    let run = node.settle(&c, &id);
+    assert_eq!(run.status, "succeeded");
+    let attempts = c.attempts(&id, None).unwrap();
+    let tries = &attempts.steps[0].attempts;
+    assert_eq!(tries.len(), 2);
+    assert_eq!(tries[0].status, "stopped");
+    assert_eq!(tries[1].outputs[0].text.text, "went\nexit code: 0");
+}
+
+/// The example in the ahjo skill, wired between an Input card and two Ends,
+/// runs as the skill says: `./check` in the run folder decides the route by
+/// its exit code.
+#[test]
+fn the_skills_command_step_example_runs() {
+    let skill = include_str!("../../../skills/ahjo/references/relays.md");
+    let example = skill
+        .split("## Command steps")
+        .nth(1)
+        .and_then(|s| s.split("```toml\n").nth(1))
+        .and_then(|s| s.split("```").next())
+        .expect("the skill's command step example");
+    let relay = format!(
+        r#"schema = 7
+id = "rel_cmd"
+slug = "cmd"
+title = "Command"
+rev = 1
+
+[[input_card]]
+id = "inp"
+title = "Input"
+inputs = [{{ name = "ask", kind = "file", required = true }}]
+
+{example}
+[[end]]
+id = "end_done"
+title = "Done"
+outcome = "done"
+
+[[end]]
+id = "end_back"
+title = "Sent back"
+outcome = "rejected"
+
+[[wire]]
+id = "edge_start"
+from = "inp:out"
+to = "stp_check:port_in"
+
+[[wire]]
+id = "edge_check"
+from = "stp_check:port_out"
+to = "gate_clean:in"
+
+[[wire]]
+id = "edge_pass"
+from = "gate_clean:pass"
+to = "end_done:in"
+
+[[wire]]
+id = "edge_fail"
+from = "gate_clean:fail"
+to = "end_back:in"
+"#
+    );
+    let report = ahjo_relay_engine::validate(
+        &ahjo_relay_model::Relay::parse(&relay).unwrap(),
+        &ahjo_relay_engine::SavedAgentStore::new(
+            ahjo_testkit::fresh_dir("cmd-agents").join("agents"),
+        ),
+        &ahjo_relay_engine::Harnesses::default(),
+    );
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let node = Node::new(&relay);
+    std::fs::write(
+        node.folder.join("check"),
+        "#!/bin/sh\ngrep -q clean \"$2\" && echo clean && exit 0\necho flagged; exit 1\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            node.folder.join("check"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let c = node.open(&node.root.0);
+    for (said, status) in [("clean", "succeeded"), ("dirty", "sent_back")] {
+        let ask = node.folder.parent().unwrap().join(format!("{said}.json"));
+        std::fs::write(&ask, said).unwrap();
+        let id = c
+            .start_relay(RunStart {
+                relay: "cmd".into(),
+                input_card_id: "inp".into(),
+                expected_rev: 1,
+                cwd: node.folder.to_string_lossy().into_owned(),
+                inputs: BTreeMap::from([("ask".into(), ask.to_string_lossy().into_owned())]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(node.settle(&c, &id).status, status, "{said}");
+    }
+}

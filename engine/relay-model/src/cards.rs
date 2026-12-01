@@ -55,12 +55,14 @@ pub struct RelayOutput {
     pub from: String,
 }
 
-/// A step: the team of agents that does it.
+/// A step: the team of agents that does it, or, for a command step, the
+/// one command it runs with no seat.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Step {
     pub id: String,
-    /// How the seats work together.
+    /// How the seats work together. A command step has none.
+    #[serde(skip_serializing_if = "Formation::is_unset")]
     pub formation: Formation,
     pub title: String,
     /// Where the step runs, `<node>/<environment>`; blank runs it on the
@@ -69,12 +71,38 @@ pub struct Step {
     pub node: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<Brief>,
+    /// A command step's one command line, run with `sh -c` in the step's
+    /// folder; the relay's inputs reach it as environment variables of
+    /// their names. Its stdout, stderr and exit code are its output.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    /// How long a command step's command may run before Ahjo stops it and
+    /// the step fails; absent is [`COMMAND_TIMEOUT_DEFAULT`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<i64>,
     #[serde(rename = "input")]
     pub inputs: Vec<Port>,
     #[serde(rename = "output")]
     pub outputs: Vec<Port>,
-    #[serde(rename = "seat")]
+    #[serde(rename = "seat", skip_serializing_if = "Vec::is_empty")]
     pub seats: Vec<Seat>,
+}
+
+/// A command step's timeout when its card sets none: ten minutes.
+pub const COMMAND_TIMEOUT_DEFAULT: i64 = 600;
+/// The longest timeout a command step may set: a day.
+pub const COMMAND_TIMEOUT_MAX: i64 = 86_400;
+
+impl Step {
+    /// Whether this is a command step: it runs its command, not seats.
+    pub fn is_command(&self) -> bool {
+        !self.command.trim().is_empty()
+    }
+
+    /// The command's timeout in seconds, the default when unset.
+    pub fn command_timeout(&self) -> i64 {
+        self.timeout_seconds.unwrap_or(COMMAND_TIMEOUT_DEFAULT)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]

@@ -318,7 +318,11 @@ fn worker(
 ) -> HandoverWorker {
     HandoverWorker {
         step: step.title.clone(),
-        who: who(&step.seats, agents),
+        who: if step.is_command() {
+            format!("no seat, it runs: {}", step.command.trim())
+        } else {
+            who(&step.seats, agents)
+        },
         seats: step
             .seats
             .iter()

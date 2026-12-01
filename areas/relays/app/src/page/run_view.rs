@@ -556,6 +556,9 @@ impl RelaysPage {
                 .iter()
                 .find(|f| f.id == step.id)
                 .map(|f| {
+                    if f.is_command() {
+                        return "command".into();
+                    }
                     f.seats
                         .iter()
                         .map(|seat| {
