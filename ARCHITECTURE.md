@@ -648,7 +648,11 @@ that is right at 100% is right at 130%.
 GPUI's rem size is not used. It would scale only what is written in rems, and
 the apps size everything in pixels, much of it computed from measured widths.
 
-When you raise `gpui-pre` to a new release, apply the same few lines to it.
+`vendor/gpui-pre` carries a few other changes of Ahjo's, each marked `Ahjo:`
+where it is made, such as an icon whose PNGs are RGB being shown (the
+`image` crate takes only RGBA ones). When you raise `gpui-pre` to a new
+release, carry every `Ahjo:` change over to it, not only the zoom's
+(`grep -rn "Ahjo:" vendor/gpui-pre/src`).
 
 ## Why this shape
 

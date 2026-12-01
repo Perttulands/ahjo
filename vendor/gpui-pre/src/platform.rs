@@ -3402,7 +3402,8 @@ pub(crate) fn decode_static_image_from_decoder(
 /// Ahjo: the largest PNG in an icon, decoded as any PNG is. The `image`
 /// crate takes only RGBA PNGs inside an icon, while Windows and the
 /// programs that write icons (Pillow among them) take RGB and grey ones too.
-fn decode_ico_png(bytes: &[u8]) -> Option<SmallVec<[Frame; 1]>> {
+/// None when the icon has no PNG; why that PNG did not decode when it fails.
+fn decode_ico_png(bytes: &[u8]) -> Option<Result<SmallVec<[Frame; 1]>>> {
     let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
     let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
     if u16_at(0)? != 0 || u16_at(2)? != 1 {
@@ -3421,7 +3422,10 @@ fn decode_ico_png(bytes: &[u8]) -> Option<SmallVec<[Frame; 1]>> {
         })
         .max_by_key(|(area, _)| *area)?
         .1;
-    decode_static_image(png, image::ImageFormat::Png).ok()
+    Some(
+        decode_static_image(png, image::ImageFormat::Png)
+            .context("decoding the icon's largest PNG"),
+    )
 }
 
 fn decode_animated_frames<'a>(
@@ -3538,7 +3542,7 @@ impl Image {
             ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
             ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
             ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)
-                .or_else(|err| decode_ico_png(&self.bytes).ok_or(err))?,
+                .or_else(|err| decode_ico_png(&self.bytes).unwrap_or(Err(err)))?,
             ImageFormat::Svg => {
                 return svg_renderer
                     .render_single_frame(&self.bytes, 1.0)
