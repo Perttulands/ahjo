@@ -575,7 +575,8 @@ impl Deliveries {
         send(out, pending, command, Pending::Delivery(Step::Guard));
     }
 
-    /// Handles the reply to a delivery's command.
+    /// Handles the reply to a delivery's command. Returns the pane when
+    /// that reply finished a delivery that went in whole.
     pub fn replied(
         &mut self,
         session: &str,
@@ -584,10 +585,8 @@ impl Deliveries {
         lines: &[String],
         out: &mut String,
         pending: &mut VecDeque<Pending>,
-    ) {
-        let Some(current) = self.current.as_mut() else {
-            return;
-        };
+    ) -> Option<PaneId> {
+        let current = self.current.as_mut()?;
         current.failed |= !ok;
         current.outstanding -= 1;
         match step {
@@ -618,7 +617,7 @@ impl Deliveries {
             Step::Submit => {}
         }
         if current.outstanding > 0 {
-            return;
+            return None;
         }
         if matches!(current.phase, Phase::Pasting) && current.enter && !current.failed {
             if !current
@@ -629,13 +628,15 @@ impl Deliveries {
                 current.failed = true;
             } else {
                 current.phase = Phase::Settling(Instant::now() + current.pace.settle());
-                return;
+                return None;
             }
         }
         let mut current = self.current.take().expect("a delivery in flight");
         let heard = current.heard();
+        let went_in = matches!(heard, Heard::Delivered).then_some(current.pane);
         let _ = current.done.send(heard);
         self.start_next(session, out, pending);
+        went_in
     }
 
     fn start_next(&mut self, session: &str, out: &mut String, pending: &mut VecDeque<Pending>) {

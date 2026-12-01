@@ -454,6 +454,12 @@ impl Hub {
         server.engine.read_screen(pane)
     }
 
+    /// When Ahjo last typed into the pane, or last finished a send into it.
+    pub fn input_at(&self, pane: PaneId) -> Option<std::time::Instant> {
+        let (server, pane) = self.pane(pane)?;
+        server.engine.input_at(pane)
+    }
+
     pub fn text(&self, pane: PaneId) -> Option<String> {
         let (server, pane) = self.pane(pane)?;
         server.engine.text(pane)

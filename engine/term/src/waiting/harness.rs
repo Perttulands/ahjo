@@ -37,11 +37,14 @@ fn rule(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|c| c == '─' || c == '━')
 }
 
-/// The active prompt. Claude draws its editor under a rule, and may draw
-/// any number of rows under its footer (its background agents, one a
-/// row), so a prompt under a rule is the editor wherever it is. Otherwise
-/// the active prompt is near the bottom; older prompt glyphs belong to
-/// history, which draws no rule over them.
+/// The active prompt. Claude's editor is its last two rules with the
+/// prompt right under the first, and it may draw any number of rows under
+/// its footer (its background agents, one a row), so there it is wherever
+/// it is. Nothing under it starts with the prompt glyph: a screen ending
+/// in a menu (`❯ 1. Yes`) or whose last rules hold no prompt falls through,
+/// so an editor quoted in history is never taken for it.
+/// Otherwise the active prompt is near the bottom; older prompt glyphs
+/// belong to history.
 fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
     let glyph = match harness {
         Harness::Claude => '❯',
@@ -49,11 +52,16 @@ fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
         Harness::Pi | Harness::Grok | Harness::Antigravity => return None,
     };
     let prompt = |i: usize| rows[i].trim_start().starts_with(glyph);
-    if let Some(row) = (1..rows.len())
-        .rev()
-        .find(|&i| prompt(i) && rule(&rows[i - 1]))
-    {
-        return Some(row);
+    if harness == Harness::Claude {
+        let close = rows.iter().rposition(|line| rule(line));
+        let open = close.and_then(|close| rows[..close].iter().rposition(|line| rule(line)));
+        if let (Some(open), Some(close)) = (open, close)
+            && open + 1 < close
+            && prompt(open + 1)
+            && !(close + 1..rows.len()).any(prompt)
+        {
+            return Some(open + 1);
+        }
     }
     let start = rows
         .iter()
@@ -526,13 +534,17 @@ mod tests {
         let captured = fixture("claude-agents.txt");
         assert!(working(Harness::Claude, &captured));
         assert!(!ready(Harness::Claude, &captured));
-        // Off macOS one spinner frame in six is a plain `*`.
+        // Off macOS one spinner frame in six is a plain `*`; the status
+        // row alone says so, the footer not.
         let star = claude_agents(|rows| {
             for row in rows.iter_mut() {
-                *row = row.replace("✶ Herding", "* Herding");
+                *row = row
+                    .replace("✶ Herding", "* Herding")
+                    .replace(" · esc to interrupt · …", "");
             }
         });
         assert!(working(Harness::Claude, &star));
+        assert!(!ready(Harness::Claude, &star));
         // The footer says so even before the status row shows a time.
         let quiet = claude_agents(|rows| {
             let status = rows.iter().position(|r| r.contains("Herding")).unwrap();
@@ -550,6 +562,22 @@ mod tests {
         });
         assert!(!working(Harness::Claude, &over));
         assert!(ready(Harness::Claude, &over));
+        // A working Claude pane quoted in history, its editor between
+        // rules, is not the editor when the screen ends in a menu.
+        let quoted = claude_agents(|rows| {
+            rows.extend(
+                [
+                    "",
+                    "Do you want to proceed?",
+                    "❯ 1. Yes",
+                    "  2. No",
+                    "",
+                    "Esc to cancel",
+                ]
+                .map(str::to_owned),
+            );
+        });
+        assert!(!working(Harness::Claude, &quoted));
     }
     /// `codex-background-wait.txt` with its rows changed, the cursor kept
     /// in the editor as Codex keeps it.

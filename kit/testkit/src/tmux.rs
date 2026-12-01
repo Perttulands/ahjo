@@ -353,6 +353,25 @@ pub fn write_script(path: &Path, text: impl AsRef<str>) {
     assert!(cat.wait().unwrap().success(), "writing {}", path.display());
 }
 
+/// Compiles the Rust program `source` to the executable `path`, for a
+/// stand-in that tmux must know by its own name (`claude`), which a
+/// script run by its interpreter is not on every Unix.
+pub fn compile_program(path: &Path, source: &str) {
+    let file = path.with_extension("rs");
+    std::fs::write(&file, source).unwrap();
+    let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg(&file)
+        .arg("-o")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+}
+
 pub struct Viewer {
     child: Child,
 }

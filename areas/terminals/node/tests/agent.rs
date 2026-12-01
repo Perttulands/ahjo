@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ahjo_node_kit::{Built, Listing, Setup};
 use ahjo_testkit::node::Node;
-use ahjo_testkit::tmux::{Server, eventually, session_text, write_script};
+use ahjo_testkit::tmux::{Server, compile_program, eventually, session_text, write_script};
 use serde_json::{Value, json};
 
 /// A stand-in coding agent. At its prompt it has bracketed paste on, as
@@ -353,10 +353,12 @@ async fn a_brief_waits_for_no_question_and_says_so() {
 /// A stand-in Claude Code, laid out as a live pane was when `session show`
 /// read it as idle mid-turn (ahjo-xb6): its editor between rules, a footer
 /// saying `esc to interrupt` while a turn runs, and its background agents
-/// listed under the footer. Idle, it is quiet. A message starts a turn,
-/// its spinner cycling
-/// every frame Claude Code draws off macOS, `*` among them; it runs until
-/// `stop` comes.
+/// listed under the footer, the editor eleven rows above the bottom. Idle,
+/// it is quiet. A message is met with a second and a half of silence, as
+/// Claude Code takes a moment before it draws its turn; then the turn runs,
+/// its spinner cycling every frame Claude Code draws off macOS, `*` among
+/// them, until `stop` comes. Each frame is drawn in place in one write, so
+/// no look sees half a frame.
 const CLAUDE: &str = r#"
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
@@ -375,7 +377,10 @@ fn main() {
     loop {
         match read.recv_timeout(Duration::from_millis(80)) {
             Ok(line) if line.trim() == "stop" => (turn, drawn) = (None, false),
-            Ok(line) => turn = Some((line, 0)),
+            Ok(line) => {
+                std::thread::sleep(Duration::from_millis(1500));
+                turn = Some((line, 0));
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
@@ -396,20 +401,49 @@ fn main() {
             }
             None => ("Claude Code".to_owned(), "✻ Churned for 1m 49s".to_owned(), ""),
         };
-        print!(
-            "\x1b[2J\x1b[H{said}\r\n\r\n{status}\r\n\r\n{rule}\r\n❯ \r\n{rule}\r\n  \
-             ⏵⏵ bypass permissions on (shift+tab to cycle){footer}\r\n\r\n  ● main\r\n  \
-             ◯ general-purpose  Lane: one … 33s · ↓ 57.9k tokens\r\n  \
-             ◯ general-purpose  Lane: two … 22s · ↓ 69.5k tokens\r\n  \
-             ◯ general-purpose  Lane: three … 13s · ↓ 49.2k tokens\x1b[6;3H"
-        );
-        io::stdout().flush().unwrap();
+        let mut rows = vec![
+            said,
+            String::new(),
+            status,
+            String::new(),
+            rule.clone(),
+            "❯ ".to_owned(),
+            rule,
+            format!("  ⏵⏵ bypass permissions on (shift+tab to cycle){footer}"),
+            String::new(),
+            "  ● main".to_owned(),
+        ];
+        for lane in 1..=7 {
+            rows.push(format!("  ◯ general-purpose  Lane {lane} … 33s · ↓ 57.9k tokens"));
+        }
+        // No newline, so stdout holds the frame until the flush.
+        let mut frame = String::new();
+        for (i, row) in rows.iter().enumerate() {
+            frame.push_str(&format!("\x1b[{};1H{row}\x1b[K", i + 1));
+        }
+        frame.push_str("\x1b[J\x1b[6;3H");
+        let mut out = io::stdout().lock();
+        out.write_all(frame.as_bytes()).unwrap();
+        out.flush().unwrap();
     }
 }
 "#;
 
+/// The state of the session named `name` as `session list` has it.
+async fn listed(h: &Agents, name: &str) -> Value {
+    let listed = h.call("session_list", json!({})).await.unwrap();
+    listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == name)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// A Claude Code session is working from a send until its turn ends, and
-/// `session show --wait` waits that long, whatever spinner frame or rows
+/// `session show --wait` waits that long: from the moment of the send,
+/// before the agent draws anything, and whatever spinner frame or rows
 /// under the footer it shows when looked at (ahjo-xb6).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claude_turn_is_working_until_it_ends() {
@@ -418,21 +452,7 @@ async fn a_claude_turn_is_working_until_it_ends() {
     };
     // A real executable named claude, so tmux reports the harness; the
     // launcher has it as `claude`.
-    let source = h.tmux.dir().join("claude.rs");
-    let claude = h.tmux.dir().canonicalize().unwrap().join("claude");
-    std::fs::write(&source, CLAUDE).unwrap();
-    let compiled =
-        std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .arg(&source)
-            .arg("-o")
-            .arg(&claude)
-            .output()
-            .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    compile_program(&h.tmux.dir().canonicalize().unwrap().join("claude"), CLAUDE);
     h.call(
         "session_launch",
         json!({ "harness": "claude", "folder": h.project("games/kauri"), "name": "claude" }),
@@ -446,20 +466,9 @@ async fn a_claude_turn_is_working_until_it_ends() {
             .then_some(())
     })
     .await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let listed = h.call("session_list", json!({})).await.unwrap();
-        let claude = listed["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["name"] == "claude")
-            .cloned()
-            .unwrap_or_default();
-        if claude["harness"] == "claude-code" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the harness is known: {listed}");
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+    while listed(&h, "claude").await["harness"] != "claude-code" {
+        assert!(Instant::now() < deadline, "the harness is never known");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let idle = h
@@ -468,18 +477,21 @@ async fn a_claude_turn_is_working_until_it_ends() {
         .unwrap();
     assert_eq!(idle["state"], "idle", "{idle}");
 
+    // Right after the send the agent has drawn nothing yet: a wait does
+    // not end on the idle screen, and is still on when the turn shows.
     h.call(
         "session_send",
         json!({ "session": "claude", "text": "Map the glossary." }),
     )
     .await
     .unwrap();
-    eventually("the turn is drawn", || {
-        session_text(sessions.as_ref(), "claude")?
-            .contains("esc to interrupt")
-            .then_some(())
-    })
-    .await;
+    let begun = Instant::now();
+    let first = h
+        .call("session_show", json!({ "session": "claude", "wait": 3 }))
+        .await
+        .unwrap();
+    assert_eq!(first["state"], "working", "{first}");
+    assert!(begun.elapsed() >= Duration::from_secs(3), "{first}");
     // Looked at many times over the spinner's frames, it is always working.
     for _ in 0..12 {
         let now = h
@@ -499,7 +511,7 @@ async fn a_claude_turn_is_working_until_it_ends() {
     assert!(begun.elapsed() >= Duration::from_secs(2), "{waited}");
 
     // The turn ends during a wait: the wait ends with it.
-    let show = h.call("session_show", json!({ "session": "claude", "wait": 20 }));
+    let show = h.call("session_show", json!({ "session": "claude", "wait": 30 }));
     let stop = async {
         tokio::time::sleep(Duration::from_secs(1)).await;
         h.call(
@@ -516,7 +528,7 @@ async fn a_claude_turn_is_working_until_it_ends() {
     assert!(screen(&done).contains("Churned"), "{done}");
     let took = begun.elapsed();
     assert!(
-        took >= Duration::from_secs(1) && took < Duration::from_secs(15),
+        took >= Duration::from_secs(1) && took < Duration::from_secs(20),
         "{took:?}: {done}"
     );
     h.node.stop().await;

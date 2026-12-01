@@ -39,6 +39,11 @@ const MAX_WAIT: u64 = 90;
 /// How long `session reply` waits to see the agent take the reply.
 const REPLY_WAIT: Duration = Duration::from_secs(20);
 
+/// How long after Ahjo typed or sent into a pane an idle screen does not
+/// end a wait: the agent has not yet drawn what it made of the input
+/// (Claude Code takes a moment to show its turn after Enter).
+const ANSWER_GRACE: Duration = Duration::from_secs(3);
+
 /// How many lines of the screen a status shows, from the bottom.
 const TAIL: usize = 40;
 
@@ -520,7 +525,8 @@ fn harness_choice(id: &str, agents: &[&crate::launch::Harness]) -> String {
 }
 
 /// `session show`: where the agent is; with `wait`, once it stops
-/// working or the wait ends.
+/// working or the wait ends. Idle just after input is not yet an answer:
+/// the wait goes on through [`ANSWER_GRACE`].
 pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
     let wait = args.wait.unwrap_or_default().min(MAX_WAIT);
     let lines = args.lines.map_or(TAIL, |lines| lines.get());
@@ -544,7 +550,14 @@ pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
     let begun = Instant::now();
     let deadline = begun + Duration::from_secs(wait);
     let mut now = look(&ctx, &info.id, pane, None);
-    while now.state == State::Working && Instant::now() < deadline {
+    let answering = || {
+        ctx.hub
+            .input_at(pane)
+            .is_some_and(|at| at.elapsed() < ANSWER_GRACE)
+    };
+    while (now.state == State::Working || now.state == State::Idle && answering())
+        && Instant::now() < deadline
+    {
         tokio::select! {
             () = next_look(&ctx, &mut changed) => {}
             () = sleep_until(deadline) => {}

@@ -214,6 +214,9 @@ struct Pane {
     waiting: Option<String>,
     /// `changes` at that look.
     looked: u64,
+    /// When Ahjo last typed or sent into the pane: a program shows what it
+    /// made of that only a moment later.
+    input_at: Option<std::time::Instant>,
 }
 
 /// What a viewer of a pane receives.
@@ -643,6 +646,12 @@ impl Engine {
         let pane = state.panes.get(&pane)?;
         pane.synced
             .then(|| crate::Screen::from_vt(pane.screen.screen()))
+    }
+
+    /// When Ahjo last typed into the pane, or last finished a send into it.
+    pub fn input_at(&self, pane: PaneId) -> Option<std::time::Instant> {
+        let state = self.shared.state.lock().unwrap();
+        state.panes.get(&pane)?.input_at
     }
 
     /// A pane's visible screen as plain text, one line per row, once seeded.
@@ -1250,6 +1259,7 @@ fn discover_unfollowed(shared: &Shared, session: &str, name: &str, found: &Disco
                 utf8: Utf8Gate::new(false),
                 waiting: None,
                 looked: 0,
+                input_at: None,
             }
         });
         if pane.command != *command {
@@ -1742,7 +1752,9 @@ async fn follow_inner(
                             }
                             Pending::Clients => seat.listed(session, ok, &lines, &mut out, &mut pending),
                             Pending::Delivery(step) => {
-                                deliveries.replied(session, step, ok, &lines, &mut out, &mut pending);
+                                if let Some(pane) = deliveries.replied(session, step, ok, &lines, &mut out, &mut pending) {
+                                    input_at(shared, pane);
+                                }
                                 if let Some(due) = deliveries.due() {
                                     settle.as_mut().reset(due);
                                 }
@@ -1912,6 +1924,7 @@ async fn follow_inner(
                 Some(Request::Input(pane, data)) => {
                     // What answers typing is news, however soon it comes.
                     layout_changed = None;
+                    input_at(shared, pane);
                     deliveries.input(pane, data, &mut out, &mut pending);
                 }
                 Some(Request::Claim { cols, rows }) => {
@@ -2127,6 +2140,13 @@ fn list_panes(session: &str) -> String {
 /// after that reply invalidates the capture, so the cursor reply retries it.
 /// The capture joins the rows tmux wrapped (`-J`), so the seeded screen wraps
 /// them again and they stay one line to a viewer (#186).
+/// Marks that Ahjo typed or sent into `pane` now.
+fn input_at(shared: &Shared, pane: PaneId) {
+    if let Some(pane) = shared.state.lock().unwrap().panes.get_mut(&pane) {
+        pane.input_at = Some(std::time::Instant::now());
+    }
+}
+
 fn reseed(pane: &mut Pane, id: PaneId, out: &mut String, pending: &mut VecDeque<Pending>) {
     pane.synced = false;
     pane.utf8.reset();
@@ -2270,6 +2290,7 @@ fn on_reply(
                         utf8: Utf8Gate::new(replace_invalid_utf8),
                         waiting: None,
                         looked: 0,
+                        input_at: None,
                     }
                 });
                 if pane.owner != session {

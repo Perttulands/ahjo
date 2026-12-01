@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ahjo_testkit::node::Node as TestNode;
-use ahjo_testkit::tmux::{Server, capture, eventually, session_text};
+use ahjo_testkit::tmux::{Server, capture, compile_program, eventually, session_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -292,10 +292,9 @@ async fn session_list_names_the_harness_and_tracks_its_screen() {
         return;
     };
     // A real executable name lets tmux report the harness on both Unix platforms.
-    let source = node.tmux.dir().join("stand_in.rs");
     let harness = node.tmux.dir().join("claude");
-    std::fs::write(
-        &source,
+    compile_program(
+        &harness,
         r#"
 use std::io::{self, BufRead, Write};
 
@@ -315,19 +314,6 @@ fn show(screen: &str) {
     io::stdout().flush().unwrap();
 }
 "#,
-    )
-    .unwrap();
-    let compiled =
-        std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .arg(source)
-            .arg("-o")
-            .arg(&harness)
-            .output()
-            .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
     );
     node.tmux.run(&[
         "new-session",
