@@ -17,10 +17,11 @@ pub(crate) const CONFLICT: &str = "folder_workspace_conflict";
 /// blocks the run until those changes are undone, so the reason says so.
 /// Another path in the way (`AlreadyExists`) is a conflict too, without
 /// that hint.
-fn publish_error(attempt: &str, error: &io::Error) -> io::Error {
+fn publish_error(c: &Coordinator, id: &str, attempt: &str, error: &io::Error) -> io::Error {
+    let listed = listed(c, id, error);
     if crate::folder_snapshot::folder_changed(error) {
         io::Error::other(format!(
-            "{CONFLICT}: publishing {attempt}: {error}. Put the run folder back as the attempt found it, then resume the run"
+            "{CONFLICT}: publishing {attempt}: {error}{listed}. Put the run folder back as the attempt found it, then resume the run"
         ))
     } else if error.kind() == io::ErrorKind::AlreadyExists {
         io::Error::other(format!("{CONFLICT}: publishing {attempt}: {error}"))
@@ -28,6 +29,57 @@ fn publish_error(attempt: &str, error: &io::Error) -> io::Error {
         io::Error::other(format!(
             "folder_workspace_publish_failed: publishing {attempt}: {error}"
         ))
+    }
+}
+
+/// Copying the run folder for an attempt, which refuses a folder changing
+/// under the copy.
+fn copied(c: &Coordinator, id: &str, result: io::Result<()>) -> io::Result<()> {
+    result.map_err(|error| match listed(c, id, &error) {
+        listed if listed.is_empty() => error,
+        listed => io::Error::new(error.kind(), format!("{error}{listed}")),
+    })
+}
+
+/// Keeps every path the run folder changed at, when `error` says it changed,
+/// for `ahjo run show` ([`Coordinator::changed_paths`]), and says so when
+/// the error names only some of them. Any other error forgets an earlier
+/// list.
+fn listed(c: &Coordinator, id: &str, error: &io::Error) -> String {
+    let list = changed_list(c, id);
+    let Some(paths) = crate::folder_snapshot::changed_paths(error) else {
+        let _ = fs::remove_file(&list);
+        return String::new();
+    };
+    let every: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
+    let kept = fs::create_dir_all(run_dir(c, id)).and_then(|()| fs::write(&list, every));
+    match kept {
+        _ if paths.len() <= crate::folder_snapshot::NAMED_PATHS => String::new(),
+        Ok(()) => format!(" (`ahjo run show {id}` lists all of them)"),
+        Err(error) => format!(" (keeping the whole list failed: {error})"),
+    }
+}
+
+/// Where the paths a run folder last changed at are kept.
+fn changed_list(c: &Coordinator, id: &str) -> PathBuf {
+    run_dir(c, id).join("changed")
+}
+
+/// Forgets the paths a run folder changed at, as the run goes on.
+pub(crate) fn forget_changes(c: &Coordinator, id: &str) -> io::Result<()> {
+    match fs::remove_file(changed_list(c, id)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+impl Coordinator {
+    /// Every path the run folder changed at under the attempt that blocked
+    /// run `id`, relative to the folder; empty when none did.
+    pub fn changed_paths(&self, id: &str) -> Vec<String> {
+        fs::read_to_string(changed_list(self, id))
+            .map(|list| list.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -118,7 +170,11 @@ pub(crate) fn prepare(
                 ));
             }
             if !incoming.exists() {
-                crate::folder_snapshot::snapshot(&source, &incoming, &excluded)?;
+                copied(
+                    c,
+                    id,
+                    crate::folder_snapshot::snapshot(&source, &incoming, &excluded),
+                )?;
             }
             crate::folder_snapshot::publish_changes(&work, &incoming, &checkpoint, &[]).map_err(
                 |error| io::Error::other(format!("{CONFLICT}: updating {node} workspace: {error}")),
@@ -127,7 +183,11 @@ pub(crate) fn prepare(
             crate::kept_copy::remove_tree(&checkpoint)?;
             crate::kept_copy::remove_tree(&checkpoint.with_extension("publication"))?;
         } else {
-            crate::folder_snapshot::prepare(&source, &staged_work, &staged_base, &excluded)?;
+            copied(
+                c,
+                id,
+                crate::folder_snapshot::prepare(&source, &staged_work, &staged_base, &excluded),
+            )?;
             fs::rename(staged_base, &baseline)?;
             fs::rename(staged_work, &work)?;
         }
@@ -295,7 +355,7 @@ pub(crate) fn publish_unreviewed(
             &dir.join("base"),
             &excluded(c, source)?,
         )
-        .map_err(|error| publish_error(&format!("{node} attempt {attempt}"), &error))?;
+        .map_err(|error| publish_error(c, id, &format!("{node} attempt {attempt}"), &error))?;
         checkpoint_work(c, id, node)?;
         c.append(
             id,
@@ -463,6 +523,8 @@ pub(crate) fn settle(
         )
         .map_err(|error| {
             publish_error(
+                c,
+                id,
                 &format!("{} attempt {}", copy.card_id, copy.attempt),
                 &error,
             )

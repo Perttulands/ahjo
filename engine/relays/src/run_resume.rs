@@ -49,6 +49,8 @@ impl Coordinator {
         ) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, refusal));
         }
+        // What the run folder changed at belongs to this block only.
+        crate::run_folder::forget_changes(self, id)?;
         if let Some(event) = crate::run_worker::pending_finalization(self, id)? {
             let actor = if request.actor.is_empty() { crate::DEFAULT_ACTOR } else { &request.actor };
             self.append(id, RunEvent {

@@ -25,7 +25,13 @@ impl Executor for Scripted {
             .is_some_and(|b| b.goal.contains("alwaysfail"));
         let mut result = LabExecutor.execute_step(request, sink)?;
         if judge && let Some(folder) = INTRUDE.lock().unwrap().as_ref() {
-            std::fs::write(folder.join(format!("edited-{attempt}")), "by someone else").unwrap();
+            for n in 0..12 {
+                std::fs::write(
+                    folder.join(format!("edited-{attempt}-{n:02}")),
+                    "by someone else",
+                )
+                .unwrap();
+            }
         }
         if judge {
             let text = if pick {
@@ -276,7 +282,22 @@ async fn a_run_folder_changed_under_an_attempt_blocks_with_its_resume_command() 
     let why = shown["why"].as_str().unwrap();
     assert!(why.contains("edited-"), "{why}");
     assert!(why.contains("then resume the run"), "{why}");
+    // More paths than a reason names: run show has every one of them.
+    assert!(why.contains("24 paths, "), "{why}");
     let address = format!("{}/", node.url());
+    assert!(
+        why.contains(&format!(
+            "`ahjo run show --node {address} {id}` lists all of them"
+        )),
+        "{why}"
+    );
+    let changed = shown["changed_paths"].as_array().unwrap();
+    assert_eq!(changed.len(), 24, "{shown}");
+    assert!(
+        changed
+            .iter()
+            .all(|p| p.as_str().unwrap().starts_with("edited-"))
+    );
     assert_eq!(
         shown["next"],
         json!([format!("ahjo run resume --node {address} {id}")]),

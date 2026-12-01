@@ -108,6 +108,11 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
     let next = next(&asks);
     let gates = m.coordinator.gates(id)?;
     let state = state(&run);
+    let changed_paths = if run.status == "blocked" {
+        m.coordinator.changed_paths(id)
+    } else {
+        Vec::new()
+    };
     let events = args.events.then(|| {
         let relay = m.coordinator.frozen_relay(id).ok();
         run.events
@@ -147,6 +152,7 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
         sent_back,
         next,
         state,
+        changed_paths,
         outputs: run.outputs,
         asks,
         gates,

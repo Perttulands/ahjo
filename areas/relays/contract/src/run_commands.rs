@@ -146,6 +146,10 @@ pub struct RunShown {
     pub sent_back: Option<RunSendBack>,
     pub next: Vec<String>,
     pub state: RunState,
+    /// Every path the run folder changed at under the attempt, relative to
+    /// the folder, while the run is blocked on that change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_paths: Vec<String>,
     pub outputs: Vec<RunOutput>,
     pub asks: Vec<RunAsk>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
