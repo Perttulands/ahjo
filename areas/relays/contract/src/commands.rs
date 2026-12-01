@@ -208,8 +208,9 @@ pub struct RelayRun {
     pub inputs: BTreeMap<String, String>,
     /// Run folder. Each step works in a copy of it in the node's state; the
     /// step's changes, everything it left there, land in the folder when
-    /// the step ends, or once a gate passes or picks the attempt. A judge's
-    /// own files never land. Omit it for a fresh folder.
+    /// the step ends, or once a gate passes or picks the attempt, a `.git`
+    /// the step made among them. A judge's own files never land. Omit it
+    /// for a fresh folder.
     pub cwd: Option<String>,
     pub issue: Option<String>,
     /// A configured repository. The run works in its own branch and worktree.
