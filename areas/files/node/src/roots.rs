@@ -8,7 +8,12 @@
 //!
 //! A path checked by name can change before it is opened: a link swapped in
 //! between leads anywhere. What Files reads it opens first and then checks
-//! the handle it got (`open`, `open_in_folder`, `open_folder`).
+//! the handle it got (`open`, `open_in_folder`, `open_file`,
+//! `open_folder`): where the system says the handle really is, and that it
+//! is a plain file. A file is opened without waiting, so a named pipe
+//! under a root is refused rather than holding a worker. Where the system
+//! cannot say where a handle is, nothing is read. On Windows a folder is
+//! still listed by its resolved name: std's `read_dir` has no handle form.
 
 use std::fs;
 use std::io;
@@ -119,38 +124,60 @@ impl Roots {
         }
     }
 
-    /// An existing file named from the folder it was opened in, with every
-    /// link resolved, that stays inside that folder. `relative` is the
-    /// file's path from the folder, its parts split by `/`; a part that
-    /// climbs (`..`), an absolute path, or a link whose target lies outside
-    /// the folder is refused as outside, even when the target is elsewhere
-    /// under a root.
-    pub fn in_folder(&self, folder: &str, relative: &str) -> Result<PathBuf, FilesError> {
-        self.resolved_in_folder(folder, relative)
-            .map(|(_, file)| file)
-    }
-
-    /// An existing path under a root, opened, as `existing` resolves it:
-    /// the handle is checked, not the name, so a link swapped in after the
-    /// look is refused as outside.
+    /// An existing plain file under a root, opened, as `existing` resolves
+    /// it: the handle is checked, not the name, so a link swapped in after
+    /// the look is refused as outside.
     pub fn open(&self, path: &str) -> Result<(fs::File, PathBuf), FilesError> {
         let path = self.existing(path)?;
-        let file = fs::File::open(&path)?;
-        self.opened_within(&file, &path, None)?;
+        let file = self.open_file(&path, None)?;
         Ok((file, path))
     }
 
-    /// A file of an opened folder, opened, as `in_folder` resolves it, its
-    /// handle checked to be inside that folder.
+    /// An existing plain file named from the folder it was opened in, with
+    /// every link resolved, that stays inside that folder, opened and its
+    /// handle checked. `relative` is the file's path from the folder, its
+    /// parts split by `/`; a part that climbs (`..`), an absolute path, or
+    /// a link whose target lies outside the folder is refused as outside,
+    /// even when the target is elsewhere under a root.
     pub fn open_in_folder(
         &self,
         folder: &str,
         relative: &str,
     ) -> Result<(fs::File, PathBuf), FilesError> {
         let (folder, path) = self.resolved_in_folder(folder, relative)?;
-        let file = fs::File::open(&path)?;
-        self.opened_within(&file, &path, Some(&folder))?;
+        let file = self.open_file(&path, Some(&folder))?;
         Ok((file, path))
+    }
+
+    /// The plain file at `resolved`, a path with every link resolved under
+    /// the roots (and `folder`, when given), opened for reading and checked
+    /// to be just that.
+    pub fn open_file(
+        &self,
+        resolved: &Path,
+        folder: Option<&Path>,
+    ) -> Result<fs::File, FilesError> {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // Not waiting for a pipe's writer; a plain file reads the same.
+            // Its last part is no link, so one there was swapped in.
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        }
+        let file = options.open(resolved).map_err(|error| {
+            #[cfg(unix)]
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                return FilesError::Outside;
+            }
+            FilesError::from(error)
+        })?;
+        if !file.metadata()?.is_file() {
+            return Err(FilesError::NotFile);
+        }
+        self.opened_within(&file, resolved, folder)?;
+        Ok(file)
     }
 
     /// A folder under a root, as `existing` resolves it, and where its
@@ -158,9 +185,6 @@ impl Roots {
     /// swapped in after the look is refused as outside.
     pub fn open_folder(&self, path: &str) -> Result<(PathBuf, OpenFolder), FilesError> {
         let path = self.existing(path)?;
-        if !path.is_dir() {
-            return Err(FilesError::NotFolder);
-        }
         let folder = OpenFolder::open(&path)?;
         if let Some(file) = &folder.file {
             self.opened_within(file, &path, None)?;
@@ -176,9 +200,7 @@ impl Roots {
         resolved: &Path,
         folder: Option<&Path>,
     ) -> Result<(), FilesError> {
-        let Some(real) = real_path(file)? else {
-            return Ok(());
-        };
+        let real = real_path(file)?;
         let inside = self.contains(&real) && folder.is_none_or(|folder| real.starts_with(folder));
         if inside && real == resolved {
             Ok(())
@@ -232,7 +254,7 @@ pub struct OpenFolder {
 
 impl OpenFolder {
     #[cfg(target_os = "linux")]
-    fn open(path: &Path) -> io::Result<OpenFolder> {
+    fn open(path: &Path) -> Result<OpenFolder, FilesError> {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::OpenOptionsExt;
         let file = fs::OpenOptions::new()
@@ -249,28 +271,46 @@ impl OpenFolder {
     /// Elsewhere a folder is listed by its resolved name: Windows opens a
     /// folder only with flags std's `read_dir` has no handle form for.
     #[cfg(not(target_os = "linux"))]
-    fn open(path: &Path) -> io::Result<OpenFolder> {
+    fn open(path: &Path) -> Result<OpenFolder, FilesError> {
+        if !path.is_dir() {
+            return Err(FilesError::NotFolder);
+        }
         Ok(OpenFolder {
             file: None,
             path: path.to_owned(),
         })
     }
 
+    /// Its entries; each entry's path goes through the handle too.
     pub fn read_dir(&self) -> io::Result<fs::ReadDir> {
         fs::read_dir(&self.path)
     }
 }
 
-/// Where an opened file really is, as the system says of its handle; none
-/// where it cannot say, and the name's check is all there is.
+/// Where an opened file really is, as the system says of its handle. Where
+/// it cannot say, an error: nothing is read on the name's word alone.
 #[cfg(target_os = "linux")]
-fn real_path(file: &fs::File) -> io::Result<Option<PathBuf>> {
+fn real_path(file: &fs::File) -> io::Result<PathBuf> {
     use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map(Some)
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(target_vendor = "apple")]
+fn real_path(file: &fs::File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: the descriptor is open and F_GETPATH writes at most PATH_MAX
+    // bytes, NUL included, into the buffer.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
 }
 
 #[cfg(windows)]
-fn real_path(file: &fs::File) -> io::Result<Option<PathBuf>> {
+fn real_path(file: &fs::File) -> io::Result<PathBuf> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
     let mut buffer = vec![0u16; 1024];
@@ -289,15 +329,18 @@ fn real_path(file: &fs::File) -> io::Result<Option<PathBuf>> {
         }
         if length < buffer.len() {
             buffer.truncate(length);
-            return Ok(Some(std::ffi::OsString::from_wide(&buffer).into()));
+            return Ok(std::ffi::OsString::from_wide(&buffer).into());
         }
         buffer.resize(length, 0);
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
-fn real_path(_: &fs::File) -> io::Result<Option<PathBuf>> {
-    Ok(None)
+#[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+fn real_path(_: &fs::File) -> io::Result<PathBuf> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this system cannot say where an opened file is, so Files reads nothing",
+    ))
 }
 
 /// How a root reads: its path without Windows' verbatim prefix, which
@@ -375,6 +418,29 @@ mod tests {
         assert!(matches!(
             roots.open(named.to_str().unwrap()),
             Err(FilesError::Outside)
+        ));
+    }
+
+    /// A named pipe under a root is refused at once, never waited on for a
+    /// writer that does not come.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_refused_without_waiting() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        let pipe = root.join("pipe");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        // SAFETY: the name is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
+        let (folder, file) = (root.to_str().unwrap(), "pipe");
+        assert!(matches!(
+            roots.open(pipe.to_str().unwrap()),
+            Err(FilesError::NotFile)
+        ));
+        assert!(matches!(
+            roots.open_in_folder(folder, file),
+            Err(FilesError::NotFile)
         ));
     }
 

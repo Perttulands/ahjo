@@ -166,9 +166,9 @@ fn walk(
                     pending.push((path, None));
                 }
             } else if kind.is_file() {
-                collect(root, path, name, needle, content, None, &mut found);
+                collect(root, path, needle, content, roots, false, &mut found);
             } else if kind.is_symlink() {
-                collect(root, path, name, needle, content, Some(roots), &mut found);
+                collect(root, path, needle, content, roots, true, &mut found);
             }
         }
     }
@@ -215,20 +215,22 @@ pub(super) fn mount_points() -> Vec<PathBuf> {
 fn collect(
     root: &Path,
     path: PathBuf,
-    name: String,
     needle: &str,
     content: bool,
-    // For a link, the roots its file must be under; it is followed only
-    // when its name matches or its text is to be read.
-    link: Option<&Roots>,
+    roots: &Roots,
+    // A link is followed only when its name matches or its text is to be
+    // read, and only to a file under the roots.
+    link: bool,
     found: &mut Vec<Match>,
 ) {
-    let Some(path_text) = path.to_str() else {
+    let (Some(path_text), Some(name)) = (path.to_str(), path.file_name().and_then(|n| n.to_str()))
+    else {
         return;
     };
+    let name = name.to_owned();
     let read = || match link {
-        Some(roots) => linked_file(roots, &path),
-        None => Some(path.clone()),
+        true => linked_file(roots, &path),
+        false => Some(path.clone()),
     };
     if !content {
         let relative = path
@@ -245,10 +247,8 @@ fn collect(
             });
         }
     } else if let Some(read) = read()
-        && let Ok(file) = open_file(&read)
-        && file
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= FILE_LIMIT)
+        && let Ok(file) = roots.open_file(&read, None)
+        && file.metadata().is_ok_and(|m| m.len() <= FILE_LIMIT)
         && let Some(text) = read_text(file)
         && !text.contains('\0')
     {
@@ -266,19 +266,6 @@ fn collect(
             }
         }
     }
-}
-
-/// A file found in the walk, or a link's file under the roots, opened
-/// without following a link: one swapped in since the look is refused.
-fn open_file(path: &Path) -> std::io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    options.open(path)
 }
 
 fn read_text(file: fs::File) -> Option<String> {
@@ -316,15 +303,31 @@ mod tests {
         let scratch = Scratch::new();
         let root = scratch.dir("root");
         let outside = scratch.dir("outside");
+        fs::create_dir(root.join("dir")).unwrap();
+        fs::create_dir(outside.join("dir")).unwrap();
         fs::write(outside.join("secret.txt"), "secret words\n").unwrap();
+        fs::write(outside.join("dir/note.txt"), "secret words\n").unwrap();
+        let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
         let found = root.join("note.txt");
+        let below = root.join("dir/note.txt");
         fs::write(&found, "note words\n").unwrap();
-        assert!(open_file(&found).is_ok());
+        fs::write(&below, "note words\n").unwrap();
+        assert!(roots.open_file(&found, None).is_ok());
+        assert!(roots.open_file(&below, None).is_ok());
         // Between the walk's look and the open, the file is swapped for a
-        // link out of the roots.
+        // link out of the roots, and the folder above the other one too.
         fs::remove_file(&found).unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), &found).unwrap();
-        assert!(open_file(&found).is_err());
+        fs::rename(root.join("dir"), root.join("was")).unwrap();
+        std::os::unix::fs::symlink(outside.join("dir"), root.join("dir")).unwrap();
+        assert!(matches!(
+            roots.open_file(&found, None),
+            Err(FilesError::Outside)
+        ));
+        assert!(matches!(
+            roots.open_file(&below, None),
+            Err(FilesError::Outside)
+        ));
     }
     #[cfg(unix)]
     #[test]

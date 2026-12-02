@@ -25,7 +25,8 @@ pub fn list(roots: &Roots, path: &str) -> Result<Listing, FilesError> {
         let Ok(name) = item.file_name().into_string() else {
             continue;
         };
-        let Some(meta) = shown(roots, &folder.join(&name)) else {
+        // Through the opened folder, not its name again.
+        let Some(meta) = shown(roots, &item.path()) else {
             continue;
         };
         entries.push(Entry {

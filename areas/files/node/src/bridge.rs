@@ -257,9 +257,16 @@ async fn transfer(
             .await?;
             continue;
         }
-        let mut file = tokio::fs::File::open(&item.path)
-            .await
-            .map_err(|e| e.to_string())?;
+        // Opened, then checked to be the file the scan found, inside what
+        // is sent: a link swapped in since is refused.
+        let mut file = {
+            let (files, path, root) = (files.clone(), item.path.clone(), root.clone());
+            tokio::task::spawn_blocking(move || files.roots.open_file(&path, Some(&root)))
+                .await
+                .map_err(|e| e.to_string())?
+                .map(tokio::fs::File::from_std)
+                .map_err(|e| e.to_string())?
+        };
         let probe = Probe {
             target: target.clone(),
             parts: item.parts.clone(),

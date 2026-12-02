@@ -1,7 +1,7 @@
 //! Images under one folder, for an assistant to look at what an agent made:
 //! screenshots and rendered output. A folder is named explicitly and must be
 //! under a root; an image is named from it and may not leave it, through
-//! `..` or a link ([`Roots::in_folder`]). The listing walks as a search does
+//! `..` or a link ([`Roots::open_in_folder`]). The listing walks as a search does
 //! ([`super::find`]): no links, no hidden or build folders below the one
 //! named. Reading checks the bytes, not the name, and gives only PNG, JPEG
 //! and WebP within [`MAX_IMAGE_BYTES`] and [`MAX_IMAGE_SIDE`].

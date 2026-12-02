@@ -18,9 +18,17 @@ const WHOLE: &str = "--unified=1000000";
 /// its changes, not three.
 pub fn read(roots: &Roots, requested: &str, whole: bool) -> Result<Diff, FilesError> {
     // A file taken out since the commit still has a diff: all of it, gone.
-    let (path, gone) = match roots.existing(requested) {
-        Ok(path) => (path, false),
+    // A file there is opened and its handle checked before git is named
+    // its path: git still reads it by name, a moment later.
+    let (path, gone) = match roots.open(requested) {
+        Ok((_, path)) => (path, false),
         Err(FilesError::NotFound) => (roots.gone(requested)?, true),
+        Err(FilesError::NotFile) => match roots.existing(requested)? {
+            root if roots.list().iter().any(|r| Path::new(&r.path) == root) => {
+                return Err(FilesError::Root);
+            }
+            _ => return Err(FilesError::NotFile),
+        },
         Err(e) => return Err(e),
     };
     if roots
@@ -29,9 +37,6 @@ pub fn read(roots: &Roots, requested: &str, whole: bool) -> Result<Diff, FilesEr
         .any(|root| Path::new(&root.path) == path)
     {
         return Err(FilesError::Root);
-    }
-    if !gone && !path.is_file() {
-        return Err(FilesError::NotFile);
     }
     let mut result = Diff {
         path: path.to_string_lossy().into_owned(),
