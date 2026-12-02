@@ -28,7 +28,7 @@ fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> Strin
         request.step.id,
         seat.id,
         if seat.agent.is_empty() {
-            "vanilla (no role)"
+            "plain agent"
         } else {
             &seat.agent
         },
@@ -199,5 +199,19 @@ mod tests {
             !text.contains("Relay ") && !text.contains("Brief "),
             "{text}"
         );
+    }
+
+    /// A seat with no saved agent is a plain agent, in the skill's words,
+    /// and a saved agent is named by its id.
+    #[test]
+    fn a_seat_without_a_saved_agent_is_a_plain_agent() {
+        let text = render(&execution("", ""), &Seat::default());
+        assert!(text.contains("\nAgent: plain agent\n"), "{text}");
+        let planner = Seat {
+            agent: "planner".into(),
+            ..Seat::default()
+        };
+        let text = render(&execution("", ""), &planner);
+        assert!(text.contains("\nAgent: planner\n"), "{text}");
     }
 }
