@@ -295,7 +295,7 @@ async fn find(
         writeln!(out, "{}", verbs(noun, &ours))?;
         return Ok(None);
     };
-    let tool_name = format!("{noun}_{}", verb.replace('-', "_"));
+    let tool_name = tool_name(noun, verb);
     let Some(tool) = ours.iter().find(|t| name(t) == tool_name) else {
         let names: Vec<String> = ours.iter().map(|t| verb_of(noun, t)).collect();
         let nearest = match nearest(verb, names.iter().map(String::as_str)) {
@@ -309,6 +309,29 @@ async fn find(
         )));
     };
     Ok(Some((*tool).clone()))
+}
+
+/// The tool `ahjo <noun> <verb>` calls.
+fn tool_name(noun: &str, verb: &str) -> String {
+    format!("{noun}_{}", verb.replace('-', "_"))
+}
+
+/// What `ahjo <noun> <args>` asks of a node with `tools`, read as `run`
+/// reads it but without calling: the tool and its arguments, or why the
+/// command line is wrong. For command lines written down, such as the
+/// `ahjo` skill's examples.
+pub fn reading(noun: &str, args: &[String], tools: &[Value]) -> Result<(String, Value)> {
+    let (_, args) = leading_node(args)?;
+    let Some(verb) = args.first().filter(|v| !v.starts_with('-')) else {
+        bail!("ahjo {noun} names no verb");
+    };
+    let tool_name = tool_name(noun, verb);
+    let tool = tools
+        .iter()
+        .find(|t| name(t) == tool_name)
+        .with_context(|| format!("no command {noun} {verb}"))?;
+    let line = read(&tool["inputSchema"], &args[1..])?;
+    Ok((tool_name, line.arguments))
 }
 
 /// The commands, one line each, for `ahjo help --all`.
@@ -413,7 +436,7 @@ fn aimed(text: &str, node: Option<&str>, tools: &[Value]) -> String {
             end = Some(at + 5 + noun.len());
             if let Some(tail) = after[noun.len()..].strip_prefix(' ') {
                 let verb = &tail[..word(tail)];
-                let tool = format!("{noun}_{}", verb.replace('-', "_"));
+                let tool = tool_name(noun, verb);
                 if !verb.is_empty() && tools.iter().any(|t| name(t) == tool) {
                     end = Some(at + 5 + noun.len() + 1 + verb.len());
                 }

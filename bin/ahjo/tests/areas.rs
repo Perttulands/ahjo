@@ -1,8 +1,8 @@
 //! The node's real list of areas holds together: no two share a name, a
 //! frame kind or a command, none takes a reserved kind or one of the
-//! binary's own verbs, `ahjo kinds` prints who owns which kinds, the
-//! shipped skill names every command and its examples only real verbs and
-//! flags, and no word the glossaries avoid is in
+//! binary's own verbs, `ahjo kinds` prints who owns which kinds, `ahjo help
+//! --all` lists every command, the shipped skill's examples are command
+//! lines the CLI takes, and no word the glossaries avoid is in
 //! what people and agents read (`words`). A scratch node supplies the
 //! schemas, the help and the tools' descriptions.
 
@@ -59,85 +59,299 @@ fn ahjo_kinds_prints_the_table_of_the_listed_areas() {
     assert!(printed.contains("the node's hello"), "{printed}");
 }
 
-/// An agent learns Ahjo's commands from `skills/ahjo`: a command the skill
-/// does not name is one no agent will find.
+/// An agent learns Ahjo's commands from `ahjo help --all`, which the `ahjo`
+/// skill points to: a command it does not list is one no agent will find.
+#[cfg(unix)]
 #[test]
-fn the_ahjo_skill_names_every_command() {
-    let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo");
-    let mut text = std::fs::read_to_string(skill.join("SKILL.md")).unwrap();
-    for file in std::fs::read_dir(skill.join("references")).unwrap() {
-        text.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
-    }
+fn ahjo_help_all_lists_every_command_and_the_skill_points_there() {
+    let Some((tmux, node)) = fresh_node("ahjo-help-all") else {
+        return;
+    };
+    let out = ahjo(
+        &tmux,
+        &["help", "--all", "--node", &node.address.to_string()],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let listed = String::from_utf8(out.stdout).unwrap();
     let commands = ahjo::AREAS
         .iter()
         .flat_map(|area| area.commands.iter())
         .chain(ahjo_node_kit::own::COMMANDS);
-    let unnamed: Vec<String> = commands
+    let unlisted: Vec<String> = commands
         .map(|command| {
             let (noun, verb) = command.split_once('_').unwrap();
-            format!("`ahjo {noun} {}`", verb.replace('_', "-"))
+            format!("ahjo {noun} {}", verb.replace('_', "-"))
         })
-        .filter(|written| !text.contains(written))
+        .filter(|command| {
+            !listed
+                .lines()
+                .any(|l| l.trim_start().starts_with(&format!("{command} ")))
+        })
         .collect();
     assert!(
-        unnamed.is_empty(),
-        "skills/ahjo names no {}: add each to skills/ahjo/references/commands.md, and to \
-         SKILL.md what an agent should know about it",
-        unnamed.join(", ")
+        unlisted.is_empty(),
+        "ahjo help --all lists no {}:\n{listed}",
+        unlisted.join(", ")
+    );
+    let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo/SKILL.md");
+    assert!(
+        std::fs::read_to_string(skill)
+            .unwrap()
+            .contains("`ahjo help --all`"),
+        "skills/ahjo/SKILL.md does not send agents to `ahjo help --all`"
     );
 }
 
-/// Every example in `skills/ahjo` names a noun, a verb and flags the node
-/// has: an `ahjo …` line in a code block, a code span that starts with
-/// `ahjo`, or one that starts with a noun and a verb, as in `run show
-/// --seats`. A command's flags are its input schema's fields; the binary's
-/// own verbs take what `ahjo help` gives them.
+/// `ahjo` run as a test's own user, against a node of the test's own.
+#[cfg(unix)]
+fn ahjo(tmux: &Server, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_ahjo"))
+        .args(args)
+        .env("HOME", tmux.dir())
+        .env("XDG_CONFIG_HOME", tmux.dir().join("xdg"))
+        .output()
+        .unwrap()
+}
+
+/// What a skill's examples are checked against: the node's tools, and the
+/// flags each of the binary's own verbs says it takes in its `--help`.
+#[cfg(unix)]
+struct Commands {
+    tools: Vec<Value>,
+    own: BTreeMap<String, Vec<String>>,
+}
+
+#[cfg(unix)]
+async fn commands(tmux: &Server, node: &Node) -> Commands {
+    let tools = rpc(node.address, "/mcp", "tools/list").await["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let mut own = BTreeMap::new();
+    for verb in ahjo::VERBS {
+        let out = ahjo(tmux, &[verb, "--help"]);
+        assert!(out.status.success(), "ahjo {verb} --help: {out:?}");
+        let help = String::from_utf8(out.stdout).unwrap();
+        let mut flags: Vec<String> = help
+            .split(|c: char| c.is_whitespace() || "[]|,".contains(c))
+            .filter(|w| w.starts_with('-') && w.len() > 1)
+            .map(|w| {
+                w.split('=')
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(['.', ':', ')'])
+                    .to_owned()
+            })
+            .collect();
+        flags.extend(["--help".to_owned(), "-h".to_owned()]);
+        own.insert(verb.to_string(), flags);
+    }
+    Commands { tools, own }
+}
+
+/// One example as written: the command's words, and whether it is a whole
+/// command line (else a name such as `ahjo run show`, or a fragment such as
+/// `run show --seats` that leaves the rest to its sentence).
+#[cfg(unix)]
+#[derive(Debug)]
+struct Example {
+    words: Vec<String>,
+    whole: bool,
+}
+
+/// Why `example` is not a command line `ahjo` takes, if it is not. A
+/// placeholder (`<id>`, `$X`, `…`) stands for a value of its flag's type.
+#[cfg(unix)]
+fn check(example: &Example, commands: &Commands) -> Result<(), String> {
+    let words = example
+        .words
+        .strip_prefix(&["ahjo".to_owned()][..])
+        .unwrap_or(&example.words);
+    let Some(first) = words.first() else {
+        return Ok(());
+    };
+    if placeholder(first) {
+        return Ok(());
+    }
+    if let Some(flags) = commands.own.get(first) {
+        for word in &words[1..] {
+            if word == "--" {
+                break;
+            }
+            let flag = word.split('=').next().unwrap();
+            if word.starts_with('-') && word.len() > 1 && !flags.iter().any(|f| f == flag) {
+                return Err(format!("ahjo {first} takes no {flag}"));
+            }
+        }
+        return Ok(());
+    }
+    if !commands.tools.iter().any(|t| {
+        t["name"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(first.as_str())
+            .is_some_and(|v| v.starts_with('_'))
+    }) {
+        return match example.words[0] == "ahjo" {
+            true => Err(format!("no noun or verb {first}")),
+            false => Ok(()),
+        };
+    }
+    let Some(verb) = words.get(1) else {
+        return Ok(());
+    };
+    if placeholder(verb) {
+        return Ok(());
+    }
+    // The tool the verb names, for its flags' types.
+    let tool = commands
+        .tools
+        .iter()
+        .find(|t| t["name"] == format!("{first}_{}", verb.replace('-', "_")));
+    let properties = tool
+        .map(|t| t["inputSchema"]["properties"].clone())
+        .unwrap_or(Value::Null);
+    let mut args: Vec<String> = Vec::new();
+    let mut options = true;
+    for (i, word) in words[1..].iter().enumerate() {
+        if word == "--" {
+            options = false;
+        }
+        let previous = (i > 0).then(|| words[i].as_str());
+        let flag_of = |w: &str| w.strip_prefix("--").map(|f| f.replace('-', "_"));
+        let short = options
+            && word.len() > 1
+            && word.starts_with('-')
+            && !word.starts_with("--")
+            && word != "-h"
+            && word[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && !previous
+                .and_then(flag_of)
+                .is_some_and(|f| properties[&f].is_object());
+        if short {
+            return Err(format!("ahjo takes no short flag {word} but -h"));
+        }
+        let (inline, value) = match word.split_once('=') {
+            Some((flag, value)) if word.starts_with("--") => (Some(flag), value),
+            _ => (None, word.as_str()),
+        };
+        if !placeholder(value) {
+            args.push(word.clone());
+            continue;
+        }
+        let flag = inline.or(previous).and_then(flag_of);
+        let kind = flag
+            .map(|f| properties[&f]["type"].clone())
+            .unwrap_or(Value::Null);
+        let kind = match &kind {
+            Value::Array(kinds) => kinds
+                .iter()
+                .find(|k| *k != "null")
+                .cloned()
+                .unwrap_or(Value::Null),
+            kind => kind.clone(),
+        };
+        let stand_in = match kind.as_str() {
+            Some("integer" | "number") => "1",
+            Some("boolean") => "true",
+            Some("object") => "{}",
+            _ => value,
+        };
+        args.push(match inline {
+            Some(flag) => format!("{flag}={stand_in}"),
+            None => stand_in.to_owned(),
+        });
+    }
+    let bare_name = example.words[0] == "ahjo" && words.len() == 2 && !example.whole;
+    match ahjo_node_kit::cli::reading(first, &args, &commands.tools) {
+        Ok((name, arguments)) => {
+            let tool = commands
+                .tools
+                .iter()
+                .find(|t| t["name"] == name.as_str())
+                .unwrap();
+            for (key, value) in arguments.as_object().into_iter().flatten() {
+                let spec = &tool["inputSchema"]["properties"][key];
+                let allowed = spec["enum"].as_array().or(spec["items"]["enum"].as_array());
+                let values = value
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![value.clone()]);
+                for value in values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|v| !placeholder(v))
+                {
+                    if allowed.is_some_and(|allowed| !allowed.iter().any(|a| a == value)) {
+                        return Err(format!(
+                            "--{} is one of {}, not {value}",
+                            key.replace('_', "-"),
+                            Value::from(allowed.unwrap().clone())
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let error = format!("{error:#}");
+            // A name leaves out its arguments, and a fragment of a
+            // sentence may name a flag without its value.
+            let fragment = example.words[0] != "ahjo";
+            let unfinished = error.starts_with("missing <") && (bare_name || fragment)
+                || error.ends_with("needs a value") && fragment;
+            match unfinished {
+                true => Ok(()),
+                false => Err(error),
+            }
+        }
+    }
+}
+
+/// A word that stands for a value: `<id>`, `$ID`, `$(…)`, `…`.
+#[cfg(unix)]
+fn placeholder(word: &str) -> bool {
+    word.contains(['<', '$', '…']) || word.contains("...")
+}
+
+/// Every example in `skills/ahjo` is a command line `ahjo` takes: its noun,
+/// verb, flags, required arguments and chosen values are the node's, read
+/// by the CLI's own reading of a command line (`cli::reading`). An example
+/// is a command that starts with `ahjo` anywhere in a code block or span (also
+/// after `$ `, `$(`, a pipe or `;`, across a `\` line end), or a span that
+/// starts with a noun, as in `run show --seats`.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_ahjo_skills_examples_name_real_commands_and_flags() {
     let Some((tmux, node)) = fresh_node("ahjo-examples") else {
         return;
     };
-    let mut flags: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    let listed = rpc(node.address, "/mcp", "tools/list").await;
-    for tool in listed["tools"].as_array().unwrap() {
-        let (noun, verb) = tool["name"].as_str().unwrap().split_once('_').unwrap();
-        let fields = tool["inputSchema"]["properties"].as_object();
-        flags.insert(
-            (noun.to_owned(), verb.replace('_', "-")),
-            fields
-                .into_iter()
-                .flat_map(|fields| fields.keys())
-                .map(|f| f.replace('_', "-"))
-                .collect(),
-        );
-    }
-    let help = Command::new(env!("CARGO_BIN_EXE_ahjo"))
-        .arg("help")
-        .arg("--node")
-        .arg(node.address.to_string())
-        .env("HOME", tmux.dir())
-        .env("XDG_CONFIG_HOME", tmux.dir().join("xdg"))
-        .output()
-        .unwrap();
-    let help = String::from_utf8(help.stdout).unwrap();
-    let mut own: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for line in help.lines() {
-        let mut words = line.split_whitespace();
-        if words.next() == Some("ahjo") {
-            let verb = words.next().unwrap().to_owned();
-            let taken = words
-                .flat_map(|w| w.split(['[', '|', ']']))
-                .filter_map(|w| w.strip_prefix("--"))
-                .map(str::to_owned);
-            own.entry(verb).or_default().extend(taken);
-        }
-    }
-    for verb in ahjo::VERBS {
-        assert!(
-            own.contains_key(*verb),
-            "ahjo help names no {verb}:\n{help}"
-        );
+    let commands = commands(&tmux, &node).await;
+
+    // Each way a wrong command line could be written down is caught.
+    let wrong = "\
+```sh\n$ ahjo session lsit\nx=$(ahjo session lsit --json)\nls | ahjo session lsit\ntrue; ahjo session lsit\nahjo session list \\\n  --bogus\n```\n\
+~~~\nahjo session lsit\n~~~\n\
+\n    ahjo session lsit\n\n\
+Prose with `ahjo session\nlsit` wrapped, `ahjo session list -x`, `ahjo session send --text hi`, \
+`ahjo session show <session> --wait soon`, `ahjo run wait <run> --until soon`, \
+`ahjo help --bogus`.\n";
+    let written = examples(wrong);
+    let caught: Vec<String> = written
+        .iter()
+        .filter_map(|e| check(e, &commands).err())
+        .collect();
+    assert_eq!(caught.len(), 13, "{written:?}\n{caught:#?}");
+    for right in [
+        "ahjo session list --json",
+        "ahjo session show <session> --wait 60",
+        "ahjo help --all",
+    ] {
+        let example = Example {
+            words: shell_commands(right).remove(0),
+            whole: true,
+        };
+        assert_eq!(check(&example, &commands), Ok(()), "{right}");
     }
 
     let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo");
@@ -150,44 +364,9 @@ async fn the_ahjo_skills_examples_name_real_commands_and_flags() {
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         for example in examples(&std::fs::read_to_string(&file).unwrap()) {
-            let words = shell_words(&example);
-            let words = words
-                .strip_prefix(&["ahjo".to_owned()][..])
-                .unwrap_or(&words);
-            let Some(first) = words.first().filter(|w| !w.starts_with(['<', '-'])) else {
-                continue;
-            };
-            let (taken, used) = if let Some(taken) = own.get(first) {
-                (taken.clone(), &words[1..])
-            } else if flags.keys().any(|(noun, _)| noun == first) {
-                let Some(verb) = words.get(1).filter(|w| !w.starts_with(['<', '-'])) else {
-                    continue;
-                };
-                match flags.get(&(first.clone(), verb.clone())) {
-                    Some(taken) => (taken.clone(), &words[2..]),
-                    None => {
-                        found.push(format!("{name}: `{example}`: {first} has no verb {verb}"));
-                        continue;
-                    }
-                }
-            } else {
-                if example.starts_with("ahjo ") {
-                    found.push(format!("{name}: `{example}`: no noun or verb {first}"));
-                }
-                continue;
-            };
             checked += 1;
-            for word in used {
-                let Some(flag) = word.strip_prefix("--") else {
-                    continue;
-                };
-                let flag = flag.split('=').next().unwrap();
-                let known = |f: &str| {
-                    ["json", "node", "help", ""].contains(&f) || taken.iter().any(|t| t == f)
-                };
-                if !known(flag) && !flag.strip_prefix("no-").is_some_and(known) {
-                    found.push(format!("{name}: `{example}`: no flag --{flag}"));
-                }
+            if let Err(why) = check(&example, &commands) {
+                found.push(format!("{name}: `{}`: {why}", example.words.join(" ")));
             }
         }
     }
@@ -195,60 +374,138 @@ async fn the_ahjo_skills_examples_name_real_commands_and_flags() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// The examples in Markdown: each line of a code block that starts with
-/// `ahjo`, and each code span.
+/// The examples in Markdown: each `ahjo` command in a fenced (``` or ~~~)
+/// or indented code block, and in each code span, a span also when it
+/// starts with a word that may be a noun.
 #[cfg(unix)]
-fn examples(text: &str) -> Vec<String> {
+fn examples(text: &str) -> Vec<Example> {
     let mut out = Vec::new();
-    let mut block = false;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            block = !block;
-        } else if block {
-            if line.trim_start().starts_with("ahjo ") {
-                out.push(line.trim().to_owned());
+    let mut fence: Option<&str> = None;
+    let mut block = String::new();
+    let mut paragraph = String::new();
+    let mut lines = text.lines().peekable();
+    let mut blank_before = true;
+    let commands_of = |code: &str, out: &mut Vec<Example>| {
+        for words in shell_commands(code) {
+            if words.first().is_some_and(|w| w == "ahjo") {
+                out.push(Example { words, whole: true });
             }
+        }
+    };
+    let spans_of = |paragraph: &str, out: &mut Vec<Example>| {
+        for span in paragraph.split('`').skip(1).step_by(2) {
+            for words in shell_commands(span) {
+                if words
+                    .first()
+                    .is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+                {
+                    out.push(Example {
+                        words,
+                        whole: false,
+                    });
+                }
+            }
+        }
+    };
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+                commands_of(&block.replace("\\\n", " "), &mut out);
+                block.clear();
+            } else {
+                block.push_str(line);
+                block.push('\n');
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            spans_of(&std::mem::take(&mut paragraph), &mut out);
+            fence = Some(&trimmed[..3]);
+            continue;
+        }
+        if (line.starts_with("    ") || line.starts_with('\t'))
+            && (blank_before || paragraph.is_empty())
+        {
+            let mut code = format!("{trimmed}\n");
+            while let Some(next) = lines.next_if(|l| l.starts_with("    ") || l.starts_with('\t')) {
+                code.push_str(next.trim_start());
+                code.push('\n');
+            }
+            commands_of(&code.replace("\\\n", " "), &mut out);
+            blank_before = false;
+            continue;
+        }
+        blank_before = trimmed.is_empty();
+        if trimmed.is_empty() {
+            spans_of(&std::mem::take(&mut paragraph), &mut out);
         } else {
-            out.extend(line.split('`').skip(1).step_by(2).map(str::to_owned));
+            paragraph.push_str(line);
+            paragraph.push(' ');
         }
     }
+    spans_of(&paragraph, &mut out);
     out
 }
 
-/// An example's words as a shell reads them, up to a redirection, pipe or
-/// next command standing as a word of its own (a `<placeholder>` has one).
+/// The commands in shell `code`, each as its words: apart at a pipe, `;`,
+/// `&&`, `||`, `&` or a line end, with a `$(…)` inside a word read as a
+/// command of its own and a `$ ` prompt and redirections left out.
 #[cfg(unix)]
-fn shell_words(example: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote = None;
-    let mut depth = 0;
-    let mut chars = example.chars().peekable();
+fn shell_commands(code: &str) -> Vec<Vec<String>> {
+    let mut done = Vec::new();
+    // The commands being read, the innermost last, each with its words, the
+    // word being read and whether a redirection has ended its words.
+    let mut open: Vec<(Vec<String>, String, bool)> = vec![Default::default()];
+    let mut quote: Option<char> = None;
+    let mut chars = code.chars().peekable();
+    let end_word = |command: &mut (Vec<String>, String, bool)| {
+        let word = std::mem::take(&mut command.1);
+        // A `$ ` before a command is its prompt.
+        if !word.is_empty() && !command.2 && !(command.0.is_empty() && word == "$") {
+            command.0.push(word);
+        }
+    };
     while let Some(c) = chars.next() {
+        let nested = open.len() > 1;
+        let top = open.last_mut().unwrap();
         match (quote, c) {
-            (Some(q), c) if c == q && depth == 0 => quote = None,
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => top.1.push(c),
             (None, '\'' | '"') => quote = Some(c),
-            (_, '$') if chars.peek() == Some(&'(') => {
-                depth += 1;
-                word.push(c);
+            (None, '$') if chars.peek() == Some(&'(') => {
+                chars.next();
+                top.1.push_str("$(…)");
+                open.push(Default::default());
             }
-            (_, ')') if depth > 0 => {
-                depth -= 1;
-                word.push(c);
+            (None, ')') if nested => {
+                let mut inner = open.pop().unwrap();
+                end_word(&mut inner);
+                done.push(inner.0);
             }
-            (None, c) if c.is_whitespace() && depth == 0 => {
-                if !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
+            (None, '|' | ';' | '&' | '\n') => {
+                end_word(top);
+                if !top.0.is_empty() {
+                    done.push(std::mem::take(&mut top.0));
                 }
+                top.2 = false;
             }
-            (None, '>' | '|' | ';' | '&') if depth == 0 && word.is_empty() => break,
-            (_, c) => word.push(c),
+            (None, '>') if top.1.is_empty() || top.1.chars().all(|c| c.is_ascii_digit()) => {
+                top.1.clear();
+                top.2 = true;
+            }
+            (None, c) if c.is_whitespace() => end_word(top),
+            (None, c) => top.1.push(c),
         }
     }
-    if !word.is_empty() {
-        words.push(word);
+    while let Some(mut command) = open.pop() {
+        end_word(&mut command);
+        if !command.0.is_empty() {
+            done.push(command.0);
+        }
     }
-    words
+    done
 }
 
 // Shared verbs and the domain actions exposed by `ahjo help --all`.

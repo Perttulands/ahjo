@@ -23,7 +23,8 @@ Skip the mechanical rules in a review. Automatic checks already cover them:
   hand-built scroll areas, popups, layers and outside presses, and type
   sizes, corners and colours written as literal numbers. `areas.rs` checks
   command registration, verbs, retired words in command and schema names,
-  that a skill names every command, and (`tests/words`) that no word under
+  that `ahjo help --all` lists every command and the `ahjo` skill's examples
+  are command lines the CLI takes, and (`tests/words`) that no word under
   _Avoid_ in either glossary is in the docs, skills, help, tool descriptions
   or app strings.
 - A handler's failure is typed as `kit/core`'s error.

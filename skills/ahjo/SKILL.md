@@ -29,4 +29,4 @@ For recurring work, inspect `scheduled list` and update a matching scheduled pro
 
 When asked to build or finish a relay the user sketched, start with `ahjo relay show <relay>`: one answer with their comments and annotations beside what each is on, how many comments are open, the steps in run order and what still stops it running. Author whole relays with `ahjo relay export` and `ahjo relay apply`. Use `ahjo relay list-repositories` to find the configured names for `relay run --repository`. For the document fields, comments, staffing, or driving and recovering a run, read [relays](references/relays.md).
 
-For the complete command inventory, see [commands](references/commands.md).
+`ahjo help --all` lists every command the node has, each with what it does; `ahjo <noun> <verb> --help` gives one's arguments.
