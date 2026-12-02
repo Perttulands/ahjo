@@ -429,6 +429,110 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A corpus in git: two commits by the Librarian.
+/// A page is removed as one commit of its own, signed as the user, only
+/// with a reason, from its base, while clean and while no page links to it.
+#[tokio::test]
+async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
+    let corpus = shelved("delete");
+    corpus.write("knowledge/tiles.md", "# Tiles\n\nSee [[seams]].\n");
+    git(&corpus.0, &["add", "-A"]);
+    git(&corpus.0, &["commit", "-q", "-m", "Link the seams"]);
+    let addr = serve_brain_as(
+        Some(&corpus.0),
+        None,
+        Some("Ada Lovelace <ada@example.org>"),
+    )
+    .await;
+    let delete = |path: &str, base: &str| json!({ "path": path, "summary": "Superseded by tiles", "base": base });
+    let head = git(&corpus.0, &["rev-parse", "HEAD"]);
+    let head = head.trim();
+
+    // Linked to from tiles: refused, naming it.
+    let seams = git(
+        &corpus.0,
+        &["log", "-1", "--format=%H", "--", "knowledge/seams.md"],
+    );
+    let (status, body) = put(
+        addr,
+        "brain_delete",
+        delete("knowledge/seams.md", seams.trim()),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    let message = body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("knowledge/tiles.md"), "{message}");
+
+    // Not from its newest commit: refused.
+    let (status, body) = put(addr, "brain_delete", delete("knowledge/tiles.md", "f00")).await;
+    assert_eq!(status, 409, "{body}");
+    // No reason given: refused.
+    let (status, _) = request(
+        addr,
+        "brain_delete",
+        json!({ "path": "knowledge/tiles.md", "summary": " " }),
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // Somebody's uncommitted change: refused, and left as it is.
+    corpus.write("self/pace.md", "# Pace\n\nFast now.\n");
+    let (status, body) = put(addr, "brain_delete", delete("self/pace.md", "")).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(corpus.0.join("self/pace.md").exists());
+
+    let (status, commit) = put(addr, "brain_delete", delete("knowledge/tiles.md", head)).await;
+    assert_eq!(status, 200, "{commit}");
+    assert_eq!(commit["message"], "Superseded by tiles");
+    assert_eq!(commit["author"], "Ada Lovelace");
+    assert_eq!(
+        commit["hash"],
+        git(&corpus.0, &["rev-parse", "HEAD"]).trim()
+    );
+    assert!(!corpus.0.join("knowledge/tiles.md").exists());
+    let log = git(
+        &corpus.0,
+        &["log", "-1", "--format=%an <%ae>|%s", "--name-status"],
+    );
+    assert_eq!(
+        log.trim(),
+        "Ada Lovelace <ada@example.org>|Superseded by tiles\n\nD\tknowledge/tiles.md"
+    );
+    assert_eq!(
+        git(&corpus.0, &["status", "--porcelain"]).trim(),
+        "M self/pace.md",
+        "only the removal is committed"
+    );
+
+    // With nothing linking to it any more, seams goes too.
+    let (status, _) = put(addr, "brain_delete", delete("knowledge/seams.md", "")).await;
+    assert_eq!(status, 409, "an empty base is not its newest commit");
+    let merged = json!({ "path": "knowledge/seams.md", "summary": "Merged into upscaling" });
+    let (status, commit) = put(addr, "brain_delete", merged).await;
+    assert_eq!(status, 200, "{commit}");
+    for (path, expected) in [("../x.md", 403), ("knowledge/seams.md", 404)] {
+        let (status, body) = put(addr, "brain_delete", delete(path, "")).await;
+        assert_eq!(status, expected, "{path}: {body}");
+    }
+
+    // A commit git refuses puts the page back as it was.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = corpus.0.join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let upscaling = json!({ "path": "knowledge/upscaling.md", "summary": "Gone" });
+        let (status, body) = put(addr, "brain_delete", upscaling).await;
+        assert_eq!(status, 500, "{body}");
+        assert!(corpus.0.join("knowledge/upscaling.md").exists());
+        assert_eq!(
+            git(&corpus.0, &["status", "--porcelain"]).trim(),
+            "M self/pace.md",
+            "the page is back, neither removed nor staged"
+        );
+    }
+}
+
 fn shelved(name: &str) -> Corpus {
     let corpus = Corpus::new(name);
     git(&corpus.0, &["init", "-q"]);

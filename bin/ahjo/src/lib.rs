@@ -91,6 +91,7 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "brain_list_collections",
         "brain_list_collection",
         "brain_write",
+        "brain_delete",
         "swarm_search",
         "swarm_read",
         "swarm_change",
@@ -104,7 +105,8 @@ pub const ASSISTANT: ToolSet = ToolSet {
         Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
-        brain_search and brain_read find what we already know; brain_write saves a page. \
+        brain_search and brain_read find what we already know; brain_write saves a page \
+        and brain_delete retires one. \
         To browse the brain, brain_list_collections names its collections (projects, \
         knowledge, self) and brain_list_collection lists one's pages with their paths. \
         To read a file: file_search_paths or file_list, then file_read. file_search finds \

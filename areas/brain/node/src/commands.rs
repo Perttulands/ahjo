@@ -3,9 +3,9 @@ use ahjo_brain_contract::{
     BAD_REQUEST, BRAIN_ERROR, NOT_FOUND, UNAVAILABLE,
     commands::{
         BrainChange, BrainChangesResult, BrainCollectionResult, BrainCollectionsResult,
-        BrainFilesResult, BrainListChanges, BrainListCollection, BrainListCollections,
-        BrainListFiles, BrainPage, BrainRead, BrainReadTexts, BrainSaved, BrainSearch,
-        BrainSearchResults, BrainSend, BrainSent, BrainTextsResult, BrainWrite,
+        BrainDelete, BrainDeleted, BrainFilesResult, BrainListChanges, BrainListCollection,
+        BrainListCollections, BrainListFiles, BrainPage, BrainRead, BrainReadTexts, BrainSaved,
+        BrainSearch, BrainSearchResults, BrainSend, BrainSent, BrainTextsResult, BrainWrite,
     },
 };
 use ahjo_core::{Error, TypedCommand};
@@ -64,6 +64,7 @@ pub fn commands(
             })
         }),
         command(&ctx, Effect::Writes, save),
+        command(&ctx, Effect::Destroys, delete),
         command(
             &ctx,
             Effect::Reads,
@@ -126,6 +127,24 @@ async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
         .map_err(|error| Error::new(BRAIN_ERROR, format!("Save stopped: {error}")))?
         .map_err(refused)?;
     Ok(BrainSaved {
+        node: ctx.node.clone(),
+        commit,
+    })
+}
+
+async fn delete(ctx: Arc<Ctx>, args: BrainDelete) -> Result<BrainDeleted, Error> {
+    // Finish the removal and its commit even if the caller stops waiting.
+    let brain = ctx.brain.clone();
+    let task = tokio::spawn(async move {
+        brain
+            .delete(&args.path, &args.summary, args.base.as_deref())
+            .await
+    });
+    let commit = task
+        .await
+        .map_err(|error| Error::new(BRAIN_ERROR, format!("Delete stopped: {error}")))?
+        .map_err(refused)?;
+    Ok(BrainDeleted {
         node: ctx.node.clone(),
         commit,
     })

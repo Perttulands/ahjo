@@ -14,6 +14,7 @@ pub const LISTING: Listing = Listing {
         "brain_search",
         "brain_read",
         "brain_write",
+        "brain_delete",
         "brain_list_collections",
         "brain_list_changes",
         "brain_list_files",

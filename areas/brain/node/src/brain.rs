@@ -117,20 +117,41 @@ impl Brain {
             given => given.to_owned(),
         };
         let _one = self.saving.lock().await;
-        if let Some(base) = base {
-            let (history, error) = history::page(corpus.root(), path).await;
-            if let Some(error) = error {
-                return Err(Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error));
-            }
-            let current = history.first().map_or("", |commit| commit.hash.as_str());
-            if current != base {
-                return Err(Refusal::new(
-                    StatusCode::CONFLICT,
-                    format!("{path} changed since the base revision; read it again before saving"),
-                ));
-            }
-        }
+        unchanged_since(corpus.root(), path, base, "saving").await?;
         history::save(corpus.root(), &file, path, text, &message, &self.author).await
+    }
+
+    /// Removes the page at `path` and commits the removal alone, signed as
+    /// the user, with `summary` as its message. Refused while another page
+    /// links to it, naming those pages: their links are fixed first.
+    pub async fn delete(
+        &self,
+        path: &str,
+        summary: &str,
+        base: Option<&str>,
+    ) -> Result<Commit, Refusal> {
+        let corpus = self.corpus()?;
+        if summary.trim().is_empty() {
+            let why = "Say why the page goes (superseded by, abandoned, merged into)";
+            return Err(Refusal::new(StatusCode::BAD_REQUEST, why));
+        }
+        let owned = path.to_owned();
+        blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
+        let _one = self.saving.lock().await;
+        unchanged_since(corpus.root(), path, base, "deleting").await?;
+        let owned = path.to_owned();
+        let page = blocking(corpus.clone(), move |c| c.page(&owned)).await?;
+        if !page.backlinks.is_empty() {
+            let linking: Vec<&str> = page.backlinks.iter().map(|p| p.path.as_str()).collect();
+            return Err(Refusal::new(
+                StatusCode::CONFLICT,
+                format!(
+                    "{path} is still linked to from {}; remove or redirect those links first",
+                    linking.join(", ")
+                ),
+            ));
+        }
+        history::delete(corpus.root(), path, summary.trim(), &self.author).await
     }
 
     /// The corpus's collections with their page counts.
@@ -193,6 +214,31 @@ impl Brain {
             .clone()
             .ok_or_else(|| unconfigured("No corpus is configured ([brain].corpus)"))
     }
+}
+
+/// Refuses, before `doing` the page at `path`, when `base` is given and is
+/// not the page's newest commit.
+async fn unchanged_since(
+    root: &Path,
+    path: &str,
+    base: Option<&str>,
+    doing: &str,
+) -> Result<(), Refusal> {
+    let Some(base) = base else {
+        return Ok(());
+    };
+    let (history, error) = history::page(root, path).await;
+    if let Some(error) = error {
+        return Err(Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error));
+    }
+    let current = history.first().map_or("", |commit| commit.hash.as_str());
+    if current != base {
+        return Err(Refusal::new(
+            StatusCode::CONFLICT,
+            format!("{path} changed since the base revision; read it again before {doing}"),
+        ));
+    }
+    Ok(())
 }
 
 /// Runs a read of the corpus off the async threads.

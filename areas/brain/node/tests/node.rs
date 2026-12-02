@@ -146,6 +146,7 @@ async fn node_serves_brain_routes_commands_and_coded_errors() {
             "brain_search",
             "brain_read",
             "brain_write",
+            "brain_delete",
             "brain_list_collections",
             "brain_list_changes",
             "brain_list_files",

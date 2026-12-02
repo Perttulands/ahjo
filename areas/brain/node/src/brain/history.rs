@@ -190,8 +190,59 @@ pub async fn save(
     }
 }
 
+/// Removes the page at `path` with `git rm` and commits that alone. A page
+/// with an uncommitted change, or one git does not hold, is refused and
+/// left as it is; a commit that fails puts the page back.
+pub async fn delete(
+    root: &Path,
+    path: &str,
+    message: &str,
+    author: &Author,
+) -> Result<Commit, Refusal> {
+    let failed = |error: String| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error);
+    let status = git(root, &["status", "--porcelain", "--", path])
+        .await
+        .map_err(failed)?;
+    if !status.trim().is_empty() {
+        return Err(Refusal::new(
+            StatusCode::CONFLICT,
+            format!(
+                "{path} has an uncommitted change in the corpus; \
+                 commit or discard it before deleting from here"
+            ),
+        ));
+    }
+    git(root, &["rm", "-q", "--", path]).await.map_err(failed)?;
+    if let Err(error) = commit_only(root, path, message, author).await {
+        let restored = match git(root, &["reset", "-q", "--", path]).await {
+            Ok(_) => git(root, &["checkout", "--", path]).await.map(drop),
+            Err(error) => Err(error),
+        };
+        return Err(failed(match restored {
+            Ok(()) => error,
+            Err(again) => format!("{error}; putting {path} back failed too: {again}"),
+        }));
+    }
+    let (history, error) = page(root, path).await;
+    match (history.into_iter().next(), error) {
+        (_, Some(error)) => Err(failed(error)),
+        (Some(commit), None) => Ok(commit),
+        (None, None) => Err(failed(format!("git has no commit removing {path}"))),
+    }
+}
+
 async fn commit(root: &Path, path: &str, message: &str, author: &Author) -> Result<(), String> {
     git(root, &["add", "--", path]).await?;
+    commit_only(root, path, message, author).await
+}
+
+/// Commits what is staged at `path`, and nothing else.
+async fn commit_only(
+    root: &Path,
+    path: &str,
+    message: &str,
+    author: &Author,
+) -> Result<(), String> {
     let mut args: Vec<String> = Vec::new();
     if let Author(Some((name, email))) = author {
         args.extend([

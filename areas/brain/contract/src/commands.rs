@@ -36,6 +36,18 @@ pub struct BrainWrite {
     pub base: Option<String>,
 }
 
+/// Remove a page as a commit. Pass the page's newest commit hash (the first in brain read's history) as base to guard the removal. Refused while other pages still link to it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrainDelete {
+    /// Page path relative to the corpus.
+    pub path: String,
+    /// Commit message: why the page goes (superseded by, abandoned, merged into).
+    pub summary: String,
+    /// The page's newest commit hash: the first in brain read's history.
+    pub base: Option<String>,
+}
+
 /// List the brain's collections and page counts.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +87,12 @@ pub struct BrainPage {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct BrainSaved {
+    pub node: String,
+    pub commit: Commit,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct BrainDeleted {
     pub node: String,
     pub commit: Commit,
 }
@@ -162,6 +180,7 @@ typed_commands! {
     BrainSearch => ("brain_search", BrainSearchResults),
     BrainRead => ("brain_read", BrainPage),
     BrainWrite => ("brain_write", BrainSaved),
+    BrainDelete => ("brain_delete", BrainDeleted),
     BrainListCollections => ("brain_list_collections", BrainCollectionsResult),
     BrainListChanges => ("brain_list_changes", BrainChangesResult),
     BrainSend => ("brain_send", BrainSent),

@@ -35,6 +35,7 @@ async fn brain_commands_save_and_read_changes() {
             "brain_search",
             "brain_read",
             "brain_write",
+            "brain_delete",
             "brain_list_collections",
             "brain_list_changes",
             "brain_list_files",
@@ -82,11 +83,12 @@ async fn brain_commands_save_and_read_changes() {
         .await
         .unwrap();
     let tools = answer["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
     for (name, output_field) in [
         ("brain_search", "results"),
         ("brain_read", "body"),
         ("brain_write", "commit"),
+        ("brain_delete", "commit"),
         ("brain_list_collections", "collections"),
         ("brain_list_changes", "changes"),
         ("brain_send", "sent"),
