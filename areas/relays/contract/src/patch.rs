@@ -88,7 +88,16 @@ impl JsonSchema for EditRequest {
                     "properties": {
                         "rev": generator.subschema_for::<i64>(),
                         "updated_by": {"type": "string"},
-                        "changes": {"type": "array", "minItems": 1, "items": operation}
+                        // The operation's schema is given once, above: a
+                        // second copy doubled relay_edit's tool schema.
+                        "changes": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "description": "One operation, in the form of the one-operation request."
+                            }
+                        }
                     }
                 }
             ]
