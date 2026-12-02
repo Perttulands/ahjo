@@ -26,6 +26,7 @@ mod procfs;
 mod reading;
 mod ring;
 pub mod services;
+pub mod timers;
 #[cfg(windows)]
 mod windows;
 

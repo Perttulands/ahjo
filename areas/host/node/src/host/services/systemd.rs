@@ -2,7 +2,9 @@
 //! through systemd directly: `systemctl --user` and `journalctl --user` for
 //! the user's own units (through `sudo -n -u` for another user's),
 //! `systemctl show` and `journalctl` for a system unit, and a loopback
-//! request for an HTTP probe. As CHROTE's controller does.
+//! request for an HTTP probe. As CHROTE's controller does. The timers
+//! (`super::super::timers`) call systemd the same way, through [`call`]
+//! and [`read`].
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -26,47 +28,91 @@ pub const LOG_MOST: usize = 200;
 const PROPS: &str = "--property=LoadState,ActiveState,SubState,NRestarts,\
                      ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic";
 
-/// `program` (`systemctl` or `journalctl`) for this component, as its
-/// user's manager or the system's, with `args`.
-fn command(component: &Component, program: &str, args: &[&str]) -> Result<Command, String> {
-    match component {
-        Component::System { unit } => {
+/// Whose systemd a call goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Manager<'a> {
+    /// The system's: the program as it is.
+    System,
+    /// The manager of the user this node runs as.
+    Own,
+    /// A named user's manager, through `sudo -n -u` when it is not this
+    /// node's user.
+    User(&'a str),
+}
+
+/// `program` (`systemctl`, `journalctl` or another that takes `--user`)
+/// with `args`, for `manager`.
+pub(crate) fn call(manager: Manager, program: &str, args: &[&str]) -> Result<Command, String> {
+    let mut c = match manager {
+        Manager::System => {
             let mut c = Command::new(program);
             c.args(args);
-            if program == "journalctl" {
-                c.arg("-u");
-            }
-            c.arg(unit);
-            Ok(c)
+            c
         }
-        Component::User { user, unit } => {
-            let uid = uid_of(user).ok_or_else(|| format!("no user {user}"))?;
+        Manager::Own | Manager::User(_) => {
+            let uid = match manager {
+                Manager::User(user) => uid_of(user).ok_or_else(|| format!("no user {user}"))?,
+                _ => own_uid(),
+            };
             let env = [
                 format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
                 format!("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"),
             ];
-            let mut c = if uid == own_uid() {
-                Command::new("env")
-            } else {
-                let mut c = Command::new("sudo");
-                c.args(["-n", "-u", user, "env"]);
-                c
+            let mut c = match manager {
+                Manager::User(user) if uid != own_uid() => {
+                    let mut c = Command::new("sudo");
+                    c.args(["-n", "-u", user, "env"]);
+                    c
+                }
+                _ => Command::new("env"),
             };
             c.args(env).args([program, "--user"]).args(args);
-            if program == "journalctl" {
-                c.arg("-u");
-            }
-            c.arg(unit);
-            Ok(c)
+            c
         }
-        Component::Http { .. } => Err("an HTTP probe is not a unit".into()),
+    };
+    // A call that outlives its deadline is killed with the wait for it,
+    // so hung calls never pile up behind the node.
+    c.kill_on_drop(true).stdin(Stdio::null());
+    Ok(c)
+}
+
+/// `program` (`systemctl` or `journalctl`) for this component, as its
+/// user's manager or the system's, with `args`.
+fn command(component: &Component, program: &str, args: &[&str]) -> Result<Command, String> {
+    let (manager, unit) = match component {
+        Component::System { unit } => (Manager::System, unit),
+        Component::User { user, unit } => (Manager::User(user), unit),
+        Component::Http { .. } => return Err("an HTTP probe is not a unit".into()),
+    };
+    let mut c = call(manager, program, args)?;
+    if program == "journalctl" {
+        c.arg("-u");
     }
-    .map(|mut c| {
-        // A call that outlives its deadline is killed with the wait for
-        // it, so hung calls never pile up behind the node.
-        c.kill_on_drop(true);
-        c
-    })
+    c.arg(unit);
+    Ok(c)
+}
+
+/// What `c` (running `program`) printed within `within`: its standard
+/// output and its standard error. A failure is the program's own words,
+/// or how it ended.
+pub(crate) async fn read(
+    mut c: Command,
+    program: &str,
+    within: Duration,
+) -> Result<(String, String), String> {
+    let out = tokio::time::timeout(within, c.output())
+        .await
+        .map_err(|_| format!("{program} gave no answer in {} s", within.as_secs()))?
+        .map_err(|e| format!("{program}: {e}"))?;
+    let words = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() {
+        return Err(if words.is_empty() {
+            format!("{program} {}", out.status)
+        } else {
+            words.chars().take(500).collect()
+        });
+    }
+    Ok((String::from_utf8_lossy(&out.stdout).into_owned(), words))
 }
 
 /// What the component is doing, as systemd says.
@@ -89,7 +135,7 @@ pub async fn state(component: &Component) -> State {
     let Ok(mut c) = command(component, "systemctl", &["show", PROPS]) else {
         return unknown;
     };
-    let out = tokio::time::timeout(SYSTEMCTL, c.stdin(Stdio::null()).output()).await;
+    let out = tokio::time::timeout(SYSTEMCTL, c.output()).await;
     match out {
         Ok(Ok(o)) if o.status.success() => State {
             unit,
@@ -156,23 +202,9 @@ pub fn shown(show: &str, now: u64, clock: u64) -> State {
 pub async fn log(component: &Component, lines: usize) -> Result<Vec<LogLine>, String> {
     let n = lines.min(LOG_MOST).to_string();
     let args = ["-n", n.as_str(), "-o", "json", "--no-pager", "-q"];
-    let mut c = command(component, "journalctl", &args)?;
-    let out = tokio::time::timeout(SYSTEMCTL, c.stdin(Stdio::null()).output())
-        .await
-        .map_err(|_| format!("journalctl gave no answer in {} s", SYSTEMCTL.as_secs()))?
-        .map_err(|e| format!("journalctl: {e}"))?;
-    if !out.status.success() {
-        let words = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if words.is_empty() {
-            format!("journalctl {}", out.status)
-        } else {
-            words.chars().take(500).collect()
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(journal_line)
-        .collect())
+    let c = command(component, "journalctl", &args)?;
+    let (out, _) = read(c, "journalctl", SYSTEMCTL).await?;
+    Ok(out.lines().filter_map(journal_line).collect())
 }
 
 /// One `journalctl -o json` entry: its time, message and priority. A
@@ -231,7 +263,7 @@ fn reads_as_error(text: &str) -> bool {
         .any(|w| WORDS.contains(&w.to_ascii_lowercase().as_str()))
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -267,7 +299,7 @@ pub enum Refusal {
 /// own words.
 pub async fn act(component: &Component, verb: &str, within: Duration) -> Result<(), Refusal> {
     let mut c = command(component, "systemctl", &[verb]).map_err(Refusal::Failed)?;
-    let out = tokio::time::timeout(within, c.stdin(Stdio::null()).output())
+    let out = tokio::time::timeout(within, c.output())
         .await
         .map_err(|_| {
             Refusal::Unconfirmed(format!(

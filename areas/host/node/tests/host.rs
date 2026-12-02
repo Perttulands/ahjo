@@ -120,7 +120,8 @@ async fn services_and_commands_use_the_same_catalog_and_coded_errors() {
             "service_start",
             "service_stop",
             "service_restart",
-            "service_read"
+            "service_read",
+            "timer_list"
         ]
     );
     // `node` is taken by every tool but listed by none: an MCP client names

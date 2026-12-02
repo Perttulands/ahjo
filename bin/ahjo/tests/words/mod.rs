@@ -227,8 +227,10 @@ const RULES: &[Rule] = &[
             "scheduled run",
             "scheduled prompt run",
             "scheduled prompt's run",
+            "timer run",
+            "timer's run",
         ]),
-        why: "a run is a relay's; one time a scheduled prompt is pasted is a scheduled send",
+        why: "a run is a relay's; one time a scheduled prompt is pasted is a scheduled send, and one time a timer starts its service an activation",
     },
     Rule {
         word: "area",

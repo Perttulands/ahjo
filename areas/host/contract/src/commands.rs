@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-use crate::{Event, Facts, Outcome, Reading, Service};
+use crate::{Event, Facts, HostTimer, Outcome, Reading, Service};
 
 /// Read this node's host facts and current reading.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -92,6 +92,33 @@ pub struct ServiceRead {
     pub lines: Option<usize>,
 }
 
+/// List the host's own systemd timers (not the distribution's) with their
+/// activations whose start is in a window: past ones from the journal,
+/// with how they ended, and coming ones from systemd's next and calendar.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimerList {
+    /// The window's start, Unix ms. Defaults to a day ago.
+    pub from: Option<u64>,
+    /// The window's end, Unix ms, not included. Defaults to a week ahead.
+    pub until: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct TimersListed {
+    pub node: String,
+    /// The window read, Unix ms: from `from` up to, not including, `until`.
+    pub from: u64,
+    pub until: u64,
+    pub timers: Vec<HostTimer>,
+    /// What could not be read, such as one manager's timers.
+    pub errors: Vec<String>,
+}
+
+/// The most a timer list waits for systemd: each call has a deadline of
+/// its own, and three follow one another.
+const TIMER_WAIT: Duration = Duration::from_secs(40);
+
 ahjo_core::typed_commands! {
     names NAMES;
     HostShow => "host_show", HostShown;
@@ -101,6 +128,7 @@ ahjo_core::typed_commands! {
     ServiceStop => "service_stop", ServiceActed, timeout ACTION_WAIT;
     ServiceRestart => "service_restart", ServiceActed, timeout ACTION_WAIT;
     ServiceRead => "service_read", ServiceLogged;
+    TimerList => "timer_list", TimersListed, timeout TIMER_WAIT;
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

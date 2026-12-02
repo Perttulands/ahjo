@@ -1,4 +1,4 @@
-//! Host readings and service management.
+//! Host readings, service management and the host's timers.
 mod commands;
 pub mod host;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};

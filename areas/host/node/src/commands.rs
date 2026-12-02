@@ -1,13 +1,14 @@
-//! The host and service commands shared by the app, CLI and MCP.
+//! The host, service and timer commands shared by the app, CLI and MCP.
 
 use std::{sync::Arc, time::Duration};
 
 use ahjo_core::{Error, TypedCommand};
 use ahjo_host_contract::{
-    Outcome, SERVICE_FAILED, SERVICE_UNCONFIRMED,
+    BAD_REQUEST, Outcome, SERVICE_FAILED, SERVICE_UNCONFIRMED,
     commands::{
         HostShow, ServiceActed, ServiceList, ServiceLogged, ServiceRead, ServiceRestart,
-        ServiceShow, ServiceShown, ServiceStart, ServiceStop, ServicesListed,
+        ServiceShow, ServiceShown, ServiceStart, ServiceStop, ServicesListed, TimerList,
+        TimersListed,
     },
 };
 use ahjo_node_kit::{Command, Effect, events::Log};
@@ -17,6 +18,7 @@ use schemars::JsonSchema;
 use crate::host::{
     self,
     services::{LOG_LINES, Services},
+    timers,
 };
 
 struct Ctx {
@@ -86,6 +88,25 @@ pub(crate) fn commands(services: Arc<Services>, events: Arc<Log>, node: String) 
             Ok(ServiceLogged {
                 node: ctx.node.clone(),
                 log,
+            })
+        }),
+        command(&ctx, Effect::Reads, |ctx, args: TimerList| async move {
+            let now = host::services::systemd::now_ms();
+            let from = args.from.unwrap_or(now.saturating_sub(timers::BACK));
+            let until = args.until.unwrap_or(now + timers::AHEAD);
+            if from >= until {
+                return Err(Error::new(
+                    BAD_REQUEST,
+                    format!("--from {from} is not before --until {until}"),
+                ));
+            }
+            let (timers, errors) = timers::list(from, until).await;
+            Ok(TimersListed {
+                node: ctx.node.clone(),
+                from,
+                until,
+                timers,
+                errors,
             })
         }),
     ]

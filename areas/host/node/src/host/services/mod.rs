@@ -8,7 +8,7 @@
 //! action may still finish in systemd and only a later read can say.
 
 mod catalog;
-mod systemd;
+pub(crate) mod systemd;
 
 use std::path::PathBuf;
 use std::time::Duration;

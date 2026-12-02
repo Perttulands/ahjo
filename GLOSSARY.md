@@ -95,12 +95,24 @@ _Avoid_: session stem, handoff (for these)
 ## Scheduled prompts
 
 **Scheduled prompt**:
-A prompt sent into sessions on a timer.
+A prompt sent into sessions on a schedule of its own.
 _Avoid_: task (on its own)
 
 **Scheduled send**:
 One time a scheduled prompt is pasted into its sessions, when its time
 comes or at `scheduled send`.
+_Avoid_: run (for this)
+
+## Host
+
+**Timer**:
+A systemd timer of the host's own, the user's or the system's, whose unit
+file is under `~/.config/systemd/user` or `/etc`: it starts a service at its
+times. The distribution's timers, under `/usr/lib`, are not the host's own.
+
+**Activation**:
+One time a timer starts its service: a past one as the journal recorded it,
+with how it ended, or a coming one at a time systemd gives.
 _Avoid_: run (for this)
 
 ## On screen

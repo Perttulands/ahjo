@@ -335,6 +335,80 @@ pub struct ServiceLog {
     pub errors: Vec<String>,
 }
 
+/// Whose systemd holds a timer.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostTimerScope {
+    /// The manager of the user the node runs as.
+    User,
+    /// The system's.
+    System,
+}
+
+/// One of the host's own systemd timers (its unit file under
+/// `~/.config/systemd/user` or `/etc`, not the distribution's), with its
+/// activations in the window asked for.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct HostTimer {
+    /// The timer's unit: `landmass-backup.timer`.
+    pub unit: String,
+    pub scope: HostTimerScope,
+    /// The unit it starts: `landmass-backup.service`.
+    pub service: String,
+    /// The timer's description.
+    pub description: String,
+    /// When it starts its service, in its unit file's words:
+    /// `OnCalendar=*-*-* 05:30:00`, `OnBootSec=5min`.
+    pub triggers: Vec<String>,
+    /// When systemd will next start it, Unix ms; none while it is stopped.
+    pub next: Option<u64>,
+    /// When systemd last started it, Unix ms.
+    pub last: Option<u64>,
+    /// Its activations whose start is in the window, oldest first.
+    pub activations: Vec<HostTimerActivation>,
+    /// More activations fell in the window than are listed: the newest
+    /// past ones and the earliest coming ones are kept.
+    pub capped: bool,
+    /// Why its past activations could not be read from the journal; the
+    /// list then holds only coming ones, whatever happened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal_error: Option<String>,
+}
+
+/// One time a timer starts its service: a past one as the journal
+/// recorded it, or a coming one systemd says when.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct HostTimerActivation {
+    /// When it started, or is due, Unix ms. A coming one after systemd's
+    /// next is its calendar's time, before any randomized delay.
+    pub start: u64,
+    /// When it ended, Unix ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
+    pub result: HostTimerResult,
+    /// The exit status its process ended with, where it exited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_status: Option<i32>,
+    /// How it failed, in systemd's word: `exit-code`, `signal`,
+    /// `timeout`, `core-dump`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+/// Where an activation stands.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostTimerResult {
+    /// It has not started yet.
+    Coming,
+    /// It started and has not ended.
+    Running,
+    /// It ended well.
+    Done,
+    /// It ended in a failure.
+    Failed,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
