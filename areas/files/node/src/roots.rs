@@ -29,6 +29,18 @@ pub struct Roots {
     roots: Vec<(Root, PathBuf)>,
 }
 
+/// An opened file's bytes, refused above `limit` whatever it grew to
+/// since it was opened.
+pub fn read_up_to(file: fs::File, limit: u64) -> Result<Vec<u8>, FilesError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(FilesError::TooLarge);
+    }
+    Ok(bytes)
+}
+
 impl Roots {
     /// Canonicalises each root, keeping the first of any repeated. A root that
     /// is the home folder shows as `~`. A missing root is an error: it was
@@ -178,6 +190,19 @@ impl Roots {
         }
         self.opened_within(&file, resolved, folder)?;
         Ok(file)
+    }
+
+    /// The bytes of the plain file at `resolved`, opened as [`open_file`]
+    /// opens it, refused above `limit`.
+    ///
+    /// [`open_file`]: Roots::open_file
+    pub fn read_file(
+        &self,
+        resolved: &Path,
+        folder: Option<&Path>,
+        limit: u64,
+    ) -> Result<Vec<u8>, FilesError> {
+        read_up_to(self.open_file(resolved, folder)?, limit)
     }
 
     /// A folder under a root, as `existing` resolves it, and where its

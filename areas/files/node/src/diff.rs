@@ -23,12 +23,17 @@ pub fn read(roots: &Roots, requested: &str, whole: bool) -> Result<Diff, FilesEr
     let (path, gone) = match roots.open(requested) {
         Ok((_, path)) => (path, false),
         Err(FilesError::NotFound) => (roots.gone(requested)?, true),
-        Err(FilesError::NotFile) => match roots.existing(requested)? {
-            root if roots.list().iter().any(|r| Path::new(&r.path) == root) => {
-                return Err(FilesError::Root);
+        // Not a plain file; Windows refuses to open a folder as one, as
+        // access denied.
+        Err(refused @ (FilesError::NotFile | FilesError::Permission)) => {
+            match roots.existing(requested)? {
+                root if roots.list().iter().any(|r| Path::new(&r.path) == root) => {
+                    return Err(FilesError::Root);
+                }
+                folder if folder.is_dir() => return Err(FilesError::NotFile),
+                _ => return Err(refused),
             }
-            _ => return Err(FilesError::NotFile),
-        },
+        }
         Err(e) => return Err(e),
     };
     if roots

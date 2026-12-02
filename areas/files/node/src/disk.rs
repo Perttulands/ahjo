@@ -99,19 +99,24 @@ pub fn version(bytes: &[u8]) -> String {
 /// as [`FilesError::Changed`] when the file is no longer that version, or is
 /// gone, so a change made since the read is never overwritten unseen.
 pub fn save(roots: &Roots, path: &str, bytes: &[u8], base: Option<&str>) -> Result<(), FilesError> {
-    match roots.existing(path) {
-        Ok(file) => {
-            let meta = fs::metadata(&file)?;
-            if !meta.is_file() {
-                return Err(FilesError::NotFile);
-            }
+    match roots.open(path) {
+        Ok((opened, file)) => {
+            let meta = opened.metadata()?;
             if let Some(base) = base
-                && version(&fs::read(&file)?) != base
+                && version(&super::roots::read_up_to(opened, super::routes::MAX_BYTES)?) != base
             {
                 return Err(FilesError::Changed);
             }
-            // Check the file itself is writable, as an in-place save would.
-            drop(fs::OpenOptions::new().write(true).open(&file)?);
+            // Check the file itself is writable, as an in-place save would,
+            // not waiting for a pipe swapped in since.
+            let mut writable = fs::OpenOptions::new();
+            writable.write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                writable.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+            }
+            drop(writable.open(&file)?);
             replace(&file, |out| out.write_all(bytes), meta.permissions())?;
             Ok(())
         }
@@ -364,6 +369,31 @@ mod tests {
             .map(|e| (e.name, e.size))
             .collect();
         assert_eq!(names, [("in".to_owned(), 3), ("inside.txt".to_owned(), 3)]);
+    }
+
+    /// A save over a named pipe neither waits for a writer nor reads it,
+    /// with or without the version it started from.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_over_a_named_pipe_is_refused_without_waiting() {
+        let (_scratch, root, roots) = setup();
+        let pipe = root.join("pipe");
+        let name = std::ffi::CString::new(s(&pipe)).unwrap();
+        // SAFETY: the name is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        for base in [Some("f00"), None] {
+            assert!(
+                matches!(save(&roots, s(&pipe), b"x", base), Err(FilesError::NotFile)),
+                "{base:?}"
+            );
+        }
+        let big = root.join("big.txt");
+        fs::write(&big, "0123456789").unwrap();
+        let opened = fs::File::open(&big).unwrap();
+        assert!(matches!(
+            crate::roots::read_up_to(opened, 4),
+            Err(FilesError::TooLarge)
+        ));
     }
 
     #[test]

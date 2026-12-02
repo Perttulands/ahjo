@@ -1,5 +1,5 @@
 //! Staging access and directory permissions replayed during publication.
-use super::{error::FilesError, receive::Target};
+use super::{error::FilesError, receive::Target, roots::Roots};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -110,7 +110,12 @@ fn writable(path: &Path, meta: &fs::Metadata) -> Result<(), FilesError> {
 
 /// A retry can interrupt permission application after publication. Restore
 /// access top-down first, then apply recorded directory modes bottom-up.
-pub fn finish(stage: &Path, destination: &Path, target: &Target) -> Result<(), FilesError> {
+pub fn finish(
+    roots: &Roots,
+    stage: &Path,
+    destination: &Path,
+    target: &Target,
+) -> Result<(), FilesError> {
     let directory = stage.join("directory-attributes");
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -123,7 +128,8 @@ pub fn finish(stage: &Path, destination: &Path, target: &Target) -> Result<(), F
         if entry.path().extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let attrs: Attributes = serde_json::from_slice(&fs::read(entry.path())?)
+        let record = roots.read_file(&entry.path(), Some(stage), super::receive::RECORD_LIMIT)?;
+        let attrs: Attributes = serde_json::from_slice(&record)
             .map_err(|e| FilesError::Io(std::io::Error::other(e)))?;
         if attrs.target != *target
             || attrs

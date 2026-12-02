@@ -54,12 +54,8 @@ pub fn offset(roots: &Roots, probe: &Probe) -> Result<Offset, FilesError> {
     let path = child(&stage, &probe.parts)?;
     let mut hash = Sha256::new();
     let mut length = 0;
-    match fs::symlink_metadata(&path) {
-        Ok(meta) => {
-            if !meta.file_type().is_file() {
-                return Err(FilesError::NotFile);
-            }
-            let mut file = fs::File::open(path)?;
+    match roots.open_file(&path, Some(&stage)) {
+        Ok(mut file) => {
             let mut buf = [0; 65536];
             loop {
                 let count = file.read(&mut buf)?;
@@ -70,8 +66,8 @@ pub fn offset(roots: &Roots, probe: &Probe) -> Result<Offset, FilesError> {
                 length += count as u64;
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Err(FilesError::NotFound) => {}
+        Err(e) => return Err(e),
     }
     Ok(Offset {
         offset: length,
@@ -89,6 +85,10 @@ pub fn attributes(roots: &Roots, attrs: &Attributes) -> Result<(), FilesError> {
     }
     super::access::record(&stage, &child(&stage, &attrs.parts)?, attrs)
 }
+
+/// The most a transfer's own record (its manifest, publishing record or
+/// attributes) holds.
+pub(super) const RECORD_LIMIT: u64 = 1 << 20;
 
 pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
@@ -122,9 +122,7 @@ fn stage(roots: &Roots, target: &Target) -> Result<(PathBuf, PathBuf), FilesErro
     {
         Ok(mut file) => file.write_all(&data)?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if !fs::symlink_metadata(&manifest)?.file_type().is_file()
-                || fs::read(&manifest)? != data
-            {
+            if roots.read_file(&manifest, Some(&stage), RECORD_LIMIT)? != data {
                 return Err(FilesError::Exists);
             }
         }
@@ -178,12 +176,21 @@ pub fn write(roots: &Roots, chunk: &WriteChunk) -> Result<(), FilesError> {
         }
         return Ok(());
     }
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Not waiting for a pipe swapped in; a link there is refused.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(&path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return FilesError::Outside;
+        }
+        FilesError::from(error)
+    })?;
     if !fs::symlink_metadata(&path)?.file_type().is_file() {
         return Err(FilesError::Outside);
     }
@@ -209,7 +216,7 @@ pub fn write(roots: &Roots, chunk: &WriteChunk) -> Result<(), FilesError> {
 /// again before replay. The source reapplies the requested attributes later.
 pub fn prepare(roots: &Roots, target: &Target) -> Result<bool, FilesError> {
     let (folder, stage) = stage(roots, target)?;
-    if published(&folder, &stage, target)? {
+    if published(roots, &folder, &stage, target)? {
         return Ok(true);
     }
     // Refuse a known clash before the source sends any file data. Keep the
@@ -231,15 +238,20 @@ pub fn prepare(roots: &Roots, target: &Target) -> Result<bool, FilesError> {
 /// destination must still have its recorded identity before completion is
 /// acknowledged. In particular, an independently created destination cannot
 /// turn an interrupted or failed rename into a successful transfer.
-fn published(folder: &Path, stage: &Path, target: &Target) -> Result<bool, FilesError> {
+fn published(
+    roots: &Roots,
+    folder: &Path,
+    stage: &Path,
+    target: &Target,
+) -> Result<bool, FilesError> {
     if stage.join("done").exists() {
         return Ok(true);
     }
     let record = stage.join("publishing.json");
-    let bytes = match fs::read(record) {
+    let bytes = match roots.read_file(&record, Some(stage), RECORD_LIMIT) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e.into()),
+        Err(FilesError::NotFound) => return Ok(false),
+        Err(e) => return Err(e),
     };
     let expected: super::identity::Identity =
         serde_json::from_slice(&bytes).map_err(|e| FilesError::Io(std::io::Error::other(e)))?;
@@ -255,7 +267,7 @@ fn published(folder: &Path, stage: &Path, target: &Target) -> Result<bool, Files
             if super::identity::identity(&folder.join(&target.name))? != expected {
                 return Err(FilesError::Exists);
             }
-            super::access::finish(stage, &folder.join(&target.name), target)?;
+            super::access::finish(roots, stage, &folder.join(&target.name), target)?;
             fs::write(stage.join("done"), b"done")?;
             Ok(true)
         }
@@ -265,7 +277,7 @@ fn published(folder: &Path, stage: &Path, target: &Target) -> Result<bool, Files
 
 pub fn finish(roots: &Roots, target: &Target) -> Result<(), FilesError> {
     let (folder, stage) = stage(roots, target)?;
-    if published(&folder, &stage, target)? {
+    if published(roots, &folder, &stage, target)? {
         return Ok(());
     }
     let destination = folder.join(&target.name);
@@ -275,7 +287,7 @@ pub fn finish(roots: &Roots, target: &Target) -> Result<(), FilesError> {
     let data = stage.join("data");
     record_publication(&stage)?;
     super::disk::rename_new(&data, &destination)?;
-    if published(&folder, &stage, target)? {
+    if published(roots, &folder, &stage, target)? {
         Ok(())
     } else {
         Err(FilesError::NotFound)

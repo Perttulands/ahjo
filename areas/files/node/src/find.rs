@@ -218,9 +218,9 @@ fn collect(
     needle: &str,
     content: bool,
     roots: &Roots,
-    // A link is followed only when its name matches or its text is to be
-    // read, and only to a file under the roots.
-    link: bool,
+    // Whether `path` is a link: followed only when its name matches or its
+    // text is to be read, and only to a file under the roots.
+    is_link: bool,
     found: &mut Vec<Match>,
 ) {
     let (Some(path_text), Some(name)) = (path.to_str(), path.file_name().and_then(|n| n.to_str()))
@@ -228,7 +228,7 @@ fn collect(
         return;
     };
     let name = name.to_owned();
-    let read = || match link {
+    let read = || match is_link {
         true => linked_file(roots, &path),
         false => Some(path.clone()),
     };
