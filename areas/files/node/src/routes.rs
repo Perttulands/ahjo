@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ahjo_files_contract::{
-    At, DropAt, Dropped, FILE_BYTES_PATH, FILE_WHOLE_PATH, FOLDER_FILE_PATH, InFolder, Job, SaveAt,
+    At, DropAt, Dropped, FILE_BYTES_PATH, FILE_WHOLE_PATH, FOLDER_FILE_PATH, InFolder, SaveAt,
 };
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -27,8 +27,6 @@ pub const MAX_BYTES: u64 = 64 << 20;
 
 pub fn routes(files: Arc<Files>, drops: Arc<Drops>) -> Router {
     Router::new()
-        .route("/api/files/bridge/start", post(bridge_start))
-        .route("/api/files/bridge/events", get(bridge_events))
         .route(FILE_BYTES_PATH, get(read).put(save).post(create_file))
         .route(FILE_WHOLE_PATH, get(read_whole))
         .route(FOLDER_FILE_PATH, get(read_in_folder))
@@ -39,50 +37,6 @@ pub fn routes(files: Arc<Files>, drops: Arc<Drops>) -> Router {
 }
 
 type Shared = State<Arc<Files>>;
-
-async fn bridge_start(
-    State(files): Shared,
-    Json(start): Json<super::bridge::Start>,
-) -> Result<StatusCode, FilesError> {
-    super::bridge::start(files, start)?;
-    Ok(StatusCode::ACCEPTED)
-}
-
-async fn bridge_events(
-    State(files): Shared,
-    Query(job): Query<Job>,
-) -> Result<Response, FilesError> {
-    if !job.node.is_empty() && job.node != files.node {
-        return Err(FilesError::OtherNode(job.node));
-    }
-    let receiver = super::bridge::watch(&files, &job.id).ok_or(FilesError::NotFound)?;
-    let stream = futures_util::stream::unfold(
-        (receiver, true, false),
-        |(mut receiver, first, done)| async move {
-            if done {
-                return None;
-            }
-            if !first && receiver.changed().await.is_err() {
-                return None;
-            }
-            let value = receiver.borrow_and_update().clone();
-            let finished = value.state != "running";
-            let text = format!("data: {}\n\n", serde_json::to_string(&value).ok()?);
-            Some((
-                Ok::<_, std::convert::Infallible>(text),
-                (receiver, false, finished),
-            ))
-        },
-    );
-    Ok((
-        [
-            (CONTENT_TYPE, "text/event-stream"),
-            (CACHE_CONTROL, "no-store"),
-        ],
-        axum::body::Body::from_stream(stream),
-    )
-        .into_response())
-}
 
 /// A file's bytes. Served so a page can show a picture, and never run one:
 /// the type is only ever an image's or plain bytes, and the policy sandboxes

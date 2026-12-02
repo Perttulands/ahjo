@@ -109,30 +109,27 @@ async fn node_routes_and_local_copy_stream() {
     ] {
         node.call(command, arguments).await.unwrap();
     }
-    let id = "0123456789abcdef0123456789abcdef";
-    let start = json!({"node":node.id(),"path":file,"target_node":node.id(),"folder":dest,"id":id});
-    assert_eq!(
-        request(
-            &node,
-            "POST",
-            "/api/files/bridge/start",
-            start.to_string(),
-            true
-        )
+    let copied = node
+        .call("file_copy", json!({"path": file, "to": dest}))
         .await
-        .0,
-        StatusCode::ACCEPTED
-    );
-    let (status, stream) = request(
-        &node,
-        "GET",
-        &format!("/api/files/bridge/events?id={id}"),
-        Body::empty(),
-        false,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&stream).contains("\"state\":\"done\""));
+        .unwrap();
+    assert_eq!(copied["transfer"]["state"], "done", "{copied}");
+    let shown = node
+        .call("file_show_transfer", json!({"id": copied["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(shown["transfer"]["state"], "done", "{shown}");
+    // The copy's old HTTP API is gone: file_copy and file_show_transfer are it.
+    for (method, path) in [
+        ("POST", "/api/files/bridge/start".to_string()),
+        (
+            "GET",
+            format!("/api/files/bridge/events?id={}", "0".repeat(32)),
+        ),
+    ] {
+        let (status, _) = request(&node, method, &path, Body::empty(), false).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
     assert_eq!(
         std::fs::read(dest.join("note.txt")).unwrap(),
         b"hello again"

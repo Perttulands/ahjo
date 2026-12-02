@@ -234,8 +234,6 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     keys and screen, with Send's paste among the keys in their order and a
     search's matches and history as they come. An action the user takes is
     a command.
-  - An older path still breaks this and is being moved onto commands
-    (ahjo-b5j): Files' `/api/files/bridge`.
 - **MCP servers.** Each area's tools form an MCP server of their own at
   `/mcp/<area>`.
   - The node's own commands are at `/mcp/node`.

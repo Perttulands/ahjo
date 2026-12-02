@@ -160,13 +160,6 @@ pub struct SaveAt {
     pub base: Option<String>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct Job {
-    #[serde(default)]
-    pub node: String,
-    pub id: String,
-}
-
 /// An attachment written for a session.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct DropAt {
