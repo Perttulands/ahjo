@@ -1,12 +1,12 @@
 //! Scheduled prompts (#189): each pasted into named sessions
 //! on a schedule, CHROTE's scheduler ported (`src/internal/scheduled/`,
-//! `docs/scheduled-tasks.md`). The node and app share Ahjo's prompt document
-//! and keep CHROTE's HTTP envelope and intent header.
+//! `docs/scheduled-tasks.md`). The node and app share Ahjo's prompt document;
+//! the app reaches it through the `scheduled_*` commands.
 //!
 //! What differs: CHROTE re-reads every prompt every 30 seconds. Here the node
 //! keeps when each prompt is next due, and its one timer sleeps until the
 //! earliest of them; with nothing scheduled there is no timer at all. Prompt
-//! files are read when the API is asked and when a prompt falls due. A prompt's
+//! files are read when a command asks and when a prompt falls due. A prompt's
 //! targets are this node's sessions.
 //!
 //! A send is never repeated: it is written ahead into the prompt's file before
@@ -42,6 +42,9 @@ const EVENT: &str = "scheduled";
 
 const MAX_RECENT_SENDS: usize = 20;
 const MAX_AUDIT: usize = 50;
+/// Who the audit names for what the node does on its own: following a
+/// renamed session.
+const SCHEDULER: &str = "agent:ahjo";
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const VALIDATE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TARGETS: usize = 32;
@@ -414,7 +417,7 @@ impl Scheduled {
             audit(
                 &mut prompt,
                 now,
-                "ahjo",
+                SCHEDULER,
                 "updated",
                 &format!("session {from} renamed to {to}"),
             );

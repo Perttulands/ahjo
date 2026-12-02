@@ -11,7 +11,7 @@ struct Show {}
 struct One(&'static str);
 impl Area for One {
     fn commands(&self) -> Vec<Command> {
-        vec![Command::typed(
+        vec![Command::named(
             self.0,
             ahjo_node_kit::Effect::Reads,
             |_: Show| async { Ok(json!({})) },

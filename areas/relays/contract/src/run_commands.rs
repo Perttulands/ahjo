@@ -278,10 +278,7 @@ pub struct RunDeleted {
 
 macro_rules! commands {
     ($($request:ident => $name:literal, $output:ty;)*) => {
-        $(impl TypedCommand for $request {
-            const NAME: &'static str = $name;
-            type Output = $output;
-        })*
+        ahjo_core::typed_commands! { $($request => $name, $output;)* }
         pub const NAMES: &[&str] = &[$($request::NAME),*];
     }
 }

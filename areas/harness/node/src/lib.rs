@@ -38,9 +38,9 @@ pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: &[0x80..=0x8f],
     commands: &[
-        Show::NAME,
-        Sync::NAME,
-        Link::NAME,
+        ShowHarness::NAME,
+        SyncSkills::NAME,
+        LinkSkills::NAME,
         ShowQuota::NAME,
         ShowShape::NAME,
         ReadFile::NAME,
@@ -212,7 +212,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let show = Command::for_request(Effect::Reads, move |_: Show| {
+        let show = Command::for_request(Effect::Reads, move |_: ShowHarness| {
             let (home, node, sync_state) = (home.clone(), node.clone(), sync_state.clone());
             async move {
                 let home =
@@ -230,7 +230,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let sync = Command::for_request(Effect::Writes, move |args: Sync| {
+        let sync = Command::for_request(Effect::Writes, move |args: SyncSkills| {
             let (home, sessions, node, sync_state) = (
                 home.clone(),
                 sessions.clone(),
@@ -257,7 +257,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let link = Command::for_request(Effect::Writes, move |args: Link| {
+        let link = Command::for_request(Effect::Writes, move |args: LinkSkills| {
             let (home, node, sync_state) = (home.clone(), node.clone(), sync_state.clone());
             async move {
                 let home =

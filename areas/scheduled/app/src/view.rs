@@ -612,13 +612,11 @@ impl ScheduledPage {
         cx: &mut Context<Self>,
     ) -> Vec<MenuRow> {
         let page = cx.entity().downgrade();
-        let (dup_node, dup) = (node.to_string(), prompt.clone());
+        let (dup_node, dup) = (node.to_string(), prompt.id.clone());
         let duplicate = MenuRow::new("Duplicate", {
             let page = page.clone();
-            move |window, cx| {
-                let _ = page.update(cx, |p, cx| {
-                    p.open(PromptForm::duplicate(&dup_node, &dup), window, cx)
-                });
+            move |_, cx| {
+                let _ = page.update(cx, |p, cx| p.duplicate(&dup_node, &dup, cx));
             }
         });
         let (del_node, del) = (node.to_string(), prompt.id.clone());

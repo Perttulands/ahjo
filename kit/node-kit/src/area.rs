@@ -151,8 +151,13 @@ impl Command {
     /// Derives the tool schemas from its request and response types. The
     /// request is an object, with its first doc line naming what it does.
     /// An area's command is [`Command::for_request`], tied to its
-    /// contract's type; a name given here is for the kit's own tools.
-    pub fn typed<Input, Output, F, Fut>(name: &'static str, effect: Effect, handler: F) -> Self
+    /// contract's type, so a name cannot drift from the type callers use; a
+    /// name given here is for the kit's own tools.
+    pub(crate) fn typed<Input, Output, F, Fut>(
+        name: &'static str,
+        effect: Effect,
+        handler: F,
+    ) -> Self
     where
         Input: DeserializeOwned + JsonSchema,
         Output: Serialize + JsonSchema,
@@ -211,6 +216,19 @@ impl Command {
         Fut: Future<Output = Result<C::Output, Error>> + Send + 'static,
     {
         Self::typed(C::NAME, effect, handler)
+    }
+
+    /// A command under a name no contract type gives, for tests that make
+    /// commands up.
+    #[cfg(feature = "named-commands")]
+    pub fn named<Input, Output, F, Fut>(name: &'static str, effect: Effect, handler: F) -> Self
+    where
+        Input: DeserializeOwned + JsonSchema,
+        Output: Serialize + JsonSchema,
+        F: Fn(Input) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Output, Error>> + Send + 'static,
+    {
+        Self::typed(name, effect, handler)
     }
 
     /// Supplies the HTTP status for an area's own error codes.

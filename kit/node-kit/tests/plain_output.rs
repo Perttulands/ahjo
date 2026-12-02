@@ -30,7 +30,7 @@ impl Area for Responses {
         NAMES
             .iter()
             .map(|&name| {
-                Command::typed(
+                Command::named(
                     name,
                     ahjo_node_kit::Effect::Reads,
                     move |_: Show| async move { Ok(answer(name)) },

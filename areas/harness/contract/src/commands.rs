@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 /// Report this node’s harnesses, skills and checkouts.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Show {}
+pub struct ShowHarness {}
 
 /// Sync a skills checkout in a terminal session.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Sync {
+pub struct SyncSkills {
     /// The checkout path listed by harness show.
     pub checkout: String,
 }
@@ -19,7 +19,7 @@ pub struct Sync {
 /// Link a checkout’s skills into the skills folders missing them.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Link {
+pub struct LinkSkills {
     /// The checkout path listed by harness show.
     pub checkout: String,
 }
@@ -184,47 +184,16 @@ pub struct SettingEdited {
     pub key: String,
 }
 
-impl ahjo_core::TypedCommand for Show {
-    const NAME: &'static str = "harness_show";
-    type Output = AtNode<crate::Report>;
-}
-impl ahjo_core::TypedCommand for Sync {
-    const NAME: &'static str = "harness_sync";
-    type Output = SyncStarted;
-}
-impl ahjo_core::TypedCommand for Link {
-    const NAME: &'static str = "harness_link";
-    type Output = LinksMade;
-}
-impl ahjo_core::TypedCommand for ShowShape {
-    const NAME: &'static str = "harness_show_shape";
-    type Output = AtNode<crate::shape::Shape>;
-}
-impl ahjo_core::TypedCommand for ReadFile {
-    const NAME: &'static str = "harness_read";
-    type Output = AtNode<crate::shape::Text>;
-}
-impl ahjo_core::TypedCommand for crate::shape::Write {
-    const NAME: &'static str = "harness_write";
-    type Output = AtNode<crate::shape::Text>;
-}
-impl ahjo_core::TypedCommand for CreateHook {
-    const NAME: &'static str = "harness_create_hook";
-    type Output = AtNode<HookEdited>;
-}
-impl ahjo_core::TypedCommand for EditHook {
-    const NAME: &'static str = "harness_edit_hook";
-    type Output = AtNode<HookEdited>;
-}
-impl ahjo_core::TypedCommand for DeleteHook {
-    const NAME: &'static str = "harness_delete_hook";
-    type Output = AtNode<HookEdited>;
-}
-impl ahjo_core::TypedCommand for SwitchHook {
-    const NAME: &'static str = "harness_switch_hook";
-    type Output = AtNode<HookEdited>;
-}
-impl ahjo_core::TypedCommand for EditSetting {
-    const NAME: &'static str = "harness_edit_setting";
-    type Output = AtNode<SettingEdited>;
+ahjo_core::typed_commands! {
+    ShowHarness => "harness_show", AtNode<crate::Report>;
+    SyncSkills => "harness_sync", SyncStarted;
+    LinkSkills => "harness_link", LinksMade;
+    ShowShape => "harness_show_shape", AtNode<crate::shape::Shape>;
+    ReadFile => "harness_read", AtNode<crate::shape::Text>;
+    crate::shape::Write => "harness_write", AtNode<crate::shape::Text>;
+    CreateHook => "harness_create_hook", AtNode<HookEdited>;
+    EditHook => "harness_edit_hook", AtNode<HookEdited>;
+    DeleteHook => "harness_delete_hook", AtNode<HookEdited>;
+    SwitchHook => "harness_switch_hook", AtNode<HookEdited>;
+    EditSetting => "harness_edit_setting", AtNode<SettingEdited>;
 }

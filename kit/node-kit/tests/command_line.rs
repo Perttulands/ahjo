@@ -25,7 +25,7 @@ struct Echo(&'static str);
 impl Area for Echo {
     fn commands(&self) -> Vec<Command> {
         let node = self.0;
-        vec![Command::typed(
+        vec![Command::named(
             "note_save",
             ahjo_node_kit::Effect::Writes,
             move |given: Save| async move {

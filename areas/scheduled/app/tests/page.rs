@@ -304,8 +304,10 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         cx.debug_bounds("menu-row-0").is_some()
     });
     click(cx, "menu-row-0");
-    until(cx, "duplicate form", |cx| {
-        cx.debug_bounds("mode-Cron").is_some()
+    until(cx, "the copy's form", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt duplicated, paused.")
+            .is_some()
+            && cx.debug_bounds("mode-Cron").is_some()
     });
     click(cx, "mode-Cron");
     until(cx, "cron field", |cx| {
@@ -315,8 +317,8 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0 9 * * 1");
     click(cx, "form-save");
-    until(cx, "cron prompt created", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
+    until(cx, "the copy made cron", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt updated.")
             .is_some()
     });
     let url = running.url.clone();
@@ -332,7 +334,7 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|t| t["name"] == "echo journey-42 copy")
+                    .find(|t| t["name"] == "echo journey-42 (copy)")
                     .cloned()
                     .expect("copied cron prompt")
             })
@@ -341,8 +343,10 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(cron["schedule"]["type"], "cron");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
+    assert_eq!(cron["paused"], true, "a copy starts paused");
     assert!(
-        cx.debug_bounds("pane-title-echo journey-42 copy").is_some(),
+        cx.debug_bounds("pane-title-echo journey-42 (copy)")
+            .is_some(),
         "the copy is the prompt shown"
     );
     click(cx, "prompt-more");

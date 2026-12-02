@@ -6,7 +6,7 @@ use ahjo_scheduled_contract::commands::{ScheduledCreate, ScheduledEdit};
 use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
 use jiff::Timestamp;
 
-use crate::ACTOR;
+use ahjo_relay_model::USER;
 
 /// An interval's length in minutes, from `every_minutes` or `duration`, as
 /// the node reads it.
@@ -472,10 +472,6 @@ pub struct PromptForm {
     pub prompt: String,
     pub targets: Vec<Target>,
     pub schedule: ScheduleForm,
-    /// Kept as the prompt had it: the form has no switch for it, and saving
-    /// an edit never turns a disabled prompt back on.
-    pub enabled: bool,
-    pub paused: bool,
     /// The form the prompt's schedule opened as: an edit leaves the
     /// schedule to the node unless the form's When was changed, so a cadence
     /// the form cannot say (a `duration`, a zone left to the node) is never
@@ -492,8 +488,6 @@ impl PromptForm {
             prompt: String::new(),
             targets,
             schedule: ScheduleForm::default(),
-            enabled: true,
-            paused: false,
             opened: None,
         }
     }
@@ -506,17 +500,7 @@ impl PromptForm {
             prompt: t.prompt.clone(),
             targets: t.targets.clone(),
             schedule: ScheduleForm::of(&t.schedule),
-            enabled: t.enabled,
-            paused: t.paused,
             opened: Some(ScheduleForm::of(&t.schedule)),
-        }
-    }
-
-    pub fn duplicate(node: &str, t: &ScheduledPrompt) -> PromptForm {
-        PromptForm {
-            id: None,
-            name: format!("{} copy", t.name),
-            ..PromptForm::edit(node, t)
         }
     }
 
@@ -571,7 +555,7 @@ impl PromptForm {
             Some(s) if s.kind == "cron" => (None, Some(s.expression), Some(s.timezone)),
             Some(s) => (Some(s.every_minutes), None, Some(s.timezone)),
         };
-        let by = Some(ACTOR.to_string());
+        let by = Some(USER.to_string());
         match &self.id {
             Some(id) => Save::Edit(ScheduledEdit {
                 id: id.clone(),
@@ -590,7 +574,7 @@ impl PromptForm {
                 every,
                 cron,
                 timezone,
-                paused: Some(self.paused),
+                paused: None,
                 by,
             }),
         }

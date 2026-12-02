@@ -4,7 +4,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{Collection, Commit, File, Found, Listed, Page, PageRef, Text};
-use ahjo_core::TypedCommand;
 
 /// Search the brain for pages.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -167,24 +166,15 @@ pub struct BrainCollectionResult {
     pub error: Option<String>,
 }
 
-macro_rules! typed_commands {
-    ($($input:ty => ($name:literal, $output:ty)),* $(,)?) => {
-        $(impl TypedCommand for $input {
-            const NAME: &'static str = $name;
-            type Output = $output;
-        })*
-    };
-}
-
-typed_commands! {
-    BrainSearch => ("brain_search", BrainSearchResults),
-    BrainRead => ("brain_read", BrainPage),
-    BrainWrite => ("brain_write", BrainSaved),
-    BrainDelete => ("brain_delete", BrainDeleted),
-    BrainListCollections => ("brain_list_collections", BrainCollectionsResult),
-    BrainListChanges => ("brain_list_changes", BrainChangesResult),
-    BrainSend => ("brain_send", BrainSent),
-    BrainListFiles => ("brain_list_files", BrainFilesResult),
-    BrainReadTexts => ("brain_read_texts", BrainTextsResult),
-    BrainListCollection => ("brain_list_collection", BrainCollectionResult),
+ahjo_core::typed_commands! {
+    BrainSearch => "brain_search", BrainSearchResults;
+    BrainRead => "brain_read", BrainPage;
+    BrainWrite => "brain_write", BrainSaved;
+    BrainDelete => "brain_delete", BrainDeleted;
+    BrainListCollections => "brain_list_collections", BrainCollectionsResult;
+    BrainListChanges => "brain_list_changes", BrainChangesResult;
+    BrainSend => "brain_send", BrainSent;
+    BrainListFiles => "brain_list_files", BrainFilesResult;
+    BrainReadTexts => "brain_read_texts", BrainTextsResult;
+    BrainListCollection => "brain_list_collection", BrainCollectionResult;
 }

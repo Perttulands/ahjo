@@ -1,7 +1,6 @@
 //! Commands shared by the CLI, MCP and app for saved agents: agent setups
 //! kept for reuse, each with its track record.
 
-use ahjo_core::TypedCommand;
 use ahjo_relay_model::{
     Effort, EffortPolicy, Harness, HarnessChoices, SavedAgent, SavedAgentUsage, TrackRecordEntry,
     UnreadableSavedAgent,
@@ -111,27 +110,11 @@ pub struct DeletedSavedAgent {
     pub agent: String,
 }
 
-impl TypedCommand for ListSavedAgents {
-    const NAME: &'static str = "agent_list";
-    type Output = ListedSavedAgents;
-}
-impl TypedCommand for ShowSavedAgent {
-    const NAME: &'static str = "agent_show";
-    type Output = ShownSavedAgent;
-}
-impl TypedCommand for CreateSavedAgent {
-    const NAME: &'static str = "agent_create";
-    type Output = EditedSavedAgent;
-}
-impl TypedCommand for EditSavedAgent {
-    const NAME: &'static str = "agent_edit";
-    type Output = EditedSavedAgent;
-}
-impl TypedCommand for RecordSavedAgent {
-    const NAME: &'static str = "agent_record";
-    type Output = EditedSavedAgent;
-}
-impl TypedCommand for DeleteSavedAgent {
-    const NAME: &'static str = "agent_delete";
-    type Output = DeletedSavedAgent;
+ahjo_core::typed_commands! {
+    ListSavedAgents => "agent_list", ListedSavedAgents;
+    ShowSavedAgent => "agent_show", ShownSavedAgent;
+    CreateSavedAgent => "agent_create", EditedSavedAgent;
+    EditSavedAgent => "agent_edit", EditedSavedAgent;
+    RecordSavedAgent => "agent_record", EditedSavedAgent;
+    DeleteSavedAgent => "agent_delete", DeletedSavedAgent;
 }

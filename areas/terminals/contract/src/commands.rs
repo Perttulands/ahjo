@@ -524,75 +524,23 @@ pub struct SessionWindowsListed {
     pub windows: Vec<TerminalWindow>,
 }
 
-impl ahjo_core::TypedCommand for SessionRead {
-    const NAME: &'static str = "session_read";
-    type Output = SessionReadout;
-}
-impl ahjo_core::TypedCommand for SessionSend {
-    const NAME: &'static str = "session_send";
-    type Output = SessionSent;
-}
-impl ahjo_core::TypedCommand for SessionListLaunchFlags {
-    const NAME: &'static str = "session_list_launch_flags";
-    type Output = SessionLaunchFlagsListed;
-}
-impl ahjo_core::TypedCommand for SessionListFolders {
-    const NAME: &'static str = "session_list_folders";
-    type Output = SessionFoldersListed;
-}
-impl ahjo_core::TypedCommand for ListProjects {
-    const NAME: &'static str = "project_list";
-    type Output = ProjectsListed;
-}
-impl ahjo_core::TypedCommand for SessionListWindows {
-    const NAME: &'static str = "session_list_windows";
-    type Output = SessionWindowsListed;
-}
-impl ahjo_core::TypedCommand for SessionList {
-    const NAME: &'static str = "session_list";
-    type Output = SessionsListed;
-}
-impl ahjo_core::TypedCommand for SessionLaunch {
-    const NAME: &'static str = "session_launch";
-    type Output = SessionLaunched;
-}
-impl ahjo_core::TypedCommand for SessionCopy {
-    const NAME: &'static str = "session_copy";
-    type Output = SessionLaunched;
-}
-impl ahjo_core::TypedCommand for SessionSearch {
-    const NAME: &'static str = "session_search";
-    type Output = SessionsSearched;
-}
-impl ahjo_core::TypedCommand for SessionSendKeys {
-    const NAME: &'static str = "session_send_keys";
-    type Output = SessionSent;
-}
-impl ahjo_core::TypedCommand for SessionEdit {
-    const NAME: &'static str = "session_edit";
-    type Output = SessionRenamed;
-}
-impl ahjo_core::TypedCommand for SessionDelete {
-    const NAME: &'static str = "session_delete";
-    type Output = SessionKilled;
-}
-impl ahjo_core::TypedCommand for SessionEditMouse {
-    const NAME: &'static str = "session_edit_mouse";
-    type Output = MouseSet;
-}
-impl ahjo_core::TypedCommand for SessionMarkSeen {
-    const NAME: &'static str = "session_mark_seen";
-    type Output = SessionSeenResult;
-}
-impl ahjo_core::TypedCommand for SessionShow {
-    const NAME: &'static str = "session_show";
-    type Output = SessionShown;
-}
-impl ahjo_core::TypedCommand for SessionReply {
-    const NAME: &'static str = "session_reply";
-    type Output = SessionReplied;
-}
-impl ahjo_core::TypedCommand for ProjectSearch {
-    const NAME: &'static str = "project_search";
-    type Output = ProjectsFound;
+ahjo_core::typed_commands! {
+    SessionRead => "session_read", SessionReadout;
+    SessionSend => "session_send", SessionSent;
+    SessionListLaunchFlags => "session_list_launch_flags", SessionLaunchFlagsListed;
+    SessionListFolders => "session_list_folders", SessionFoldersListed;
+    ListProjects => "project_list", ProjectsListed;
+    SessionListWindows => "session_list_windows", SessionWindowsListed;
+    SessionList => "session_list", SessionsListed;
+    SessionLaunch => "session_launch", SessionLaunched;
+    SessionCopy => "session_copy", SessionLaunched;
+    SessionSearch => "session_search", SessionsSearched;
+    SessionSendKeys => "session_send_keys", SessionSent;
+    SessionEdit => "session_edit", SessionRenamed;
+    SessionDelete => "session_delete", SessionKilled;
+    SessionEditMouse => "session_edit_mouse", MouseSet;
+    SessionMarkSeen => "session_mark_seen", SessionSeenResult;
+    SessionShow => "session_show", SessionShown;
+    SessionReply => "session_reply", SessionReplied;
+    ProjectSearch => "project_search", ProjectsFound;
 }

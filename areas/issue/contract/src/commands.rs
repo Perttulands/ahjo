@@ -1,6 +1,5 @@
 //! Typed issue commands shared by the node and clients.
 use crate::{Item, Line, Listed};
-use ahjo_core::TypedCommand;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -109,18 +108,11 @@ pub struct SearchSnapshot {
 pub struct SnapshotMatches {
     pub references: Vec<String>,
 }
-macro_rules! typed {
-    ($input:ty, $output:ty, $name:literal, $seconds:expr) => {
-        impl TypedCommand for $input {
-            const NAME: &'static str = $name;
-            const TIMEOUT: Option<Duration> = Some(Duration::from_secs($seconds));
-            type Output = $output;
-        }
-    };
+ahjo_core::typed_commands! {
+    ListIssues => "issue_list", IssuesListed, timeout Duration::from_secs(35);
+    SearchIssues => "issue_search", IssuesFound, timeout Duration::from_secs(35);
+    ShowIssue => "issue_show", IssueShown, timeout Duration::from_secs(95);
+    CreateIssue => "issue_create", IssueCreated, timeout Duration::from_secs(95);
+    ReadSnapshot => "issue_read_snapshot", SnapshotTextRead, timeout Duration::from_secs(30);
+    SearchSnapshot => "issue_search_snapshot", SnapshotMatches, timeout Duration::from_secs(30);
 }
-typed!(ListIssues, IssuesListed, "issue_list", 35);
-typed!(SearchIssues, IssuesFound, "issue_search", 35);
-typed!(ShowIssue, IssueShown, "issue_show", 95);
-typed!(CreateIssue, IssueCreated, "issue_create", 95);
-typed!(ReadSnapshot, SnapshotTextRead, "issue_read_snapshot", 30);
-typed!(SearchSnapshot, SnapshotMatches, "issue_search_snapshot", 30);

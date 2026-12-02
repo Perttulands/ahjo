@@ -26,7 +26,13 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[features]
+# `Command::named`: a command under a name no contract type gives, for tests
+# that make commands up. Areas name theirs with `Command::for_request`.
+named-commands = []
+
 [dev-dependencies]
+ahjo-node-kit = { path = ".", features = ["named-commands"] }
 tempfile = "3"
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

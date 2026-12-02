@@ -562,6 +562,7 @@ name = "ahjo-node-kit"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",
+ "ahjo-node-kit",
  "anyhow",
  "axum",
  "futures-util",
@@ -688,6 +689,7 @@ version = "0.0.1"
 dependencies = [
  "ahjo-core",
  "ahjo-node-kit",
+ "ahjo-relay-model",
  "ahjo-scheduled-contract",
  "ahjo-term",
  "ahjo-terminals",
@@ -711,6 +713,7 @@ dependencies = [
  "ahjo-app-shell",
  "ahjo-core",
  "ahjo-node-kit",
+ "ahjo-relay-model",
  "ahjo-scheduled",
  "ahjo-scheduled-contract",
  "ahjo-terminals",

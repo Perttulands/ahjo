@@ -53,7 +53,7 @@ impl Area for FakeArea {
         let list_node = self.1.clone();
         let log_node = self.1.clone();
         vec![
-            Command::typed("service_list", Effect::Reads, move |_: ServiceList| {
+            Command::for_request::<ServiceList, _, _>(Effect::Reads, move |_| {
                 let reading = reading.clone();
                 let node = list_node.clone();
                 async move {
@@ -118,7 +118,7 @@ impl Area for FakeArea {
                     })
                 }
             }),
-            Command::typed("service_read", Effect::Reads, move |args: ServiceRead| {
+            Command::for_request::<ServiceRead, _, _>(Effect::Reads, move |args| {
                 let node = log_node.clone();
                 async move {
                     Ok(ServiceLogged {
@@ -134,20 +134,16 @@ impl Area for FakeArea {
                     })
                 }
             }),
-            Command::typed(
-                "service_restart",
-                Effect::Writes,
-                move |_: ServiceRestart| {
-                    let control = control.clone();
-                    async move {
-                        control.restarts.fetch_add(1, Ordering::SeqCst);
-                        Err::<wire::commands::ServiceActed, _>(ahjo_core::Error::new(
-                            "service_refused",
-                            "Restart refused by fake manager",
-                        ))
-                    }
-                },
-            ),
+            Command::for_request::<ServiceRestart, _, _>(Effect::Writes, move |_| {
+                let control = control.clone();
+                async move {
+                    control.restarts.fetch_add(1, Ordering::SeqCst);
+                    Err(ahjo_core::Error::new(
+                        "service_refused",
+                        "Restart refused by fake manager",
+                    ))
+                }
+            }),
         ]
     }
     fn channel(&self, _: Client) -> Option<Box<dyn Channel>> {

@@ -1,6 +1,5 @@
 //! File command arguments and their answers.
 
-use ahjo_core::TypedCommand;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -308,39 +307,25 @@ pub struct ImageData {
     pub data: String,
 }
 
-macro_rules! command {
-    ($input:ty, $name:literal, $output:ty) => {
-        impl TypedCommand for $input {
-            const NAME: &'static str = $name;
-            type Output = $output;
-        }
-    };
+ahjo_core::typed_commands! {
+    FileList => "file_list", FileListed;
+    FileRead => "file_read", FileReadResult;
+    FileDiff => "file_diff", Diff;
+    FileListChanges => "file_list_changes", RepoStatus;
+    FileListRecent => "file_list_recent", Recent;
+    FileWrite => "file_write", FileWritten;
+    FileCreateFolder => "file_create_folder", FilePath;
+    FileMove => "file_move", FilePath;
+    FileDelete => "file_delete", FileDeleted;
+    FileSearchPaths => "file_search_paths", Matches;
+    FileSearch => "file_search", FileSearched;
+    FileShowTransfer => "file_show_transfer", FileTransferResult;
+    FileStat => "file_stat", FileStated;
+    FileListImages => "file_list_images", FileImages;
+    FileReadImage => "file_read_image", FileImage;
 }
 
-command!(FileList, "file_list", FileListed);
-command!(FileRead, "file_read", FileReadResult);
-command!(FileDiff, "file_diff", Diff);
-command!(FileListChanges, "file_list_changes", RepoStatus);
-command!(FileListRecent, "file_list_recent", Recent);
-command!(FileWrite, "file_write", FileWritten);
-command!(FileCreateFolder, "file_create_folder", FilePath);
-command!(FileMove, "file_move", FilePath);
-command!(FileDelete, "file_delete", FileDeleted);
-command!(FileSearchPaths, "file_search_paths", Matches);
-command!(FileSearch, "file_search", FileSearched);
-command!(FileShowTransfer, "file_show_transfer", FileTransferResult);
-command!(FileStat, "file_stat", FileStated);
-command!(FileListImages, "file_list_images", FileImages);
-command!(FileReadImage, "file_read_image", FileImage);
-
-impl TypedCommand for FileCopy {
-    const NAME: &'static str = "file_copy";
-    const TIMEOUT: Option<std::time::Duration> = Some(std::time::Duration::from_secs(70));
-    type Output = FileTransferResult;
-}
-
-impl TypedCommand for FileResume {
-    const NAME: &'static str = "file_resume";
-    const TIMEOUT: Option<std::time::Duration> = Some(std::time::Duration::from_secs(70));
-    type Output = FileTransferResult;
+ahjo_core::typed_commands! {
+    FileCopy => "file_copy", FileTransferResult, timeout std::time::Duration::from_secs(70);
+    FileResume => "file_resume", FileTransferResult, timeout std::time::Duration::from_secs(70);
 }

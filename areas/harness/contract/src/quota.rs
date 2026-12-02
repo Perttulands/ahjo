@@ -76,11 +76,9 @@ impl Quota {
     }
 }
 
-impl ahjo_core::TypedCommand for ShowQuota {
-    const NAME: &'static str = "harness_show_quota";
-    /// A fresh agy reading starts agy once per account.
-    const TIMEOUT: Option<std::time::Duration> = Some(std::time::Duration::from_secs(300));
-    type Output = Quotas;
+ahjo_core::typed_commands! {
+    // A fresh agy reading starts agy once per account.
+    ShowQuota => "harness_show_quota", Quotas, timeout std::time::Duration::from_secs(300);
 }
 
 #[cfg(test)]

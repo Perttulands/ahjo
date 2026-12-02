@@ -20,11 +20,6 @@ pub struct ConfigShown {
     pub sections: BTreeMap<String, Map<String, Value>>,
 }
 
-impl crate::command::TypedCommand for ConfigShow {
-    const NAME: &'static str = "config_show";
-    type Output = ConfigShown;
-}
-
 /// Show which page each connected Ahjo Swarm app is on.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -76,19 +71,11 @@ pub struct ViewSend {
     pub text: String,
 }
 
-impl crate::command::TypedCommand for ViewShow {
-    const NAME: &'static str = "view_show";
-    type Output = ViewsShown;
-}
-
-impl crate::command::TypedCommand for ViewOpen {
-    const NAME: &'static str = "view_open";
-    type Output = View;
-}
-
-impl crate::command::TypedCommand for ViewSend {
-    const NAME: &'static str = "view_send";
-    type Output = View;
+crate::typed_commands! {
+    ConfigShow => "config_show", ConfigShown;
+    ViewShow => "view_show", ViewsShown;
+    ViewOpen => "view_open", View;
+    ViewSend => "view_send", View;
 }
 
 /// The page an app shows, reported over its socket and returned by view commands.

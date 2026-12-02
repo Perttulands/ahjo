@@ -30,6 +30,7 @@ ahjo-files = { path = "../../areas/files/node" }
 ahjo-relays = { path = "../../areas/relays/node" }
 
 [dev-dependencies]
+ahjo-node-kit = { path = "../../kit/node-kit", features = ["named-commands"] }
 schemars.workspace = true
 serde = { version = "1", features = ["derive"] }
 ahjo-testkit = { path = "../../kit/testkit" }

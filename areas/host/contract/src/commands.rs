@@ -1,6 +1,5 @@
 //! Host and service commands shared by the node and the Host page.
 
-use ahjo_core::TypedCommand;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -13,11 +12,6 @@ use crate::{Event, Facts, Outcome, Reading, Service};
 pub struct HostShow {
     /// Include the heaviest processes and recent events.
     pub full: Option<bool>,
-}
-
-impl TypedCommand for HostShow {
-    const NAME: &'static str = "host_show";
-    type Output = HostShown;
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -34,11 +28,6 @@ pub struct HostShown {
 #[serde(deny_unknown_fields)]
 pub struct ServiceList {}
 
-impl TypedCommand for ServiceList {
-    const NAME: &'static str = "service_list";
-    type Output = ServicesListed;
-}
-
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ServicesListed {
     pub node: String,
@@ -51,11 +40,6 @@ pub struct ServicesListed {
 pub struct ServiceShow {
     /// The service id.
     pub id: String,
-}
-
-impl TypedCommand for ServiceShow {
-    const NAME: &'static str = "service_show";
-    type Output = ServiceShown;
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -72,12 +56,6 @@ pub struct ServiceStart {
     pub id: String,
 }
 
-impl TypedCommand for ServiceStart {
-    const NAME: &'static str = "service_start";
-    const TIMEOUT: Option<Duration> = Some(ACTION_WAIT);
-    type Output = ServiceActed;
-}
-
 /// Stop every unit of a service.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,24 +64,12 @@ pub struct ServiceStop {
     pub id: String,
 }
 
-impl TypedCommand for ServiceStop {
-    const NAME: &'static str = "service_stop";
-    const TIMEOUT: Option<Duration> = Some(ACTION_WAIT);
-    type Output = ServiceActed;
-}
-
 /// Stop every unit of a service, then start them.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceRestart {
     /// The service id.
     pub id: String,
-}
-
-impl TypedCommand for ServiceRestart {
-    const NAME: &'static str = "service_restart";
-    const TIMEOUT: Option<Duration> = Some(ACTION_WAIT);
-    type Output = ServiceActed;
 }
 
 const ACTION_WAIT: Duration = Duration::from_secs(50);
@@ -126,9 +92,14 @@ pub struct ServiceRead {
     pub lines: Option<usize>,
 }
 
-impl TypedCommand for ServiceRead {
-    const NAME: &'static str = "service_read";
-    type Output = ServiceLogged;
+ahjo_core::typed_commands! {
+    HostShow => "host_show", HostShown;
+    ServiceList => "service_list", ServicesListed;
+    ServiceShow => "service_show", ServiceShown;
+    ServiceStart => "service_start", ServiceActed, timeout ACTION_WAIT;
+    ServiceStop => "service_stop", ServiceActed, timeout ACTION_WAIT;
+    ServiceRestart => "service_restart", ServiceActed, timeout ACTION_WAIT;
+    ServiceRead => "service_read", ServiceLogged;
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

@@ -103,6 +103,7 @@ impl Store {
             );
         }
         prompt.targets = normalize_targets(prompt.targets);
+        let migrated = agent_actors(&mut prompt) || migrated;
         if migrated {
             self.write(&path, &prompt)
                 .with_context(|| format!("migrating scheduled prompt {}", path.display()))?;
@@ -166,6 +167,22 @@ pub fn move_old_folder(node_dir: &Path) -> Result<()> {
     }
     std::fs::rename(&old, &new)
         .with_context(|| format!("moving {} to {}", old.display(), new.display()))
+}
+
+/// Who acted, as the commands name an actor now: the node's own `ahjo`
+/// became `agent:ahjo` (ahjo-b5j). Whether any was rewritten.
+fn agent_actors(prompt: &mut ScheduledPrompt) -> bool {
+    let mut rewrote = false;
+    let actors = [&mut prompt.created_by, &mut prompt.updated_by]
+        .into_iter()
+        .chain(prompt.audit.iter_mut().map(|entry| &mut entry.actor));
+    for actor in actors {
+        if actor == "ahjo" {
+            *actor = "agent:ahjo".into();
+            rewrote = true;
+        }
+    }
+    rewrote
 }
 
 /// Brings an older prompt file to the current spelling, so the wire types
@@ -362,6 +379,41 @@ fn write_private(path: &Path, raw: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The node's own `ahjo` is `agent:ahjo` now, in every actor field,
+    /// rewritten once; the user and other agents stay as they were.
+    #[test]
+    fn the_nodes_own_actor_is_rewritten_once_as_an_agent() {
+        let dir = ahjo_testkit::fresh_dir("scheduled-actors");
+        let store = Store::new(dir.clone());
+        let path = dir.join("tsk_actors.json");
+        std::fs::write(
+            &path,
+            r#"{"id":"tsk_actors","name":"n","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z",
+            "updated_at":"2026-06-27T14:00:00Z","created_by":"ahjo","updated_by":"user",
+            "audit":[{"at":"2026-06-27T14:00:00Z","actor":"ahjo","action":"created"},
+                     {"at":"2026-06-27T14:01:00Z","actor":"agent:writer","action":"paused"}]}"#,
+        )
+        .unwrap();
+        let prompt = store.get("tsk_actors").unwrap().unwrap();
+        assert_eq!(
+            (prompt.created_by.as_str(), prompt.updated_by.as_str()),
+            ("agent:ahjo", "user")
+        );
+        let actors: Vec<_> = prompt.audit.iter().map(|a| a.actor.as_str()).collect();
+        assert_eq!(actors, ["agent:ahjo", "agent:writer"]);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("\"ahjo\""), "{saved}");
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        store.get("tsk_actors").unwrap().unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written,
+            "rewritten once"
+        );
+    }
 
     #[test]
     fn legacy_files_are_upgraded_once_without_losing_targets_or_send_history() {

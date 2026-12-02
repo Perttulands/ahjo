@@ -67,7 +67,7 @@ impl Area for Lights {
     }
 
     fn commands(&self) -> Vec<Command> {
-        vec![Command::typed(
+        vec![Command::named(
             self.command,
             Effect::Sets,
             |args: SwitchLights| async move {
@@ -349,7 +349,7 @@ impl Area for Said {
         #[derive(serde::Deserialize, schemars::JsonSchema)]
         struct Say {}
 
-        vec![Command::typed(
+        vec![Command::named(
             "lamps_say",
             Effect::Reads,
             move |_: Say| async move { Ok(word) },
@@ -575,7 +575,7 @@ impl Area for Shades {
         #[derive(serde::Deserialize, schemars::JsonSchema)]
         struct Close {}
 
-        vec![Command::typed(
+        vec![Command::named(
             "shades_close",
             Effect::Sets,
             |_: Close| async { Ok("closed") },
@@ -635,7 +635,7 @@ async fn typed_calls_share_mcp_authority_arguments_and_execution() {
     impl Area for Vault {
         fn commands(&self) -> Vec<Command> {
             let counter = self.0.clone();
-            vec![Command::typed(
+            vec![Command::named(
                 "vault_delete",
                 Effect::Destroys,
                 move |args: Delete| {
@@ -838,8 +838,8 @@ impl Area for Clock {
         struct Reset {}
 
         vec![
-            Command::typed("clock_read", Effect::Reads, |_: Read| async { Ok("noon") }),
-            Command::typed("clock_reset", Effect::Destroys, |_: Reset| async {
+            Command::named("clock_read", Effect::Reads, |_: Read| async { Ok("noon") }),
+            Command::named("clock_reset", Effect::Destroys, |_: Reset| async {
                 Ok("reset")
             }),
         ]
@@ -1350,7 +1350,7 @@ struct Picture {
 
 impl Area for Camera {
     fn commands(&self) -> Vec<Command> {
-        vec![Command::typed(
+        vec![Command::named(
             "camera_snap",
             Effect::Reads,
             |_: Snap| async {

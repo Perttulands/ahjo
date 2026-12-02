@@ -1,7 +1,6 @@
 //! Request and response types for the scheduled commands.
 
 use ahjo_core::NodeId;
-use ahjo_core::TypedCommand;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -45,7 +44,7 @@ pub struct ScheduledCreate {
     pub timezone: Option<String>,
     /// Start paused. Defaults to false.
     pub paused: Option<bool>,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -68,7 +67,7 @@ pub struct ScheduledEdit {
     pub cron: Option<String>,
     /// IANA zone for cron. Defaults to the node's zone.
     pub timezone: Option<String>,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -80,7 +79,7 @@ pub struct ScheduledCopy {
     pub id: String,
     /// The copy's name. Defaults to the original name with (copy) appended.
     pub name: Option<String>,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -90,7 +89,7 @@ pub struct ScheduledCopy {
 pub struct ScheduledPause {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -100,7 +99,7 @@ pub struct ScheduledPause {
 pub struct ScheduledResume {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -110,7 +109,7 @@ pub struct ScheduledResume {
 pub struct ScheduledSend {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
-    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
 }
 
@@ -126,13 +125,13 @@ pub struct ScheduledDelete {
 pub struct ScheduledListed {
     #[schemars(with = "String")]
     pub node: NodeId,
-    pub scheduled_prompts: Vec<Listed>,
+    pub scheduled_prompts: Vec<ListedPrompt>,
 }
 
 /// A listed prompt: its summary, or the prompt in full with `full`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
-pub enum Listed {
+pub enum ListedPrompt {
     Full(Box<ScheduledPrompt>),
     Summary(Box<ScheduledSummary>),
 }
@@ -172,16 +171,7 @@ pub struct ScheduledDeleted {
     pub node: NodeId,
 }
 
-macro_rules! typed {
-    ($($request:ty => $name:literal, $output:ty;)*) => {$(
-        impl TypedCommand for $request {
-            const NAME: &'static str = $name;
-            type Output = $output;
-        }
-    )*};
-}
-
-typed! {
+ahjo_core::typed_commands! {
     ScheduledList => "scheduled_list", ScheduledListed;
     ScheduledShow => "scheduled_show", ScheduledPromptResult;
     ScheduledCreate => "scheduled_create", ScheduledPromptResult;

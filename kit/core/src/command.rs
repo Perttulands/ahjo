@@ -12,3 +12,17 @@ pub trait TypedCommand: Serialize + DeserializeOwned + 'static {
 
     type Output: Serialize + DeserializeOwned + Send + 'static;
 }
+
+/// Ties each contract request to its command name and output, the one way
+/// a contract says so: `Request => "noun_verb", Output;`, with
+/// `, timeout <Duration>` before the `;` for a command that waits longer.
+#[macro_export]
+macro_rules! typed_commands {
+    ($($input:ty => $name:literal, $output:ty $(, timeout $timeout:expr)?;)*) => {$(
+        impl $crate::TypedCommand for $input {
+            const NAME: &'static str = $name;
+            $(const TIMEOUT: Option<::std::time::Duration> = Some($timeout);)?
+            type Output = $output;
+        }
+    )*};
+}

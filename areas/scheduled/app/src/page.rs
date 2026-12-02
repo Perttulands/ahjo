@@ -11,8 +11,8 @@ use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
 use ahjo_scheduled_contract::commands::{
-    Listed, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult, ScheduledResume,
-    ScheduledSend,
+    ListedPrompt, ScheduledCopy, ScheduledDelete, ScheduledList, ScheduledPause,
+    ScheduledPromptResult, ScheduledResume, ScheduledSend,
 };
 use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
@@ -20,9 +20,9 @@ use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Window,
 };
 
-use crate::ACTOR;
 use crate::form::{Mode, PromptForm, Save};
 use crate::state::Scheduled;
+use ahjo_relay_model::USER;
 
 /// How often the countdowns move: CHROTE's.
 const TICK: Duration = Duration::from_secs(30);
@@ -286,17 +286,19 @@ impl ScheduledPage {
                     .state
                     .selected_prompt()
                     .map(|(n, t)| (n.to_string(), t.clone()));
-                let ok = answer.is_ok();
-                let answer = answer.map(|listed| {
+                let answer = answer.and_then(|listed| {
                     listed
                         .scheduled_prompts
                         .into_iter()
-                        .filter_map(|listed| match listed {
-                            Listed::Full(prompt) => Some(*prompt),
-                            Listed::Summary(_) => None,
+                        .map(|listed| match listed {
+                            ListedPrompt::Full(prompt) => Ok(*prompt),
+                            ListedPrompt::Summary(_) => {
+                                Err("The node listed its prompts without their text.".to_string())
+                            }
                         })
                         .collect()
                 });
+                let ok = answer.is_ok();
                 page.state.nodes.entry(at).or_default().listed(answer);
                 let after = page
                     .state
@@ -600,7 +602,7 @@ impl ScheduledPage {
             }
             cx.notify();
         };
-        let (id, by) = (prompt.id.clone(), Some(ACTOR.to_string()));
+        let (id, by) = (prompt.id.clone(), Some(USER.to_string()));
         let prompt_only = |answer: Result<ScheduledPromptResult, String>| {
             answer.map(|done| (done.scheduled_prompt, None))
         };
@@ -630,6 +632,46 @@ impl ScheduledPage {
                 cx,
             ),
         }
+        cx.notify();
+    }
+
+    /// Copies the prompt on its node, paused and as on or off as it was,
+    /// and opens the copy's form to change what should differ.
+    pub(crate) fn duplicate(&mut self, node: &str, id: &str, cx: &mut Context<Self>) {
+        if self.state.busy {
+            return;
+        }
+        self.state.busy = true;
+        self.state.error = None;
+        let at = node.to_string();
+        let copy = ScheduledCopy {
+            id: id.to_string(),
+            name: None,
+            by: Some(USER.to_string()),
+        };
+        self.call(
+            node,
+            copy,
+            move |page, answer, cx| {
+                page.state.busy = false;
+                match answer {
+                    Ok(copied) => {
+                        let copy = copied.scheduled_prompt;
+                        let sc = &mut page.state;
+                        sc.selected = Some((at.clone(), copy.id.clone()));
+                        sc.nodes.entry(at.clone()).or_default().put(copy.clone());
+                        if sc.open(PromptForm::edit(&at, &copy), now_ms()) {
+                            page.fill(cx);
+                        }
+                        page.state.notice = Some("Prompt duplicated, paused.".into());
+                        page.read(&at, cx);
+                    }
+                    Err(e) => page.state.error = Some(e),
+                }
+                cx.notify();
+            },
+            cx,
+        );
         cx.notify();
     }
 

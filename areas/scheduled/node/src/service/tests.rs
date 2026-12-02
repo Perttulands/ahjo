@@ -944,3 +944,27 @@ fn a_tie_follows_the_name_only_onto_a_restarted_server() {
     assert_eq!(tie("$3", "$3 41:100"), Tie::Moved);
     assert_eq!(tie("$3", "$0 41:100"), Tie::Other);
 }
+
+/// Review of ahjo-b5j.1: a copy is made paused and keeps whether its
+/// original was switched off, so duplicating a disabled prompt never starts
+/// it sending; and `by` names an actor as the relays do.
+#[tokio::test]
+async fn a_copy_of_a_disabled_prompt_stays_off_and_actors_are_agents() {
+    let dir = scratch("copy-off");
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), Arc::new(Mutex::new(at(T0)))));
+    let mut off = persisted("tsk_off", 10, None);
+    off.enabled = false;
+    s.store.save(&off).unwrap();
+    let a = commands_on(s, fake, dir);
+
+    let copy = a
+        .ok("scheduled_copy", json!({"id": "tsk_off", "by": "writer"}))
+        .await;
+    let copy = &copy["scheduled_prompt"];
+    assert_eq!(copy["enabled"], false, "{copy}");
+    assert_eq!(copy["paused"], true);
+    assert_eq!(copy["created_by"], "agent:writer");
+    let unnamed = a.ok("scheduled_pause", json!({"id": "tsk_off"})).await;
+    assert_eq!(unnamed["scheduled_prompt"]["updated_by"], "agent:ahjo");
+}

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use ahjo_core::{Error, NodeId, TypedCommand};
 use ahjo_node_kit::{Command, Effect};
 use ahjo_scheduled_contract::commands::{
-    Listed, ScheduledCopy, ScheduledCreate, ScheduledDelete, ScheduledDeleted, ScheduledEdit,
+    ListedPrompt, ScheduledCopy, ScheduledCreate, ScheduledDelete, ScheduledDeleted, ScheduledEdit,
     ScheduledList, ScheduledListed, ScheduledPause, ScheduledPromptResult, ScheduledResume,
     ScheduledSend, ScheduledSent, ScheduledShow, ScheduledSummary,
 };
@@ -21,13 +21,10 @@ use schemars::JsonSchema;
 use crate::service::{Create, Patch, Scheduled};
 
 /// Who the prompt's audit says made a change, unless the call says.
-const ACTOR: &str = "ahjo";
-
-/// Who a call says made its change: `by`, else ahjo.
+/// Who a call says made its change, in the one actor convention: `user`,
+/// or `agent:<name>`, and `agent:ahjo` when it names nobody.
 fn actor(by: Option<String>) -> String {
-    by.map(|by| by.trim().to_owned())
-        .filter(|by| !by.is_empty())
-        .unwrap_or_else(|| ACTOR.into())
+    ahjo_relay_model::actor_from(by.as_deref().unwrap_or_default())
 }
 
 /// What the commands reach.
@@ -131,14 +128,14 @@ async fn list(ctx: Arc<Ctx>, args: ScheduledList) -> Result<ScheduledListed, Err
             node: ctx.node.clone(),
             scheduled_prompts: prompts
                 .into_iter()
-                .map(|prompt| Listed::Full(Box::new(prompt)))
+                .map(|prompt| ListedPrompt::Full(Box::new(prompt)))
                 .collect(),
         });
     }
     let prompts = prompts
         .into_iter()
         .map(|prompt| {
-            Listed::Summary(Box::new(ScheduledSummary {
+            ListedPrompt::Summary(Box::new(ScheduledSummary {
                 id: prompt.id,
                 name: prompt.name,
                 sessions: prompt.targets.iter().map(Target::label).collect(),
@@ -232,7 +229,7 @@ async fn copy(ctx: Arc<Ctx>, args: ScheduledCopy) -> Result<ScheduledPromptResul
         prompt: from.prompt,
         targets: from.targets,
         schedule: from.schedule,
-        enabled: Some(true),
+        enabled: Some(from.enabled),
         paused: true,
         created_by: by.clone(),
         updated_by: by,

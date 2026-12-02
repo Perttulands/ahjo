@@ -535,10 +535,7 @@ pub struct RelayStarted {
 // Match the command names used by the node, CLI and MCP.
 macro_rules! commands {
     ($($request:ident => $name:literal, $output:ty;)*) => {
-        $(impl TypedCommand for $request {
-            const NAME: &'static str = $name;
-            type Output = $output;
-        })*
+        ahjo_core::typed_commands! { $($request => $name, $output;)* }
 
         pub const NAMES: &[&str] = &[$($request::NAME,)* RelayRun::NAME];
     };
@@ -568,8 +565,6 @@ commands! {
     RelayDelete => "relay_delete", RelayDeleted;
 }
 
-impl TypedCommand for RelayRun {
-    const NAME: &'static str = "relay_run";
-    const TIMEOUT: Option<std::time::Duration> = Some(std::time::Duration::from_secs(60));
-    type Output = RelayStarted;
+ahjo_core::typed_commands! {
+    RelayRun => "relay_run", RelayStarted, timeout std::time::Duration::from_secs(60);
 }
