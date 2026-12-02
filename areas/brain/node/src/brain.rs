@@ -34,8 +34,8 @@ const CHANGES_LIMIT: usize = 200;
 pub struct Brain {
     corpus: Option<Arc<corpus::Corpus>>,
     citadel: Option<citadel::Citadel>,
-    /// One write at a time, held until Citadel answers: each checks the
-    /// page's base before it writes.
+    /// One write at a time, held until Citadel answers, so the commit read
+    /// back after a write is that write's.
     saving: Arc<tokio::sync::Mutex<()>>,
 }
 

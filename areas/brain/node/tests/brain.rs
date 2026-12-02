@@ -459,7 +459,15 @@ async fn citadel_writes(root: &Path, asked: Asked) -> String {
                 Some(before) => std::fs::write(&file, before).unwrap(),
                 None => drop(std::fs::remove_file(&file)),
             }
-            return refuse(422, String::from_utf8_lossy(&committed.stderr).into_owned());
+            // Citadel's brain check refusal is 422; any other failed
+            // commit, such as a hook's, 502.
+            let why = String::from_utf8_lossy(&committed.stderr).into_owned();
+            let status = if why.contains("brain check refuses this commit") {
+                422
+            } else {
+                502
+            };
+            return refuse(status, why);
         }
         let revision = String::from_utf8(run(&["rev-parse", "HEAD"]).stdout).unwrap();
         (
@@ -689,7 +697,8 @@ async fn a_delete_is_one_commit_and_says_why_citadel_refuses_one() {
         let hook = corpus.0.join(".git/hooks/pre-commit");
         std::fs::write(
             &hook,
-            "#!/bin/sh\necho 'broken link [[upscaling]] in self/elsewhere.md' >&2\nexit 1\n",
+            "#!/bin/sh\necho 'brain check refuses this commit' >&2\n\
+             echo 'broken link [[upscaling]] in self/elsewhere.md' >&2\nexit 1\n",
         )
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -952,7 +961,11 @@ async fn a_write_citadel_refuses_says_why_and_leaves_the_page() {
 
     let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
     let (status, body) = put(addr, "brain_write", save).await;
-    assert_eq!(status, 422, "{body}");
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(
+        body["error"]["code"], "brain_error",
+        "a hook is no check to fix"
+    );
     assert!(
         body["error"]["message"]
             .as_str()

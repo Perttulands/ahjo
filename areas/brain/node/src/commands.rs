@@ -109,9 +109,14 @@ pub fn commands(
     ]
 }
 
-/// A change Citadel's brain check refused is the caller's to fix.
+/// A change Citadel's brain check refused is the caller's to fix; one
+/// Citadel failed otherwise (a hook) is Citadel's.
 fn change_status(error: &Error) -> Option<axum::http::StatusCode> {
-    (error.code == CHECK_REFUSED).then_some(axum::http::StatusCode::UNPROCESSABLE_ENTITY)
+    match error.code.as_str() {
+        CHECK_REFUSED => Some(axum::http::StatusCode::UNPROCESSABLE_ENTITY),
+        BRAIN_ERROR => Some(axum::http::StatusCode::BAD_GATEWAY),
+        _ => None,
+    }
 }
 
 async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {

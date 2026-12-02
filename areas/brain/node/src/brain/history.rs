@@ -80,7 +80,9 @@ pub async fn changes(root: &Path, limit: usize) -> (Vec<Change>, Option<String>)
 /// across moves.
 pub async fn page(root: &Path, path: &str) -> (Vec<Commit>, Option<String>) {
     let limit = HISTORY_LIMIT.to_string();
-    let args = ["log", "--follow", "-n", &limit, LOG_FORMAT, "--", path];
+    // Literal: a page named `[a].md` is not a pattern for `a.md`.
+    let path = format!(":(literal){path}");
+    let args = ["log", "--follow", "-n", &limit, LOG_FORMAT, "--", &path];
     match git(root, &args).await {
         Ok(out) => (
             parse_log(&out).into_iter().map(|c| c.commit).collect(),
@@ -92,7 +94,15 @@ pub async fn page(root: &Path, path: &str) -> (Vec<Commit>, Option<String>) {
 
 /// The commit that last touched each file under `folder`.
 pub async fn last_changes(root: &Path, folder: &str) -> (HashMap<String, Commit>, Option<String>) {
-    let args = ["log", LOG_FORMAT, "--name-only", "--relative", "--", folder];
+    let folder = format!(":(literal){folder}");
+    let args = [
+        "log",
+        LOG_FORMAT,
+        "--name-only",
+        "--relative",
+        "--",
+        &folder,
+    ];
     let (log, error) = match git(root, &args).await {
         Ok(out) => (parse_log(&out), None),
         Err(error) => (Vec::new(), Some(error)),
@@ -150,5 +160,39 @@ mod tests {
         assert_eq!(changes[1].commit.author, "Librarian");
         assert!(changes[1].files.is_empty());
         assert!(parse_log("").is_empty());
+    }
+
+    /// A page's name is its name, never a pattern: `[a].md`'s history is
+    /// not `a.md`'s, so the base an editor reads is its own page's.
+    #[tokio::test]
+    async fn a_pages_history_reads_its_path_literally() {
+        let root = std::env::temp_dir().join(format!("ahjo-brain-literal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| {
+            let out = ahjo_testkit::git()
+                .current_dir(&root)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.org"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q"]);
+        std::fs::write(root.join("[a].md"), "# Bracketed\n").unwrap();
+        std::fs::write(root.join("a.md"), "# A\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "Both"]);
+        std::fs::write(root.join("a.md"), "# A again\n").unwrap();
+        run(&["commit", "-qam", "Only a"]);
+        let (history, error) = page(&root, "[a].md").await;
+        assert_eq!(error, None);
+        let messages: Vec<_> = history.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(messages, ["Both"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
