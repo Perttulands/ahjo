@@ -34,6 +34,7 @@ struct Entry {
     page: PageRef,
     references: Vec<Reference>,
     tags: Vec<String>,
+    aliases: Vec<String>,
 }
 
 impl Corpus {
@@ -57,11 +58,13 @@ impl Corpus {
         })?;
         let parsed = page::parse(path, &text);
         let entries = self.walk();
-        let index = Index::new(
-            entries
-                .iter()
-                .map(|e| (e.page.path.as_str(), e.page.title.as_str())),
-        );
+        let index = Index::new(entries.iter().map(|e| {
+            (
+                e.page.path.as_str(),
+                e.page.title.as_str(),
+                e.aliases.as_slice(),
+            )
+        }));
         let named = |reference: &Reference| {
             index
                 .resolve(&reference.to)
@@ -272,6 +275,7 @@ impl Corpus {
                 Some(Entry {
                     references: references(&path, parsed.body),
                     tags: parsed.tags,
+                    aliases: parsed.aliases,
                     page: PageRef {
                         title: parsed.title,
                         kind: parsed.kind,
@@ -310,55 +314,39 @@ impl Corpus {
 }
 
 impl Corpus {
-    /// Every page that links to the page at `path`, by its path: any page
-    /// file in the checkout, dot-folders included (not `.git`), linking in
-    /// its body or its front matter, by the page's path, slug, title or one
-    /// of its aliases, in any case. Where two pages share a slug a link to
-    /// it counts for both: a removal is refused rather than guessed at.
-    pub fn linking(&self, path: &str) -> Result<Vec<String>, Refusal> {
-        let file = self.existing(path)?;
-        let text =
-            read_page(&file).map_err(|e| Refusal::new(StatusCode::FORBIDDEN, e.to_string()))?;
-        let parsed = page::parse(path, &text);
-        let slug = page::slug_of_path(path).to_lowercase();
-        let mut names = vec![slug.clone(), parsed.title.to_lowercase()];
-        names.extend(parsed.aliases.iter().map(|a| a.to_lowercase()));
-        let names_it = |written: &str| {
-            let written = written.trim().to_lowercase();
-            let last = page::strip_md(written.rsplit('/').next().unwrap_or(&written)).to_owned();
-            names.contains(&written) || names.contains(&last)
-        };
-        let mut linking = Vec::new();
-        let mut folders = vec![(self.root.clone(), String::new())];
-        while let Some((folder, prefix)) = folders.pop() {
-            let listing = fs::read_dir(&folder).map_err(|e| {
-                Refusal::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("{}: {e}", folder.display()),
-                )
-            })?;
-            for item in listing.flatten() {
-                let name = item.file_name().to_string_lossy().into_owned();
-                let Ok(kind) = item.file_type() else { continue };
-                let other = format!("{prefix}{name}");
-                if kind.is_dir() && name != ".git" {
-                    folders.push((item.path(), format!("{other}/")));
-                } else if kind.is_file() && page::strip_md(&name) != name && other != path {
-                    let Ok(text) = read_page(&item.path()) else {
-                        continue;
-                    };
-                    let links = references(&other, &text).into_iter().any(|r| match r.to {
-                        super::links::Target::Wiki(written) => names_it(&written),
-                        super::links::Target::File(to) => {
-                            to == path || page::slug_of_path(&to).to_lowercase() == slug
-                        }
-                    });
-                    if links {
-                        linking.push(other);
-                    }
-                }
+    /// Every page that links to the page at `path`, by its path, as the
+    /// reader's backlinks resolve links, but by its slug or an alias only,
+    /// not its title, as Citadel does: any page file git keeps or would keep
+    /// in the checkout (dot-folders included; ignored ones, such as a
+    /// trash, not), linking in its body or its front matter. `kept` is
+    /// what `git ls-files -z --cached --others --exclude-standard` lists.
+    pub fn linking(&self, path: &str, kept: &str) -> Result<Vec<String>, Refusal> {
+        self.existing(path)?;
+        let mut pages: Vec<(String, String, Vec<String>)> = Vec::new();
+        for listed in kept.split('\0') {
+            if listed.is_empty() || page::strip_md(listed) == listed {
+                continue;
             }
+            let Ok(text) = read_page(&self.root.join(listed)) else {
+                continue;
+            };
+            let aliases = page::parse(listed, &text).aliases;
+            pages.push((listed.to_owned(), text, aliases));
         }
+        let index = Index::new(pages.iter().map(|(p, _, a)| (p.as_str(), "", a.as_slice())));
+        let Some(target) = index.resolve(&super::links::Target::File(path.to_owned())) else {
+            return Ok(Vec::new());
+        };
+        let mut linking: Vec<String> = pages
+            .iter()
+            .filter(|(other, _, _)| other != path)
+            .filter(|(other, text, _)| {
+                references(other, text)
+                    .iter()
+                    .any(|r| index.resolve(&r.to) == Some(target))
+            })
+            .map(|(other, _, _)| other.clone())
+            .collect();
         linking.sort();
         Ok(linking)
     }

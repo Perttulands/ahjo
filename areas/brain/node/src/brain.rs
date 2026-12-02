@@ -139,8 +139,20 @@ impl Brain {
         blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
         let _one = self.saving.lock().await;
         unchanged_since(corpus.root(), path, base, "deleting").await?;
+        let kept = history::git(
+            corpus.root(),
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        )
+        .await
+        .map_err(|why| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why))?;
         let owned = path.to_owned();
-        let linking = blocking(corpus.clone(), move |c| c.linking(&owned)).await?;
+        let linking = blocking(corpus.clone(), move |c| c.linking(&owned, &kept)).await?;
         if !linking.is_empty() {
             return Err(Refusal::new(
                 StatusCode::CONFLICT,

@@ -181,38 +181,49 @@ fn percent_decoded(text: &str) -> String {
 pub struct Index {
     by_path: HashMap<String, usize>,
     by_slug: HashMap<String, usize>,
+    by_alias: HashMap<String, usize>,
     by_title: HashMap<String, usize>,
 }
 
 impl Index {
-    /// Indexes pages given as (path, title), in order; where two share a slug
-    /// or title, the first one listed wins.
-    pub fn new<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str)>) -> Index {
+    /// Indexes pages given as (path, title, aliases), in order; where two
+    /// share a slug, alias or title, the first one listed wins. An empty
+    /// title names nothing.
+    pub fn new<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>) -> Index {
         let mut index = Index::default();
-        for (i, (path, title)) in pages.into_iter().enumerate() {
+        for (i, (path, title, aliases)) in pages.into_iter().enumerate() {
             index.by_path.entry(path.to_owned()).or_insert(i);
             index
                 .by_slug
-                .entry(slug_of_path(path).to_owned())
+                .entry(slug_of_path(path).to_lowercase())
                 .or_insert(i);
-            index.by_title.entry(title.to_lowercase()).or_insert(i);
+            for alias in aliases {
+                index.by_alias.entry(alias.to_lowercase()).or_insert(i);
+            }
+            if !title.is_empty() {
+                index.by_title.entry(title.to_lowercase()).or_insert(i);
+            }
         }
         index
     }
 
-    /// The position of the page `target` names.
+    /// The position of the page `target` names: a wiki link by its slug (in
+    /// any case), then an alias, then a title; a file link by its path, then
+    /// its slug.
     pub fn resolve(&self, target: &Target) -> Option<usize> {
         match target {
             Target::Wiki(written) => {
-                let slug = strip_md(written.rsplit('/').next().unwrap_or(written));
+                let written = written.trim().to_lowercase();
+                let slug = strip_md(written.rsplit('/').next().unwrap_or(&written));
                 self.by_slug
                     .get(slug)
-                    .or_else(|| self.by_title.get(&written.to_lowercase()))
+                    .or_else(|| self.by_alias.get(&written))
+                    .or_else(|| self.by_title.get(&written))
             }
             Target::File(path) => self
                 .by_path
                 .get(path)
-                .or_else(|| self.by_slug.get(slug_of_path(path))),
+                .or_else(|| self.by_slug.get(&slug_of_path(path).to_lowercase())),
         }
         .copied()
     }
@@ -266,15 +277,18 @@ mod tests {
 
     #[test]
     fn resolves_by_slug_title_and_path() {
+        let seams = ["Blending".to_owned()];
         let index = Index::new([
-            ("knowledge/tiling/tiling.md", "Tiling"),
-            ("knowledge/seams.md", "Seam blending"),
-            ("evidence/study/README.md", "A study"),
+            ("knowledge/tiling/tiling.md", "Tiling", &[][..]),
+            ("knowledge/seams.md", "Seam blending", &seams[..]),
+            ("evidence/study/README.md", "A study", &[][..]),
         ]);
         let wiki = |t: &str| index.resolve(&Target::Wiki(t.into()));
         let file = |p: &str| index.resolve(&Target::File(p.into()));
         assert_eq!(wiki("tiling"), Some(0));
         assert_eq!(wiki("seam blending"), Some(1));
+        assert_eq!(wiki("blending"), Some(1));
+        assert_eq!(wiki("Tiling"), Some(0));
         assert_eq!(wiki("study"), Some(2));
         assert_eq!(wiki("missing"), None);
         assert_eq!(file("knowledge/seams.md"), Some(1));

@@ -462,10 +462,11 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     assert!(message.contains("knowledge/tiles.md"), "{message}");
 
     // Linked by an alias, from front matter, or from a dot-folder: each
-    // refused, naming the page that links.
+    // refused, naming the page that links. By its title, or from a page git
+    // ignores, it is not linked.
     corpus.write(
         "knowledge/upscaling.md",
-        "---\nkind: topic\naliases: [Tiled upscaling, upscale]\n---\n# Tiled upscaling\n\nTiles.\n",
+        "---\nkind: topic\naliases: [Tile work, upscale]\n---\n# Tiled upscaling\n\nTiles.\n",
     );
     corpus.write("self/upscaling-alias.md", "# Alias\n\nSee [[Upscale]].\n");
     corpus.write(
@@ -476,6 +477,12 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         ".drafts/upscaling-draft.md",
         "# Draft\n\n[Up](../knowledge/upscaling.md)\n",
     );
+    corpus.write(
+        "self/upscaling-title.md",
+        "# Title\n\nSee [[Tiled upscaling]].\n",
+    );
+    corpus.write(".gitignore", ".trash/\n");
+    corpus.write(".trash/old.md", "# Old\n\nSee [[upscaling]].\n");
     git(&corpus.0, &["add", "-A"]);
     git(
         &corpus.0,
@@ -499,6 +506,9 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         "self/upscaling-front.md",
     ] {
         assert!(message.contains(linking), "{linking}: {message}");
+    }
+    for not_linking in ["self/upscaling-title.md", ".trash/old.md"] {
+        assert!(!message.contains(not_linking), "{not_linking}: {message}");
     }
     // Not from its newest commit: refused.
     let (status, body) = put(addr, "brain_delete", delete("knowledge/tiles.md", "f00")).await;
