@@ -137,7 +137,13 @@ impl Server {
             "env PS1='$ ' sh",
         ]);
         let deadline = Instant::now() + crate::timeout(Duration::from_secs(10));
-        while self.display(&format!("={name}:"), "#{pane_current_command}") != "sh" {
+        // The shell is ready once its prompt shows: `sh` is running a
+        // moment before that, and a line typed in that moment is echoed
+        // ahead of the prompt, so its output lands after `$ `.
+        while !self
+            .run(&["capture-pane", "-p", "-t", &format!("={name}:")])
+            .starts_with('$')
+        {
             assert!(
                 Instant::now() < deadline,
                 "the shell in {name} never started"
@@ -568,6 +574,25 @@ mod tests {
             format!("{}:/dev/null", home.join("inputrc").display())
         );
         assert!(!home.join("startup-read").exists());
+    }
+
+    /// A session is handed over once its shell shows its prompt: a line
+    /// typed before then is echoed ahead of the prompt, and its output then
+    /// follows `$ ` on one line instead of standing on its own.
+    #[test]
+    fn a_new_session_is_ready_for_typing() {
+        let Some(server) = Server::start() else {
+            return;
+        };
+        for n in 0..20 {
+            let name = format!("s{n}");
+            server.new_session(&name, 80, 24);
+            assert!(
+                capture(&server, &name).starts_with('$'),
+                "{name} was handed over before its prompt: {:?}",
+                capture(&server, &name)
+            );
+        }
     }
 
     /// A test may run its own shell in its server, as the launch tests do
