@@ -178,23 +178,12 @@ pub fn write(roots: &Roots, chunk: &WriteChunk) -> Result<(), FilesError> {
     }
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Not waiting for a pipe swapped in; a link there is refused.
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let mut file = options.open(&path).map_err(|error| {
-        #[cfg(unix)]
-        if error.raw_os_error() == Some(libc::ELOOP) {
-            return FilesError::Outside;
-        }
-        FilesError::from(error)
-    })?;
-    if !fs::symlink_metadata(&path)?.file_type().is_file() {
+    let mut file = super::roots::open_unwaiting(&mut options, &path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(FilesError::Outside);
     }
-    let length = file.metadata()?.len();
+    let length = meta.len();
     if length > chunk.size {
         return Err(FilesError::Exists);
     }

@@ -94,6 +94,10 @@ pub fn version(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// The most of a file read to tell whether it is still the version an
+/// editor started from: more than any file an editor is given.
+const BASE_LIMIT: u64 = 64 << 20;
+
 /// Writes through a temporary sibling so a failed write leaves the original
 /// intact. With `base` (the [`version`] the editor read), the save is refused
 /// as [`FilesError::Changed`] when the file is no longer that version, or is
@@ -103,20 +107,16 @@ pub fn save(roots: &Roots, path: &str, bytes: &[u8], base: Option<&str>) -> Resu
         Ok((opened, file)) => {
             let meta = opened.metadata()?;
             if let Some(base) = base
-                && version(&super::roots::read_up_to(opened, super::routes::MAX_BYTES)?) != base
+                && version(&super::roots::read_up_to(opened, BASE_LIMIT)?) != base
             {
                 return Err(FilesError::Changed);
             }
             // Check the file itself is writable, as an in-place save would,
             // not waiting for a pipe swapped in since.
-            let mut writable = fs::OpenOptions::new();
-            writable.write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                writable.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-            }
-            drop(writable.open(&file)?);
+            drop(super::roots::open_unwaiting(
+                fs::OpenOptions::new().write(true),
+                &file,
+            )?);
             replace(&file, |out| out.write_all(bytes), meta.permissions())?;
             Ok(())
         }

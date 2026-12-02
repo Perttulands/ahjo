@@ -29,6 +29,24 @@ pub struct Roots {
     roots: Vec<(Root, PathBuf)>,
 }
 
+/// Opens `path` with `options` without waiting for a pipe's other end (a
+/// plain file opens the same), and refuses as outside a link in its last
+/// part: the path was resolved, so a link there was swapped in since.
+pub fn open_unwaiting(options: &mut fs::OpenOptions, path: &Path) -> Result<fs::File, FilesError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    options.open(path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return FilesError::Outside;
+        }
+        FilesError::from(error)
+    })
+}
+
 /// An opened file's bytes, refused above `limit` whatever it grew to
 /// since it was opened.
 pub fn read_up_to(file: fs::File, limit: u64) -> Result<Vec<u8>, FilesError> {
@@ -169,22 +187,7 @@ impl Roots {
         resolved: &Path,
         folder: Option<&Path>,
     ) -> Result<fs::File, FilesError> {
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // Not waiting for a pipe's writer; a plain file reads the same.
-            // Its last part is no link, so one there was swapped in.
-            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-        }
-        let file = options.open(resolved).map_err(|error| {
-            #[cfg(unix)]
-            if error.raw_os_error() == Some(libc::ELOOP) {
-                return FilesError::Outside;
-            }
-            FilesError::from(error)
-        })?;
+        let file = open_unwaiting(fs::OpenOptions::new().read(true), resolved)?;
         if !file.metadata()?.is_file() {
             return Err(FilesError::NotFile);
         }
