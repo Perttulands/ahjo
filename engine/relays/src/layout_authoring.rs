@@ -89,12 +89,19 @@ impl Store {
         crate::write::table_arrays(
             &mut doc,
             match &patch {
-                LayoutPatch::Cards(_) => &["card"],
+                LayoutPatch::Cards(_) | LayoutPatch::Arranged(_) => &["card"],
                 LayoutPatch::Edges(_) => &["edge"],
             },
         );
+        match &patch {
+            LayoutPatch::Cards(_) => crate::write::set(doc.as_table_mut(), "by_hand", value(true)),
+            LayoutPatch::Arranged(_) => {
+                doc.remove("by_hand");
+            }
+            LayoutPatch::Edges(_) => {}
+        }
         match patch {
-            LayoutPatch::Cards(cards) => {
+            LayoutPatch::Cards(cards) | LayoutPatch::Arranged(cards) => {
                 for node in cards {
                     if node.id.is_empty() {
                         continue;

@@ -502,7 +502,7 @@ fn arrange(m: &Relays, id: &str, etag: Option<&str>) -> Result<LayoutShown, Erro
         m,
         id,
         etag.unwrap_or(&current.etag),
-        LayoutPatch::Cards(nodes),
+        LayoutPatch::Arranged(nodes),
     )
 }
 

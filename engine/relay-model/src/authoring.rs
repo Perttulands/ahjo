@@ -624,7 +624,10 @@ impl TryFrom<RestoredCards> for RestoredCard {
 
 #[derive(Clone, Debug)]
 pub enum LayoutPatch {
+    /// Places chosen by hand: the layout is kept as placed.
     Cards(Vec<LayoutCard>),
+    /// Arrange's own places: the board may lay its cards out again.
+    Arranged(Vec<LayoutCard>),
     Edges(Vec<LayoutEdge>),
 }
 

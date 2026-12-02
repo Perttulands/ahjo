@@ -17,6 +17,11 @@ pub struct Layout {
     pub relay_rev: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub updated_at: String,
+    /// The cards stand where a person (or an agent) put them, and the
+    /// board keeps them there. Arrange's places, and a layout saved before
+    /// this was written down, give way to rows laid out for the room.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
     #[serde(rename = "card")]
     pub cards: Vec<LayoutCard>,
     #[serde(rename = "edge")]

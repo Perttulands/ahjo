@@ -239,8 +239,7 @@ impl RelaysPage {
                         });
                         page.state.relay_etag = Some(response.definition.etag);
                         page.state.relay = Some(response.definition.relay);
-                        page.state
-                            .set_layout(response.layout, response.layout_etag, true);
+                        page.state.set_layout(response.layout, response.layout_etag);
                     }
                     Ok(Receipt::Layout(response)) => {
                         pending.reverses.extend(reverse);
@@ -249,7 +248,7 @@ impl RelaysPage {
                             rev: relay.rev,
                             layout: Some(response.etag.clone()),
                         });
-                        page.state.set_layout(response.layout, response.etag, true);
+                        page.state.set_layout(response.layout, response.etag);
                     }
                     Err(error) => {
                         page.history_finished(
@@ -355,7 +354,7 @@ impl RelaysPage {
                     Err(_) => { page.state.relay_etag = None; page.state.relay = None; }
                 }
                 match layout {
-                    Ok(response) => page.state.set_layout(response.layout, response.etag, true),
+                    Ok(response) => page.state.set_layout(response.layout, response.etag),
                     Err(_) => page.state.clear_layout(),
                 }
                 if page.state.relay.is_none() || page.state.layout.is_none() {

@@ -117,7 +117,7 @@ fn sketch(m: &Relays, id: &str, steps: &[String], about: &str, actor: &str) -> R
         let layout = m.store.layout_edit(id)?;
         let arranged = ahjo_relay_engine::arrange(&edited.relay, &layout.layout);
         m.store
-            .patch_layout(id, &layout.etag, LayoutPatch::Cards(arranged.cards))?;
+            .patch_layout(id, &layout.etag, LayoutPatch::Arranged(arranged.cards))?;
     }
     if !about.trim().is_empty() {
         let current = m.store.comments_edit(id)?;

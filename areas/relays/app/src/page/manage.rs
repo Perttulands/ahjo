@@ -183,7 +183,7 @@ impl RelaysPage {
                         });
                         page.state.relay_etag = Some(edit.definition.etag);
                         page.state.relay = Some(edit.definition.relay);
-                        page.state.set_layout(edit.layout, edit.layout_etag, true);
+                        page.state.set_layout(edit.layout, edit.layout_etag);
                         page.end_rename(cx);
                     }
                     Err(error) => {

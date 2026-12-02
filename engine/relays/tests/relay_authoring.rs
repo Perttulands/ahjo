@@ -508,6 +508,13 @@ fn layout_changes_are_etag_checked_and_keep_other_layers() {
         .unwrap();
     assert_eq!(edges.layout.cards[0].x, 14);
     assert_eq!(edges.layout.edges[0].lane, "top");
+    // Places set by hand are recorded as such, and a lane does not change
+    // that; Arrange's own are not.
+    assert!(nodes.layout.by_hand && edges.layout.by_hand);
+    let arranged = store
+        .patch_layout("work", &edges.etag, LayoutPatch::Arranged(vec![]))
+        .unwrap();
+    assert!(!arranged.layout.by_hand);
     assert_eq!(
         store
             .patch_layout("work", &nodes.etag, LayoutPatch::Cards(vec![]))

@@ -1246,8 +1246,8 @@ impl RelaysPage {
                 match result {
                     Ok(v) => {
                         let etag = v.etag.clone();
-                        // A move by hand keeps its places.
-                        p.state.set_layout(v.layout, v.etag, reframe);
+                        // The saved layout says whose places these are.
+                        p.state.set_layout(v.layout, v.etag);
                         if reframe {
                             p.canvas.reopen();
                         }

@@ -662,7 +662,7 @@ impl RelaysPage {
                     return;
                 }
                 match layout {
-                    Ok(v) => page.state.set_layout(v.layout, v.etag, true),
+                    Ok(v) => page.state.set_layout(v.layout, v.etag),
                     Err(error) => page.state.error = Some(error.message),
                 }
                 cx.notify();
@@ -985,7 +985,7 @@ impl RelaysPage {
                         }
                         page.state.relay_etag = Some(v.definition.etag);
                         page.state.relay = Some(v.definition.relay);
-                        page.state.set_layout(v.layout, v.layout_etag, true);
+                        page.state.set_layout(v.layout, v.layout_etag);
                         if matches!(mode, WriteMode::Edit) {
                             page.state.error = None;
                         }

@@ -46,13 +46,12 @@ pub struct Store {
     pub error: Option<String>,
 }
 impl Store {
-    /// The node does not say whether the places are Arrange's own, so a
-    /// loaded board lays itself out for its room; a move saved by hand
-    /// keeps its places.
-    pub fn set_layout(&mut self, layout: Layout, etag: String, arranged: bool) {
+    /// A board placed by hand keeps its places; Arrange's own give way
+    /// to rows laid out for the room.
+    pub fn set_layout(&mut self, layout: Layout, etag: String) {
         self.layout_etag = Some(etag);
+        self.layout_arranged = !layout.by_hand;
         self.layout = Some(layout);
-        self.layout_arranged = arranged;
     }
     pub fn clear_layout(&mut self) {
         self.layout_etag = None;

@@ -257,3 +257,77 @@ fn canvas_ports_drag_move_zoom_and_undo(cx: &mut TestAppContext) {
     assert!((f32::from(after_create.origin.y) - f32::from(before_create.origin.y)).abs() < 1.);
     assert!((f32::from(after_create.size.width) - f32::from(before_create.size.width)).abs() < 1.);
 }
+
+/// Cards a person placed stay where they were placed when the board is
+/// loaded again; only Arrange's places give way to the room (ahjo-jlr).
+#[gpui::test]
+fn a_board_placed_by_hand_keeps_its_places_when_loaded_again(cx: &mut TestAppContext) {
+    let running = serve(move || async move {
+        let node = Node::start(AREAS, "").await.unwrap();
+        let folder = node.dir().join("relays/relays");
+        std::fs::create_dir_all(&folder).unwrap();
+        let relay = include_str!("fixtures/solo-lab.relay.toml");
+        std::fs::write(folder.join("hello.relay.toml"), relay).unwrap();
+        let other = relay.replace("id = \"msn_hello\"", "id = \"msn_other\"");
+        std::fs::write(folder.join("other.relay.toml"), other).unwrap();
+        Started::new(node, ())
+    });
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[ahjo_relays_app::build], Some(url), None, window, cx)
+    });
+    let relay = |slug: &str| -> &'static str {
+        Box::leak(format!("relay-{}-{slug}", running.id).into_boxed_str())
+    };
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = cx.debug_bounds(id).expect(id).center();
+        cx.simulate_click(at, Modifiers::none());
+    };
+    until(cx, "relays listed", |cx| {
+        cx.debug_bounds(relay("hello")).is_some() && cx.debug_bounds(relay("other")).is_some()
+    });
+    click(cx, relay("hello"));
+    until(cx, "canvas", |cx| {
+        cx.debug_bounds("relay-card-fmn_work").is_some()
+    });
+    click(cx, "canvas-fit");
+    cx.run_until_parked();
+    let left_of_input = |cx: &mut VisualTestContext| {
+        let step = cx.debug_bounds("relay-card-fmn_work").unwrap().center().x;
+        let input = cx.debug_bounds("relay-card-inp_hello").unwrap().center().x;
+        step < input
+    };
+    assert!(
+        !left_of_input(cx),
+        "the reading rows put the step after its input"
+    );
+
+    // The step goes to the left of its input, by hand.
+    let step = cx.debug_bounds("relay-card-fmn_work").unwrap();
+    let input = cx.debug_bounds("relay-card-inp_hello").unwrap();
+    let start = step.center();
+    let end = point(input.origin.x - step.size.width, start.y);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    until(cx, "move saved", |cx| cx.debug_bounds("undo").is_some());
+    assert!(left_of_input(cx), "moved by hand");
+
+    // Another relay, then this one again: the board is loaded anew.
+    click(cx, relay("other"));
+    until(cx, "the other relay", |cx| {
+        cx.debug_bounds("undo").is_none() && cx.debug_bounds("relay-card-fmn_work").is_some()
+    });
+    click(cx, relay("hello"));
+    until(cx, "this relay again", |cx| {
+        cx.debug_bounds("relay-card-fmn_work").is_some()
+    });
+    click(cx, "canvas-fit");
+    cx.run_until_parked();
+    assert!(
+        left_of_input(cx),
+        "the places set by hand were laid out again"
+    );
+}
