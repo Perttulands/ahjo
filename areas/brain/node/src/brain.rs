@@ -140,9 +140,8 @@ impl Brain {
         let _one = self.saving.lock().await;
         unchanged_since(corpus.root(), path, base, "deleting").await?;
         let owned = path.to_owned();
-        let page = blocking(corpus.clone(), move |c| c.page(&owned)).await?;
-        if !page.backlinks.is_empty() {
-            let linking: Vec<&str> = page.backlinks.iter().map(|p| p.path.as_str()).collect();
+        let linking = blocking(corpus.clone(), move |c| c.linking(&owned)).await?;
+        if !linking.is_empty() {
             return Err(Refusal::new(
                 StatusCode::CONFLICT,
                 format!(

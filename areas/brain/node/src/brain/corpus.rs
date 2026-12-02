@@ -309,6 +309,61 @@ impl Corpus {
     }
 }
 
+impl Corpus {
+    /// Every page that links to the page at `path`, by its path: any page
+    /// file in the checkout, dot-folders included (not `.git`), linking in
+    /// its body or its front matter, by the page's path, slug, title or one
+    /// of its aliases, in any case. Where two pages share a slug a link to
+    /// it counts for both: a removal is refused rather than guessed at.
+    pub fn linking(&self, path: &str) -> Result<Vec<String>, Refusal> {
+        let file = self.existing(path)?;
+        let text =
+            read_page(&file).map_err(|e| Refusal::new(StatusCode::FORBIDDEN, e.to_string()))?;
+        let parsed = page::parse(path, &text);
+        let slug = page::slug_of_path(path).to_lowercase();
+        let mut names = vec![slug.clone(), parsed.title.to_lowercase()];
+        names.extend(parsed.aliases.iter().map(|a| a.to_lowercase()));
+        let names_it = |written: &str| {
+            let written = written.trim().to_lowercase();
+            let last = page::strip_md(written.rsplit('/').next().unwrap_or(&written)).to_owned();
+            names.contains(&written) || names.contains(&last)
+        };
+        let mut linking = Vec::new();
+        let mut folders = vec![(self.root.clone(), String::new())];
+        while let Some((folder, prefix)) = folders.pop() {
+            let listing = fs::read_dir(&folder).map_err(|e| {
+                Refusal::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("{}: {e}", folder.display()),
+                )
+            })?;
+            for item in listing.flatten() {
+                let name = item.file_name().to_string_lossy().into_owned();
+                let Ok(kind) = item.file_type() else { continue };
+                let other = format!("{prefix}{name}");
+                if kind.is_dir() && name != ".git" {
+                    folders.push((item.path(), format!("{other}/")));
+                } else if kind.is_file() && page::strip_md(&name) != name && other != path {
+                    let Ok(text) = read_page(&item.path()) else {
+                        continue;
+                    };
+                    let links = references(&other, &text).into_iter().any(|r| match r.to {
+                        super::links::Target::Wiki(written) => names_it(&written),
+                        super::links::Target::File(to) => {
+                            to == path || page::slug_of_path(&to).to_lowercase() == slug
+                        }
+                    });
+                    if links {
+                        linking.push(other);
+                    }
+                }
+            }
+        }
+        linking.sort();
+        Ok(linking)
+    }
+}
+
 /// The page in `file`, at `path`, by its title and kind.
 fn reference(file: &Path, path: String) -> Option<PageRef> {
     let text = read_page(file).ok()?;

@@ -428,7 +428,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// A corpus in git: two commits by the Librarian.
 /// A page is removed as one commit of its own, signed as the user, only
 /// with a reason, from its base, while clean and while no page links to it.
 #[tokio::test]
@@ -462,6 +461,45 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     let message = body["error"]["message"].as_str().unwrap();
     assert!(message.contains("knowledge/tiles.md"), "{message}");
 
+    // Linked by an alias, from front matter, or from a dot-folder: each
+    // refused, naming the page that links.
+    corpus.write(
+        "knowledge/upscaling.md",
+        "---\nkind: topic\naliases: [Tiled upscaling, upscale]\n---\n# Tiled upscaling\n\nTiles.\n",
+    );
+    corpus.write("self/upscaling-alias.md", "# Alias\n\nSee [[Upscale]].\n");
+    corpus.write(
+        "self/upscaling-front.md",
+        "---\nrelated: \"[[upscaling]]\"\n---\n# Front\n",
+    );
+    corpus.write(
+        ".drafts/upscaling-draft.md",
+        "# Draft\n\n[Up](../knowledge/upscaling.md)\n",
+    );
+    git(&corpus.0, &["add", "-A"]);
+    git(
+        &corpus.0,
+        &["commit", "-q", "-m", "Link upscaling three ways"],
+    );
+    let up = git(
+        &corpus.0,
+        &["log", "-1", "--format=%H", "--", "knowledge/upscaling.md"],
+    );
+    let (status, body) = put(
+        addr,
+        "brain_delete",
+        delete("knowledge/upscaling.md", up.trim()),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    let message = body["error"]["message"].as_str().unwrap();
+    for linking in [
+        ".drafts/upscaling-draft.md",
+        "self/upscaling-alias.md",
+        "self/upscaling-front.md",
+    ] {
+        assert!(message.contains(linking), "{linking}: {message}");
+    }
     // Not from its newest commit: refused.
     let (status, body) = put(addr, "brain_delete", delete("knowledge/tiles.md", "f00")).await;
     assert_eq!(status, 409, "{body}");
@@ -521,10 +559,10 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         let hook = corpus.0.join(".git/hooks/pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let upscaling = json!({ "path": "knowledge/upscaling.md", "summary": "Gone" });
-        let (status, body) = put(addr, "brain_delete", upscaling).await;
+        let alias = json!({ "path": "self/upscaling-alias.md", "summary": "Gone" });
+        let (status, body) = put(addr, "brain_delete", alias).await;
         assert_eq!(status, 500, "{body}");
-        assert!(corpus.0.join("knowledge/upscaling.md").exists());
+        assert!(corpus.0.join("self/upscaling-alias.md").exists());
         assert_eq!(
             git(&corpus.0, &["status", "--porcelain"]).trim(),
             "M self/pace.md",
@@ -533,6 +571,7 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     }
 }
 
+/// A corpus in git: two commits by the Librarian.
 fn shelved(name: &str) -> Corpus {
     let corpus = Corpus::new(name);
     git(&corpus.0, &["init", "-q"]);
