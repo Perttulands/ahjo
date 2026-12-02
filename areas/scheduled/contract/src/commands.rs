@@ -1,6 +1,7 @@
 //! Request and response types for the scheduled commands.
 
 use ahjo_core::NodeId;
+use ahjo_core::TypedCommand;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,9 +9,12 @@ use serde::{Deserialize, Serialize};
 use crate::{Schedule, ScheduledPrompt, SendEntry};
 
 /// List the scheduled prompts and when they send.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ScheduledList {}
+pub struct ScheduledList {
+    /// Each prompt in full, as `scheduled show` gives it, instead of its summary.
+    pub full: Option<bool>,
+}
 
 /// Show a scheduled prompt in full, with its recent sends and audit.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -41,6 +45,8 @@ pub struct ScheduledCreate {
     pub timezone: Option<String>,
     /// Start paused. Defaults to false.
     pub paused: Option<bool>,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Change the given fields of a scheduled prompt.
@@ -62,6 +68,8 @@ pub struct ScheduledEdit {
     pub cron: Option<String>,
     /// IANA zone for cron. Defaults to the node's zone.
     pub timezone: Option<String>,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Duplicate a scheduled prompt and start the copy paused.
@@ -72,6 +80,8 @@ pub struct ScheduledCopy {
     pub id: String,
     /// The copy's name. Defaults to the original name with (copy) appended.
     pub name: Option<String>,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Pause a scheduled prompt.
@@ -80,6 +90,8 @@ pub struct ScheduledCopy {
 pub struct ScheduledPause {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Resume a paused or held scheduled prompt.
@@ -88,6 +100,8 @@ pub struct ScheduledPause {
 pub struct ScheduledResume {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Send a scheduled prompt now, whatever its schedule.
@@ -96,6 +110,8 @@ pub struct ScheduledResume {
 pub struct ScheduledSend {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
+    /// Who the prompt's audit names for this change. Defaults to ahjo.
+    pub by: Option<String>,
 }
 
 /// Delete a scheduled prompt.
@@ -110,7 +126,15 @@ pub struct ScheduledDelete {
 pub struct ScheduledListed {
     #[schemars(with = "String")]
     pub node: NodeId,
-    pub scheduled_prompts: Vec<ScheduledSummary>,
+    pub scheduled_prompts: Vec<Listed>,
+}
+
+/// A listed prompt: its summary, or the prompt in full with `full`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Listed {
+    Full(Box<ScheduledPrompt>),
+    Summary(Box<ScheduledSummary>),
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -146,4 +170,25 @@ pub struct ScheduledDeleted {
     pub deleted: String,
     #[schemars(with = "String")]
     pub node: NodeId,
+}
+
+macro_rules! typed {
+    ($($request:ty => $name:literal, $output:ty;)*) => {$(
+        impl TypedCommand for $request {
+            const NAME: &'static str = $name;
+            type Output = $output;
+        }
+    )*};
+}
+
+typed! {
+    ScheduledList => "scheduled_list", ScheduledListed;
+    ScheduledShow => "scheduled_show", ScheduledPromptResult;
+    ScheduledCreate => "scheduled_create", ScheduledPromptResult;
+    ScheduledEdit => "scheduled_edit", ScheduledPromptResult;
+    ScheduledCopy => "scheduled_copy", ScheduledPromptResult;
+    ScheduledPause => "scheduled_pause", ScheduledPromptResult;
+    ScheduledResume => "scheduled_resume", ScheduledPromptResult;
+    ScheduledSend => "scheduled_send", ScheduledSent;
+    ScheduledDelete => "scheduled_delete", ScheduledDeleted;
 }

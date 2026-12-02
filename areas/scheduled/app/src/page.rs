@@ -3,24 +3,25 @@
 
 use std::time::Duration;
 
-use ahjo_app_kit::host::Request;
 use ahjo_app_kit::hub::now_ms;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
-use ahjo_scheduled_contract::{
-    ActionRequest, CHANGED, INTENT, INTENT_VALUE, PATH, ScheduledPrompt, Target, WATCH,
+use ahjo_core::TypedCommand;
+use ahjo_scheduled_contract::commands::{
+    Listed, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult, ScheduledResume,
+    ScheduledSend,
 };
+use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Window,
 };
-use serde_json::Value;
 
 use crate::ACTOR;
-use crate::form::{Mode, PromptForm};
-use crate::state::{Saved, Scheduled, data};
+use crate::form::{Mode, PromptForm, Save};
+use crate::state::Scheduled;
 
 /// How often the countdowns move: CHROTE's.
 const TICK: Duration = Duration::from_secs(30);
@@ -216,33 +217,21 @@ impl ScheduledPage {
             .unwrap_or_else(|| node.to_string())
     }
 
-    /// Sends `request` to `node` and hands the answer's status and body to
-    /// `done`; a request that went nowhere reads as status 0 and its reason.
-    fn ask(
+    /// Runs `C` on `node` and hands its answer, or the words of why it
+    /// failed, to `done`.
+    fn call<C: TypedCommand>(
         &mut self,
-        request: Request,
-        done: impl FnOnce(&mut Self, u16, Vec<u8>, &mut Context<Self>) + 'static,
+        node: &str,
+        input: C,
+        done: impl FnOnce(&mut Self, Result<C::Output, String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let asked = self.host.request(request, cx);
+        let asked = self.host.call(NodeId(node.to_string()), input, cx);
         cx.spawn(async move |this, cx| {
-            let (status, body) = match asked.await {
-                Ok(a) => (a.status, a.body),
-                Err(e) => (0, e.message.into_bytes()),
-            };
-            let _ = this.update(cx, |page, cx| done(page, status, body, cx));
+            let answer = asked.await.map_err(|e| e.message);
+            let _ = this.update(cx, |page, cx| done(page, answer, cx));
         })
         .detach();
-    }
-
-    /// A change to the node's prompts: it carries the intent header.
-    fn write(node: &str, method: &'static str, path: &str, body: Option<Value>) -> Request {
-        let request =
-            Request::new(method, NodeId(node.to_string()), path).header(INTENT, INTENT_VALUE);
-        match body {
-            Some(body) => request.json(&body),
-            None => request,
-        }
     }
 
     /// Reads every live node's prompts (the page opened).
@@ -282,9 +271,10 @@ impl ScheduledPage {
         }
         n.reading = true;
         let at = node.to_string();
-        self.ask(
-            Request::get(NodeId(node.to_string()), PATH),
-            move |page, status, body, cx| {
+        self.call(
+            node,
+            ScheduledList { full: Some(true) },
+            move |page, answer, cx| {
                 let n = page.state.nodes.entry(at.clone()).or_default();
                 if std::mem::take(&mut n.reread) {
                     n.reading = false;
@@ -295,16 +285,23 @@ impl ScheduledPage {
                     .state
                     .selected_prompt()
                     .map(|(n, t)| (n.to_string(), t.clone()));
-                page.state
-                    .nodes
-                    .entry(at)
-                    .or_default()
-                    .listed(status, &body);
+                let ok = answer.is_ok();
+                let answer = answer.map(|listed| {
+                    listed
+                        .scheduled_prompts
+                        .into_iter()
+                        .filter_map(|listed| match listed {
+                            Listed::Full(prompt) => Some(*prompt),
+                            Listed::Summary(_) => None,
+                        })
+                        .collect()
+                });
+                page.state.nodes.entry(at).or_default().listed(answer);
                 let after = page
                     .state
                     .selected_prompt()
                     .map(|(n, t)| (n.to_string(), t.clone()));
-                if before != after && status == 200 {
+                if before != after && ok {
                     page.state.notice = None;
                 }
                 cx.notify();
@@ -531,42 +528,38 @@ impl ScheduledPage {
         }
         self.state.busy = true;
         self.state.error = None;
-        let (method, path) = match &form.id {
-            Some(id) => ("PATCH", format!("{PATH}/{id}")),
-            None => ("POST", PATH.to_string()),
+        let (node, save) = (form.node.clone(), form.save());
+        let notice = if form.id.is_some() {
+            "Prompt updated."
+        } else {
+            "Prompt scheduled."
         };
-        let node = form.node.clone();
-        let request = Self::write(&node, method, &path, Some(form.body()));
-        self.ask(
-            request,
-            move |page, status, body, cx| {
-                let sc = &mut page.state;
-                sc.busy = false;
-                match data::<Saved>(status, &body) {
-                    Ok(saved) => {
-                        sc.notice = Some(
-                            if form.id.is_some() {
-                                "Prompt updated."
-                            } else {
-                                "Prompt scheduled."
-                            }
-                            .into(),
-                        );
-                        sc.selected = Some((node.clone(), saved.scheduled_prompt.id.clone()));
-                        sc.nodes
-                            .entry(node.clone())
-                            .or_default()
-                            .put(saved.scheduled_prompt);
-                        sc.form = None;
-                        sc.dirty = false;
-                        page.read(&node, cx);
-                    }
-                    Err(e) => sc.error = Some(e),
+        let at = node.clone();
+        let done = move |page: &mut Self,
+                         answer: Result<ScheduledPromptResult, String>,
+                         cx: &mut Context<Self>| {
+            let sc = &mut page.state;
+            sc.busy = false;
+            match answer {
+                Ok(saved) => {
+                    sc.notice = Some(notice.into());
+                    sc.selected = Some((at.clone(), saved.scheduled_prompt.id.clone()));
+                    sc.nodes
+                        .entry(at.clone())
+                        .or_default()
+                        .put(saved.scheduled_prompt);
+                    sc.form = None;
+                    sc.dirty = false;
+                    page.read(&at, cx);
                 }
-                cx.notify();
-            },
-            cx,
-        );
+                Err(e) => sc.error = Some(e),
+            }
+            cx.notify();
+        };
+        match save {
+            Save::Create(create) => self.call(&node, create, done, cx),
+            Save::Edit(edit) => self.call(&node, edit, done, cx),
+        }
         cx.notify();
     }
 
@@ -575,47 +568,66 @@ impl ScheduledPage {
         &mut self,
         node: &str,
         prompt: &ScheduledPrompt,
-        action: &'static str,
+        act: Act,
         cx: &mut Context<Self>,
     ) {
         self.state.busy = true;
         self.state.error = None;
-        let path = format!("{PATH}/{}/{action}", prompt.id);
         let (at, targets) = (node.to_string(), prompt.targets.len());
-        let action_request = serde_json::to_value(ActionRequest {
-            updated_by: ACTOR.into(),
-        })
-        .expect("scheduled action fields are JSON");
-        let request = Self::write(node, "POST", &path, Some(action_request));
-        self.ask(
-            request,
-            move |page, status, body, cx| {
-                let sc = &mut page.state;
-                sc.busy = false;
-                match data::<Saved>(status, &body) {
-                    Ok(saved) => {
-                        sc.notice = Some(match (action, &saved.send) {
-                            ("send-now", Some(send)) => Scheduled::sent_words(send, targets),
-                            ("pause", _) => "Prompt paused.".into(),
-                            _ => "Prompt resumed.".into(),
-                        });
-                        sc.nodes
-                            .entry(at.clone())
-                            .or_default()
-                            .put(saved.scheduled_prompt);
-                        page.read(&at, cx);
-                    }
-                    // Why it is held is said beside the prompt (the hold is
-                    // announced, so it reads again): not twice.
-                    Err(e) if e.starts_with(ahjo_scheduled_contract::HELD) => {
-                        sc.error = Some("Nothing was sent: the prompt is held.".into());
-                    }
-                    Err(e) => sc.error = Some(e),
+        let done = move |page: &mut Self,
+                         answer: Result<(ScheduledPrompt, Option<SendEntry>), String>,
+                         cx: &mut Context<Self>| {
+            let sc = &mut page.state;
+            sc.busy = false;
+            match answer {
+                Ok((prompt, send)) => {
+                    sc.notice = Some(match (act, &send) {
+                        (Act::Send, Some(send)) => Scheduled::sent_words(send, targets),
+                        (Act::Pause, _) => "Prompt paused.".into(),
+                        _ => "Prompt resumed.".into(),
+                    });
+                    sc.nodes.entry(at.clone()).or_default().put(prompt);
+                    page.read(&at, cx);
                 }
-                cx.notify();
-            },
-            cx,
-        );
+                // Why it is held is said beside the prompt (the hold is
+                // announced, so it reads again): not twice.
+                Err(e) if e.starts_with(ahjo_scheduled_contract::HELD) => {
+                    sc.error = Some("Nothing was sent: the prompt is held.".into());
+                }
+                Err(e) => sc.error = Some(e),
+            }
+            cx.notify();
+        };
+        let (id, by) = (prompt.id.clone(), Some(ACTOR.to_string()));
+        let prompt_only = |answer: Result<ScheduledPromptResult, String>| {
+            answer.map(|done| (done.scheduled_prompt, None))
+        };
+        match act {
+            Act::Send => self.call(
+                node,
+                ScheduledSend { id, by },
+                move |page, answer, cx| {
+                    done(
+                        page,
+                        answer.map(|sent| (sent.scheduled_prompt, Some(sent.send))),
+                        cx,
+                    )
+                },
+                cx,
+            ),
+            Act::Pause => self.call(
+                node,
+                ScheduledPause { id, by },
+                move |page, answer, cx| done(page, prompt_only(answer), cx),
+                cx,
+            ),
+            Act::Resume => self.call(
+                node,
+                ScheduledResume { id, by },
+                move |page, answer, cx| done(page, prompt_only(answer), cx),
+                cx,
+            ),
+        }
         cx.notify();
     }
 
@@ -626,13 +638,13 @@ impl ScheduledPage {
         }
         self.state.busy = true;
         let (at, gone) = (node.to_string(), id.to_string());
-        let request = Self::write(node, "DELETE", &format!("{PATH}/{id}"), None);
-        self.ask(
-            request,
-            move |page, status, body, cx| {
+        self.call(
+            node,
+            ScheduledDelete { id: id.to_string() },
+            move |page, answer, cx| {
                 let sc = &mut page.state;
                 sc.busy = false;
-                match data::<Value>(status, &body) {
+                match answer {
                     Ok(_) => {
                         sc.notice = Some("Prompt deleted.".into());
                         if sc.form.as_ref().and_then(|f| f.id.as_deref()) == Some(gone.as_str()) {
@@ -652,4 +664,12 @@ impl ScheduledPage {
         );
         cx.notify();
     }
+}
+
+/// What a prompt's head offers to do to it now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Send,
+    Pause,
+    Resume,
 }

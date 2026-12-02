@@ -102,10 +102,10 @@ async fn schedules_a_prompt_sends_it_now_and_manages_it() {
     node.stop().await;
 }
 
-/// A prompt made through the CLI is the one the HTTP route lists, and the
-/// CLI offers the verbs the old binary had.
+/// A prompt made through the CLI is the one the app's call lists, CHROTE's
+/// route is gone, and the CLI offers the verbs the old binary had.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_cli_and_the_http_route_see_the_same_prompts() {
+async fn the_cli_and_the_apps_call_see_the_same_prompts() {
     let Some((node, tmux)) = start("scheduled-cli", "").await else {
         return;
     };
@@ -149,11 +149,24 @@ async fn the_cli_and_the_http_route_see_the_same_prompts() {
 
     let client = NodeClient::new(Some(&url)).unwrap();
     let (prompts, _) = client
-        .request(Method::GET, "/api/scheduled-prompts", None, None)
+        .request(
+            Method::POST,
+            "/api/call/scheduled_list",
+            Some(json!({ "full": true })),
+            None,
+        )
         .await
         .unwrap();
-    assert_eq!(prompts["success"], true);
-    assert_eq!(prompts["data"]["scheduled_prompts"][0]["id"], id);
+    assert_eq!(prompts["scheduled_prompts"][0]["id"], id);
+    assert_eq!(
+        prompts["scheduled_prompts"][0]["prompt"],
+        "echo cli-journey-42"
+    );
+    let gone = client
+        .request(Method::GET, "/api/scheduled-prompts", None, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{gone:#}").contains("404"), "{gone:#}");
     let (code, send_result) = call(&["send", id, "--json"]).await;
     assert_eq!(code, 0, "{send_result}");
     let result: Value = serde_json::from_str(&send_result).unwrap();
@@ -362,7 +375,7 @@ async fn an_older_nodes_scheduled_prompts_survive_the_upgrade() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_node_with_scheduled_turned_off_has_no_commands_or_route() {
+async fn a_node_with_scheduled_turned_off_has_no_commands() {
     let Some((node, _tmux)) = start("scheduled-off", "[scheduled]\nenabled = false\n").await else {
         return;
     };
@@ -374,7 +387,12 @@ async fn a_node_with_scheduled_turned_off_has_no_commands_or_route() {
         .unwrap();
     assert_eq!(health["off"], json!(["scheduled"]));
     let refused = client
-        .request(Method::GET, "/api/scheduled-prompts", None, None)
+        .request(
+            Method::POST,
+            "/api/call/scheduled_list",
+            Some(json!({})),
+            None,
+        )
         .await
         .unwrap_err();
     assert!(format!("{refused:#}").contains("404"), "{refused:#}");

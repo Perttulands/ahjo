@@ -390,13 +390,13 @@ async fn the_node_says_which_targets_another_session_has_taken() {
     let ops = serde_json::from_value::<ahjo_scheduled_contract::Target>(ops)
         .unwrap()
         .label();
+    // As the page lists them: every prompt in full.
     let listed = || async {
-        let client = NodeClient::new(Some(&node.url())).unwrap();
-        let (body, _) = client
-            .request(Method::GET, ahjo_scheduled_contract::PATH, None, None)
+        let body = node
+            .call("scheduled_list", json!({ "full": true }))
             .await
             .unwrap();
-        body["data"]["scheduled_prompts"][0]["replaced"].clone()
+        body["scheduled_prompts"][0]["replaced"].clone()
     };
     assert_eq!(listed().await, Value::Null, "nothing replaced yet");
 

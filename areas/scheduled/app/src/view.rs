@@ -17,7 +17,7 @@ use gpui::{
 use jiff::Timestamp;
 
 use crate::form::{self, MODES, Mode, PromptForm, ScheduleForm, WEEKDAYS};
-use crate::page::ScheduledPage;
+use crate::page::{Act, ScheduledPage};
 use crate::tokens::*;
 
 /// Recent sends: when, what started it, how it went.
@@ -432,7 +432,7 @@ impl ScheduledPage {
                     .when(busy, |b| b.opacity(BUSY))
                     .on_click(cx.listener(move |page, _, _, cx| {
                         if !page.state.busy {
-                            page.act(&send_node, &send, "send-now", cx)
+                            page.act(&send_node, &send, Act::Send, cx)
                         }
                     })),
             )
@@ -442,7 +442,11 @@ impl ScheduledPage {
                     .when(busy, |b| b.opacity(BUSY))
                     .on_click(cx.listener(move |page, _, _, cx| {
                         if !page.state.busy {
-                            let verb = if pause.paused { "resume" } else { "pause" };
+                            let verb = if pause.paused {
+                                Act::Resume
+                            } else {
+                                Act::Pause
+                            };
                             page.act(&pause_node, &pause, verb, cx)
                         }
                     })),

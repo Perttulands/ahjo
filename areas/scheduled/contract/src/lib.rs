@@ -1,6 +1,5 @@
-//! The scheduled area's commands, events and HTTP types. The node and the
-//! app share the same prompt document and request types. HTTP carries
-//! [`Envelope`], with errors in the one shape `ahjo_core::Error` defines.
+//! The scheduled area's commands and events. The node and the app share the
+//! same prompt document and the commands' request types ([`commands`]).
 
 use std::collections::BTreeMap;
 
@@ -17,15 +16,6 @@ pub const WATCH: u8 = 0xc8;
 pub const CHANGED: u8 = 0xc0;
 pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
 
-/// The prompts' HTTP root: `GET` lists, `POST` creates; `/{id}` reads,
-/// patches and deletes; `POST /{id}/pause`, `/resume` and `/send-now` act.
-pub const PATH: &str = "/api/scheduled-prompts";
-
-/// Every mutation carries this header with [`INTENT_VALUE`], CHROTE's guard
-/// against a page that posts by accident; a create or patch is also JSON.
-pub const INTENT: &str = "x-chrote-intent";
-pub const INTENT_VALUE: &str = "scheduled-prompt";
-
 /// The prompt does not exist.
 pub const NOT_FOUND: &str = "not_found";
 /// A request that cannot be kept: a bad prompt, schedule or JSON.
@@ -34,24 +24,8 @@ pub const BAD_REQUEST: &str = "bad_request";
 pub const TARGET_NOT_FOUND: &str = "target_not_found";
 /// The prompt is being modified or sent by another call.
 pub const CONFLICT: &str = "conflict";
-/// A mutation without [`INTENT`].
-pub const FORBIDDEN: &str = "forbidden";
-/// A create or patch that is not JSON.
-pub const UNSUPPORTED_MEDIA_TYPE: &str = "unsupported_media_type";
 /// The node's own failure: a file that cannot be written.
 pub const INTERNAL: &str = "internal";
-
-/// What an HTTP route answers: `{success, data, timestamp}`, or
-/// `{success: false, error, timestamp}` with the error in the one shape.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Envelope {
-    pub success: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<ahjo_core::Error>,
-    pub timestamp: String,
-}
 
 pub const SUCCESS: &str = "success";
 /// How a send refused because its prompt is held begins; why follows the
@@ -242,80 +216,11 @@ pub fn normalize_targets(targets: impl IntoIterator<Item = Target>) -> Vec<Targe
     out
 }
 
-/// A target as a request names it. `socket` is refused: the node resolves
-/// sockets itself.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TargetRequest {
-    #[serde(default)]
-    pub session_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub unix_user: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub socket: String,
-}
-
-/// `POST /api/scheduled-prompts`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateRequest {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub prompt: String,
-    /// The retired single target, refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<serde_json::Value>,
-    #[serde(default)]
-    pub targets: Vec<TargetRequest>,
-    #[serde(default)]
-    pub schedule: Schedule,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default)]
-    pub paused: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub created_by: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub updated_by: String,
-}
-
-/// `PATCH /api/scheduled-prompts/{id}`: what is absent stays.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PatchRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
-    /// The retired single target, refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub targets: Option<Vec<TargetRequest>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<Schedule>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paused: Option<bool>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub updated_by: String,
-}
-
-/// Attribution for a pause, resume or immediate send.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ActionRequest {
-    #[serde(default)]
-    pub updated_by: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// What the API says of a prompt reaches the app: why it is held, and
+    /// What the node says of a prompt reaches the app: why it is held, and
     /// which session each target was chosen as.
     #[test]
     fn a_held_prompt_reads_back_as_held_with_its_sessions() {

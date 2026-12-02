@@ -1,21 +1,21 @@
 //! The scheduled area: scheduled prompts, each pasted into named sessions on
 //! a schedule (#189), CHROTE's scheduler ported (`docs/scheduled-tasks.md`
-//! in CHROTE). It serves CHROTE's HTTP API in Ahjo's words
-//! ([`ahjo_scheduled_contract`]) and the
-//! `scheduled_*` commands, and delivers through the node's
+//! in CHROTE). It serves the `scheduled_*` commands
+//! ([`ahjo_scheduled_contract::commands`]), which the app calls too, and
+//! delivers through the node's
 //! [`ahjo_term::Sessions`], so a node needs an area providing them.
 //!
 //! What differs from CHROTE: it re-reads every prompt every 30 seconds. Here
 //! the node keeps when each prompt is next due, and its one timer sleeps until
 //! the earliest of them; with nothing scheduled there is no timer at all.
-//! Their files are read when the API is asked and when a prompt falls due.
+//! Their files are read when a command asks and when a prompt falls due.
 //! A prompt's targets are this node's sessions.
 //!
 //! A send is never repeated: it is written ahead into the prompt's file before
 //! anything is sent, and nothing is sent if that write fails. A prompt whose
 //! file will not read, whose send could not be written ahead or recorded, or
 //! which the node finds still mid-send as it starts, is held back (`held` in
-//! the API, an event in the node's log) until it is edited or resumed. A due
+//! the commands' answers, an event in the node's log) until it is edited or resumed. A due
 //! prompt another call holds waits for that claim to be given back, which
 //! wakes the timer.
 //!
@@ -27,7 +27,6 @@
 //! ```
 
 mod commands;
-mod routes;
 mod runner;
 mod service;
 mod store;
@@ -39,7 +38,6 @@ use std::time::Duration;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use ahjo_term::Sessions;
 use anyhow::{Context, Result};
-use axum::Router;
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 
@@ -127,10 +125,6 @@ pub fn build(setup: &Setup) -> Result<Built> {
 }
 
 impl Area for ScheduledArea {
-    fn routes(&self) -> Router {
-        routes::routes(self.ctx.scheduled.clone())
-    }
-
     fn commands(&self) -> Vec<Command> {
         commands::commands(&self.ctx)
     }

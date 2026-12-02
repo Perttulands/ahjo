@@ -217,8 +217,8 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - `/ws` frames carry what streams: what the node pushes, and a terminal's
     keys and screen. An action the user takes is a command.
   - Older paths still break this and are being moved onto commands
-    (ahjo-b5j): Scheduled's `/api/scheduled-prompts`, the Terminals and
-    Harness action frames, and Files' `/api/files/bridge`.
+    (ahjo-b5j): the Terminals and Harness action frames, and Files'
+    `/api/files/bridge`.
 - **MCP servers.** Each area's tools form an MCP server of their own at
   `/mcp/<area>`.
   - The node's own commands are at `/mcp/node`.

@@ -1,11 +1,10 @@
-//! Scheduled prompts as each node keeps them (`/api/scheduled-prompts`): what
+//! Scheduled prompts as each node keeps them (`scheduled_list`): what
 //! the page has read, selected and is editing. A form that has changed is
 //! left only by asking twice within three seconds, as CHROTE's.
 
 use std::collections::BTreeMap;
 
-use ahjo_scheduled_contract::{Envelope, SUCCESS, ScheduledPrompt, SendEntry};
-use serde::Deserialize;
+use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, SendEntry};
 
 use crate::form::PromptForm;
 
@@ -36,43 +35,13 @@ pub struct Scheduled {
     pub busy: bool,
 }
 
-#[derive(Deserialize)]
-struct Prompts {
-    scheduled_prompts: Vec<ScheduledPrompt>,
-}
-
-#[derive(Deserialize)]
-pub struct Saved {
-    pub scheduled_prompt: ScheduledPrompt,
-    pub send: Option<SendEntry>,
-}
-
-/// The data of a CHROTE envelope, or the error's words.
-pub fn data<T: serde::de::DeserializeOwned>(status: u16, body: &[u8]) -> Result<T, String> {
-    match serde_json::from_slice::<Envelope>(body) {
-        Ok(Envelope {
-            success: true,
-            data: Some(d),
-            ..
-        }) => serde_json::from_value(d).map_err(|e| format!("The node's answer did not read: {e}")),
-        Ok(Envelope { error: Some(e), .. }) => Err(e.message),
-        _ => {
-            let text = String::from_utf8_lossy(body).trim().to_string();
-            Err(if text.is_empty() {
-                format!("The node answered {status}.")
-            } else {
-                text
-            })
-        }
-    }
-}
-
 impl NodePrompts {
-    pub fn listed(&mut self, status: u16, body: &[u8]) {
+    /// The node's prompts as read, or why they could not be.
+    pub fn listed(&mut self, answer: Result<Vec<ScheduledPrompt>, String>) {
         self.reading = false;
-        match data::<Prompts>(status, body) {
-            Ok(t) => {
-                self.list = Some(t.scheduled_prompts);
+        match answer {
+            Ok(prompts) => {
+                self.list = Some(prompts);
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
@@ -189,18 +158,5 @@ mod tests {
         s.change(|f| f.prompt = "y".into());
         assert!(!s.open(PromptForm::new("n", vec![]), 10_000));
         assert!(!s.open(PromptForm::new("n", vec![]), 14_000), "too late");
-    }
-
-    #[test]
-    fn envelopes_give_their_data_or_the_errors_words() {
-        let refused =
-            br#"{"success":false,"error":{"code":"BAD_REQUEST","message":"invalid scheduled prompt: prompt is required"},"timestamp":"x"}"#;
-        assert_eq!(
-            data::<Prompts>(400, refused).err().as_deref(),
-            Some("invalid scheduled prompt: prompt is required")
-        );
-        let mut n = NodePrompts::default();
-        n.listed(200, br#"{"success":true,"data":{"scheduled_prompts":[{"id":"tsk_1","name":"a","prompt":"p","targets":[{"session_name":"ops"}],"schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},"enabled":true,"paused":false,"next_send":"2026-06-27T14:05:00Z","created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}]},"timestamp":"x"}"#);
-        assert_eq!(n.list.as_ref().unwrap()[0].targets[0].session_name, "ops");
     }
 }

@@ -3,9 +3,6 @@
 
 use super::*;
 use ahjo_scheduled_contract::{ERROR, PARTIAL, SUBMIT_KEY_DISPATCHED, SUCCESS};
-use axum::body::Body;
-use axum::http::Request;
-use tower::ServiceExt;
 
 const T0: &str = "2026-06-27T14:00:00Z";
 
@@ -615,13 +612,9 @@ async fn one_unreadable_file_neither_hides_the_rest_nor_stops_the_node() {
     let sends = s.send_due().await.unwrap();
     assert_eq!(sends.len(), 1, "the healthy prompt still sends");
     assert_eq!(fake.sends(), 1);
-    // Over HTTP too.
-    let api = Api {
-        app: crate::routes::routes(Arc::new(s)),
-        fake,
-        dir: dir.clone(),
-    };
-    let listed = api.ok("GET", "/api/scheduled-prompts", "").await;
+    // Through the commands too.
+    let api = commands_on(Arc::new(s), fake, dir.clone());
+    let listed = api.ok("scheduled_list", json!({"full": true})).await;
     assert_eq!(
         listed["scheduled_prompts"].as_array().unwrap().len(),
         2,
@@ -662,83 +655,58 @@ async fn a_claimed_due_prompt_waits_for_its_claim_without_spinning() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-// The API, as CHROTE's api/scheduled_test.go drives it.
+// The commands, as the app and the command line call them: CHROTE's
+// api/scheduled_test.go, on commands.
 
 struct Api {
-    app: Router,
+    commands: Vec<ahjo_node_kit::Command>,
     fake: Arc<Fake>,
     dir: PathBuf,
 }
 
-use axum::Router;
-
-fn api(name: &str, sessions: &[&str]) -> Api {
-    let dir = scratch(name);
-    let fake = Arc::new(Fake::default().allow(sessions));
-    let s = Arc::new(service(&dir, fake.clone(), Arc::new(Mutex::new(at(T0)))));
+fn commands_on(s: Arc<Scheduled>, fake: Arc<Fake>, dir: PathBuf) -> Api {
+    let ctx = Arc::new(crate::commands::Ctx {
+        node: ahjo_core::NodeId("n1".into()),
+        scheduled: s,
+    });
     Api {
-        app: crate::routes::routes(s),
+        commands: crate::commands::commands(&ctx),
         fake,
         dir,
     }
 }
 
+fn api(name: &str, sessions: &[&str]) -> Api {
+    let dir = scratch(name);
+    let fake = Arc::new(Fake::default().allow(sessions));
+    let s = Arc::new(service(&dir, fake.clone(), Arc::new(Mutex::new(at(T0)))));
+    commands_on(s, fake, dir)
+}
+
 impl Api {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: &str,
-        intent: bool,
-        json: bool,
-    ) -> (u16, Value) {
-        let mut req = Request::builder().method(method).uri(path);
-        if intent {
-            req = req.header("X-Chrote-Intent", "scheduled-prompt");
-        }
-        req = req.header(
-            "Content-Type",
-            if json {
-                "application/json"
-            } else {
-                "text/plain"
-            },
-        );
-        let res = self
-            .app
-            .clone()
-            .oneshot(req.body(Body::from(body.to_string())).unwrap())
-            .await
-            .unwrap();
-        let status = res.status().as_u16();
-        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
-            .await
-            .unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+    async fn call(&self, name: &str, args: Value) -> Result<Value, ahjo_core::Error> {
+        let command = self.commands.iter().find(|c| c.name == name).unwrap();
+        (command.call)(args).await
     }
-    async fn ok(&self, method: &str, path: &str, body: &str) -> Value {
-        let (status, v) = self.call(method, path, body, true, true).await;
-        assert_eq!(status, 200, "{method} {path}: {v}");
-        assert_eq!(v["success"], true);
-        assert!(v["timestamp"].is_string());
-        v["data"].clone()
+    async fn ok(&self, name: &str, args: Value) -> Value {
+        match self.call(name, args).await {
+            Ok(answer) => answer,
+            Err(error) => panic!("{name}: {error}"),
+        }
     }
 }
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// TestScheduledTasksAPIEnvelopeAndLifecycle.
 #[tokio::test]
-async fn api_envelope_and_lifecycle() {
+async fn a_prompt_lives_through_the_commands() {
     let a = api("api-life", &["ops"]);
     let created = a
         .ok(
-            "POST",
-            "/api/scheduled-prompts",
-            r#"{"name":"Standup nudge","prompt":"hello; rm -rf / $(whoami)",
-                "targets":[{"session_name":"ops","unix_user":"alice"}],
-                "schedule":{"type":"interval","every_minutes":15,"timezone":"UTC"},
-                "created_by":"agent:test"}"#,
+            "scheduled_create",
+            json!({"name": "Standup nudge", "prompt": "hello; rm -rf / $(whoami)",
+                "sessions": ["alice/ops"], "every": 15, "timezone": "UTC", "by": "agent:test"}),
         )
         .await;
     let prompt = &created["scheduled_prompt"];
@@ -752,42 +720,41 @@ async fn api_envelope_and_lifecycle() {
         (Some("agent:test"), Some("agent:test"))
     );
 
-    let listed = a.ok("GET", "/api/scheduled-prompts", "").await;
+    let listed = a.ok("scheduled_list", json!({"full": true})).await;
     assert_eq!(listed["scheduled_prompts"][0]["id"], id.as_str());
-    let read = a
-        .ok("GET", &format!("/api/scheduled-prompts/{id}"), "")
-        .await;
+    assert_eq!(
+        listed["scheduled_prompts"][0]["prompt"],
+        "hello; rm -rf / $(whoami)"
+    );
+    let summary = a.ok("scheduled_list", json!({})).await;
+    assert_eq!(
+        summary["scheduled_prompts"][0]["sessions"],
+        json!(["alice/ops"])
+    );
+    assert!(summary["scheduled_prompts"][0].get("prompt").is_none());
+    let read = a.ok("scheduled_show", json!({"id": id})).await;
     assert_eq!(read["scheduled_prompt"]["id"], id.as_str());
 
     let patched = a
         .ok(
-            "PATCH",
-            &format!("/api/scheduled-prompts/{id}"),
-            r#"{"name":"Renamed nudge","prompt":"patched literal prompt",
-                "schedule":{"type":"interval","every_minutes":30,"timezone":"UTC"},"updated_by":"agent:patch"}"#,
+            "scheduled_edit",
+            json!({"id": id, "name": "Renamed nudge", "prompt": "patched literal prompt",
+                "every": 30, "timezone": "UTC", "by": "agent:patch"}),
         )
         .await;
     assert_eq!(patched["scheduled_prompt"]["name"], "Renamed nudge");
     assert_eq!(patched["scheduled_prompt"]["schedule"]["every_minutes"], 30);
     assert_eq!(patched["scheduled_prompt"]["updated_by"], "agent:patch");
 
-    let paused = a
-        .ok("POST", &format!("/api/scheduled-prompts/{id}/pause"), "{}")
-        .await;
+    let paused = a.ok("scheduled_pause", json!({"id": id})).await;
     assert_eq!(paused["scheduled_prompt"]["paused"], true);
     assert!(paused["scheduled_prompt"].get("next_send").is_none());
-    let resumed = a
-        .ok("POST", &format!("/api/scheduled-prompts/{id}/resume"), "{}")
-        .await;
+    let resumed = a.ok("scheduled_resume", json!({"id": id})).await;
     assert_eq!(resumed["scheduled_prompt"]["paused"], false);
     assert!(resumed["scheduled_prompt"]["next_send"].is_string());
 
     let ran = a
-        .ok(
-            "POST",
-            &format!("/api/scheduled-prompts/{id}/send-now"),
-            "{}",
-        )
+        .ok("scheduled_send", json!({"id": id, "by": "user"}))
         .await;
     assert!(ran["send"].is_object());
     assert_eq!(ran["scheduled_prompt"]["last_status"], "success");
@@ -798,36 +765,36 @@ async fn api_envelope_and_lifecycle() {
             .len(),
         1
     );
+    assert_eq!(
+        ran["scheduled_prompt"]["audit"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["actor"],
+        "user"
+    );
     assert_eq!(a.fake.sent.lock().unwrap()[0].1, "patched literal prompt");
 
-    let deleted = a
-        .ok("DELETE", &format!("/api/scheduled-prompts/{id}"), "")
-        .await;
+    let deleted = a.ok("scheduled_delete", json!({"id": id})).await;
     assert_eq!(deleted["deleted"], id.as_str());
-    let (status, _) = a
-        .call(
-            "GET",
-            &format!("/api/scheduled-prompts/{id}"),
-            "",
-            false,
-            false,
-        )
-        .await;
-    assert_eq!(status, 404);
+    let gone = a
+        .call("scheduled_show", json!({"id": id}))
+        .await
+        .unwrap_err();
+    assert_eq!(gone.code, NOT_FOUND);
     std::fs::remove_dir_all(&a.dir).unwrap();
 }
 
 /// TestScheduledTasksAPIFansOneTaskOutToManySessions.
 #[tokio::test]
-async fn api_fans_one_prompt_out_to_many_sessions() {
+async fn one_prompt_fans_out_to_many_sessions() {
     let a = api("api-fan", &["worker-1", "worker-2", "worker-3"]);
     let created = a
         .ok(
-            "POST",
-            "/api/scheduled-prompts",
-            r#"{"name":"Continue work","prompt":"Continue if work is clear",
-                "targets":[{"session_name":"worker-1","unix_user":"alice"},{"session_name":"worker-2","unix_user":"alice"},{"session_name":"worker-3","unix_user":"alice"}],
-                "schedule":{"type":"cron","expression":"0 16 * * *","timezone":"Europe/Helsinki"}}"#,
+            "scheduled_create",
+            json!({"name": "Continue work", "prompt": "Continue if work is clear",
+                "sessions": ["alice/worker-1", "alice/worker-2", "alice/worker-3"],
+                "cron": "0 16 * * *", "timezone": "Europe/Helsinki"}),
         )
         .await;
     let id = created["scheduled_prompt"]["id"]
@@ -841,13 +808,7 @@ async fn api_fans_one_prompt_out_to_many_sessions() {
             .len(),
         3
     );
-    let ran = a
-        .ok(
-            "POST",
-            &format!("/api/scheduled-prompts/{id}/send-now"),
-            "{}",
-        )
-        .await;
+    let ran = a.ok("scheduled_send", json!({"id": id})).await;
     assert_eq!(ran["scheduled_prompt"]["last_status"], "success");
     assert_eq!(a.fake.sends(), 3);
     assert_eq!(
@@ -859,96 +820,64 @@ async fn api_fans_one_prompt_out_to_many_sessions() {
     );
     let patched = a
         .ok(
-            "PATCH",
-            &format!("/api/scheduled-prompts/{id}"),
-            r#"{"targets":[{"session_name":"worker-2","unix_user":"alice"}],"updated_by":"agent:patch"}"#,
+            "scheduled_edit",
+            json!({"id": id, "sessions": ["alice/worker-2"], "by": "agent:patch"}),
         )
         .await;
     assert_eq!(
         patched["scheduled_prompt"]["targets"],
-        serde_json::json!([{"session_name":"worker-2","unix_user":"alice"}])
+        json!([{"session_name":"worker-2","unix_user":"alice"}])
     );
     std::fs::remove_dir_all(&a.dir).unwrap();
 }
 
-/// TestScheduledTasksAPIRequiresMutationIntentAndJSON.
+/// TestScheduledTasksAPIValidationRejectsUnsafeOrInvalidRequests, less
+/// what only the HTTP route took (a socket, the retired single target).
 #[tokio::test]
-async fn api_requires_mutation_intent_and_json() {
-    let a = api("api-intent", &["ops"]);
-    let body = r#"{"name":"csrf","prompt":"hello","targets":[{"session_name":"ops","unix_user":"alice"}],"schedule":{"type":"interval","every_minutes":15,"timezone":"UTC"}}"#;
-    let (status, v) = a
-        .call("POST", "/api/scheduled-prompts", body, false, true)
-        .await;
-    assert_eq!(status, 403);
-    assert!(v.to_string().contains("X-Chrote-Intent"));
-    let (status, v) = a
-        .call("POST", "/api/scheduled-prompts", body, true, false)
-        .await;
-    assert_eq!(status, 415);
-    assert!(v.to_string().contains("application/json"));
-    assert_eq!(a.fake.sends(), 0);
-    let _ = std::fs::remove_dir_all(&a.dir);
-}
-
-/// TestScheduledTasksAPIValidationRejectsUnsafeOrInvalidRequests.
-#[tokio::test]
-async fn api_validation_rejects_unsafe_or_invalid_requests() {
-    let ops = r#""targets":[{"session_name":"ops","unix_user":"alice"}]"#;
-    let every = r#""schedule":{"type":"interval","every_minutes":15,"timezone":"UTC"}"#;
-    for (body, mention) in [
+async fn invalid_prompts_are_refused_and_send_nothing() {
+    for (args, code, mention) in [
         (
-            format!(r#"{{"name":"bad","prompt":"   ",{ops},{every}}}"#),
+            json!({"prompt": "   ", "sessions": ["alice/ops"], "every": 15}),
+            BAD_REQUEST,
             "",
         ),
         (
-            format!(r#"{{"name":"no targets","prompt":"hello","targets":[],{every}}}"#),
+            json!({"prompt": "hello", "sessions": [], "every": 15}),
+            BAD_REQUEST,
             "at least one target",
         ),
         (
-            format!(
-                r#"{{"name":"bad","prompt":"hello",{ops},"schedule":{{"type":"interval","every_minutes":0,"timezone":"UTC"}}}}"#
-            ),
+            json!({"prompt": "hello", "sessions": ["alice/ops"], "every": 0}),
+            BAD_REQUEST,
             "",
         ),
         (
-            format!(
-                r#"{{"name":"bad","prompt":"hello",{ops},"schedule":{{"type":"cron","expression":"61 * * * *","timezone":"UTC"}}}}"#
-            ),
+            json!({"prompt": "hello", "sessions": ["alice/ops"], "cron": "61 * * * *"}),
+            BAD_REQUEST,
             "",
         ),
         (
-            format!(
-                r#"{{"name":"bad","prompt":"hello","targets":[{{"session_name":"ops","unix_user":"alice","socket":"/tmp/evil.sock"}}],{every}}}"#
-            ),
-            "socket",
+            json!({"prompt": "hello", "sessions": ["alice/ops"]}),
+            BAD_REQUEST,
+            "every or cron",
         ),
         (
-            format!(
-                r#"{{"name":"bad","prompt":"hello","targets":[{{"session_name":"missing","unix_user":"alice"}}],{every}}}"#
-            ),
+            json!({"prompt": "hello", "sessions": ["alice/missing"], "every": 15}),
+            TARGET_NOT_FOUND,
             "target",
         ),
         (
-            format!(
-                r#"{{"name":"bad","prompt":"hello","targets":[{{"session_name":"ops","unix_user":"intruder"}}],{every}}}"#
-            ),
+            json!({"prompt": "hello", "sessions": ["intruder/ops"], "every": 15}),
+            TARGET_NOT_FOUND,
             "not allowed",
-        ),
-        (
-            format!(
-                r#"{{"name":"bad","prompt":"hello","target":{{"session_name":"ops"}},{every}}}"#
-            ),
-            "retired",
         ),
     ] {
         let a = api("api-invalid", &["ops"]);
-        let (status, v) = a
-            .call("POST", "/api/scheduled-prompts", &body, true, true)
-            .await;
-        assert_eq!(status, 400, "{body}: {v}");
-        assert_eq!(v["success"], false);
-        assert!(v["error"]["message"].is_string() && v["timestamp"].is_string());
-        assert!(v.to_string().contains(mention), "{body}: {v}");
+        let mut args = args;
+        args["name"] = json!("bad");
+        let refused = a.call("scheduled_create", args.clone()).await.unwrap_err();
+        assert_eq!(refused.code, code, "{args}: {refused:?}");
+        assert!(refused.message.contains(mention), "{args}: {refused:?}");
         assert_eq!(a.fake.sends(), 0, "a refused prompt sent nothing");
         let _ = std::fs::remove_dir_all(&a.dir);
     }
@@ -957,8 +886,11 @@ async fn api_validation_rejects_unsafe_or_invalid_requests() {
 /// TestWriteScheduledErrorReportsTaskMutationConflict.
 #[test]
 fn a_conflict_answers_409() {
-    let r = crate::routes::failed(Error::Conflict("tsk_x".into()));
-    assert_eq!(r.status().as_u16(), 409);
+    let coded: ahjo_core::Error = Error::Conflict("tsk_x".into()).into();
+    assert_eq!(
+        crate::commands::failure_status(&coded).map(|s| s.as_u16()),
+        Some(409)
+    );
 }
 
 /// #237: a renamed session keeps its prompts, and only the server it is on

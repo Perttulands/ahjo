@@ -2,9 +2,8 @@
 //! interval and cron, the editor Every, Daily, Weekly and Cron; and the plain
 //! words a prompt is described in.
 
-use ahjo_scheduled_contract::{
-    CreateRequest, PatchRequest, Schedule, ScheduledPrompt, Target, TargetRequest, schedule,
-};
+use ahjo_scheduled_contract::commands::{ScheduledCreate, ScheduledEdit};
+use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
 use jiff::Timestamp;
 
 use crate::ACTOR;
@@ -477,10 +476,11 @@ pub struct PromptForm {
     /// an edit never turns a disabled prompt back on.
     pub enabled: bool,
     pub paused: bool,
-    /// The schedule the prompt had and the form it opened as: saved as it
-    /// was unless the form's When was changed, so a cadence the form cannot
-    /// say (a `duration`, a zone left to the node) is never rewritten.
-    pub opened: Option<(ScheduleForm, Schedule)>,
+    /// The form the prompt's schedule opened as: an edit leaves the
+    /// schedule to the node unless the form's When was changed, so a cadence
+    /// the form cannot say (a `duration`, a zone left to the node) is never
+    /// rewritten.
+    pub opened: Option<ScheduleForm>,
 }
 
 impl PromptForm {
@@ -508,7 +508,7 @@ impl PromptForm {
             schedule: ScheduleForm::of(&t.schedule),
             enabled: t.enabled,
             paused: t.paused,
-            opened: Some((ScheduleForm::of(&t.schedule), t.schedule.clone())),
+            opened: Some(ScheduleForm::of(&t.schedule)),
         }
     }
 
@@ -540,17 +540,19 @@ impl PromptForm {
         self.schedule.error()
     }
 
-    /// The schedule as opened if When was not changed, else the form's.
-    pub fn schedule_to_save(&self) -> Schedule {
+    /// The form's schedule, or `None` while When is as it was opened, so
+    /// an edit keeps the schedule as the node has it.
+    pub fn schedule_to_save(&self) -> Option<Schedule> {
         match &self.opened {
-            Some((form, schedule)) if *form == self.schedule => schedule.clone(),
-            _ => self.schedule.schedule(),
+            Some(form) if *form == self.schedule => None,
+            _ => Some(self.schedule.schedule()),
         }
     }
 
-    /// The create or patch body; the name defaults to the prompt's first
-    /// line.
-    pub fn body(&self) -> serde_json::Value {
+    /// The command that saves the form: an edit of the prompt it opened,
+    /// or a new prompt. The name defaults to the prompt's first line. An
+    /// edit leaves what the form does not show (enabled, paused) as it is.
+    pub fn save(&self) -> Save {
         let name = match self.name.trim() {
             "" => self
                 .prompt
@@ -563,41 +565,43 @@ impl PromptForm {
                 .collect(),
             n => n.to_string(),
         };
-        let targets = self
-            .targets
-            .iter()
-            .map(|target| TargetRequest {
-                session_name: target.session_name.clone(),
-                unix_user: target.unix_user.clone(),
-                ..Default::default()
-            })
-            .collect();
-        let body = if self.id.is_some() {
-            serde_json::to_value(PatchRequest {
+        let sessions = self.targets.iter().map(Target::label).collect();
+        let (every, cron, timezone) = match self.schedule_to_save() {
+            None => (None, None, None),
+            Some(s) if s.kind == "cron" => (None, Some(s.expression), Some(s.timezone)),
+            Some(s) => (Some(s.every_minutes), None, Some(s.timezone)),
+        };
+        let by = Some(ACTOR.to_string());
+        match &self.id {
+            Some(id) => Save::Edit(ScheduledEdit {
+                id: id.clone(),
                 name: Some(name),
                 prompt: Some(self.prompt.clone()),
-                targets: Some(targets),
-                schedule: Some(self.schedule_to_save()),
-                enabled: Some(self.enabled),
-                paused: Some(self.paused),
-                updated_by: ACTOR.into(),
-                ..Default::default()
-            })
-        } else {
-            serde_json::to_value(CreateRequest {
+                sessions: Some(sessions),
+                every,
+                cron,
+                timezone,
+                by,
+            }),
+            None => Save::Create(ScheduledCreate {
                 name,
                 prompt: self.prompt.clone(),
-                targets,
-                schedule: self.schedule_to_save(),
-                enabled: Some(self.enabled),
-                paused: self.paused,
-                created_by: ACTOR.into(),
-                updated_by: ACTOR.into(),
-                ..Default::default()
-            })
-        };
-        body.expect("scheduled form fields are JSON")
+                sessions,
+                every,
+                cron,
+                timezone,
+                paused: Some(self.paused),
+                by,
+            }),
+        }
     }
+}
+
+/// What saving a form asks the node.
+#[derive(Debug)]
+pub enum Save {
+    Create(ScheduledCreate),
+    Edit(ScheduledEdit),
 }
 
 #[cfg(test)]
@@ -702,15 +706,21 @@ mod tests {
             ("24", true)
         );
         form.name = "renamed".into();
-        let body = form.body();
+        let Save::Edit(edit) = form.save() else {
+            panic!("an opened prompt saves as an edit")
+        };
         assert_eq!(
-            body["schedule"],
-            serde_json::json!({"type":"interval","duration":"24h","timezone":"Local"})
+            (edit.every, edit.cron, edit.timezone),
+            (None, None, None),
+            "the node keeps its 24h duration"
         );
         form.schedule.every_value = "12".into();
+        let Save::Edit(edit) = form.save() else {
+            panic!("an opened prompt saves as an edit")
+        };
         assert_eq!(
-            form.body()["schedule"],
-            serde_json::json!({"type":"interval","every_minutes":720,"timezone":form.schedule.timezone})
+            (edit.every, edit.cron, edit.timezone),
+            (Some(720), None, Some(form.schedule.timezone.clone()))
         );
         let odd = Schedule {
             kind: "interval".into(),
@@ -721,7 +731,7 @@ mod tests {
     }
 
     /// Review 17: saving an edit sent `enabled: true` and so turned a
-    /// disabled prompt back on.
+    /// disabled prompt back on. An edit does not say enabled or paused.
     #[test]
     fn an_edit_keeps_a_disabled_prompt_disabled() {
         let prompt: ScheduledPrompt = serde_json::from_str(
@@ -732,8 +742,12 @@ mod tests {
         .unwrap();
         let mut form = PromptForm::edit("n", &prompt);
         form.name = "renamed".into();
-        assert_eq!(form.body()["enabled"], false);
-        assert_eq!(PromptForm::new("n", vec![]).body()["enabled"], true);
+        let Save::Edit(edit) = form.save() else {
+            panic!("an opened prompt saves as an edit")
+        };
+        let said = serde_json::to_value(edit).unwrap();
+        assert!(said.get("enabled").is_none(), "{said}");
+        assert!(said.get("paused").is_none(), "{said}");
     }
 
     #[test]
@@ -789,7 +803,11 @@ mod tests {
         assert_eq!(f.error(), Some("Time must be HH:MM."));
         f.schedule.time = "09:00".into();
         assert_eq!(f.error(), None);
-        assert_eq!(f.body()["name"], "Continue if work is clear");
+        let Save::Create(create) = f.save() else {
+            panic!("a new form saves as a create")
+        };
+        assert_eq!(create.name, "Continue if work is clear");
+        assert_eq!(create.sessions, ["ops"]);
     }
 
     #[test]
