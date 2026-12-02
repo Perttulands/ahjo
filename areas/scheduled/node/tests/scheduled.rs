@@ -98,7 +98,11 @@ async fn schedules_a_prompt_sends_it_now_and_manages_it() {
             json!({ "name": "x", "prompt": "y", "sessions": ["alpha"], "every": 5, "cron": "* * * * *" }),
         )
         .await;
-    assert!(both.unwrap_err().message.contains("not both"));
+    assert!(
+        both.unwrap_err()
+            .message
+            .contains("one of every, cron or at")
+    );
     node.stop().await;
 }
 

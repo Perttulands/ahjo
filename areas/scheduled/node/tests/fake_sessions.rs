@@ -144,7 +144,8 @@ async fn scheduled_create_help_and_argument_validation_come_from_the_request_typ
         ("<sessions>", "Session names"),
         ("--every", "Fire every this many minutes."),
         ("--cron", "Five cron fields"),
-        ("--timezone", "IANA zone for cron."),
+        ("--timezone", "IANA zone for cron and at."),
+        ("--at", "Send once, at this time"),
         ("--paused", "Start paused."),
     ] {
         assert!(

@@ -472,6 +472,9 @@ impl Scheduled {
             "" => created_by.clone(),
             u => u.to_string(),
         };
+        if !r.paused {
+            not_passed(&r.schedule, now)?;
+        }
         let mut prompt = ScheduledPrompt {
             // `tsk_` stays from before these were scheduled prompts: an id
             // is opaque and names the prompt's file, so it never changes.
@@ -507,6 +510,7 @@ impl Scheduled {
         let mut prompt = self.get_prompt(id)?;
         let now = self.now();
         let targets_changed = r.targets.is_some();
+        let schedule_changed = r.schedule.is_some();
         if let Some(name) = r.name {
             prompt.name = name.trim().to_string();
         }
@@ -527,6 +531,9 @@ impl Scheduled {
         }
         if !r.updated_by.is_empty() {
             prompt.updated_by = r.updated_by.trim().to_string();
+        }
+        if schedule_changed && prompt.live() {
+            not_passed(&prompt.schedule, now)?;
         }
         prompt.updated_at = now;
         prompt.sending = None;
@@ -1079,12 +1086,24 @@ fn unreadable(id: String, e: &anyhow::Error) -> ScheduledPrompt {
     }
 }
 
+/// A once whose time has passed has no next send, and that is no fault: it
+/// has sent, or was sent when the node came back.
 fn recompute(prompt: &mut ScheduledPrompt, now: Timestamp) -> Result<(), Invalid> {
-    prompt.next_send = if prompt.enabled && !prompt.paused {
-        Some(schedule::next_send(&prompt.schedule, now)?)
-    } else {
-        None
-    };
+    prompt.next_send =
+        if !prompt.enabled || prompt.paused || schedule::passed(&prompt.schedule, now) {
+            None
+        } else {
+            Some(schedule::next_send(&prompt.schedule, now)?)
+        };
+    Ok(())
+}
+
+/// A live prompt is given a once's time still to come; a paused one (a
+/// copy of a once that has sent) may keep a passed one.
+fn not_passed(s: &Schedule, now: Timestamp) -> Result<(), Invalid> {
+    if schedule::passed(s, now) {
+        return Err(Invalid::new("the time to send once has passed"));
+    }
     Ok(())
 }
 

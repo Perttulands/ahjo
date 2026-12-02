@@ -62,7 +62,7 @@ impl Target {
     }
 }
 
-/// An interval or cron trigger, CHROTE's schema.
+/// An interval, cron or once trigger: CHROTE's schema, and `once`, Ahjo's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
@@ -78,6 +78,9 @@ pub struct Schedule {
     /// may have it instead of `every_minutes`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub duration: String,
+    /// When a `once` schedule sends, its one time. Not CHROTE's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
 }
 
 fn is_zero(n: &i64) -> bool {

@@ -1,6 +1,6 @@
-//! When a prompt fires: an interval, or five cron fields read in an IANA time
+//! When a prompt fires: an interval, five cron fields read in an IANA time
 //! zone, as CHROTE's `schedule.go` reads them (both day fields must match;
-//! 7 is Sunday too). The node keeps each prompt's next send by it, and the app
+//! 7 is Sunday too), or once, at one time (Ahjo's own). The node keeps each prompt's next send by it, and the app
 //! lays out the coming week by it, so both read a schedule the same way.
 
 use jiff::tz::TimeZone;
@@ -45,14 +45,28 @@ pub fn normalize(mut s: Schedule) -> Result<Schedule, Invalid> {
             zone(&s.timezone)?;
             Cron::parse(&s.expression)?;
         }
-        _ => return Err(Invalid::new("schedule type must be interval or cron")),
+        "once" => {
+            if s.at.is_none() {
+                return Err(Invalid::new("a once schedule needs its time, at"));
+            }
+            zone(&s.timezone)?;
+        }
+        _ => return Err(Invalid::new("schedule type must be interval, cron or once")),
     }
     Ok(s)
 }
 
-/// The next firing strictly after `after`.
+/// The next firing strictly after `after`. A once whose time is not after
+/// `after` has none: [`Invalid`] says it has passed ([`passed`]).
 pub fn next_send(s: &Schedule, after: Timestamp) -> Result<Timestamp, Invalid> {
     let s = normalize(s.clone())?;
+    if let Some(at) = once(&s) {
+        return if at > after {
+            Ok(at)
+        } else {
+            Err(Invalid::new(PASSED))
+        };
+    }
     if s.kind == "interval" {
         return after
             .checked_add(interval(&s)?)
@@ -82,6 +96,12 @@ pub fn sends_between(
     let Ok(s) = normalize(s.clone()) else {
         return (out, false);
     };
+    if let Some(at) = once(&s) {
+        if from <= at && at < until && most > 0 {
+            out.push(at);
+        }
+        return (out, false);
+    }
     let mut at = match first {
         Some(at) if at >= from => Some(at),
         _ => from
@@ -113,6 +133,22 @@ pub fn sends_between(
         at = cron.next(&tz, t, until);
     }
     (out, false)
+}
+
+/// Why a once whose time has come has no next send.
+pub const PASSED: &str = "it sends once, and its time has passed";
+
+/// A once schedule's one time.
+pub fn once(s: &Schedule) -> Option<Timestamp> {
+    (s.kind.trim().eq_ignore_ascii_case("once"))
+        .then_some(s.at)
+        .flatten()
+}
+
+/// Whether a schedule sends once and its time is not after `now`: it will
+/// never send on its own again.
+pub fn passed(s: &Schedule, now: Timestamp) -> bool {
+    once(s).is_some_and(|at| at <= now)
 }
 
 /// An interval schedule's length.
@@ -329,7 +365,52 @@ mod tests {
             timezone: "UTC".into(),
             every_minutes: every,
             duration: String::new(),
+            at: None,
         }
+    }
+
+    fn once_at(when: &str) -> Schedule {
+        Schedule {
+            kind: "once".into(),
+            timezone: "Europe/Helsinki".into(),
+            at: Some(at(when)),
+            ..Schedule::default()
+        }
+    }
+
+    /// A once sends at its time and never after it; in a window it is one
+    /// send, or none outside the window.
+    #[test]
+    fn a_once_sends_one_time() {
+        let s = once_at("2026-12-04T07:00:00Z");
+        assert_eq!(
+            next_send(&s, at("2026-12-03T00:00:00Z")),
+            Ok(at("2026-12-04T07:00:00Z"))
+        );
+        assert_eq!(
+            next_send(&s, at("2026-12-04T07:00:00Z")),
+            Err(Invalid::new(PASSED))
+        );
+        assert!(passed(&s, at("2026-12-04T07:00:00Z")));
+        assert!(!passed(&s, at("2026-12-04T06:59:59Z")));
+        let week = |from, until| sends_between(&s, None, at(from), at(until), 10).0;
+        assert_eq!(
+            week("2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z"),
+            vec![at("2026-12-04T07:00:00Z")]
+        );
+        assert!(week("2026-12-05T00:00:00Z", "2026-12-12T00:00:00Z").is_empty());
+    }
+
+    #[test]
+    fn a_once_needs_its_time() {
+        let s = Schedule {
+            kind: "once".into(),
+            ..Schedule::default()
+        };
+        assert_eq!(
+            normalize(s),
+            Err(Invalid::new("a once schedule needs its time, at"))
+        );
     }
 
     /// CHROTE's TestNextRunComputesIntervalAndCron.

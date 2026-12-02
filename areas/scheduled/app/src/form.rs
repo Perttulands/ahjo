@@ -567,10 +567,13 @@ impl PromptForm {
             n => n.to_string(),
         };
         let sessions: Vec<String> = self.targets.iter().map(Target::label).collect();
-        let (every, cron, timezone) = match self.schedule_to_save() {
-            None => (None, None, None),
-            Some(s) if s.kind == "cron" => (None, Some(s.expression), Some(s.timezone)),
-            Some(s) => (Some(s.every_minutes), None, Some(s.timezone)),
+        let (every, cron, at, timezone) = match self.schedule_to_save() {
+            None => (None, None, None, None),
+            Some(s) if s.kind == "cron" => (None, Some(s.expression), None, Some(s.timezone)),
+            Some(s) if s.kind == "once" => {
+                (None, None, s.at.map(|at| at.to_string()), Some(s.timezone))
+            }
+            Some(s) => (Some(s.every_minutes), None, None, Some(s.timezone)),
         };
         let by = Some(USER.to_string());
         let edit = |id: &str| ScheduledEdit {
@@ -580,6 +583,7 @@ impl PromptForm {
             sessions: Some(sessions.clone()),
             every,
             cron: cron.clone(),
+            at: at.clone(),
             timezone: timezone.clone(),
             by: by.clone(),
         };
@@ -600,6 +604,7 @@ impl PromptForm {
                 sessions,
                 every,
                 cron,
+                at,
                 timezone,
                 paused: None,
                 by,

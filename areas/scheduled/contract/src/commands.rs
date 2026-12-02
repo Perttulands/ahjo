@@ -23,9 +23,10 @@ pub struct ScheduledShow {
     pub id: String,
 }
 
-/// Schedule a prompt into sessions, every N minutes or on a cron.
+/// Schedule a prompt into sessions, every N minutes, on a cron or once.
 ///
 /// Example: ahjo scheduled create nudge 'Check the build' ops build --every 60
+/// Example: ahjo scheduled create review 'Review the night' ops --at 2026-12-04T09:00 --timezone Europe/Helsinki
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduledCreate {
@@ -40,7 +41,9 @@ pub struct ScheduledCreate {
     pub every: Option<i64>,
     /// Five cron fields, instead of every.
     pub cron: Option<String>,
-    /// IANA zone for cron. Defaults to the node's zone.
+    /// Send once, at this time instead of every or cron: 2026-12-04T09:00 in the timezone, or an instant with its offset.
+    pub at: Option<String>,
+    /// IANA zone for cron and at. Defaults to the node's zone.
     pub timezone: Option<String>,
     /// Start paused. Defaults to false.
     pub paused: Option<bool>,
@@ -65,7 +68,9 @@ pub struct ScheduledEdit {
     pub every: Option<i64>,
     /// Five cron fields, instead of every.
     pub cron: Option<String>,
-    /// IANA zone for cron. Defaults to the node's zone.
+    /// Send once, at this time instead of every or cron: 2026-12-04T09:00 in the timezone, or an instant with its offset.
+    pub at: Option<String>,
+    /// IANA zone for cron and at. Defaults to the node's zone.
     pub timezone: Option<String>,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,

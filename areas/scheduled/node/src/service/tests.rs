@@ -859,7 +859,7 @@ async fn invalid_prompts_are_refused_and_send_nothing() {
         (
             json!({"prompt": "hello", "sessions": ["alice/ops"]}),
             BAD_REQUEST,
-            "every or cron",
+            "every, cron or at",
         ),
         (
             json!({"prompt": "hello", "sessions": ["alice/missing"], "every": 15}),
@@ -979,4 +979,109 @@ async fn a_copy_of_a_disabled_prompt_stays_off_and_actors_are_agents() {
         "{}",
         refused.message
     );
+}
+
+/// A once is sent at its time and never again; afterwards it keeps its send
+/// and has no next one, Resume and an edit that keeps the time leave it so,
+/// and an edit to a new time schedules it again. A time already passed is
+/// refused.
+#[tokio::test]
+async fn a_once_sends_one_time_and_stays_with_its_send() {
+    let dir = scratch("once");
+    let now = Arc::new(Mutex::new(at(T0)));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
+    let a = commands_on(s.clone(), fake.clone(), dir.clone());
+    let created = a
+        .ok(
+            "scheduled_create",
+            json!({"name": "review", "prompt": "Review the night", "sessions": ["alice/ops"],
+                "at": "2026-06-27T18:30", "timezone": "Europe/Helsinki"}),
+        )
+        .await;
+    let id = created["scheduled_prompt"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        created["scheduled_prompt"]["next_send"],
+        "2026-06-27T15:30:00Z"
+    );
+
+    *now.lock().unwrap() = at("2026-06-27T15:30:00Z");
+    assert_eq!(s.send_due().await.unwrap().len(), 1);
+    *now.lock().unwrap() = at("2026-07-04T15:30:00Z");
+    assert!(s.send_due().await.unwrap().is_empty(), "sends one time");
+    assert_eq!(fake.sends(), 1);
+
+    let file: ScheduledPrompt =
+        serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
+    assert_eq!(file.next_send, None);
+    assert_eq!(file.recent_sends.len(), 1);
+
+    a.ok("scheduled_pause", json!({"id": id})).await;
+    let resumed = a.ok("scheduled_resume", json!({"id": id})).await;
+    assert!(resumed["scheduled_prompt"].get("next_send").is_none());
+    let renamed = a
+        .ok("scheduled_edit", json!({"id": id, "name": "night review"}))
+        .await;
+    assert!(renamed["scheduled_prompt"].get("next_send").is_none());
+
+    let past = a
+        .call(
+            "scheduled_edit",
+            json!({"id": id, "at": "2026-07-01T09:00:00Z"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(past.code, BAD_REQUEST, "{past}");
+    let again = a
+        .ok(
+            "scheduled_edit",
+            json!({"id": id, "at": "2026-07-05T09:00:00Z"}),
+        )
+        .await;
+    assert_eq!(
+        again["scheduled_prompt"]["next_send"],
+        "2026-07-05T09:00:00Z"
+    );
+
+    // A copy of a once that has sent is kept, paused, with its time.
+    *now.lock().unwrap() = at("2026-07-06T00:00:00Z");
+    let copy = a.ok("scheduled_copy", json!({"id": id})).await;
+    assert_eq!(copy["scheduled_prompt"]["paused"], true);
+    assert_eq!(
+        copy["scheduled_prompt"]["schedule"]["at"],
+        "2026-07-05T09:00:00Z"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A local time the clock skips or shows twice is not one instant, so a
+/// once named by it is refused; with its offset it is taken.
+#[tokio::test]
+async fn a_once_at_a_clock_change_needs_its_offset() {
+    let a = api("once-dst", &["ops"]);
+    let create = |at: &str| {
+        json!({"name": "n", "prompt": "p", "sessions": ["alice/ops"], "at": at,
+            "timezone": "Europe/Helsinki"})
+    };
+    for (skipped_or_twice, why) in [
+        ("2027-03-28T03:30", "skipped"),
+        ("2026-10-25T03:30", "twice"),
+    ] {
+        let refused = a
+            .call("scheduled_create", create(skipped_or_twice))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, BAD_REQUEST, "{why}: {refused}");
+    }
+    let later = a
+        .ok("scheduled_create", create("2026-10-25T03:30+02:00"))
+        .await;
+    assert_eq!(
+        later["scheduled_prompt"]["next_send"],
+        "2026-10-25T01:30:00Z"
+    );
+    let _ = std::fs::remove_dir_all(&a.dir);
 }

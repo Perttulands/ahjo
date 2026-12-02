@@ -131,6 +131,11 @@ The words and what they mean are in `GLOSSARY.md`.
   it does not know, so a build from before it cannot read a layout placed
   by hand since, and answers an error for that board's layout. That rollback
   case is accepted.
+- A scheduled prompt's schedule may be `once`, with its time in `at`
+  (ahjo-kbym.1), an added optional field. A schedule refuses fields it does
+  not know, so a build from before it reads such a prompt's file as
+  unreadable and holds the prompt: nothing is sent and nothing is lost
+  until the newer build is back. That rollback case is accepted.
 
 These code names stand for screen words:
 

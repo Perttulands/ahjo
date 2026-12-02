@@ -17,6 +17,7 @@ use ahjo_scheduled_contract::{
     valid_actor,
 };
 use axum::http::StatusCode;
+use jiff::Timestamp;
 use schemars::JsonSchema;
 
 use crate::service::{Create, Patch, Scheduled};
@@ -201,8 +202,8 @@ async fn create(ctx: Arc<Ctx>, args: ScheduledCreate) -> Result<ScheduledPromptR
         name: args.name,
         prompt: args.prompt,
         targets: targets(args.sessions),
-        schedule: schedule(args.every, args.cron, args.timezone)?
-            .ok_or_else(|| Error::new(BAD_REQUEST, "every or cron is required"))?,
+        schedule: schedule(args.every, args.cron, args.at, args.timezone)?
+            .ok_or_else(|| Error::new(BAD_REQUEST, "every, cron or at is required"))?,
         enabled: Some(true),
         paused: args.paused.unwrap_or_default(),
         created_by: by.clone(),
@@ -221,7 +222,7 @@ async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResul
         name: args.name,
         prompt: args.prompt,
         targets: args.sessions.map(targets),
-        schedule: schedule(args.every, args.cron, args.timezone)?,
+        schedule: schedule(args.every, args.cron, args.at, args.timezone)?,
         updated_by: actor(args.by)?,
         ..Default::default()
     };
@@ -268,23 +269,60 @@ fn targets(sessions: Vec<String>) -> Vec<Target> {
 fn schedule(
     every: Option<i64>,
     cron: Option<String>,
+    at: Option<String>,
     timezone: Option<String>,
 ) -> Result<Option<Schedule>, Error> {
     let timezone = timezone.unwrap_or_default();
-    Ok(match (every, cron) {
-        (Some(_), Some(_)) => return Err(Error::new(BAD_REQUEST, "give every or cron, not both")),
-        (Some(every_minutes), None) => Some(Schedule {
+    Ok(match (every, cron, at) {
+        (None, None, None) => None,
+        (Some(every_minutes), None, None) => Some(Schedule {
             kind: "interval".into(),
             every_minutes,
             timezone,
             ..Default::default()
         }),
-        (None, Some(expression)) => Some(Schedule {
+        (None, Some(expression), None) => Some(Schedule {
             kind: "cron".into(),
             expression,
             timezone,
             ..Default::default()
         }),
-        (None, None) => None,
+        (None, None, Some(at)) => Some(Schedule {
+            kind: "once".into(),
+            at: Some(instant(&at, &timezone)?),
+            timezone,
+            ..Default::default()
+        }),
+        _ => return Err(Error::new(BAD_REQUEST, "give one of every, cron or at")),
     })
+}
+
+/// A once's time: an instant with its offset, or a date and time read in
+/// the schedule's zone.
+fn instant(at: &str, timezone: &str) -> Result<Timestamp, Error> {
+    let at = at.trim();
+    if let Ok(instant) = at.parse::<Timestamp>() {
+        return Ok(instant);
+    }
+    let bad = || {
+        Error::new(
+            BAD_REQUEST,
+            format!("at {at:?} is not a time such as 2026-12-04T09:00"),
+        )
+    };
+    let civil: jiff::civil::DateTime = at.parse().map_err(|_| bad())?;
+    let zone = ahjo_scheduled_contract::schedule::zone(timezone)
+        .map_err(|e| Error::new(BAD_REQUEST, e.to_string()))?;
+    // A time the clock skips, or shows twice, as summer time begins or
+    // ends, is not one instant: the caller names it with its offset.
+    zone.to_ambiguous_timestamp(civil)
+        .unambiguous()
+        .map_err(|_| {
+            Error::new(
+                BAD_REQUEST,
+                format!(
+                    "at {at:?} is skipped or comes twice in {timezone:?} as the clock changes; give it with its offset"
+                ),
+            )
+        })
 }
