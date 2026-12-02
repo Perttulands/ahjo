@@ -750,19 +750,12 @@ impl DeskApp {
         cx.notify();
     }
 
-    pub fn step_ask(&mut self, by: i64, cx: &mut Context<Self>) {
+    pub fn step_ask(&mut self, by: isize, cx: &mut Context<Self>) {
+        use ahjo_app_kit::widgets::cursor;
         let queue = self.listed();
-        if queue.is_empty() {
-            return;
+        if let Some(to) = cursor::step(&queue, self.current.as_ref(), cursor::Step::By(by)) {
+            self.open(Some(to), cx);
         }
-        let at = self
-            .current
-            .as_ref()
-            .and_then(|k| queue.iter().position(|q| q == k))
-            .map(|i| i as i64)
-            .unwrap_or(-1);
-        let to = (at + by).clamp(0, queue.len() as i64 - 1) as usize;
-        self.open(Some(queue[to].clone()), cx);
     }
 
     // ---- What the surface shows ----

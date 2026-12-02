@@ -3,6 +3,7 @@
 //! the note.
 
 use super::*;
+use ahjo_app_kit::widgets::cursor;
 
 // ---- Overlays over the sky.
 
@@ -645,8 +646,14 @@ impl BrainApp {
         let rows = self.inbox_rows();
         let n = rows.len();
         match key {
-            "down" if n > 0 => self.inbox = self.inbox.map(|i| (i + 1) % n),
-            "up" if n > 0 => self.inbox = self.inbox.map(|i| (i + n - 1) % n),
+            // The list is open while it has a row stood on.
+            key @ ("down" | "up" | "home" | "end") if self.inbox.is_some() => {
+                let order: Vec<usize> = (0..n).collect();
+                let step = cursor::Step::of_key(key, 1).expect("a cursor key");
+                if let Some(to) = cursor::step(&order, self.inbox.as_ref(), step) {
+                    self.inbox = Some(to);
+                }
+            }
             "enter" => {
                 if let Some(row) = self.inbox.and_then(|i| rows.get(i).cloned()) {
                     self.pick_inbox(row, window, cx);

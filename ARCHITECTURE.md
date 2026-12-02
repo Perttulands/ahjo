@@ -600,7 +600,7 @@ means `widgets::pane`.
 | Side section | a page's part of the shell's left column, shown on the pages its `SideOn` names | `Host::lend_side` |
 | Grip | an edge dragged to size what it edges. A double click puts the first width back | `kit::grip` |
 | Scroll area | content that scrolls down, across, or both (a picture, a board) | `pane::scroll`, `pane::scroll_x`, `pane::scroll_both` |
-| List cursor | the keyboard cursor of a page's list: arrows, Page Up and Down, Home and End, stopping at the ends. A menu or a popup's picker keeps the menu's | `widgets::cursor::step`, `cursor::Step` |
+| List cursor | the keyboard cursor of a list: arrows, Page Up and Down (`cursor::page_rows` of its height), Home and End, stopping at the ends. A menu or an editor's completion keeps the menu's, which wraps | `widgets::cursor::step`, `cursor::Step`, `cursor::page_rows` |
 | Long list | a scrolling list of rows of equal height, rendered as they come into view | `pane::long_list` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
 | Text field | any typed text, one line or a wrapping note, with undo | `widgets::field::TextField` (`widgets::undo`) |

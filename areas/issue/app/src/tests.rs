@@ -143,6 +143,16 @@ fn the_keys_walk_the_tree_and_slash_searches_every_store(cx: &mut TestAppContext
     );
     cx.simulate_keystrokes("k up");
     assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi"));
+    // End and Home go to the ends; a page down from the top goes no
+    // further than the last row.
+    cx.simulate_keystrokes("end");
+    assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi.2"));
+    cx.simulate_keystrokes("home");
+    assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi"));
+    cx.simulate_keystrokes("pagedown");
+    assert_ne!(shown(&work, cx).as_deref(), Some("library-zvi"));
+    cx.simulate_keystrokes("pageup");
+    assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi"));
 
     // `/` puts the keys in the search; it answers as it is typed, this
     // project's first, finished work too.

@@ -558,8 +558,8 @@ impl FilesPage {
 
     /// Rows a page of the list holds.
     pub(crate) fn list_page(&self) -> usize {
-        let h = f32::from(self.list_scroll.0.borrow().base_handle.bounds().size.height);
-        ((h / ahjo_app_kit::theme::size::ROW).floor() as usize).max(2) - 1
+        let height = self.list_scroll.0.borrow().base_handle.bounds().size.height;
+        ahjo_app_kit::widgets::cursor::page_rows(height)
     }
 
     pub(crate) fn typing_ahead(&self) -> bool {

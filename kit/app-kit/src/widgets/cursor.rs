@@ -32,6 +32,12 @@ impl Step {
     }
 }
 
+/// How many rows Page Up and Page Down move in a list `height` tall: one
+/// fewer than fit, so the row last in view stays in view, and at least one.
+pub fn page_rows(height: gpui::Pixels) -> usize {
+    ((f32::from(height) / crate::theme::size::ROW).floor() as usize).max(2) - 1
+}
+
 /// The row of `order` that `step` from `at` chooses; `None` when the list
 /// is empty. An `at` no longer in the list counts as nothing chosen.
 pub fn step<T: Clone + PartialEq>(order: &[T], at: Option<&T>, step: Step) -> Option<T> {

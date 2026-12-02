@@ -438,7 +438,10 @@ impl ScheduledPage {
                     cx.stop_propagation();
                     return;
                 }
-                key => match cursor::Step::of_key(key, 1) {
+                key => match cursor::Step::of_key(
+                    key,
+                    cursor::page_rows(self.scroll.bounds().size.height),
+                ) {
                     Some(step) => step,
                     None => return,
                 },

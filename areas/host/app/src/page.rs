@@ -305,7 +305,10 @@ impl HostPage {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        if let Some(step) = cursor::Step::of_key(&event.keystroke.key, 1) {
+        if let Some(step) = cursor::Step::of_key(
+            &event.keystroke.key,
+            cursor::page_rows(self.list_scroll.bounds().size.height),
+        ) {
             let order = self.order(cx);
             let at = self.chosen(cx);
             if let Some(to) = cursor::step(&order, at.as_ref(), step) {

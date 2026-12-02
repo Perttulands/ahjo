@@ -1184,6 +1184,18 @@ impl Issue {
                 self.step(Step::By(1), cx);
                 true
             }
+            key @ ("pageup" | "pagedown" | "home" | "end") => {
+                // Whichever of the two lists is drawn has a height.
+                let rows = self.rows_scroll.0.borrow().base_handle.bounds().size.height;
+                let height = self.list_scroll.bounds().size.height.max(rows);
+                match Step::of_key(key, cursor::page_rows(height)) {
+                    Some(step) => {
+                        self.step(step, cx);
+                        true
+                    }
+                    None => false,
+                }
+            }
             "escape" if !self.query.is_empty() => {
                 self.clear_search(cx);
                 true
