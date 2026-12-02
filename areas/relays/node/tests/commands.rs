@@ -44,6 +44,15 @@ const EXPECTED: &[&str] = &[
     "run_delete",
 ];
 
+/// The relay's revision as it is now, for an edit.
+async fn rev(node: &Node, relay: &str) -> i64 {
+    node.call("relay_show", json!({"relay":relay,"full":true}))
+        .await
+        .unwrap()["relay"]["rev"]
+        .as_i64()
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_updates_step_environment_and_home_clears_it() {
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
@@ -62,7 +71,9 @@ async fn cli_updates_step_environment_and_home_clears_it() {
         let args = vec![
             "edit".into(),
             "hello".into(),
-            "--change".into(),
+            "--rev".into(),
+            rev(&node, "hello").await.to_string(),
+            "--changes".into(),
             change.to_string(),
             "--node".into(),
             format!("{}/", node.url()),
@@ -84,14 +95,12 @@ async fn cli_updates_step_environment_and_home_clears_it() {
     let error = node
         .call(
             "relay_edit",
-            json!({"relay":"hello","change":{
-                "update_step":{"id":"fmn_work","device":"remote/linux"}
-            }}),
+            json!({"relay":"hello","rev":rev(&node, "hello").await,"changes":[{"update_step":{"id":"fmn_work","device":"remote/linux"}}]}),
         )
         .await
         .unwrap_err();
     assert_eq!(error.code, "invalid_argument");
-    assert!(error.message.contains("unknown field device"), "{error}");
+    assert!(error.message.contains("unknown field `device`"), "{error}");
     node.stop().await;
 }
 
@@ -287,7 +296,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
     assert_eq!(apply["contentMediaType"], "application/toml");
     assert_eq!(apply["x-ahjo-cli-file"], true);
     let document = &apply["contentSchema"];
-    let change = &command_schema("relay_edit")["properties"]["change"];
+    let change = &command_schema("relay_edit")["properties"]["changes"];
     let vocabulary: &[(&str, &[&str])] = &[
         ("formation", &["", "solo", "peer", "orchestrated"]),
         ("kinds", &["code", "judge", "user"]),
@@ -413,18 +422,23 @@ async fn relay_edit_rejects_an_unknown_agent_and_uses_work_in_both_brief_operati
         "role": "planner", "harness": "claude-code", "effort": "high"
     }});
     let error = node
-        .call("relay_edit", json!({"relay":"pair","change":change}))
+        .call(
+            "relay_edit",
+            json!({"relay":"pair","rev":rev(&node, "pair").await,"changes":[change]}),
+        )
         .await
         .unwrap_err();
     assert_eq!(error.code, "invalid_argument");
     assert_eq!(
         error.message,
-        "staff_seat: unknown field role; accepted fields: step_id, seat_id, agent, harness, model, effort; accepted fields: relay, change, rev, etag",
+        "change at index 0: unknown field `role`, expected one of `step_id`, `seat_id`, `agent`, `harness`, `model`, `effort`; accepted fields: relay, rev, changes, updated_by, etag",
     );
     let args = vec![
         "edit".into(),
         "pair".into(),
-        "--change".into(),
+        "--rev".into(),
+        rev(&node, "pair").await.to_string(),
+        "--changes".into(),
         change.to_string(),
         "--node".into(),
         format!("{}/", node.url()),
@@ -448,9 +462,12 @@ async fn relay_edit_rejects_an_unknown_agent_and_uses_work_in_both_brief_operati
             "ahjo-3",
         ),
     ] {
-        node.call("relay_edit", json!({"relay":"pair","change":change}))
-            .await
-            .unwrap();
+        node.call(
+            "relay_edit",
+            json!({"relay":"pair","rev":rev(&node, "pair").await,"changes":[change]}),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             inspect().await.unwrap()["relay"]["step"][0]["brief"]["issue"],
             work
@@ -461,7 +478,10 @@ async fn relay_edit_rejects_an_unknown_agent_and_uses_work_in_both_brief_operati
         json!({"edit_step":{"id":id,"title":step["title"],"brief":{"bead_id":"ahjo-2"}}}),
     ] {
         let error = node
-            .call("relay_edit", json!({"relay":"pair","change":change}))
+            .call(
+                "relay_edit",
+                json!({"relay":"pair","rev":rev(&node, "pair").await,"changes":[change]}),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, "invalid_argument");
@@ -528,7 +548,7 @@ async fn author_and_run_with_tools() {
     let edited = node
         .call(
             "relay_edit",
-            json!({"relay":"demo","change":{"create_input_card":{"title":"Start","goal":"Work"}}}),
+            json!({"relay":"demo","rev":rev(&node, "demo").await,"changes":[{"create_input_card":{"title":"Start","goal":"Work"}}]}),
         )
         .await
         .unwrap();
@@ -1006,7 +1026,7 @@ async fn cli_lists_and_removes_deleted_relay_archives() {
     .unwrap();
     node.call(
         "relay_edit",
-        json!({"relay":"archived","change":{"create_input_card":{"title":"Start","goal":"Work"}}}),
+        json!({"relay":"archived","rev":rev(&node, "archived").await,"changes":[{"create_input_card":{"title":"Start","goal":"Work"}}]}),
     )
     .await
     .unwrap();
@@ -1450,18 +1470,16 @@ async fn relay_edit_batches_commit_once_or_leave_the_relay_and_layout_untouched(
         (
             json!({"create_end":{"outcome":"invalid"}}),
             "invalid_argument",
-            "create_end: unknown variant `invalid`, expected one of ``, `done`, `rejected`",
+            "unknown variant `invalid`, expected one of ``, `done`, `rejected`",
         ),
         (
             json!({"create_end":{"unexpected":null}}),
             "invalid_argument",
-            "create_end: unknown field unexpected; accepted fields: title, outcome, x, y",
+            "unknown field `unexpected`, expected one of `title`, `outcome`, `x`, `y`",
         ),
     ] {
         let error = node
-            .call("relay_edit", json!({"relay":"batch","change":{
-                "rev":rev, "changes":[{"create_step":{"title":"Work","x":10,"y":20}}, second, {"title":"New"}]
-            }}))
+            .call("relay_edit", json!({"relay":"batch","rev":rev,"changes":[{"create_step":{"title":"Work","x":10,"y":20}}, second, {"title":"New"}]}))
             .await
             .unwrap_err();
         assert_eq!(error.code, code);
@@ -1469,7 +1487,7 @@ async fn relay_edit_batches_commit_once_or_leave_the_relay_and_layout_untouched(
         if code == "invalid_argument" {
             assert_eq!(
                 error.message,
-                format!("{message}; accepted fields: relay, change, rev, etag")
+                format!("{message}; accepted fields: relay, rev, changes, updated_by, etag")
             );
         } else {
             assert_eq!(error.message, message);
@@ -1478,16 +1496,18 @@ async fn relay_edit_batches_commit_once_or_leave_the_relay_and_layout_untouched(
         assert_eq!(layout().await.unwrap(), before_layout);
     }
 
-    let change = json!({"rev":rev,"changes":[
+    let changes = json!([
         {"create_step":{"title":"Work","x":10,"y":20}},
         {"create_end":{"title":"Done","x":100,"y":200}},
         {"title":"New"}
-    ]});
+    ]);
     let args = [
         "edit".into(),
         "batch".into(),
-        "--change".into(),
-        change.to_string(),
+        "--rev".into(),
+        rev.to_string(),
+        "--changes".into(),
+        changes.to_string(),
         "--node".into(),
         format!("{}/", node.url()),
         "--json".into(),
@@ -1520,7 +1540,10 @@ async fn relay_edit_batches_commit_once_or_leave_the_relay_and_layout_untouched(
         );
     }
     let stale = node
-        .call("relay_edit", json!({"relay":"batch","change":change}))
+        .call(
+            "relay_edit",
+            json!({"relay":"batch","rev":rev,"changes":changes}),
+        )
         .await
         .unwrap_err();
     assert_eq!(stale.code, "conflict");
@@ -1542,9 +1565,9 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
 
     node.call(
         "relay_edit",
-        json!({"relay":"seat-demo","change":{"staff_seat":{
+        json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"staff_seat":{
             "step_id":"fmn_write", "seat_id":"seat_write", "agent":"builder"
-        }}}),
+        }}]}),
     )
     .await
     .unwrap();
@@ -1558,7 +1581,10 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
         json!({"staff_seat":{"step_id":"fmn_write","seat_id":"seat_write","agent_id":"builder"}}),
     ] {
         let error = node
-            .call("relay_edit", json!({"relay":"seat-demo","change":change}))
+            .call(
+                "relay_edit",
+                json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[change]}),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, "invalid_argument");
@@ -1607,17 +1633,17 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
 
     node.call(
         "relay_edit",
-        json!({"relay":"seat-demo","change":{"staff_seat":{
+        json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"staff_seat":{
             "step_id":"fmn_write", "seat_id":"seat_write", "agent":"builder",
             "harness":"openai-codex", "effort":"ultra"
-        }}}),
+        }}]}),
     )
     .await
     .unwrap();
     let error = node
         .call(
             "relay_edit",
-            json!({"relay":"seat-demo","change":{"update_step":{"id":"fmn_write","fresh":true}}}),
+            json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"update_step":{"id":"fmn_write","fresh":true}}]}),
         )
         .await
         .unwrap_err();

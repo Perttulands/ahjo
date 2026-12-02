@@ -106,7 +106,7 @@ fn opens_a_fixture_relay_on_the_canvas(cx: &mut TestAppContext) {
     rt.block_on(async {
         let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
         let doc = common::call(&client, "relay_show", serde_json::json!({"relay":"hello","full":true})).await.unwrap();
-        common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "change":json!({"expected_rev":doc["relay"]["rev"], "title":"Changed elsewhere"})}))
+        common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "rev":doc["relay"]["rev"], "changes":[{"title":"Changed elsewhere"}]}))
         .await
         .unwrap();
     });
@@ -157,10 +157,19 @@ fn cli_authored_graph_and_layout_open_on_the_canvas(cx: &mut TestAppContext) {
         serde_json::from_slice(&output).unwrap()
     }
     async fn edit(url: &str, change: serde_json::Value) -> serde_json::Value {
+        let shown = cli(url, "relay", &["show", "cli-board", "--full", "--json"]).await;
+        let rev = shown["relay"]["rev"].to_string();
         cli(
             url,
             "relay",
-            &["edit", "cli-board", "--change", &change.to_string()],
+            &[
+                "edit",
+                "cli-board",
+                "--rev",
+                &rev,
+                "--changes",
+                &change.to_string(),
+            ],
         )
         .await
     }

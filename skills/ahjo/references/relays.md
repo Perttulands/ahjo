@@ -29,7 +29,7 @@ Relay files use schema 7 and layout files use schema 4. Existing relay files are
 
 ### Individual changes
 
-Read `ahjo relay show <relay> --full --json` for card and port ids. Sketch a draft with `ahjo relay create <slug> --title '<title>' --steps 'Collect; Draft; Review' --about '<intent>'` (the intent becomes an annotation on the relay). Use `--example <name>` to copy a staffed, wired example from `ahjo relay list-examples`. For one change, run `ahjo relay edit <slug> --rev <rev> --change '{"title":"New title"}'`. Send several operations together as `{"rev":n,"changes":[...]}`. The edit help lists the operation keys and fields. Use export and apply for broader rewiring and staffing.
+Read `ahjo relay show <relay> --full --json` for card and port ids. Sketch a draft with `ahjo relay create <slug> --title '<title>' --steps 'Collect; Draft; Review' --about '<intent>'` (the intent becomes an annotation on the relay). Use `--example <name>` to copy a staffed, wired example from `ahjo relay list-examples`. Edit with the relay's `rev` from `relay show`: `ahjo relay edit <slug> --rev <rev> --changes '{"title":"New title"}'`. Several operations, given as `--changes` once each or once as a JSON list, are saved together as one revision. The edit help lists the operation keys and fields. Use export and apply for broader rewiring and staffing.
 
 `ahjo layout show <slug>` reads positions. `ahjo relay arrange <slug>` arranges the board after rewiring. `ahjo layout edit <slug> '{"cards":[{"id":"<card-id>","x":120,"y":80}]}'` moves a card.
 

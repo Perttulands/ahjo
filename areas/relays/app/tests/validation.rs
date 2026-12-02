@@ -5,7 +5,6 @@ use ahjo_node_kit::{Listing, NodeClient};
 use ahjo_testkit::app::{Served, Started, serve, until};
 use ahjo_testkit::{node::Node, sessions};
 use gpui::TestAppContext;
-use serde_json::json;
 
 const AREAS: &[Listing] = &[sessions::LISTING, ahjo_issue::LISTING, ahjo_relays::LISTING];
 fn start() -> Served<()> {
@@ -85,7 +84,7 @@ fn run_is_only_emphasized_for_a_current_runnable_relay(cx: &mut TestAppContext) 
     });
     rt.block_on(async {
         let doc = common::call(&client, "relay_show", serde_json::json!({"relay":"hello","full":true})).await.unwrap();
-        common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "change":json!({"expected_rev":doc["relay"]["rev"], "create_wire":{"from":"inp_hello:out","to":"fmn_work:port_in"}})})).await.unwrap();
+        common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "rev":doc["relay"]["rev"], "changes":[{"create_wire":{"from":"inp_hello:out","to":"fmn_work:port_in"}}]})).await.unwrap();
         let valid = common::call(&client, "relay_validate", serde_json::json!({"relay":"hello"})).await.unwrap();
         assert_eq!(valid["errors"].as_array().unwrap().len(), 0, "{valid}");
         assert!(!valid["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "relay_not_runnable"));

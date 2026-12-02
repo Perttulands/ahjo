@@ -111,18 +111,28 @@ y = 20
 
 #[test]
 fn patch_and_frames_round_trip() {
-    let patch: patch::UniquePatch = serde_json::from_value(
-        json!({"expected_rev":2,"create_gate":{"title":"Review","kinds":["user"]}}),
-    )
+    let edit: RelayEdit = serde_json::from_value(json!({
+        "relay": "draft",
+        "rev": 2,
+        "changes": [{"create_gate":{"title":"Review","kinds":["user"]}}],
+    }))
     .unwrap();
     assert!(matches!(
-        patch::decode_request(&patch.0).unwrap().changes,
-        patch::Changes::Single(change) if matches!(*change, RelayChange::CreateGate { .. })
+        edit.changes.0.as_slice(),
+        [RelayChange::CreateGate { .. }]
     ));
-    round::<patch::UniquePatch>(serde_json::to_value(patch).unwrap());
-    assert!(
-        serde_json::from_str::<patch::UniquePatch>(r#"{"title":"one","title":"two"}"#).is_err()
-    );
+    // The one revision is the edit's own; the old spellings are refused.
+    for old in [
+        json!({"relay":"draft","rev":2,"change":{"title":"New"}}),
+        json!({"relay":"draft","rev":2,"changes":[{"title":"New","expected_rev":2}]}),
+        json!({"relay":"draft","rev":2,"changes":[{"create_gate":{"title":"R","expected_rev":2}}]}),
+        json!({"relay":"draft","changes":[{"title":"New"}]}),
+    ] {
+        assert!(
+            serde_json::from_value::<RelayEdit>(old.clone()).is_err(),
+            "{old}"
+        );
+    }
     for value in [false, true] {
         assert_eq!(Watch::decode(&Watch(value).encode()), Some(Watch(value)));
     }

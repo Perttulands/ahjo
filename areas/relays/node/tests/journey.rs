@@ -82,10 +82,19 @@ async fn cli(node: &Node, noun: &str, args: &[&str]) -> Value {
     serde_json::from_slice(&output).unwrap()
 }
 async fn edit(node: &Node, change: Value) -> Value {
+    let shown = cli(node, "relay", &["show", "relay", "--full", "--json"]).await;
+    let rev = shown["relay"]["rev"].to_string();
     cli(
         node,
         "relay",
-        &["edit", "relay", "--change", &change.to_string()],
+        &[
+            "edit",
+            "relay",
+            "--rev",
+            &rev,
+            "--changes",
+            &change.to_string(),
+        ],
     )
     .await
 }

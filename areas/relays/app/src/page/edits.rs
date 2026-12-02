@@ -5,7 +5,7 @@ use super::*;
 use ahjo_relays_contract::{
     LimitUpdate,
     commands::{LayoutShown, RelayEdit, RelayEdited},
-    patch::{Changes, EditRequest},
+    patch::Changes,
 };
 use std::collections::VecDeque;
 
@@ -164,22 +164,12 @@ impl RelaysPage {
                         }
                     }
                 }
-                let edit = if patches.len() == 1 {
-                    board_edit(pending.slug.clone(), *patch.clone(), relay.rev, etag)
-                } else {
-                    RelayEdit {
-                        relay: pending.slug.clone(),
-                        change: EditRequest {
-                            rev: Some(relay.rev),
-                            updated_by: "user".into(),
-                            changes: Changes::Batch(
-                                patches.iter().map(|(patch, _)| (**patch).clone()).collect(),
-                            ),
-                        },
-                        rev: None,
-                        etag: Some(etag),
-                    }
-                };
+                let edit = board_edit(
+                    pending.slug.clone(),
+                    patches.iter().map(|(patch, _)| (**patch).clone()).collect(),
+                    relay.rev,
+                    etag,
+                );
                 let asked = self.host.call(node, edit, cx);
                 cx.background_executor().spawn(async move {
                     asked.await.map(|receipt| Receipt::Board(Box::new(receipt)))
@@ -440,15 +430,17 @@ fn accept_editor_operation(
     }
 }
 
-pub(super) fn board_edit(relay: String, patch: RelayChange, rev: i64, etag: String) -> RelayEdit {
+pub(super) fn board_edit(
+    relay: String,
+    changes: Vec<RelayChange>,
+    rev: i64,
+    etag: String,
+) -> RelayEdit {
     RelayEdit {
         relay,
-        change: EditRequest {
-            rev: None,
-            updated_by: "user".into(),
-            changes: Changes::Single(Box::new(patch)),
-        },
-        rev: Some(rev),
+        rev,
+        changes: Changes(changes),
+        updated_by: "user".into(),
         etag: Some(etag),
     }
 }
@@ -456,13 +448,18 @@ pub(super) fn board_edit(relay: String, patch: RelayChange, rev: i64, etag: Stri
 #[cfg(test)]
 pub(super) fn assert_board_edit_decodes(patch: RelayChange) {
     let expected = serde_json::to_value(&patch).unwrap();
-    let encoded =
-        serde_json::to_vec(&board_edit("draft".into(), patch, 7, "version".into())).unwrap();
+    let encoded = serde_json::to_vec(&board_edit(
+        "draft".into(),
+        vec![patch],
+        7,
+        "version".into(),
+    ))
+    .unwrap();
     let decoded: RelayEdit = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(decoded.rev, Some(7));
+    assert_eq!(decoded.rev, 7);
     assert_eq!(decoded.etag.as_deref(), Some("version"));
-    assert_eq!(decoded.change.updated_by, "user");
-    let Changes::Single(received) = decoded.change.changes else {
+    assert_eq!(decoded.updated_by, "user");
+    let [received] = decoded.changes.0.as_slice() else {
         panic!("expected one edit");
     };
     assert_eq!(serde_json::to_value(received).unwrap(), expected);

@@ -22,7 +22,7 @@ async fn relay_commands_on_a_node_with_fake_sessions() {
     assert_eq!(initial["relay"]["title"], "Example");
     let listed = node.call("relay_list", json!({})).await.unwrap();
     assert_eq!(listed["relays"][0]["slug"], "example");
-    let edited = node.call("relay_edit", json!({"relay":"example", "change":{"title":"Renamed"}, "rev":1, "etag":initial["etag"]})).await.unwrap();
+    let edited = node.call("relay_edit", json!({"relay":"example", "changes":[{"title":"Renamed"}], "rev":1, "etag":initial["etag"]})).await.unwrap();
     assert_eq!(edited["relay"]["title"], "Renamed");
     let wire = node
         .call("relay_show", json!({"relay":"example", "full":true}))

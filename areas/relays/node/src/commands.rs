@@ -9,7 +9,6 @@ use ahjo_relays_contract::{
     commands::*,
     document::CommentsDocument,
     document_commands::{AppliedRelay, ApplyRelay, ExportRelay, ExportedRelay},
-    patch,
 };
 use schemars::JsonSchema;
 use serde_json::{Value, json};
@@ -328,29 +327,27 @@ fn edit(m: &Relays, args: RelayEdit) -> Result<RelayEdited, Error> {
     let current = m.store.relay_edit(id)?;
     let before = current.relay;
     let before_etag = current.etag.clone();
-    let rev_mismatch = |rev: Option<i64>| rev.is_some_and(|rev| rev != before.rev);
-    if rev_mismatch(args.rev) || rev_mismatch(args.change.rev) {
+    if args.rev != before.rev {
         return Err(Error::new("conflict", "relay changed"));
     }
     let precondition = Precondition {
         rev: before.rev,
         etag: args.etag.unwrap_or(current.etag),
     };
-    let actor = if args.change.updated_by.is_empty() {
+    let actor = if args.updated_by.is_empty() {
         "agent:ahjo"
     } else {
-        &args.change.updated_by
+        &args.updated_by
     };
-    let (edited, added) = match args.change.changes {
-        patch::Changes::Single(change) => {
-            let created = crate::created_card::CreatedCard::from_change(&change);
-            let edited = m.store.patch(id, precondition, *change, actor)?;
-            let added = created.and_then(|kind| kind.added(&before, &edited.relay));
-            (edited, added)
-        }
-        patch::Changes::Batch(changes) => {
-            (m.store.patch_batch(id, precondition, changes, actor)?, None)
-        }
+    let mut changes = args.changes.0;
+    let (edited, added) = if changes.len() == 1 {
+        let change = changes.remove(0);
+        let created = crate::created_card::CreatedCard::from_change(&change);
+        let edited = m.store.patch(id, precondition, change, actor)?;
+        let added = created.and_then(|kind| kind.added(&before, &edited.relay));
+        (edited, added)
+    } else {
+        (m.store.patch_batch(id, precondition, changes, actor)?, None)
     };
     if edited.etag != before_etag {
         m.changed();

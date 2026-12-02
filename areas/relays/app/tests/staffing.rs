@@ -265,7 +265,7 @@ fn catalog_pickers_offer_sorted_agents_and_model_efforts_and_save_the_choice(
         "relay_edit",
         json!({
             "relay": "hello", "rev": before,
-            "change": {"update_step": {"id": "fmn_work", "title": "Renamed elsewhere"}}
+            "changes": [{"update_step": {"id": "fmn_work", "title": "Renamed elsewhere"}}]
         }),
     ))
     .unwrap();

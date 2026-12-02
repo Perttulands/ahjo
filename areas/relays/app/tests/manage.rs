@@ -4,7 +4,6 @@ use ahjo_node_kit::{Listing, NodeClient};
 use ahjo_testkit::app::{Served, Started, click, serve, until};
 use ahjo_testkit::{node::Node, sessions};
 use gpui::{TestAppContext, VisualTestContext};
-use serde_json::json;
 const AREAS: &[Listing] = &[sessions::LISTING, ahjo_issue::LISTING, ahjo_relays::LISTING];
 fn start() -> Served<()> {
     serve(move || async move {
@@ -124,7 +123,7 @@ fn creates_and_renames_a_relay_with_cancel_and_conflict_guard(cx: &mut TestAppCo
     runtime.block_on(async {
         let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
         let doc = common::call(&client, "relay_show", serde_json::json!({"relay":"release","full":true})).await.unwrap();
-        common::call(&client, "relay_edit", serde_json::json!({"relay":"release", "change":json!({"title":"External", "expected_rev":doc["relay"]["rev"]})}))
+        common::call(&client, "relay_edit", serde_json::json!({"relay":"release", "rev":doc["relay"]["rev"], "changes":[{"title":"External"}]}))
         .await
         .unwrap();
     });

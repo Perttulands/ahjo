@@ -359,7 +359,7 @@ step = [
     assert_eq!(inputs[1]["id"], "second");
     let edit = node.call(
         "relay_edit",
-        json!({"relay":"ports","change":{"create_wire":{"from":"start:out","to":"merge:second"}}}),
+        json!({"relay":"ports","rev":shown["relay"]["rev"],"changes":[{"create_wire":{"from":"start:out","to":"merge:second"}}]}),
     ).await.unwrap();
     assert_eq!(edit["relay"]["wire"][0]["to"], "merge:second");
     node.stop().await;

@@ -99,7 +99,7 @@ fn saving_merges_untouched_concurrent_fields_and_refuses_a_same_field_change(
             "relay_edit",
             json!({
                 "relay":"hello", "rev":doc["relay"]["rev"],
-                "change":{"update_step":{"id":"fmn_work","title":"Renamed elsewhere"}}
+                "changes":[{"update_step":{"id":"fmn_work","title":"Renamed elsewhere"}}]
             }),
         )
         .await
@@ -137,7 +137,7 @@ fn saving_merges_untouched_concurrent_fields_and_refuses_a_same_field_change(
     cx.simulate_click(point, Modifiers::none());
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("My second goal");
-    rt.block_on(async {let doc =common::call(&client, "relay_show", serde_json::json!({"relay":"hello","full":true})).await.unwrap();let f=&doc["relay"]["step"][0];let mut brief=f["brief"].clone();brief["goal"]=json!("Other goal");common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "change":json!({"expected_rev":doc["relay"]["rev"],"edit_step":{"id":"fmn_work","title":f["title"],"brief":brief}})})).await.unwrap();});
+    rt.block_on(async {let doc =common::call(&client, "relay_show", serde_json::json!({"relay":"hello","full":true})).await.unwrap();let f=&doc["relay"]["step"][0];let mut brief=f["brief"].clone();brief["goal"]=json!("Other goal");common::call(&client, "relay_edit", serde_json::json!({"relay":"hello", "rev":doc["relay"]["rev"],"changes":[{"edit_step":{"id":"fmn_work","title":f["title"],"brief":brief}}]})).await.unwrap();});
     let point = cx.debug_bounds("step-save").unwrap().center();
     cx.simulate_click(point, Modifiers::none());
     until(cx, "same field conflict", |cx| {

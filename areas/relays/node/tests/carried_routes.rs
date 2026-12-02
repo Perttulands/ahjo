@@ -16,13 +16,11 @@ async fn create(node: &Node, args: Value) -> Value {
         .await
         .unwrap()
 }
-async fn edit(node: &Node, relay: &str, change: Value, etag: &str) -> Value {
-    node.call(
-        "relay_edit",
-        json!({"relay":relay,"change":change,"etag":etag}),
-    )
-    .await
-    .unwrap()
+/// Edit `relay` with `body`, its `rev` and `changes`.
+async fn edit(node: &Node, relay: &str, mut body: Value, etag: &str) -> Value {
+    body["relay"] = json!(relay);
+    body["etag"] = json!(etag);
+    node.call("relay_edit", body).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -32,7 +30,7 @@ async fn commands_restore_a_deleted_step_and_fence_notes_and_layout() {
     let made = edit(
         &node,
         "demo",
-        json!({"expected_rev":1,"create_step":{"formation":"solo","title":"Work"}}),
+        json!({"rev":1,"changes":[{"create_step":{"formation":"solo","title":"Work"}}]}),
         made["etag"].as_str().unwrap(),
     )
     .await;
@@ -41,7 +39,7 @@ async fn commands_restore_a_deleted_step_and_fence_notes_and_layout() {
     let deleted = edit(
         &node,
         "demo",
-        json!({"expected_rev":2,"delete_step":{"id":id}}),
+        json!({"rev":2,"changes":[{"delete_step":{"id":id}}]}),
         made["etag"].as_str().unwrap(),
     )
     .await;
@@ -49,7 +47,7 @@ async fn commands_restore_a_deleted_step_and_fence_notes_and_layout() {
     let restored = edit(
         &node,
         "demo",
-        json!({"expected_rev":3,"restore_card":{"step":step,"x":112,"y":112}}),
+        json!({"rev":3,"changes":[{"restore_card":{"step":step,"x":112,"y":112}}]}),
         deleted["etag"].as_str().unwrap(),
     )
     .await;
@@ -97,12 +95,12 @@ async fn default_gate_is_the_users_and_a_code_check_requires_code_kind() {
     let node = start().await;
     let made = create(&node, json!({"slug":"gate","title":"Gate"})).await;
     let tag = made["etag"].as_str().unwrap();
-    let bad = node.call("relay_edit", json!({"relay":"gate","etag":tag,"change":{"expected_rev":1,"create_gate":{"check":"output_contains","check_version":"1","check_value":"OK"}}})).await.unwrap_err();
+    let bad = node.call("relay_edit", json!({"relay":"gate","etag":tag,"rev":1,"changes":[{"create_gate":{"check":"output_contains","check_version":"1","check_value":"OK"}}]})).await.unwrap_err();
     assert_eq!(bad.code, "invalid_code_gate_profile");
     let saved = edit(
         &node,
         "gate",
-        json!({"expected_rev":1,"create_gate":{"title":"Signoff"}}),
+        json!({"rev":1,"changes":[{"create_gate":{"title":"Signoff"}}]}),
         tag,
     )
     .await;
@@ -133,11 +131,17 @@ async fn edits_are_checked_and_pushed_to_subscribers() {
     .unwrap();
     let made = create(&node, json!({"slug":"test","title":"Test"})).await;
     let tag = made["etag"].as_str().unwrap();
-    let same = edit(&node, "test", json!({"expected_rev":1,"title":"Test"}), tag).await;
+    let same = edit(
+        &node,
+        "test",
+        json!({"rev":1,"changes":[{"title":"Test"}]}),
+        tag,
+    )
+    .await;
     assert_eq!(same["etag"], tag);
-    let error = node.call("relay_edit", json!({"relay":"test","etag":tag,"change":{"expected_rev":1,"title":"X","create_end":{"title":"End"}}})).await.unwrap_err();
+    let error = node.call("relay_edit", json!({"relay":"test","etag":tag,"rev":1,"changes":[{"title":"X","create_end":{"title":"End"}}]})).await.unwrap_err();
     assert_eq!(error.code, "invalid_argument");
-    let update = json!({"relay":"test","etag":tag,"change":{"expected_rev":1,"title":"Renamed"}});
+    let update = json!({"relay":"test","etag":tag,"rev":1,"changes":[{"title":"Renamed"}]});
     node.call("relay_edit", update.clone()).await.unwrap();
     assert_eq!(
         node.call("relay_edit", update).await.unwrap_err().code,
@@ -167,12 +171,12 @@ async fn command_patch_uses_the_same_schema_and_stages_a_batch() {
     let node = start().await;
     let made = create(&node, json!({"slug":"batch","title":"Original"})).await;
     let tag = made["etag"].as_str().unwrap();
-    let error = node.call("relay_edit", json!({"relay":"batch","etag":tag,"change":{"rev":1,"changes":[{"title":"Changed"},{"create_end":{"bogus":42}}]}})).await.unwrap_err();
+    let error = node.call("relay_edit", json!({"relay":"batch","etag":tag,"rev":1,"changes":[{"title":"Changed"},{"create_end":{"bogus":42}}]})).await.unwrap_err();
     assert_eq!(error.code, "invalid_argument");
     assert!(
         error
             .message
-            .contains("change at index 1: create_end: unknown field bogus"),
+            .contains("change at index 1: unknown field `bogus`"),
         "{error}"
     );
     let after = edit(&node, "batch", json!({"rev":1,"updated_by":"user","changes":[{"create_step":{"title":"Work"}},{"title":"Changed"}]}), tag).await;
@@ -209,7 +213,7 @@ async fn retry_with_original_request_id_survives_a_removed_step() {
     let updated = edit(
         &node,
         "hello",
-        json!({"expected_rev":1,"delete_step":{"id":"fmn_work"}}),
+        json!({"rev":1,"changes":[{"delete_step":{"id":"fmn_work"}}]}),
         shown["etag"].as_str().unwrap(),
     )
     .await;

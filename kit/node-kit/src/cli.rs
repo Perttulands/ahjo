@@ -1022,6 +1022,14 @@ fn typed(key: &str, spec: &Value, raw: &str) -> Result<Value> {
             raw.parse::<f64>()
                 .with_context(|| format!("--{key} is a number"))?
         ),
+        // A list of objects is given an item a flag, or all at once as a
+        // JSON list.
+        Some("array")
+            if schema_type(&spec["items"]) == Some("object")
+                && raw.trim_start().starts_with('[') =>
+        {
+            serde_json::from_str(raw).with_context(|| format!("--{key} is JSON"))?
+        }
         Some("array") => json!([typed(key, &spec["items"], raw)?]),
         Some("object") => serde_json::from_str(raw).with_context(|| format!("--{key} is JSON"))?,
         _ => Value::String(raw.to_owned()),
@@ -1469,6 +1477,20 @@ mod tests {
         );
         let v = parse(&schema(), &args(&["--text=hi", "main", "--enter"])).unwrap();
         assert_eq!(v, json!({"session": "main", "text": "hi", "enter": true}));
+    }
+
+    #[test]
+    fn a_list_of_objects_is_given_one_a_flag_or_as_a_json_list() {
+        let schema = json!({"type": "object", "properties": {
+            "changes": {"type": "array", "items": {"type": "object"}}
+        }});
+        let one = parse(
+            &schema,
+            &args(&["--changes", r#"{"a":1}"#, "--changes", r#"{"b":2}"#]),
+        );
+        let all = parse(&schema, &args(&["--changes", r#"[{"a":1},{"b":2}]"#]));
+        assert_eq!(one.unwrap(), json!({"changes": [{"a": 1}, {"b": 2}]}));
+        assert_eq!(all.unwrap(), json!({"changes": [{"a": 1}, {"b": 2}]}));
     }
 
     #[tokio::test]

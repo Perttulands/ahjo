@@ -199,7 +199,9 @@ async fn cli_refuses_to_save_unsupported_step_and_channel() {
         let args = vec![
             "edit".into(),
             "gated".into(),
-            "--change".into(),
+            "--rev".into(),
+            "1".into(),
+            "--changes".into(),
             operation.to_string(),
             "--node".into(),
             format!("{}/", node.url()),
@@ -211,7 +213,10 @@ async fn cli_refuses_to_save_unsupported_step_and_channel() {
             1
         );
         let error = node
-            .call("relay_edit", json!({"relay":"gated","change":operation}))
+            .call(
+                "relay_edit",
+                json!({"relay":"gated","rev":1,"changes":[operation]}),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, code);

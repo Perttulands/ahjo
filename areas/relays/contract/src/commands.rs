@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::document_commands::{AppliedRelay, ApplyRelay, ExportRelay, ExportedRelay};
 use crate::{
     EditLayout, End, Finding, Gate, InputCard, Layout, Limit, Relay, RelayArchive, RelayDeletion,
-    RelayListing, Step, document::CommentShown, document::CommentsDocument, patch::EditRequest,
+    RelayListing, Step, document::CommentShown, document::CommentsDocument, patch::Changes,
 };
 
 /// List the relays on this node.
@@ -72,14 +72,19 @@ pub struct RelayValidate {
     pub relay: String,
 }
 
-/// Apply one relay authoring operation or a batch in one revision.
+/// Apply relay authoring operations in order, saved as one revision. Ids
+/// are those `relay show --full` gives.
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RelayEdit {
     pub relay: String,
-    pub change: EditRequest,
     /// The relay revision as last read. A relay changed since is refused.
-    pub rev: Option<i64>,
+    pub rev: i64,
+    // Described by its own schema, which lists every operation.
+    pub changes: Changes,
+    /// Who made the change, as the relay's history records it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub updated_by: String,
     pub etag: Option<String>,
 }
 

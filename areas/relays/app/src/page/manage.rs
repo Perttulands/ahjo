@@ -154,7 +154,7 @@ impl RelaysPage {
             NodeId(rename.node.clone()),
             edits::board_edit(
                 rename.slug.clone(),
-                rename_patch(title),
+                vec![rename_patch(title)],
                 rename.rev,
                 rename.etag.clone(),
             ),

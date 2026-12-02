@@ -937,7 +937,7 @@ impl RelaysPage {
             _ => None,
         };
         self.writing = true;
-        let request = edits::board_edit(slug, patch.clone(), relay.rev, etag);
+        let request = edits::board_edit(slug, vec![patch.clone()], relay.rev, etag);
         let asked = self.host.call(NodeId(node), request, cx);
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
@@ -2491,10 +2491,8 @@ fn left(control: impl IntoElement) -> Div {
 #[cfg(test)]
 pub(crate) fn assert_patch_decodes(patch: &impl serde::Serialize) {
     let encoded = serde_json::to_vec(patch).unwrap();
-    let decoded: ahjo_relays_contract::patch::UniquePatch =
-        serde_json::from_slice(&encoded).unwrap();
-    ahjo_relays_contract::patch::decode(&decoded.0)
-        .unwrap_or_else(|error| panic!("{}: {error}", decoded.0));
+    serde_json::from_slice::<ahjo_relays_contract::RelayChange>(&encoded)
+        .unwrap_or_else(|error| panic!("{}: {error}", String::from_utf8_lossy(&encoded)));
 }
 
 #[cfg(test)]
