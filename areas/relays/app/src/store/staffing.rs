@@ -84,7 +84,7 @@ fn with_current(mut choices: Vec<Choice>, id: &str, label: String) -> Vec<Choice
     choices
 }
 
-/// Catalog order follows the original staffing picker: vanilla then active
+/// Catalog order follows the original staffing picker: a plain agent, then active
 /// agents by name; the existing value always remains available, even if the
 /// node no longer offers it. Models and efforts follow the chosen harness.
 pub fn choices(catalog: Option<&ListedSavedAgents>, staff: &Staffing) -> Choices {
@@ -103,7 +103,7 @@ pub fn choices(catalog: Option<&ListedSavedAgents>, staff: &Staffing) -> Choices
         .map(|agent| choice(&agent.id, &agent.name))
         .collect();
     agents.sort_by_key(|agent| agent.label.to_lowercase());
-    agents.insert(0, choice("", "vanilla"));
+    agents.insert(0, choice("", "Plain agent"));
     let current_agent = agent(c, staff);
     let effective = settings(staff, current_agent);
     let inherited_harness =
@@ -234,6 +234,14 @@ mod tests {
             ..Default::default()
         };
         let inherited = choices(Some(&c), &staff);
+        assert_eq!(
+            (
+                inherited.agents[0].id.as_str(),
+                inherited.agents[0].label.as_str()
+            ),
+            ("", "Plain agent"),
+            "a seat with no saved agent is a plain agent, the glossary's word"
+        );
         assert!(
             inherited
                 .harnesses

@@ -35,6 +35,11 @@ _Avoid_: type
 The seat whose agent leads the others in an orchestrated step.
 _Avoid_: controller
 
+**Plain agent**:
+A seat's agent with no saved agent: the harness, model and effort the seat
+names, and nothing kept from before.
+_Avoid_: vanilla
+
 **Gate kind**:
 Who decides a gate: the user (`user`), a judge (`judge`) or a code check
 (`code`). Only the user or a judge can pick.

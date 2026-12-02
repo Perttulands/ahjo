@@ -69,7 +69,7 @@ impl ahjo_relay_engine::Executor for ControlledLab {
         let text = format!(
             "lab-fake output from {} using {} for {}\nseat: {}\ninput:{}{}",
             if seat.agent.is_empty() {
-                "vanilla"
+                "plain agent"
             } else {
                 &seat.agent
             },

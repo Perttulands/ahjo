@@ -83,7 +83,7 @@ pub fn who(s: &Seat, agent: Option<&ahjo_relays_contract::SavedAgent>) -> String
 /// An agent id as a display name: `planner` reads Planner.
 pub fn agent_name(agent: &str) -> String {
     if agent.is_empty() {
-        return "vanilla".into();
+        return "Plain agent".into();
     }
     let mut c = agent.chars();
     c.next()
@@ -439,6 +439,7 @@ mod tests {
         assert_eq!(issue_label("gh:acme/project#206"), "acme/project#206");
         assert_eq!(issue_label("bead:ab12:/srv#srv-12"), "srv-12");
         assert_eq!(agent_name("planner"), "Planner");
+        assert_eq!(agent_name(""), "Plain agent");
         let s = Seat {
             label: "Plan".into(),
             agent: "planner".into(),
