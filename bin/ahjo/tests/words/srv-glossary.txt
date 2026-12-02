@@ -2,6 +2,9 @@
 _Avoid_: operator, human
 **srv**:
 **Tavern**:
+**Ahjo AI Oy**:
+_Avoid_: Ahjo (for the company), Ahjo-AI (that is its GitHub organisation).
+**Ahjo**:
 **Inner ring**:
 **Project**:
 _Avoid_: workstream, initiative, thread, area (for a project)

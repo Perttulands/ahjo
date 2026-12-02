@@ -243,6 +243,18 @@ const RULES: &[Rule] = &[
         why: "only reading tells whether an agent or its kept setup is meant; the setup's old name, profile, is checked on its own",
     },
     Rule {
+        word: "ahjo",
+        // Never looked for: the software is Ahjo, and no phrase marks the
+        // company's sense, which is always Ahjo AI Oy in full.
+        look: Look::Only(&[]),
+        why: "Ahjo is the software; only reading tells whether the company is meant, and it is Ahjo AI Oy",
+    },
+    Rule {
+        word: "ahjo-ai",
+        look: Look::Except(&["github.com/ahjo-ai", "ahjo-ai/", "ahjo ai oy"]),
+        why: "Ahjo-AI is only the GitHub organisation, in its URLs and repository slugs; the company is Ahjo AI Oy",
+    },
+    Rule {
         word: "session",
         look: Look::Only(&[
             "harness session",
