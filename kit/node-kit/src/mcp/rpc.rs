@@ -49,7 +49,13 @@ pub(super) async fn answer(
 
 /// An error answer for a message that could not be read.
 pub(super) fn unreadable(error: &serde_json::Error) -> Value {
-    reply(&Value::Null, Err((-32700, format!("not JSON: {error}"))))
+    reply(
+        &Value::Null,
+        Err((
+            -32700,
+            format!("the message does not read as JSON: {error}"),
+        )),
+    )
 }
 
 fn reply(id: &Value, answer: Answer) -> Value {

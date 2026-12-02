@@ -1057,10 +1057,12 @@ fn typed(key: &str, spec: &Value, raw: &str) -> Result<Value> {
             if schema_type(&spec["items"]) == Some("object")
                 && raw.trim_start().starts_with('[') =>
         {
-            serde_json::from_str(raw).with_context(|| format!("--{key} is JSON"))?
+            crate::json::unique(raw.as_bytes()).with_context(|| format!("--{key} is JSON"))?
         }
         Some("array") => json!([typed(key, &spec["items"], raw)?]),
-        Some("object") => serde_json::from_str(raw).with_context(|| format!("--{key} is JSON"))?,
+        Some("object") => {
+            crate::json::unique(raw.as_bytes()).with_context(|| format!("--{key} is JSON"))?
+        }
         _ => Value::String(raw.to_owned()),
     })
 }

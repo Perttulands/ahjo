@@ -1563,6 +1563,13 @@ async fn relay_edit_batches_commit_once_or_leave_the_relay_and_layout_untouched(
         .await
         .unwrap_err();
     assert_eq!(stale.code, "conflict");
+    assert_eq!(
+        stale.message,
+        format!(
+            "batch changed since: it is at rev {} and the edit at rev {rev}; read it again with ahjo relay show batch --full",
+            rev + 1
+        )
+    );
     assert_eq!(layout().await.unwrap(), after_layout);
     node.stop().await;
 }

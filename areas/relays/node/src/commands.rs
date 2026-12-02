@@ -328,7 +328,14 @@ fn edit(m: &Relays, args: RelayEdit) -> Result<RelayEdited, Error> {
     let before = current.relay;
     let before_etag = current.etag.clone();
     if args.rev != before.rev {
-        return Err(Error::new("conflict", "relay changed"));
+        let (slug, at) = (&before.slug, before.rev);
+        return Err(Error::new(
+            "conflict",
+            format!(
+                "{slug} changed since: it is at rev {at} and the edit at rev {}; read it again with ahjo relay show {slug} --full",
+                args.rev
+            ),
+        ));
     }
     let precondition = Precondition {
         rev: before.rev,

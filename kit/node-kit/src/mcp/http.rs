@@ -73,7 +73,7 @@ async fn message(mcp: &Mcp, reach: &Reach, request: Request) -> Response {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the message is too large").into_response();
     };
     let caller = caller(&parts, "mcp");
-    let answer = match serde_json::from_slice::<Value>(&body) {
+    let answer = match crate::json::unique(&body) {
         Ok(message) => rpc::answer(mcp, reach, &caller, &message).await,
         Err(error) => Some(rpc::unreadable(&error)),
     };
@@ -119,12 +119,12 @@ async fn call(
                 Error::new("too_large", "the command arguments are too large"),
             )
         })?;
-    let args = serde_json::from_slice(&body).map_err(|error| {
+    let args = crate::json::unique(&body).map_err(|error| {
         Failure(
             StatusCode::BAD_REQUEST,
             Error::new(
                 "invalid_argument",
-                format!("the command arguments are not JSON: {error}"),
+                format!("the command arguments do not read as JSON: {error}"),
             ),
         )
     })?;

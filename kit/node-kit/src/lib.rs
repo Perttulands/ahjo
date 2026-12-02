@@ -11,6 +11,7 @@ pub mod config;
 pub mod events;
 pub mod hook;
 pub mod identity;
+pub mod json;
 pub mod listing;
 pub mod mcp;
 pub mod own;

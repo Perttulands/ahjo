@@ -205,13 +205,23 @@ mod tests {
 
     #[test]
     fn every_operation_rejects_unknown_fields_even_if_null() {
-        let schema = schemars::schema_for!(RelayChange).to_value();
-        let operations = schema["oneOf"].as_array().unwrap();
-        assert!(operations.len() > 20);
-        for operation in operations {
-            let op = operation["required"][0].as_str().unwrap();
+        assert!(operations().len() > 20);
+        for operation in operations() {
+            let op = operation.name;
+            if op == "restore_card" {
+                // It wants its card before anything else: the test of
+                // its stored shape gives it one and an unknown field.
+                continue;
+            }
             let error = decode(json!({op: {"unexpected": null}})).unwrap_err();
-            assert!(!error.contains("unknown variant"), "{op}: {error}");
+            // One that takes text is refused an object; the rest name
+            // the field they do not take.
+            let refused = if operation.fields.is_empty() {
+                "invalid type: map, expected a string"
+            } else {
+                "unknown field `unexpected`, expected"
+            };
+            assert!(error.contains(refused), "{op}: {error}");
         }
     }
 
@@ -251,6 +261,10 @@ mod tests {
         };
         assert_eq!(step.inputs[0].id, "in");
         assert_eq!(step.seats[0].id, "s");
+        let mut unexpected = body.clone();
+        unexpected["restore_card"]["unexpected"] = json!(null);
+        let error = decode(unexpected).unwrap_err();
+        assert!(error.contains("unknown field `unexpected`"), "{error}");
         let mut invalid = body;
         invalid["restore_card"]["gate"] = json!({"id":"g"});
         assert!(decode(invalid).is_err());

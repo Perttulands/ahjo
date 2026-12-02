@@ -593,7 +593,12 @@ async fn rpc(node: &Running, path: &str, message: Value) -> (u16, String) {
     post(node, path, message, "").await
 }
 
-async fn post(node: &Running, path: &str, message: Value, headers: &str) -> (u16, String) {
+async fn post(
+    node: &Running,
+    path: &str,
+    message: impl std::fmt::Display,
+    headers: &str,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (address, body) = (node.address, message.to_string());
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -682,6 +687,16 @@ async fn typed_calls_share_mcp_authority_arguments_and_execution() {
             "forbidden"
         );
     }
+    // A key given twice is refused on both ways in, and nothing runs.
+    let twice = r#"{"entry":9,"entry":10}"#;
+    let (status, body) = post(&node, path, twice, "").await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("entry is given twice"), "{body}");
+    let message = format!(
+        r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"vault_delete","arguments":{twice}}}}}"#
+    );
+    let (_, body) = post(&node, "/mcp", message, "").await;
+    assert!(body.contains("entry is given twice"), "{body}");
     let (status, body) = post(&node, path, json!({"extra": true}), "").await;
     assert_eq!(status, 400, "{body}");
     let refusal: Value = serde_json::from_str(&body).unwrap();
