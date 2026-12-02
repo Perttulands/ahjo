@@ -1079,6 +1079,17 @@ impl Issue {
         self.select(row, cx);
     }
 
+    /// How many rows a page key moves in the list drawn: the projects while
+    /// picking one, else the work.
+    fn page_rows(&self) -> usize {
+        let height = if self.picking {
+            self.list_scroll.bounds().size.height
+        } else {
+            self.rows_scroll.0.borrow().base_handle.bounds().size.height
+        };
+        cursor::page_rows(height)
+    }
+
     fn step(&mut self, step: Step, cx: &mut Context<Self>) {
         // The row shown is where the walk starts, chosen or not.
         let Some(to) = cursor::step(&self.listed(), self.shown_row().as_ref(), step) else {
@@ -1185,10 +1196,7 @@ impl Issue {
                 true
             }
             key @ ("pageup" | "pagedown" | "home" | "end") => {
-                // Whichever of the two lists is drawn has a height.
-                let rows = self.rows_scroll.0.borrow().base_handle.bounds().size.height;
-                let height = self.list_scroll.bounds().size.height.max(rows);
-                match Step::of_key(key, cursor::page_rows(height)) {
+                match Step::of_key(key, self.page_rows()) {
                     Some(step) => {
                         self.step(step, cx);
                         true

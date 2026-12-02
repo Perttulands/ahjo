@@ -128,6 +128,9 @@ fn opens_on_the_projects_open_work_as_a_tree_with_the_first_item_shown(cx: &mut 
     );
 }
 
+/// A window height whose work list shows two rows.
+const SHORT: f32 = 160.;
+
 #[gpui::test]
 fn the_keys_walk_the_tree_and_slash_searches_every_store(cx: &mut TestAppContext) {
     let (work, cx) = page(cx);
@@ -150,9 +153,23 @@ fn the_keys_walk_the_tree_and_slash_searches_every_store(cx: &mut TestAppContext
     cx.simulate_keystrokes("home");
     assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi"));
     cx.simulate_keystrokes("pagedown");
-    assert_ne!(shown(&work, cx).as_deref(), Some("library-zvi"));
+    assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi.2"));
     cx.simulate_keystrokes("pageup");
     assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi"));
+    // A page is the list drawn less a row: in a window that shows two rows
+    // of work, one row, though the project list, drawn taller before, is
+    // not the one shown.
+    cx.simulate_keystrokes("p");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(SHORT)));
+    cx.run_until_parked();
+    assert_eq!(work.read_with(cx, |w, _| w.page_rows()), 1);
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(shown(&work, cx).as_deref(), Some("library-zvi.1"));
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home");
 
     // `/` puts the keys in the search; it answers as it is typed, this
     // project's first, finished work too.

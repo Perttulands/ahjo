@@ -18,6 +18,7 @@ use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::Spot;
 use ahjo_app_kit::settings_file::{self, KeepsSettings, SettingsFile};
 use ahjo_app_kit::web_view::WebSurface;
+use ahjo_app_kit::widgets::cursor;
 use ahjo_app_kit::widgets::field::{self, AttachmentEvent, FieldEvent, TextField};
 use ahjo_app_kit::widgets::theme_picker::{self, Picker};
 use gpui::{
@@ -750,11 +751,13 @@ impl DeskApp {
         cx.notify();
     }
 
-    pub fn step_ask(&mut self, by: isize, cx: &mut Context<Self>) {
-        use ahjo_app_kit::widgets::cursor;
+    /// Moves to the ask `step` from the one in front, the keyboard staying
+    /// where it is, so the next key walks on.
+    pub fn step_ask(&mut self, step: cursor::Step, cx: &mut Context<Self>) {
         let queue = self.listed();
-        if let Some(to) = cursor::step(&queue, self.current.as_ref(), cursor::Step::By(by)) {
-            self.open(Some(to), cx);
+        if let Some(to) = cursor::step(&queue, self.current.as_ref(), step) {
+            self.chosen = true;
+            self.show(Some(to), cx);
         }
     }
 
@@ -2475,8 +2478,9 @@ impl DeskApp {
         }
         if m.control && !m.alt {
             match key {
-                "pagedown" => return self.step_ask(1, cx),
-                "pageup" => return self.step_ask(-1, cx),
+                // The next or previous ask, wherever the keys are.
+                "pagedown" => return self.step_ask(cursor::Step::By(1), cx),
+                "pageup" => return self.step_ask(cursor::Step::By(-1), cx),
                 "b" => return self.toggle_fold(cx),
                 "enter" if !self.typing(window, cx) => return self.send(Verdict::Send, cx),
                 // Pasted anywhere, a picture goes with the answer and words
@@ -2534,8 +2538,13 @@ impl DeskApp {
         }
         let writes = self.read_only() && e.keystroke.key_char.is_some();
         match key {
-            "j" | "pagedown" => self.step_ask(1, cx),
-            "k" | "pageup" => self.step_ask(-1, cx),
+            "j" => self.step_ask(cursor::Step::By(1), cx),
+            "k" => self.step_ask(cursor::Step::By(-1), cx),
+            "pagedown" | "pageup" | "home" | "end" => {
+                if let Some(step) = cursor::Step::of_key(key, cursor::page_in(&self.rail)) {
+                    self.step_ask(step, cx);
+                }
+            }
             "v" => self.set_tool(Tool::Look, cx),
             "p" => self.set_tool(Tool::Pin, cx),
             "b" => self.set_tool(Tool::Box, cx),

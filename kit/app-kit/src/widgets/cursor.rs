@@ -38,6 +38,28 @@ pub fn page_rows(height: gpui::Pixels) -> usize {
     ((f32::from(height) / crate::theme::size::ROW).floor() as usize).max(2) - 1
 }
 
+/// [`page_rows`] for a list drawn in `scroll` whose rows are not one
+/// [`ROW`](crate::theme::size::ROW) tall: as many as fit at the drawn rows'
+/// mean pitch, one fewer, and at least one. One before the list is drawn.
+pub fn page_in(scroll: &gpui::ScrollHandle) -> usize {
+    // Rows that take room; an empty child, such as a placeholder, is none.
+    let rows: Vec<_> = (0..scroll.children_count())
+        .filter_map(|i| scroll.bounds_for_item(i))
+        .filter(|b| b.size.height > gpui::px(0.))
+        .collect();
+    let (Some(top), Some(bottom)) = (
+        rows.iter().map(|b| b.top()).min(),
+        rows.iter().map(|b| b.bottom()).max(),
+    ) else {
+        return 1;
+    };
+    let pitch = f32::from(bottom - top) / rows.len() as f32;
+    if pitch <= 0. {
+        return 1;
+    }
+    ((f32::from(scroll.bounds().size.height) / pitch).floor() as usize).max(2) - 1
+}
+
 /// The row of `order` that `step` from `at` chooses; `None` when the list
 /// is empty. An `at` no longer in the list counts as nothing chosen.
 pub fn step<T: Clone + PartialEq>(order: &[T], at: Option<&T>, step: Step) -> Option<T> {

@@ -199,3 +199,44 @@ fn a_notes_close_closes_the_note_only(cx: &mut TestAppContext) {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The inbox's list walks a page at a time, as many rows as it shows less
+/// one, and Home and End reach its ends.
+#[gpui::test]
+fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
+    let dir = scratch("inbox-pages");
+    let inbox = dir.join("brain").join(front::INBOX);
+    std::fs::create_dir_all(&inbox).unwrap();
+    for i in 0..40 {
+        let text = format!("---\nsummary: Note {i}\n---\n# Note {i:02}\n\nCaught.\n");
+        std::fs::write(inbox.join(format!("note-{i:02}.md")), text).unwrap();
+    }
+    let (app, cx) = open(&dir, 1200., None, cx);
+    app.update(cx, |a, cx| a.toggle_inbox(a.actions_spot(), cx));
+    shown(cx, "inbox-list");
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, _| {
+            (
+                a.inbox,
+                a.inbox_rows().len(),
+                ahjo_app_kit::widgets::cursor::page_in(&a.inbox_scroll),
+            )
+        })
+    };
+    let (first, n, page) = at(cx);
+    assert_eq!(first, Some(0));
+    assert!(
+        page > 1 && page + 1 < n,
+        "the list shows some of {n} rows: {page}"
+    );
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(at(cx).0, Some(page), "one page down");
+    cx.simulate_keystrokes("end");
+    assert_eq!(at(cx).0, Some(n - 1));
+    cx.simulate_keystrokes("pageup");
+    assert_eq!(at(cx).0, Some(n - 1 - page), "one page up");
+    cx.simulate_keystrokes("home");
+    assert_eq!(at(cx).0, Some(0));
+    let _ = std::fs::remove_dir_all(dir);
+}

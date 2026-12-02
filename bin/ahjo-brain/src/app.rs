@@ -396,6 +396,9 @@ pub struct BrainApp {
     inbox: Option<usize>,
     inbox_popup: Option<PopupId>,
     inbox_focus: FocusHandle,
+    /// Where the inbox's list is scrolled: its children are the rows and
+    /// the labels above the waiting and the filed ones.
+    inbox_scroll: gpui::ScrollHandle,
     /// The notes caught here that agents filed, as the brain's history last
     /// told it, or why it did not.
     filed: Option<Result<Vec<inbox::Filed>, Error>>,
@@ -593,6 +596,7 @@ impl BrainApp {
             inbox: None,
             inbox_popup: None,
             inbox_focus: cx.focus_handle(),
+            inbox_scroll: gpui::ScrollHandle::new(),
             filed: None,
         };
         settings_file::watch(&mut app, cx);

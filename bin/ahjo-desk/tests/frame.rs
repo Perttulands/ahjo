@@ -140,3 +140,45 @@ fn an_outside_edit_to_desk_json_is_picked_up(cx: &mut gpui::TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The page keys walk the asks a list's height at a time, as many as the
+/// list shows less one, and Home and End go to its ends.
+#[gpui::test]
+fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpui::TestAppContext) {
+    let asks = (0..40)
+        .map(|i| doc_ask(&format!("AP{i:02}"), "A document."))
+        .collect();
+    let desk = FakeDesk::start(asks);
+    let dir = scratch("pages");
+    let (app, cx) = open(&desk, &dir, cx);
+    // The keys on the ask itself, as after a click on it.
+    app.update(cx, |a, cx| a.aim(ahjo_app_desk::app::Aim::Surface, cx));
+    cx.run_until_parked();
+    let at = |cx: &mut gpui::VisualTestContext| {
+        app.read_with(cx, |a, _| {
+            let listed = a.listed();
+            let page = ahjo_app_kit::widgets::cursor::page_in(&a.rail);
+            (
+                listed.iter().position(|k| Some(k) == a.current.as_ref()),
+                listed.len(),
+                page,
+            )
+        })
+    };
+    cx.simulate_keystrokes("home");
+    let (first, n, page) = at(cx);
+    assert_eq!(first, Some(0));
+    assert!(
+        page > 1 && page + 1 < n,
+        "the list shows some of {n} asks: {page}"
+    );
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(at(cx).0, Some(page), "one page down");
+    cx.simulate_keystrokes("end");
+    assert_eq!(at(cx).0, Some(n - 1));
+    cx.simulate_keystrokes("pageup");
+    assert_eq!(at(cx).0, Some(n - 1 - page), "one page up");
+    cx.simulate_keystrokes("pageup pageup pageup pageup pageup pageup");
+    assert_eq!(at(cx).0, Some(0), "stopping at the top");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -647,11 +647,23 @@ impl BrainApp {
         let n = rows.len();
         match key {
             // The list is open while it has a row stood on.
-            key @ ("down" | "up" | "home" | "end") if self.inbox.is_some() => {
+            key @ ("down" | "up" | "pagedown" | "pageup" | "home" | "end")
+                if self.inbox.is_some() =>
+            {
                 let order: Vec<usize> = (0..n).collect();
-                let step = cursor::Step::of_key(key, 1).expect("a cursor key");
+                let page = cursor::page_in(&self.inbox_scroll);
+                let step = cursor::Step::of_key(key, page).expect("a cursor key");
                 if let Some(to) = cursor::step(&order, self.inbox.as_ref(), step) {
                     self.inbox = Some(to);
+                    // The labels above the waiting and the filed rows are
+                    // children of the list too.
+                    let waiting = rows
+                        .iter()
+                        .filter(|r| matches!(r, InboxRow::Waiting(_)))
+                        .count();
+                    let labels =
+                        usize::from(waiting > 0) + usize::from(to >= waiting && n > waiting);
+                    self.inbox_scroll.scroll_to_item(to + labels);
                 }
             }
             "enter" => {
@@ -687,6 +699,7 @@ impl BrainApp {
         let mut list = pane::scroll("inbox")
             .debug_selector(|| "inbox-list".into())
             .track_focus(&self.inbox_focus)
+            .track_scroll(&self.inbox_scroll)
             .on_key_down(cx.listener(Self::inbox_key))
             .w(px(self.recent_width().min(search::INBOX_W)))
             .max_h(px(self.size.1 - chrome::INSET * 3. - search::FIELD_HEIGHT))
