@@ -110,7 +110,11 @@ The words and what they mean are in `GLOSSARY.md`.
   older ledger once and refuses a newer one. A build from before ledgers had
   a schema (ahjo-biq.38.10) reads past the number, so rolling back to one can
   append the old `response` field to a schema 2 ledger, which is not walked
-  again. That rollback case is accepted.
+  again. That rollback case is accepted. Schema 3 (ahjo-0je) only rewrote a
+  folder conflict's block reason to name `run show --changed`; a build of
+  schema 2 refuses a schema 3 ledger, so rolling back past it leaves those
+  runs unread until the newer build is back. That rollback case is
+  accepted too.
 - A relay's layout records `by_hand` once a person (or an agent) places its
   cards (ahjo-jlr), an added optional field. The layout file refuses fields
   it does not know, so a build from before it cannot read a layout placed

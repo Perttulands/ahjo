@@ -537,18 +537,16 @@ const USER_EVENTS: [(&str, &str); 2] = [
 fn rename_changed_flag(event: &mut Value) -> bool {
     const OLD: &str = " --changed-paths` lists all of them)";
     const NEW: &str = " --changed` lists all of them)";
-    each_recorded_object(event, &mut |fields| {
-        let mut changed = false;
-        for value in fields.values_mut() {
-            if let Value::String(text) = value
-                && text.contains(OLD)
-            {
-                *text = text.replace(OLD, NEW);
-                changed = true;
-            }
+    if event.get("type").and_then(Value::as_str) != Some("run_blocked") {
+        return false;
+    }
+    match event.pointer_mut("/data/reason") {
+        Some(Value::String(reason)) if reason.contains(OLD) => {
+            *reason = reason.replace(OLD, NEW);
+            true
         }
-        changed
-    })
+        _ => false,
+    }
 }
 
 /// The words settled on 2026-12-01 (ahjo-biq.38.7 and .9): the user,
@@ -1166,17 +1164,24 @@ mod tests {
             "{refused}"
         );
 
-        // A folder conflict's reason from 2026-12-01 names today's flag.
+        // A folder conflict's reason from 2026-12-01 names today's flag;
+        // the same words anywhere else, such as a step's output, stay.
+        let old =
+            "the folder changed at 12 paths (`ahjo run show r1 --changed-paths` lists all of them)";
         let blocked = format!(
-            "{{\"schema\":2,\"seq\":1,\"type\":\"run_blocked\",\"data\":{{\"reason\":\"{}\"}}}}\n",
-            "the folder changed at 12 paths (`ahjo run show r1 --changed-paths` lists all of them)"
+            "{{\"schema\":2,\"seq\":1,\"type\":\"run_blocked\",\"data\":{{\"reason\":\"{old}\"}}}}\n\
+             {{\"seq\":2,\"type\":\"step_failed\",\"data\":{{\"reason\":\"{old}\"}}}}\n"
         );
         let upgraded = upgrade_ledger(&blocked).unwrap().unwrap();
-        let event: Value = serde_json::from_str(upgraded.lines().next().unwrap()).unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
         assert_eq!(
-            event["data"]["reason"],
+            events[0]["data"]["reason"],
             "the folder changed at 12 paths (`ahjo run show r1 --changed` lists all of them)"
         );
+        assert_eq!(events[1]["data"]["reason"], old);
 
         let both = format!(
             r#"{{"type":"gate_verdict","data":{{"input_ref":{{"reason":{{}},"response":{approved}}}}}}}"#
