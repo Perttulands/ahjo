@@ -4,8 +4,9 @@
 //! copies) become `relays/<slug>.relay.toml`, and its agents move to
 //! `<node>/agents`. The paths runs recorded into the old folder are
 //! rewritten to where the files now are, and a run's git worktree is told
-//! where it moved. The files' own fields are upgraded as they are read
-//! (`document_migrate`, `ledger_migrate`).
+//! where it moved. The files' own fields are upgraded right after, at
+//! start (`stored_upgrade`), and as they are read (`document_migrate`,
+//! `ledger_migrate`).
 //!
 //! Then the relays' notes become comments: `relays/notes/<slug>.notes.toml`
 //! (and its deleted copies) becomes `relays/comments/<slug>.comments.toml`,

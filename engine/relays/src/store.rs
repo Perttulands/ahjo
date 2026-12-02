@@ -37,9 +37,16 @@ impl Store {
     }
 
     /// Moves the relay folder and agents an older Ahjo left in the node's
-    /// folder into place, before an area reads them (`state_upgrade`).
+    /// folder into place, before an area reads them (`state_upgrade`), then
+    /// brings every stored relay, layout and comments file to the current
+    /// schema (`stored_upgrade`).
     pub fn upgrade_in(node_dir: &Path) -> Result<(), Error> {
-        crate::state_upgrade::upgrade(node_dir)
+        crate::state_upgrade::upgrade(node_dir)?;
+        let store = Store::new(Self::root_in(node_dir));
+        // A relay's upgrade reads its seats' agents in their own shape.
+        store.saved_agents().upgrade()?;
+        crate::stored_upgrade::upgrade(store.root());
+        Ok(())
     }
 
     pub fn root(&self) -> &Path {

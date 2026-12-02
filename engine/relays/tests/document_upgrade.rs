@@ -651,3 +651,52 @@ rounds = 3
     assert_eq!(std::fs::read_to_string(backup(&path)).unwrap(), old);
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_once_verified() {
+    let (root, store) = fixture();
+    let node = root.parent().unwrap();
+    // One upgraded on an earlier read, its old copy kept for a save that
+    // never came.
+    store.layout_edit("old").unwrap();
+    let layout = root.join("layout/old.layout.toml");
+    assert!(backup(&layout).exists());
+    // A copy Ahjo did not make, and a file that does not read.
+    let mine = root.join("relays/mine.relay.toml.bak");
+    std::fs::write(&mine, "kept").unwrap();
+    let broken = root.join("relays/broken.relay.toml");
+    std::fs::write(&broken, "schema = 1\nid = [").unwrap();
+
+    Store::upgrade_in(node).unwrap();
+
+    for (path, schema) in [
+        (
+            root.join("relays/old.relay.toml"),
+            ahjo_relay_model::RELAY_SCHEMA,
+        ),
+        (layout.clone(), ahjo_relay_model::LAYOUT_SCHEMA),
+        (
+            root.join("comments/old.comments.toml"),
+            ahjo_relay_model::COMMENTS_SCHEMA,
+        ),
+    ] {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let stored: toml::Table = text.parse().unwrap();
+        assert_eq!(stored["schema"].as_integer(), Some(schema), "{text}");
+        assert!(!text.contains("missionId"), "{text}");
+        assert!(!backup(&path).exists(), "{}", path.display());
+        let mut marker = backup(&path).into_os_string();
+        marker.push(".ahjo-migration");
+        assert!(!Path::new(&marker).exists());
+    }
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "kept");
+    assert_eq!(
+        std::fs::read_to_string(&broken).unwrap(),
+        "schema = 1\nid = ["
+    );
+    // Once is enough: a second start finds nothing to do.
+    let before = std::fs::read_to_string(&layout).unwrap();
+    Store::upgrade_in(node).unwrap();
+    assert_eq!(std::fs::read_to_string(&layout).unwrap(), before);
+    std::fs::remove_dir_all(node).unwrap();
+}

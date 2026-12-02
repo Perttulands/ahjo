@@ -236,7 +236,7 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
 }
 
-fn remove_backup(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_backup(path: &Path) -> io::Result<()> {
     let backup = backup_path(path)?;
     let marker = marker_path(&backup);
     let marker_type = match std::fs::symlink_metadata(&marker) {

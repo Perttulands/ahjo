@@ -23,7 +23,7 @@ impl DocumentKind {
         }
     }
 
-    fn validate(self, text: &str) -> Result<(), Error> {
+    pub(crate) fn validate(self, text: &str) -> Result<(), Error> {
         match self {
             Self::Relay => Relay::parse(text).map(|_| ()),
             Self::Layout => Layout::parse(text).map(|_| ()),

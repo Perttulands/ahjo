@@ -534,10 +534,8 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
         assert_eq!(done.author, "agent:claude-7");
         assert_eq!(done.edited_at.as_deref(), Some("2026-11-20T09:31:00Z"));
         assert!(done.resolves);
-        assert_eq!(
-            std::fs::read_to_string(root.join("comments/old.comments.toml.bak")).unwrap(),
-            NOTES_4
-        );
+        // Read back as current, the old copy is not kept.
+        assert!(!root.join("comments/old.comments.toml.bak").exists());
 
         // Done once: a second start leaves it be.
         Store::upgrade_in(&node).unwrap();

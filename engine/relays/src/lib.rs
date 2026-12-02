@@ -85,6 +85,7 @@ mod run_workspace_recovery;
 mod seats;
 mod state_upgrade;
 mod store;
+mod stored_upgrade;
 mod turn_worktrees;
 mod user_replay;
 mod validate;
