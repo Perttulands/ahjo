@@ -479,6 +479,15 @@ fn comment_author(author: Option<&str>) -> String {
 
 fn edit_layout(m: &Relays, args: LayoutEdit) -> Result<LayoutShown, Error> {
     let id = required(&args.relay, "relay")?;
+    if args.change.by_hand.is_some()
+        && (args.change.cards.is_none()
+            || args.change.edges.is_some()
+            || args.change.arrange == Some(true))
+    {
+        return Err(bad(
+            "by_hand goes with cards alone: it says who chose their places",
+        ));
+    }
     if args.change.arrange == Some(true) {
         return arrange(m, id, args.etag.as_deref());
     }

@@ -16,9 +16,27 @@ use ahjo_relays_contract::{
 pub enum Step {
     /// A change to the relay board.
     Board(Box<RelayChange>),
-    /// A layout patch: where cards sit, and whether a person put them
-    /// there (an undo puts back what was).
-    Layout(Vec<Placed>, bool),
+    /// A layout patch: where cards sit, and who put them there (an undo
+    /// puts back what was).
+    Layout(Vec<Placed>, PlacedBy),
+}
+
+/// Who chose a board's places, as its saved layout's `by_hand` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacedBy {
+    /// A person (or an agent) placed the cards.
+    Hand,
+    /// Arrange laid them out, and nobody has moved them since.
+    Arrange,
+}
+
+impl PlacedBy {
+    pub fn of(by_hand: bool) -> Self {
+        if by_hand { Self::Hand } else { Self::Arrange }
+    }
+    pub fn by_hand(self) -> bool {
+        self == Self::Hand
+    }
 }
 
 impl Step {
@@ -169,11 +187,11 @@ fn previous<T: Clone>(changed: &Option<T>, before: &T) -> Option<T> {
 
 /// Work out the reverse of a step before it is sent. A create or a wire that
 /// may join an occupied input needs its response to identify what it made.
-/// `by_hand` says whose the places in `layout` are.
+/// `placed_by` says whose the places in `layout` are.
 pub fn inverse(
     relay: &Relay,
     layout: &[Placed],
-    by_hand: bool,
+    placed_by: PlacedBy,
     step: &Step,
 ) -> Result<Vec<Step>, String> {
     match step {
@@ -183,7 +201,7 @@ pub fn inverse(
                 .iter()
                 .filter_map(|n| layout.iter().find(|p| p.id == n.id).cloned())
                 .collect(),
-            by_hand,
+            placed_by,
         )]),
     }
 }
@@ -495,7 +513,7 @@ mod tests {
     }
 
     fn inverse(m: &Relay, layout: &[Placed], step: &Step) -> Result<Vec<Step>, String> {
-        super::inverse(m, layout, true, step).map(check_patches)
+        super::inverse(m, layout, PlacedBy::Hand, step).map(check_patches)
     }
     fn answered(change: &RelayChange, before: &Relay, after: &Relay) -> Vec<Step> {
         check_patches(super::answered(change, before, after))
@@ -659,16 +677,16 @@ mod tests {
                 x: 300,
                 y: 90,
             }],
-            true,
+            PlacedBy::Hand,
         );
         assert_eq!(
             inverse(&m, &at, &moved).unwrap(),
-            vec![Step::Layout(at.to_vec(), true)]
+            vec![Step::Layout(at.to_vec(), PlacedBy::Hand)]
         );
         // Undoing a move off Arrange's places puts them back as Arrange's.
         assert_eq!(
-            super::inverse(&m, &at, false, &moved).unwrap(),
-            vec![Step::Layout(at.to_vec(), false)]
+            super::inverse(&m, &at, PlacedBy::Arrange, &moved).unwrap(),
+            vec![Step::Layout(at.to_vec(), PlacedBy::Arrange)]
         );
         let mut after = m.clone();
         after.steps.push(ahjo_relays_contract::Step {
@@ -777,7 +795,7 @@ mod tests {
         let mut h = History::default();
         let e = |l: &str| Entry {
             label: l.into(),
-            steps: vec![Step::Layout(vec![], true)],
+            steps: vec![Step::Layout(vec![], PlacedBy::Hand)],
         };
         h.record(e("a"));
         h.wrote(Version::default());

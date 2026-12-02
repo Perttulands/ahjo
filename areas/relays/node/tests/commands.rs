@@ -591,6 +591,22 @@ async fn author_and_run_with_tools() {
         .unwrap()["layout"]["card"][0]["x"],
         10
     );
+    // Who chose the places goes with the places, and nothing else.
+    for change in [
+        json!({"by_hand":false}),
+        json!({"edges":[],"by_hand":false}),
+        json!({"cards":[{"id":id,"x":1,"y":2}],"edges":[],"by_hand":true}),
+        json!({"arrange":true,"cards":[{"id":id,"x":1,"y":2}],"by_hand":false}),
+    ] {
+        let refused = node
+            .call("layout_edit", json!({"relay":"demo","change":change}))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.message.contains("by_hand goes with cards"),
+            "{refused}"
+        );
+    }
     let folder = node.dir().join("relays/relays");
     std::fs::write(
         folder.join("hello.relay.toml"),

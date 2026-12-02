@@ -120,14 +120,14 @@ impl RelaysPage {
             );
             return;
         };
-        let by_hand = self.state.layout.as_ref().is_some_and(|l| l.by_hand);
+        let placed_by = undo::PlacedBy::of(self.state.layout.as_ref().is_some_and(|l| l.by_hand));
         let layout = self
             .state
             .layout
             .as_ref()
             .map(|layout| layout.cards.as_slice())
             .unwrap_or_default();
-        let reverse = match undo::inverse(&relay, layout, by_hand, &step) {
+        let reverse = match undo::inverse(&relay, layout, placed_by, &step) {
             Ok(reverse) => reverse,
             Err(error) => {
                 self.history_finished(pending, Some(error), false, cx);
@@ -155,7 +155,7 @@ impl RelaysPage {
                         let undo::Step::Board(patch) = step else {
                             break;
                         };
-                        match undo::inverse(&relay, layout, by_hand, step) {
+                        match undo::inverse(&relay, layout, placed_by, step) {
                             Ok(reverse) => patches.push((patch.clone(), reverse)),
                             Err(error) => {
                                 self.history_finished(pending, Some(error), false, cx);
@@ -175,7 +175,7 @@ impl RelaysPage {
                     asked.await.map(|receipt| Receipt::Board(Box::new(receipt)))
                 })
             }
-            undo::Step::Layout(nodes, by_hand) => {
+            undo::Step::Layout(nodes, placed_by) => {
                 let Some(etag) = self.state.layout_etag.clone() else {
                     self.history_finished(
                         pending,
@@ -192,7 +192,7 @@ impl RelaysPage {
                         etag: Some(etag),
                         change: EditLayout {
                             cards: Some(nodes.clone()),
-                            by_hand: Some(*by_hand),
+                            by_hand: Some(placed_by.by_hand()),
                             ..Default::default()
                         },
                     },

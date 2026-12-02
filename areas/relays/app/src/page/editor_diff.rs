@@ -567,7 +567,7 @@ mod tests {
                 };
                 assert_eq!(is_operation, *name);
                 assert_patch_decodes(patch);
-                let reverse = undo::inverse(&relay, &[], true, step).unwrap();
+                let reverse = undo::inverse(&relay, &[], undo::PlacedBy::Hand, step).unwrap();
                 assert_eq!(reverse.len(), 1);
                 let undo::Step::Board(patch) = &reverse[0] else {
                     panic!("expected reverse board edit")
