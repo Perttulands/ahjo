@@ -190,8 +190,49 @@ fn held(area: ElementId, window: &mut Window, cx: &mut App) -> Entity<Option<Hel
     window.use_keyed_state(key, cx, |_, _| None)
 }
 
+/// What a thumb shows and moves: a scroll area's handle, or what scrolls
+/// without one, such as a text area's own text ([`scroll_thumb`]).
+pub trait Scrolled: Clone + 'static {
+    /// The box shown; the thumb runs along its right and bottom edges.
+    fn view(&self, cx: &App) -> Bounds<Pixels>;
+    /// How much further it scrolls each way.
+    fn most(&self, cx: &App) -> Point<Pixels>;
+    /// How far it is scrolled, negative going down or right.
+    fn offset(&self, cx: &App) -> Point<Pixels>;
+    fn set_offset(&self, offset: Point<Pixels>, cx: &mut App);
+}
+
+impl Scrolled for ScrollHandle {
+    fn view(&self, _: &App) -> Bounds<Pixels> {
+        self.bounds()
+    }
+    fn most(&self, _: &App) -> Point<Pixels> {
+        self.max_offset()
+    }
+    fn offset(&self, _: &App) -> Point<Pixels> {
+        ScrollHandle::offset(self)
+    }
+    fn set_offset(&self, offset: Point<Pixels>, _: &mut App) {
+        ScrollHandle::set_offset(self, offset)
+    }
+}
+
+/// The thumb [`scroll`] draws, for what scrolls by its own means: at the
+/// right edge of `scrolled`'s view, dragged, paging toward a press in its
+/// track, and nothing while it fits. `id` keeps its grip from one frame to
+/// the next. Put it last among the children, so it is drawn on top.
+pub fn scroll_thumb(
+    scrolled: impl Scrolled,
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let held = held(id.into(), window, cx);
+    scrollbar(scrolled, &[Axis::Vertical], held)
+}
+
 fn scrollbar(
-    handle: ScrollHandle,
+    handle: impl Scrolled,
     axes: &'static [Axis],
     held: Entity<Option<Held>>,
 ) -> impl IntoElement {
@@ -199,10 +240,10 @@ fn scrollbar(
     canvas(
         // The strip along each edge that scrolls: a press there is the
         // thumb's, not the rows' beneath it.
-        move |_, window, _| {
+        move |_, window, cx| {
             (axes.iter())
                 .filter_map(|axis| {
-                    let track = track(*axis, tracks.bounds(), tracks.max_offset())?;
+                    let track = track(*axis, tracks.view(cx), tracks.most(cx))?;
                     Some((*axis, window.insert_hitbox(track, HitboxBehavior::Normal)))
                 })
                 .collect::<Vec<_>>()
@@ -211,8 +252,8 @@ fn scrollbar(
             let dim = theme(cx).dim;
             let grabbed = *held.read(cx);
             for (axis, hitbox) in tracks {
-                let view = handle.bounds();
-                let Some(thumb) = thumb(axis, view, handle.max_offset(), handle.offset()) else {
+                let view = handle.view(cx);
+                let Some(thumb) = thumb(axis, view, handle.most(cx), handle.offset(cx)) else {
                     continue;
                 };
                 let lit = hitbox.is_hovered(window) || grabbed.is_some_and(|h| h.axis == axis);
@@ -242,7 +283,8 @@ fn scrollbar(
                         // A page toward the press, as a desktop's track does.
                         let page = extent(axis, view.size);
                         let by = if at < start { page } else { -page };
-                        scroll_to(&handle, axis, along(axis, handle.offset()) + by);
+                        let now = along(axis, handle.offset(cx));
+                        scroll_to(&handle, axis, now + by, cx);
                     }
                     window.refresh();
                 });
@@ -262,8 +304,8 @@ fn scrollbar(
                     window.refresh();
                     return;
                 }
-                let (view, most) = (handle.bounds(), handle.max_offset());
-                let Some(thumb) = thumb(grip.axis, view, most, handle.offset()) else {
+                let (view, most) = (handle.view(cx), handle.most(cx));
+                let Some(thumb) = thumb(grip.axis, view, most, handle.offset(cx)) else {
                     return;
                 };
                 let room = extent(grip.axis, view.size) - extent(grip.axis, thumb.size);
@@ -273,7 +315,7 @@ fn scrollbar(
                 let start =
                     along(grip.axis, e.position) - along(grip.axis, view.origin) - grip.grab;
                 let share = (start / room).clamp(0., 1.);
-                scroll_to(&handle, grip.axis, -along(grip.axis, most) * share);
+                scroll_to(&handle, grip.axis, -along(grip.axis, most) * share, cx);
                 cx.stop_propagation();
                 window.refresh();
             });
@@ -310,15 +352,15 @@ fn extent(axis: Axis, size: gpui::Size<Pixels>) -> Pixels {
 
 /// Scrolls along `axis` to `offset` (negative going down or right), within
 /// what the area scrolls, leaving the other axis where it is.
-fn scroll_to(handle: &ScrollHandle, axis: Axis, offset: Pixels) {
-    let most = along(axis, handle.max_offset());
+fn scroll_to(handle: &impl Scrolled, axis: Axis, offset: Pixels, cx: &mut App) {
+    let most = along(axis, handle.most(cx));
     let offset = offset.clamp(-most, px(0.));
-    let mut now = handle.offset();
+    let mut now = handle.offset(cx);
     match axis {
         Axis::Vertical => now.y = offset,
         Axis::Horizontal => now.x = offset,
     }
-    handle.set_offset(now);
+    handle.set_offset(now, cx);
 }
 
 const SCROLLBAR_W: f32 = 4.;

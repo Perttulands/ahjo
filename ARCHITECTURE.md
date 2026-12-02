@@ -563,7 +563,9 @@ the real list.
   dragged, and a press in the track beside it pages toward the press. Each
   keeps its scroll position, unless the page holds its handle. For long lists of
   rows of equal height, use `pane::long_list`. It renders only the rows in view
-  and draws the same thumb. `bin/ahjo/tests/layout.rs` refuses a scroll area
+  and draws the same thumb, as does a text area whose text scrolls inside it
+  (`max_lines`, `fill`), through `pane::scroll_thumb`, which takes anything
+  that scrolls (`pane::Scrolled`). `bin/ahjo/tests/layout.rs` refuses a scroll area
   built outside `pane.rs`. The reason: a hand-built scroll area once stretched
   its content to its own height as a row, so nothing past it was measured, and
   Desk's document did not scroll.
@@ -639,7 +641,7 @@ means `widgets::pane`.
 | List cursor | the keyboard cursor of a list: arrows, Page Up and Down (`cursor::page_rows` of the height of the list drawn, or `cursor::page_in` of its scroll where rows are taller than a row), Home and End, stopping at the ends. The Desk's asks take them only while the keyboard is off the reply field, and an ask stepped to puts it back there (Ctrl+PgUp and Ctrl+PgDn step one ask from anywhere). A menu or an editor's completion keeps the menu's, which wraps | `widgets::cursor::step`, `cursor::Step`, `cursor::page_rows`, `cursor::page_in` |
 | Long list | a scrolling list of rows of equal height, rendered as they come into view | `pane::long_list` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
-| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it | `widgets::field::TextField` (`widgets::undo`) |
+| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb | `widgets::field::TextField` (`widgets::undo`) |
 | Code | a file's text: line numbers, syntax colours, find, and edits when asked | `widgets::code::Code` |
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |

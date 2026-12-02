@@ -50,6 +50,9 @@ actions!(
 
 pub const CONTEXT: &str = "Field";
 
+/// The room left and right of the text inside a field's box.
+const PAD_X: f32 = 8.;
+
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
@@ -1305,7 +1308,7 @@ impl Render for TextField {
             .w_full()
             .when(self.fill, |d| d.flex_1().flex().flex_col())
             .when(!self.bare, |d| {
-                d.px(px(8.))
+                d.px(px(PAD_X))
                     .py(px(if self.multiline { 6. } else { 3. }))
                     .bg(t.bg)
                     .border_1()
@@ -1314,6 +1317,47 @@ impl Render for TextField {
             })
             .text_size(px(self.text_size))
             .child(TextElement { field: cx.entity() })
+            // Its text scrolled inside it shows where it is, and is
+            // dragged there, by the thumb every scroll area has.
+            .when(self.scrolls_inside(), |d| {
+                d.child(super::pane::scroll_thumb(
+                    Inside(cx.entity()),
+                    ("field-thumb", cx.entity_id()),
+                    window,
+                    cx,
+                ))
+            })
+    }
+}
+
+/// A text area's own scroll, as its thumb reads and moves it: its text's
+/// box, widened over its right padding so the thumb stands beside the text,
+/// not on it.
+#[derive(Clone)]
+struct Inside(Entity<TextField>);
+
+impl super::pane::Scrolled for Inside {
+    fn view(&self, cx: &App) -> Bounds<Pixels> {
+        let f = self.0.read(cx);
+        let mut view = f.bounds.unwrap_or_default();
+        if !f.bare {
+            view.size.width += px(PAD_X);
+        }
+        view
+    }
+    fn most(&self, cx: &App) -> Point<Pixels> {
+        let f = self.0.read(cx);
+        let shown = f.bounds.map_or(px(0.), |b| b.size.height);
+        point(px(0.), (f.content_h - shown).max(px(0.)))
+    }
+    fn offset(&self, cx: &App) -> Point<Pixels> {
+        point(px(0.), -self.0.read(cx).scroll_y)
+    }
+    fn set_offset(&self, offset: Point<Pixels>, cx: &mut App) {
+        self.0.update(cx, |f, cx| {
+            f.scroll_y = -offset.y;
+            cx.notify();
+        });
     }
 }
 
@@ -1462,6 +1506,37 @@ mod tests {
         f.update(cx, |f, cx| f.move_to(0, cx));
         cx.run_until_parked();
         f.read_with(cx, |f, _| assert!(shows(f) && f.scroll_y == px(0.)));
+    }
+
+    /// A text area's text scrolled inside it has the thumb every scroll
+    /// area has, beside the text: dragged to the bottom, the end is shown.
+    #[gpui::test]
+    fn a_capped_area_is_scrolled_by_dragging_its_thumb(cx: &mut gpui::TestAppContext) {
+        use gpui::Modifiers;
+        let lines = (1..=40)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (f, cx) = area(cx, &lines, |f| f.prose().max_lines(6));
+        f.update(cx, |f, cx| f.move_to(0, cx));
+        cx.run_until_parked();
+        let (b, room) = f.read_with(cx, |f, _| {
+            let b = f.bounds.unwrap();
+            (b, f.content_h - b.size.height)
+        });
+        assert!(room > px(0.), "the text is taller than its box");
+        assert_eq!(f.read_with(cx, |f, _| f.scroll_y), px(0.));
+        // The thumb stands in the right padding, at the top.
+        let grab = point(b.right() + px(PAD_X / 2.), b.top() + px(4.));
+        cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+        let to = point(grab.x, b.bottom() + px(40.));
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        f.read_with(cx, |f, _| {
+            assert_eq!(f.scroll_y, room, "dragged to the end");
+            assert_eq!(f.cursor(), 0, "the caret stays where it was");
+        });
     }
 
     #[gpui::test]
