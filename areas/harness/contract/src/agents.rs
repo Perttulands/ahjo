@@ -8,7 +8,7 @@ use ahjo_relay_model::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// List saved agents, the current reasoning effort policy, and supported efforts.
+/// List saved agents, the node's harnesses with their model ids and efforts, and the reasoning effort policy.
 ///
 /// Consult `effort_policy` before choosing an effort for a harness and model.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
