@@ -2,9 +2,11 @@
 //! kept for reuse, each with its track record.
 
 use ahjo_relay_model::{
-    Effort, EffortPolicy, Harness, HarnessChoices, SavedAgent, SavedAgentUsage, TrackRecordEntry,
+    Effort, EffortPolicy, Harness, HarnessChoices, SavedAgentUsage, TrackRecordEntry,
     UnreadableSavedAgent,
 };
+/// A saved agent as it is stored, and who acted, as the relays write them.
+pub use ahjo_relay_model::{SAVED_AGENT_SCHEMA, SavedAgent, actor_from};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +113,7 @@ pub struct DeletedSavedAgent {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     ListSavedAgents => "agent_list", ListedSavedAgents;
     ShowSavedAgent => "agent_show", ShownSavedAgent;
     CreateSavedAgent => "agent_create", EditedSavedAgent;

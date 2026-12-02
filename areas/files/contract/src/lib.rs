@@ -112,17 +112,6 @@ pub struct Recent {
     pub files: Vec<Changed>,
 }
 
-/// A copy started on this node.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct TransferRequest {
-    #[serde(default)]
-    pub node: String,
-    pub path: String,
-    pub target_node: String,
-    pub folder: String,
-    pub id: String,
-}
-
 /// Progress of a copy started on this node.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct Progress {

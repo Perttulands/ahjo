@@ -308,6 +308,7 @@ pub struct ImageData {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     FileList => "file_list", FileListed;
     FileRead => "file_read", FileReadResult;
     FileDiff => "file_diff", Diff;
@@ -323,9 +324,6 @@ ahjo_core::typed_commands! {
     FileStat => "file_stat", FileStated;
     FileListImages => "file_list_images", FileImages;
     FileReadImage => "file_read_image", FileImage;
-}
-
-ahjo_core::typed_commands! {
     FileCopy => "file_copy", FileTransferResult, timeout std::time::Duration::from_secs(70);
     FileResume => "file_resume", FileTransferResult, timeout std::time::Duration::from_secs(70);
 }

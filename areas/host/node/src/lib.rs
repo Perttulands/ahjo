@@ -1,10 +1,6 @@
 //! Host readings and service management.
 mod commands;
 pub mod host;
-use ahjo_core::TypedCommand;
-use ahjo_host_contract::commands::{
-    HostShow, ServiceList, ServiceRead, ServiceRestart, ServiceShow, ServiceStart, ServiceStop,
-};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
@@ -13,15 +9,7 @@ use tokio::{sync::mpsc, task::JoinHandle};
 pub const LISTING: Listing = Listing {
     name: "host",
     kinds: &[ahjo_host_contract::HOST..=ahjo_host_contract::HOST_EVENT],
-    commands: &[
-        HostShow::NAME,
-        ServiceList::NAME,
-        ServiceShow::NAME,
-        ServiceStart::NAME,
-        ServiceStop::NAME,
-        ServiceRestart::NAME,
-        ServiceRead::NAME,
-    ],
+    commands: ahjo_host_contract::commands::NAMES,
     build: &build,
 };
 #[derive(Default, Deserialize)]

@@ -305,10 +305,31 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     });
     click(cx, "menu-row-0");
     until(cx, "the copy's form", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt duplicated, paused.")
-            .is_some()
-            && cx.debug_bounds("mode-Cron").is_some()
+        cx.debug_bounds("mode-Cron").is_some()
     });
+    let url = running.url.clone();
+    let listed = move || {
+        let url = url.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(async move {
+                    let args = ["list", "--node", &url, "--json"].map(String::from);
+                    let mut output = Vec::new();
+                    assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
+                    let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
+                    listed["scheduled_prompts"].as_array().unwrap().clone()
+                })
+        })
+        .join()
+        .unwrap()
+    };
+    assert!(
+        !listed()
+            .iter()
+            .any(|t| t["name"] == "echo journey-42 (copy)"),
+        "nothing is saved until the copy's form is"
+    );
     click(cx, "mode-Cron");
     until(cx, "cron field", |cx| {
         cx.debug_bounds("scheduled-cron").is_some()
@@ -317,30 +338,14 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0 9 * * 1");
     click(cx, "form-save");
-    until(cx, "the copy made cron", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt updated.")
+    until(cx, "the copy saved", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt duplicated, paused.")
             .is_some()
     });
-    let url = running.url.clone();
-    let cron = std::thread::spawn(move || {
-        tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(async move {
-                let args = ["list", "--node", &url, "--json"].map(String::from);
-                let mut output = Vec::new();
-                assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
-                let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
-                listed["scheduled_prompts"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|t| t["name"] == "echo journey-42 (copy)")
-                    .cloned()
-                    .expect("copied cron prompt")
-            })
-    })
-    .join()
-    .unwrap();
+    let cron = listed()
+        .into_iter()
+        .find(|t| t["name"] == "echo journey-42 (copy)")
+        .expect("copied cron prompt");
     assert_eq!(cron["schedule"]["type"], "cron");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert_eq!(cron["paused"], true, "a copy starts paused");

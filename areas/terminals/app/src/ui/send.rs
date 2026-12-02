@@ -560,11 +560,10 @@ impl Terminals {
         &mut self,
         node: &str,
         id: u32,
-        ok: bool,
-        session: &str,
+        session: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        match send::landed(self.send.launch.as_ref(), node, id, ok, session) {
+        match send::landed(self.send.launch.as_ref(), node, id, session) {
             send::Landed::NotOurs => return,
             send::Landed::Failed => {}
             send::Landed::Wait(sid) => {

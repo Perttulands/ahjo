@@ -6,7 +6,7 @@ use ahjo_scheduled_contract::commands::{ScheduledCreate, ScheduledEdit};
 use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
 use jiff::Timestamp;
 
-use ahjo_relay_model::USER;
+use ahjo_scheduled_contract::USER;
 
 /// An interval's length in minutes, from `every_minutes` or `duration`, as
 /// the node reads it.
@@ -477,6 +477,9 @@ pub struct PromptForm {
     /// the form cannot say (a `duration`, a zone left to the node) is never
     /// rewritten.
     pub opened: Option<ScheduleForm>,
+    /// A duplicate of another prompt: nothing is saved until the form is,
+    /// and then it is a new prompt, paused.
+    pub copy: bool,
 }
 
 impl PromptForm {
@@ -489,6 +492,18 @@ impl PromptForm {
             targets,
             schedule: ScheduleForm::default(),
             opened: None,
+            copy: false,
+        }
+    }
+
+    /// A new prompt like `t`, named as its copy, saved paused.
+    pub fn duplicate(node: &str, t: &ScheduledPrompt) -> PromptForm {
+        PromptForm {
+            id: None,
+            name: format!("{} (copy)", t.name),
+            opened: None,
+            copy: true,
+            ..PromptForm::edit(node, t)
         }
     }
 
@@ -501,6 +516,7 @@ impl PromptForm {
             targets: t.targets.clone(),
             schedule: ScheduleForm::of(&t.schedule),
             opened: Some(ScheduleForm::of(&t.schedule)),
+            copy: false,
         }
     }
 
@@ -574,7 +590,7 @@ impl PromptForm {
                 every,
                 cron,
                 timezone,
-                paused: None,
+                paused: self.copy.then_some(true),
                 by,
             }),
         }
@@ -732,6 +748,25 @@ mod tests {
         let said = serde_json::to_value(edit).unwrap();
         assert!(said.get("enabled").is_none(), "{said}");
         assert!(said.get("paused").is_none(), "{said}");
+    }
+
+    /// A duplicate is a new prompt, named as the copy, paused, with the
+    /// original's whole schedule; nothing was saved before it.
+    #[test]
+    fn a_duplicate_saves_as_a_new_paused_prompt() {
+        let prompt: ScheduledPrompt = serde_json::from_str(
+            r#"{"id":"tsk_1","name":"daily","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"#,
+        )
+        .unwrap();
+        let Save::Create(create) = PromptForm::duplicate("n", &prompt).save() else {
+            panic!("a duplicate saves as a new prompt")
+        };
+        assert_eq!(create.name, "daily (copy)");
+        assert_eq!(create.paused, Some(true));
+        assert_eq!(create.every, Some(5));
+        assert_eq!(create.sessions, ["ops"]);
     }
 
     #[test]

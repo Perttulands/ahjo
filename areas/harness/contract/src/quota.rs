@@ -76,11 +76,6 @@ impl Quota {
     }
 }
 
-ahjo_core::typed_commands! {
-    // A fresh agy reading starts agy once per account.
-    ShowQuota => "harness_show_quota", Quotas, timeout std::time::Duration::from_secs(300);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

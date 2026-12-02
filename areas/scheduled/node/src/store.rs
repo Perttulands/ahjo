@@ -6,7 +6,9 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 
-use ahjo_scheduled_contract::{SUBMIT_KEY_DISPATCHED, ScheduledPrompt, normalize_targets};
+use ahjo_scheduled_contract::{
+    SUBMIT_KEY_DISPATCHED, ScheduledPrompt, actor_from, normalize_targets, valid_actor,
+};
 use serde_json::{Value, json};
 
 /// Prompt files that do not read, by id, each with why.
@@ -104,9 +106,13 @@ impl Store {
         }
         prompt.targets = normalize_targets(prompt.targets);
         let migrated = agent_actors(&mut prompt) || migrated;
-        if migrated {
-            self.write(&path, &prompt)
-                .with_context(|| format!("migrating scheduled prompt {}", path.display()))?;
+        // The prompt reads the same either way: a file that cannot be
+        // rewritten now is said, and rewritten on a later read.
+        if migrated && let Err(e) = self.write(&path, &prompt) {
+            eprintln!(
+                "ahjo: scheduled prompt {id} keeps its older file {} for now: {e:#}",
+                path.display()
+            );
         }
         Ok(Some(prompt))
     }
@@ -169,16 +175,22 @@ pub fn move_old_folder(node_dir: &Path) -> Result<()> {
         .with_context(|| format!("moving {} to {}", old.display(), new.display()))
 }
 
-/// Who acted, as the commands name an actor now: the node's own `ahjo`
-/// became `agent:ahjo` (ahjo-b5j). Whether any was rewritten.
+/// Who acted, as the commands name an actor now (ahjo-b5j): a bare name
+/// such as the node's own `ahjo` or a session's `claude-7` is that agent,
+/// `agent:<name>`. A name that makes no actor even so is left as written.
+/// Whether any was rewritten.
 fn agent_actors(prompt: &mut ScheduledPrompt) -> bool {
     let mut rewrote = false;
     let actors = [&mut prompt.created_by, &mut prompt.updated_by]
         .into_iter()
         .chain(prompt.audit.iter_mut().map(|entry| &mut entry.actor));
     for actor in actors {
-        if actor == "ahjo" {
-            *actor = "agent:ahjo".into();
+        if actor.is_empty() || valid_actor(actor) {
+            continue;
+        }
+        let agent = actor_from(actor);
+        if valid_actor(&agent) {
+            *actor = agent;
             rewrote = true;
         }
     }
@@ -394,7 +406,9 @@ mod tests {
             "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z",
             "updated_at":"2026-06-27T14:00:00Z","created_by":"ahjo","updated_by":"user",
             "audit":[{"at":"2026-06-27T14:00:00Z","actor":"ahjo","action":"created"},
-                     {"at":"2026-06-27T14:01:00Z","actor":"agent:writer","action":"paused"}]}"#,
+                     {"at":"2026-06-27T14:01:00Z","actor":"agent:writer","action":"paused"},
+                     {"at":"2026-06-27T14:02:00Z","actor":"claude-7","action":"resumed"},
+                     {"at":"2026-06-27T14:03:00Z","actor":"two words","action":"paused"}]}"#,
         )
         .unwrap();
         let prompt = store.get("tsk_actors").unwrap().unwrap();
@@ -403,7 +417,10 @@ mod tests {
             ("agent:ahjo", "user")
         );
         let actors: Vec<_> = prompt.audit.iter().map(|a| a.actor.as_str()).collect();
-        assert_eq!(actors, ["agent:ahjo", "agent:writer"]);
+        assert_eq!(
+            actors,
+            ["agent:ahjo", "agent:writer", "agent:claude-7", "two words"]
+        );
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("\"ahjo\""), "{saved}");
         let written = std::fs::metadata(&path).unwrap().modified().unwrap();
@@ -413,6 +430,31 @@ mod tests {
             written,
             "rewritten once"
         );
+    }
+
+    /// A rewrite only of how a file is spelled never stops the prompt: a
+    /// folder it cannot write in still reads it, as the rewrite would.
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_whose_rewrite_cannot_be_written_still_reads() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = ahjo_testkit::fresh_dir("scheduled-unwritable");
+        let store = Store::new(dir.clone());
+        std::fs::write(
+            dir.join("tsk_locked.json"),
+            r#"{"id":"tsk_locked","name":"n","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z",
+            "updated_at":"2026-06-27T14:00:00Z","created_by":"ahjo","updated_by":"user",
+            "audit":[]}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let read = store.get("tsk_locked");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(read.unwrap().unwrap().created_by, "agent:ahjo");
+        let kept = std::fs::read_to_string(dir.join("tsk_locked.json")).unwrap();
+        assert!(kept.contains(r#""created_by":"ahjo""#), "{kept}");
     }
 
     #[test]

@@ -109,6 +109,7 @@ pub struct SnapshotMatches {
     pub references: Vec<String>,
 }
 ahjo_core::typed_commands! {
+    names NAMES;
     ListIssues => "issue_list", IssuesListed, timeout Duration::from_secs(35);
     SearchIssues => "issue_search", IssuesFound, timeout Duration::from_secs(35);
     ShowIssue => "issue_show", IssueShown, timeout Duration::from_secs(95);

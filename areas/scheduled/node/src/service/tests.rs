@@ -967,4 +967,16 @@ async fn a_copy_of_a_disabled_prompt_stays_off_and_actors_are_agents() {
     assert_eq!(copy["created_by"], "agent:writer");
     let unnamed = a.ok("scheduled_pause", json!({"id": "tsk_off"})).await;
     assert_eq!(unnamed["scheduled_prompt"]["updated_by"], "agent:ahjo");
+    let refused = a
+        .call(
+            "scheduled_pause",
+            json!({"id": "tsk_off", "by": "two words"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("is no actor"),
+        "{}",
+        refused.message
+    );
 }

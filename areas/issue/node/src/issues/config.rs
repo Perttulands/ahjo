@@ -66,7 +66,7 @@ impl Config {
             let project = match key {
                 "beads" => {
                     let folder = trim_separators(rest.trim());
-                    if !ahjo_issue_ref::is_absolute(folder) {
+                    if !ahjo_issue_contract::issue_ref::is_absolute(folder) {
                         bail!("{at}: a Beads store is named by its absolute project folder");
                     }
                     Project::Beads(Store {
@@ -167,7 +167,7 @@ fn is_windows_absolute(path: &str) -> bool {
 }
 
 fn is_repo_name(name: &str) -> bool {
-    matches!(name.split_once('/'), Some((owner, repo)) if ahjo_issue_ref::is_repo_part(owner) && ahjo_issue_ref::is_repo_part(repo))
+    matches!(name.split_once('/'), Some((owner, repo)) if ahjo_issue_contract::issue_ref::is_repo_part(owner) && ahjo_issue_contract::issue_ref::is_repo_part(repo))
 }
 
 #[cfg(test)]

@@ -16,7 +16,6 @@ pub mod roots;
 mod scratch;
 pub mod status;
 
-use ahjo_core::TypedCommand;
 pub use ahjo_files_contract::{Listing, Matches, Progress, Root};
 use ahjo_node_kit::events::Log;
 pub use disk::version;
@@ -157,8 +156,7 @@ impl Files {
         let id = ahjo_node_kit::identity::new_id();
         bridge::start(
             self.clone(),
-            ahjo_files_contract::TransferRequest {
-                node: self.node.clone(),
+            bridge::Start {
                 path: path.into(),
                 target_node: target.into(),
                 folder: folder.into(),
@@ -186,25 +184,7 @@ pub const NAME: &str = "files";
 pub const LISTING: AreaListing = AreaListing {
     name: NAME,
     kinds: &[],
-    commands: &[
-        ahjo_files_contract::commands::FileList::NAME,
-        ahjo_files_contract::commands::FileRead::NAME,
-        ahjo_files_contract::commands::FileDiff::NAME,
-        ahjo_files_contract::commands::FileListChanges::NAME,
-        ahjo_files_contract::commands::FileListRecent::NAME,
-        ahjo_files_contract::commands::FileWrite::NAME,
-        ahjo_files_contract::commands::FileCreateFolder::NAME,
-        ahjo_files_contract::commands::FileMove::NAME,
-        ahjo_files_contract::commands::FileDelete::NAME,
-        ahjo_files_contract::commands::FileSearchPaths::NAME,
-        ahjo_files_contract::commands::FileSearch::NAME,
-        ahjo_files_contract::commands::FileCopy::NAME,
-        ahjo_files_contract::commands::FileResume::NAME,
-        ahjo_files_contract::commands::FileShowTransfer::NAME,
-        ahjo_files_contract::commands::FileStat::NAME,
-        ahjo_files_contract::commands::FileListImages::NAME,
-        ahjo_files_contract::commands::FileReadImage::NAME,
-    ],
+    commands: ahjo_files_contract::commands::NAMES,
     build: &build,
 };
 

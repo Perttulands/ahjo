@@ -39,6 +39,14 @@ pub struct SessionSend {
     pub enter: Option<bool>,
 }
 
+/// How long a launch with a brief waits in all for its agent to take it.
+pub const LAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long a caller waits for `session_launch`: the launch's own wait for
+/// its agent, and the start before it.
+pub const LAUNCH_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(LAUNCH_WAIT.as_secs() + 15);
+
 /// Start a new session running a harness in a folder. With a brief, start a coding agent on it and wait up to a minute for it to begin.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +82,10 @@ pub struct SessionCopy {
     pub session: String,
     /// Install completion hooks. Defaults to false.
     pub install_completion_hooks: Option<bool>,
+    /// Initial terminal columns. Supply with rows.
+    pub cols: Option<NonZeroU16>,
+    /// Initial terminal rows. Supply with cols.
+    pub rows: Option<NonZeroU16>,
 }
 
 /// Search all sessions' scrollback and return matching lines with their session names.
@@ -304,10 +316,32 @@ pub struct MouseSet {
     pub failures: Vec<String>,
 }
 
+impl MouseSet {
+    /// `mouse on, on 2 of 2 tmux servers`, then each failure.
+    pub fn words(&self) -> String {
+        let mut text = format!(
+            "mouse {}, on {} of {} tmux servers",
+            match self.mouse {
+                MouseMode::On => "on",
+                MouseMode::Off => "off",
+            },
+            self.applied,
+            self.total
+        );
+        for failure in &self.failures {
+            text.push_str("; ");
+            text.push_str(failure);
+        }
+        text
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SessionSeenResult {
     pub node: NodeId,
     pub session: String,
+    /// A report was marked seen: false when the session has none, it was
+    /// seen already, or a newer one came after `at`.
     pub report: bool,
 }
 
@@ -527,6 +561,7 @@ pub struct SessionWindowsListed {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     SessionRead => "session_read", SessionReadout;
     SessionSend => "session_send", SessionSent;
     SessionListLaunchFlags => "session_list_launch_flags", SessionLaunchFlagsListed;
@@ -534,7 +569,7 @@ ahjo_core::typed_commands! {
     ListProjects => "project_list", ProjectsListed;
     SessionListWindows => "session_list_windows", SessionWindowsListed;
     SessionList => "session_list", SessionsListed;
-    SessionLaunch => "session_launch", SessionLaunched;
+    SessionLaunch => "session_launch", SessionLaunched, timeout LAUNCH_TIMEOUT;
     SessionCopy => "session_copy", SessionLaunched;
     SessionSearch => "session_search", SessionsSearched;
     SessionSendKeys => "session_send_keys", SessionSent;

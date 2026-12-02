@@ -155,7 +155,9 @@ The build fails when code breaks one of these rules.
        dependencies, and the issue area and the relay engine share it.
      - `relay-model` is the relays' wire data. The relay engine uses it.
        It depends only on `core`, serde's data formats and their schemas.
-   - `node` depends on its own `contract` and on `node-kit`.
+   - `node` depends on its own `contract` and on `node-kit`. A node or an
+     app reaches `issue-ref` and `relay-model` only through a contract that
+     re-exports them.
    - `app` depends on its own `contract` and on `app-kit`.
    - When an area needs another area, it uses that area's `contract` or an
      interface that area provides. It never uses the other area's `node` or

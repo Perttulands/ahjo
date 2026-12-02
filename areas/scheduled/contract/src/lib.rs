@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 pub mod commands;
 pub mod schedule;
 
+/// Who acted on a prompt, in the words the relays use: the user, or an
+/// agent as `agent:<name>`.
+pub use ahjo_relay_model::{USER, actor_from, valid_actor};
+
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

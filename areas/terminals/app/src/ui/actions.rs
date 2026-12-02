@@ -1,14 +1,14 @@
-//! A session's launch, kill, rename, mouse and look, called as the node's
+//! A session's launch, copy, kill, rename, mouse and look, called as the node's
 //! commands. Each answer becomes the notice a frame once carried, heard in
 //! the page's window.
 
 use super::page::Terminals;
-use crate::remote::{Action, Notice};
+use crate::remote::{Action, Notice, Started};
 use ahjo_core::{Error, NodeId, TypedCommand};
 use ahjo_terminals_contract::Launch;
 use ahjo_terminals_contract::commands::{
-    MouseMode, MouseSet, SessionDelete, SessionEdit, SessionEditMouse, SessionLaunch,
-    SessionMarkSeen,
+    MouseMode, SessionCopy, SessionDelete, SessionEdit, SessionEditMouse, SessionLaunch,
+    SessionLaunched, SessionMarkSeen,
 };
 use gpui::{AppContext, Context};
 use std::num::NonZeroU16;
@@ -20,14 +20,30 @@ impl Terminals {
             Action::Launch { id, launch, brief } => {
                 let input = session_launch(&launch, brief);
                 self.answer(node, input, cx, move |answer| {
-                    let (ok, text) = match answer {
-                        Ok(l) => match l.warning {
-                            Some(warning) => (true, format!("{}\0{warning}", l.session)),
-                            None => (true, l.session),
-                        },
-                        Err(e) => (false, e.message),
-                    };
-                    Some(Notice::Launched { id, ok, text })
+                    Some(Notice::Launched {
+                        id,
+                        answer: started(answer),
+                    })
+                });
+            }
+            Action::Copy {
+                id,
+                session,
+                install_completion_hooks,
+                size,
+            } => {
+                let (cols, rows) = grid(size).unzip();
+                let input = SessionCopy {
+                    session,
+                    install_completion_hooks: Some(install_completion_hooks),
+                    cols,
+                    rows,
+                };
+                self.answer(node, input, cx, move |answer| {
+                    Some(Notice::Launched {
+                        id,
+                        answer: started(answer),
+                    })
                 });
             }
             Action::Delete { id, session } => {
@@ -46,7 +62,7 @@ impl Terminals {
                 let mouse = if on { MouseMode::On } else { MouseMode::Off };
                 self.answer(node, SessionEditMouse { mouse }, cx, move |answer| {
                     let (ok, text) = match answer {
-                        Ok(set) => (set.failures.is_empty(), mouse_words(&set, on)),
+                        Ok(set) => (set.failures.is_empty(), set.words()),
                         Err(e) => (false, e.message),
                     };
                     Some(Notice::Moused { id, ok, text })
@@ -95,9 +111,7 @@ impl Terminals {
 
 /// What a launch asks of the node's `session_launch`.
 fn session_launch(l: &Launch, brief: Option<String>) -> SessionLaunch {
-    let grid = l
-        .size
-        .and_then(|(cols, rows)| Some((NonZeroU16::new(cols)?, NonZeroU16::new(rows)?)));
+    let grid = grid(l.size);
     SessionLaunch {
         // A session whose folder is not known starts at home.
         folder: if l.folder.is_empty() {
@@ -124,19 +138,19 @@ fn said(answer: Result<String, Error>) -> (bool, String) {
     }
 }
 
-/// `mouse on, on 2 of 2 tmux servers`, then each failure.
-fn mouse_words(set: &MouseSet, on: bool) -> String {
-    let mut text = format!(
-        "mouse {}, on {} of {} tmux servers",
-        if on { "on" } else { "off" },
-        set.applied,
-        set.total
-    );
-    for failure in &set.failures {
-        text.push_str("; ");
-        text.push_str(failure);
-    }
-    text
+/// A launch's first size, when it has one.
+fn grid(size: Option<(u16, u16)>) -> Option<(NonZeroU16, NonZeroU16)> {
+    size.and_then(|(cols, rows)| Some((NonZeroU16::new(cols)?, NonZeroU16::new(rows)?)))
+}
+
+fn started(answer: Result<SessionLaunched, Error>) -> Result<Started, String> {
+    answer
+        .map(|l| Started {
+            session: l.session,
+            folder: l.folder,
+            warning: l.warning,
+        })
+        .map_err(|e| e.message)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! item with its family, and naming an item to an agent. Each reads only
 //! when asked (`docs/work.md`, The seam).
 
-use ahjo_issue_ref::{IssueRef, Written};
+use ahjo_issue_contract::issue_ref::{IssueRef, Written};
 use anyhow::{Context, Result, bail};
 use tokio::task::JoinSet;
 
@@ -15,7 +15,7 @@ impl Issues {
     /// id resolves only when exactly one configured store has its prefix,
     /// and not while a store's prefix cannot be read.
     pub async fn resolve(&self, text: &str) -> Result<IssueRef> {
-        let id = match ahjo_issue_ref::parse(text)? {
+        let id = match ahjo_issue_contract::issue_ref::parse(text)? {
             Written::Ref(r) => return Ok(r),
             Written::Bead(id) => id,
         };
@@ -74,7 +74,8 @@ impl Issues {
     /// with its store's folder when another configured store shares the
     /// Bead's prefix.
     pub async fn reference_line(&self, item: &Item) -> String {
-        let Ok(IssueRef::Bead { folder, id, .. }) = ahjo_issue_ref::parse_resolved(&item.reference)
+        let Ok(IssueRef::Bead { folder, id, .. }) =
+            ahjo_issue_contract::issue_ref::parse_resolved(&item.reference)
         else {
             return item.reference_line(None);
         };
@@ -311,7 +312,7 @@ mod tests {
             format!("bead:n2:{}#tst-1", projects[0].name()),
             "bead:n1:/elsewhere#tst-1".into(),
         ] {
-            let r = ahjo_issue_ref::parse_resolved(&missing).unwrap();
+            let r = ahjo_issue_contract::issue_ref::parse_resolved(&missing).unwrap();
             assert!(work.item(&r).await.is_err(), "{missing}");
         }
     }

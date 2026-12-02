@@ -12,7 +12,6 @@ workspace = true
 ahjo-app-kit = { path = "../../../kit/app-kit" }
 ahjo-core = { path = "../../../kit/core" }
 ahjo-scheduled-contract = { path = "../contract" }
-ahjo-relay-model = { path = "../../../engine/relay-model" }
 # The sessions a prompt may send to, as the Sessions page publishes them.
 ahjo-terminals-contract = { path = "../../terminals/contract" }
 gpui = { package = "gpui-pre", version = "=0.3.12" }

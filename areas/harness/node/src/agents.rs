@@ -7,9 +7,9 @@ use ahjo_harness_contract::agents::{
     CreateSavedAgent, DeleteSavedAgent, DeletedSavedAgent, EditSavedAgent, EditedSavedAgent,
     ListSavedAgents, ListedSavedAgents, RecordSavedAgent, ShowSavedAgent, ShownSavedAgent,
 };
+use ahjo_harness_contract::agents::{SAVED_AGENT_SCHEMA, SavedAgent, actor_from};
 use ahjo_node_kit::{Command, Effect};
 use ahjo_relay_engine::{Harnesses, SavedAgentStore};
-use ahjo_relay_model::SavedAgent;
 
 pub struct Service {
     store: SavedAgentStore,
@@ -51,7 +51,7 @@ impl Service {
 
     fn create(&self, input: CreateSavedAgent, node: String) -> Result<EditedSavedAgent, Error> {
         let edit = self.store.create(SavedAgent {
-            schema: ahjo_relay_model::SAVED_AGENT_SCHEMA,
+            schema: SAVED_AGENT_SCHEMA,
             id: input.id,
             name: input.name,
             instructions: input.instructions,
@@ -98,7 +98,7 @@ impl Service {
     }
 
     fn record(&self, input: RecordSavedAgent, node: String) -> Result<EditedSavedAgent, Error> {
-        let by = ahjo_relay_model::actor_from(&input.by.unwrap_or_default());
+        let by = actor_from(&input.by.unwrap_or_default());
         let edit = self.store.record(&input.agent, &by, &input.text)?;
         Ok(EditedSavedAgent {
             node,

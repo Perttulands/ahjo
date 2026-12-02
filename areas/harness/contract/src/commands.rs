@@ -185,9 +185,13 @@ pub struct SettingEdited {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     ShowHarness => "harness_show", AtNode<crate::Report>;
     SyncSkills => "harness_sync", SyncStarted;
     LinkSkills => "harness_link", LinksMade;
+    // A fresh agy reading starts agy once per account.
+    crate::quota::ShowQuota => "harness_show_quota", crate::quota::Quotas,
+        timeout std::time::Duration::from_secs(300);
     ShowShape => "harness_show_shape", AtNode<crate::shape::Shape>;
     ReadFile => "harness_read", AtNode<crate::shape::Text>;
     crate::shape::Write => "harness_write", AtNode<crate::shape::Text>;

@@ -1,6 +1,6 @@
 //! Reads GitHub's answer to `item.graphql` into an [`Item`] with its family.
 
-use ahjo_issue_ref::IssueRef;
+use ahjo_issue_contract::issue_ref::IssueRef;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 

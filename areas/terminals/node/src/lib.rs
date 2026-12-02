@@ -32,11 +32,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ahjo_core::TypedCommand;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use ahjo_term::backend::tmux::Socket;
 use ahjo_term::{Engine, Sessions};
-use ahjo_terminals_contract::commands::*;
 use anyhow::{Context, Result, bail};
 use axum::Router;
 use serde::Deserialize;
@@ -55,26 +53,7 @@ pub const NAME: &str = "terminals";
 pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: ahjo_terminals_contract::KINDS,
-    commands: &[
-        SessionListLaunchFlags::NAME,
-        SessionListFolders::NAME,
-        ListProjects::NAME,
-        SessionListWindows::NAME,
-        SessionList::NAME,
-        SessionRead::NAME,
-        SessionSend::NAME,
-        SessionLaunch::NAME,
-        SessionCopy::NAME,
-        SessionSearch::NAME,
-        SessionSendKeys::NAME,
-        SessionEdit::NAME,
-        SessionDelete::NAME,
-        SessionEditMouse::NAME,
-        SessionMarkSeen::NAME,
-        SessionShow::NAME,
-        SessionReply::NAME,
-        ProjectSearch::NAME,
-    ],
+    commands: ahjo_terminals_contract::commands::NAMES,
     build: &build,
 };
 

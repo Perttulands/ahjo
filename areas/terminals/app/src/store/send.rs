@@ -147,22 +147,20 @@ pub enum Landed {
 }
 
 /// The drawer awaits `awaited` (node, request); `node` answered request
-/// `id` with `ok` and `session`, the new session's id (then a NUL and any
-/// message).
+/// `id` with the new session's id, or with none when the launch failed.
 pub fn landed(
     awaited: Option<&(String, u32)>,
     node: &str,
     id: u32,
-    ok: bool,
-    session: &str,
+    session: Option<&str>,
 ) -> Landed {
     if awaited != Some(&(node.to_string(), id)) {
         return Landed::NotOurs;
     }
-    if !ok {
-        return Landed::Failed;
+    match session {
+        Some(session) => Landed::Wait(session.to_string()),
+        None => Landed::Failed,
     }
-    Landed::Wait(session.split('\0').next().unwrap_or_default().to_string())
 }
 
 /// Where and how the launched session `sid` on `node` gets its message,
@@ -363,27 +361,17 @@ mod tests {
     fn the_drawers_launch_gets_its_message_pasted_never_submitted() {
         let awaited = ("rig".to_string(), 4);
         let wait = Landed::Wait("$7".into());
-        assert_eq!(landed(Some(&awaited), "rig", 4, true, "$7"), wait);
+        assert_eq!(landed(Some(&awaited), "rig", 4, Some("$7")), wait);
         assert_eq!(
-            landed(
-                Some(&awaited),
-                "rig",
-                4,
-                true,
-                "$7\0no completion notices: x"
-            ),
-            wait
-        );
-        assert_eq!(
-            landed(Some(&awaited), "rig", 5, true, "$7"),
+            landed(Some(&awaited), "rig", 5, Some("$7")),
             Landed::NotOurs
         );
         assert_eq!(
-            landed(Some(&awaited), "laptop", 4, true, "$7"),
+            landed(Some(&awaited), "laptop", 4, Some("$7")),
             Landed::NotOurs
         );
-        assert_eq!(landed(None, "rig", 4, true, "$7"), Landed::NotOurs);
-        assert_eq!(landed(Some(&awaited), "rig", 4, false, ""), Landed::Failed);
+        assert_eq!(landed(None, "rig", 4, Some("$7")), Landed::NotOurs);
+        assert_eq!(landed(Some(&awaited), "rig", 4, None), Landed::Failed);
 
         // Listed before its panes: not yet; another node's twin: never.
         let mut new = Session {

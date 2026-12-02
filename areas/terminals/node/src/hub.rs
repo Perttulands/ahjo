@@ -79,21 +79,6 @@ impl Mouse {
     pub fn applied(&self) -> usize {
         self.total - self.failures.len()
     }
-
-    /// `mouse on, on 2 of 2 tmux servers`, then each failure.
-    pub fn text(&self, on: bool) -> String {
-        let mut text = format!(
-            "mouse {}, on {} of {} tmux servers",
-            if on { "on" } else { "off" },
-            self.applied(),
-            self.total
-        );
-        for failure in &self.failures {
-            text.push_str("; ");
-            text.push_str(failure);
-        }
-        text
-    }
 }
 
 impl Hub {
@@ -327,10 +312,13 @@ impl Hub {
 
     /// Someone looked at the session while its event was the one heard at
     /// `at`: that event is no longer news, for anyone. A newer one stays news.
-    pub fn event_seen(&self, session: &str, at: u64) {
-        if self.events.seen(session, at) {
+    /// True if it was news and is now seen.
+    pub fn event_seen(&self, session: &str, at: u64) -> bool {
+        let marked = self.events.seen(session, at);
+        if marked {
             self.generation.send_modify(|n| *n += 1);
         }
+        marked
     }
 
     /// The last event of each listed session that has one.

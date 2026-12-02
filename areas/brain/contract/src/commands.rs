@@ -167,14 +167,15 @@ pub struct BrainCollectionResult {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     BrainSearch => "brain_search", BrainSearchResults;
     BrainRead => "brain_read", BrainPage;
     BrainWrite => "brain_write", BrainSaved;
     BrainDelete => "brain_delete", BrainDeleted;
     BrainListCollections => "brain_list_collections", BrainCollectionsResult;
     BrainListChanges => "brain_list_changes", BrainChangesResult;
-    BrainSend => "brain_send", BrainSent;
     BrainListFiles => "brain_list_files", BrainFilesResult;
     BrainReadTexts => "brain_read_texts", BrainTextsResult;
     BrainListCollection => "brain_list_collection", BrainCollectionResult;
+    BrainSend => "brain_send", BrainSent;
 }

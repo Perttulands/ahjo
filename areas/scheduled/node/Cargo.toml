@@ -13,7 +13,6 @@ ahjo-core = { path = "../../../kit/core" }
 ahjo-node-kit = { path = "../../../kit/node-kit" }
 ahjo-term = { path = "../../../engine/term" }
 ahjo-scheduled-contract = { path = "../contract" }
-ahjo-relay-model = { path = "../../../engine/relay-model" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }

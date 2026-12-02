@@ -72,6 +72,7 @@ pub struct ViewSend {
 }
 
 crate::typed_commands! {
+    names NAMES;
     ConfigShow => "config_show", ConfigShown;
     ViewShow => "view_show", ViewsShown;
     ViewOpen => "view_open", View;

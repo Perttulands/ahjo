@@ -127,12 +127,27 @@ async fn an_agents_report_reaches_the_client_until_it_is_seen() {
     let at = &text[text.find(event).unwrap() + event.len()..];
     let at: u64 = at[..at.find(',').unwrap()].parse().unwrap();
 
-    node.call(
-        "session_mark_seen",
-        serde_json::json!({"session": session, "at": at}),
-    )
-    .await
-    .unwrap();
+    let older = node
+        .call(
+            "session_mark_seen",
+            serde_json::json!({"session": session, "at": at - 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(older["report"], false, "an older look leaves news: {older}");
+    let marked = node
+        .call(
+            "session_mark_seen",
+            serde_json::json!({"session": session, "at": at}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(marked["report"], true, "{marked}");
+    let again = node
+        .call("session_mark_seen", serde_json::json!({"session": session}))
+        .await
+        .unwrap();
+    assert_eq!(again["report"], false, "it was seen already: {again}");
     until(&mut ws, "the look", |f| {
         f[0] == protocol::SESSIONS && String::from_utf8_lossy(&f[1..]).contains(r#""seen":true"#)
     })

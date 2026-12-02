@@ -172,6 +172,7 @@ pub struct ScheduledDeleted {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     ScheduledList => "scheduled_list", ScheduledListed;
     ScheduledShow => "scheduled_show", ScheduledPromptResult;
     ScheduledCreate => "scheduled_create", ScheduledPromptResult;

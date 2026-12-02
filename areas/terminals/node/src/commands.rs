@@ -201,7 +201,7 @@ async fn copy(ctx: Arc<Ctx>, args: SessionCopy) -> Result<SessionLaunched> {
         flags: harness.flags.clone(),
         user: source.user.unwrap_or_default(),
         install_completion_hooks: args.install_completion_hooks.unwrap_or_default(),
-        size: None,
+        size: crate::agent::grid(args.cols, args.rows)?,
     };
     let (session, warning) = ctx.hub.launch(&launcher, &launch).await?;
     Ok(SessionLaunched {
@@ -429,29 +429,29 @@ async fn rename(ctx: Arc<Ctx>, args: SessionEdit) -> Result<SessionRenamed> {
 async fn mouse(ctx: Arc<Ctx>, args: SessionEditMouse) -> Result<MouseSet> {
     let on = matches!(args.mouse, MouseMode::On);
     let mouse = ctx.hub.mouse(on).await;
-    let applied = mouse.applied();
-    if applied == 0 {
-        bail!("{}", mouse.text(on));
-    }
-    Ok(MouseSet {
+    let set = MouseSet {
         node: ctx.node.clone(),
         mouse: args.mouse,
-        applied,
+        applied: mouse.applied(),
         total: mouse.total,
         failures: mouse.failures,
-    })
+    };
+    if set.applied == 0 {
+        bail!("{}", set.words());
+    }
+    Ok(set)
 }
 
 async fn seen(ctx: Arc<Ctx>, args: SessionMarkSeen) -> Result<SessionSeenResult> {
     let session = find(&ctx, &args.session)?;
     let reports = ctx.hub.events(&ctx.hub.sessions());
-    if let Some(report) = reports.get(&session.id) {
+    let marked = reports.get(&session.id).is_some_and(|report| {
         ctx.hub
-            .event_seen(&session.id, args.at.unwrap_or(report.at));
-    }
+            .event_seen(&session.id, args.at.unwrap_or(report.at))
+    });
     Ok(SessionSeenResult {
         node: ctx.node.clone(),
-        report: reports.contains_key(&session.id),
+        report: marked,
         session: session.id,
     })
 }

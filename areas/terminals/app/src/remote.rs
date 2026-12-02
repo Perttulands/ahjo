@@ -46,10 +46,10 @@ pub enum Notice {
     Waiting(Vec<String>),
     /// Sessions whose agent just reported, as listed now.
     Reported(Vec<Session>),
+    /// A launch's answer: the session it started, else why not.
     Launched {
         id: u32,
-        ok: bool,
-        text: String,
+        answer: Result<Started, String>,
     },
     Deleted {
         id: u32,
@@ -77,6 +77,16 @@ pub enum Notice {
         text: Option<String>,
     },
     ClaimRefused(String),
+}
+
+/// A session a launch started, with what did not go as asked: no
+/// completion notices, or a harness that did not start.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Started {
+    pub session: String,
+    /// The folder it started in, as the node resolved it.
+    pub folder: String,
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +124,14 @@ pub enum Action {
         id: u32,
         launch: Launch,
         brief: Option<String>,
+    },
+    /// What a session runs, again in its folder as the node knows it,
+    /// under the next free name (`session copy`).
+    Copy {
+        id: u32,
+        session: String,
+        install_completion_hooks: bool,
+        size: Option<(u16, u16)>,
     },
     Delete {
         id: u32,
@@ -536,6 +554,21 @@ impl Remote {
                 at,
             });
         }
+    }
+
+    pub fn copy(
+        &mut self,
+        session_id: &str,
+        install_completion_hooks: bool,
+        size: Option<(u16, u16)>,
+    ) -> Option<u32> {
+        let session = session_id.to_string();
+        self.act(|id| Action::Copy {
+            id,
+            session,
+            install_completion_hooks,
+            size,
+        })
     }
 
     pub fn delete(&mut self, session_id: &str) -> Option<u32> {

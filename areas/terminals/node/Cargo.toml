@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 ahjo-core = { path = "../../../kit/core" }
-ahjo-issue-ref = { path = "../../../engine/issue-ref" }
+ahjo-issue-contract = { path = "../../issue/contract" }
 ahjo-node-kit = { path = "../../../kit/node-kit" }
 ahjo-term = { path = "../../../engine/term" }
 ahjo-terminals-contract = { path = "../contract" }

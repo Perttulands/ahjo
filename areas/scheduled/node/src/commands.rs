@@ -13,18 +13,29 @@ use ahjo_scheduled_contract::commands::{
     ScheduledSend, ScheduledSent, ScheduledShow, ScheduledSummary,
 };
 use ahjo_scheduled_contract::{
-    BAD_REQUEST, CONFLICT, INTERNAL, NOT_FOUND, Schedule, TARGET_NOT_FOUND, Target,
+    BAD_REQUEST, CONFLICT, INTERNAL, NOT_FOUND, Schedule, TARGET_NOT_FOUND, Target, actor_from,
+    valid_actor,
 };
 use axum::http::StatusCode;
 use schemars::JsonSchema;
 
 use crate::service::{Create, Patch, Scheduled};
 
-/// Who the prompt's audit says made a change, unless the call says.
 /// Who a call says made its change, in the one actor convention: `user`,
-/// or `agent:<name>`, and `agent:ahjo` when it names nobody.
-fn actor(by: Option<String>) -> String {
-    ahjo_relay_model::actor_from(by.as_deref().unwrap_or_default())
+/// or `agent:<name>`, and `agent:ahjo` when it names nobody. A name that
+/// makes no actor, such as `two words`, is refused.
+fn actor(by: Option<String>) -> Result<String, Error> {
+    let actor = actor_from(by.as_deref().unwrap_or_default());
+    if !valid_actor(&actor) {
+        return Err(Error::new(
+            BAD_REQUEST,
+            format!(
+                "--by {:?} is no actor: give user, or an agent's name of letters, digits and ._@-",
+                by.unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(actor)
 }
 
 /// What the commands reach.
@@ -75,7 +86,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
         command(ctx, Effect::Sets, edit),
         command(ctx, Effect::Writes, copy),
         command(ctx, Effect::Sets, |ctx, args: ScheduledPause| async move {
-            let by = actor(args.by);
+            let by = actor(args.by)?;
             let prompt = ctx.scheduled.pause(&prompt_id(&ctx, &args.id)?, &by)?;
             Ok(ScheduledPromptResult {
                 node: ctx.node.clone(),
@@ -83,7 +94,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             })
         }),
         command(ctx, Effect::Sets, |ctx, args: ScheduledResume| async move {
-            let by = actor(args.by);
+            let by = actor(args.by)?;
             let prompt = ctx
                 .scheduled
                 .resume(&prompt_id(&ctx, &args.id)?, &by)
@@ -94,7 +105,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
             })
         }),
         command(ctx, Effect::Writes, |ctx, args: ScheduledSend| async move {
-            let by = actor(args.by);
+            let by = actor(args.by)?;
             let (prompt, send) = ctx
                 .scheduled
                 .send_now(&prompt_id(&ctx, &args.id)?, &by)
@@ -185,7 +196,7 @@ fn prompt_id(ctx: &Ctx, given: &str) -> Result<String, Error> {
 }
 
 async fn create(ctx: Arc<Ctx>, args: ScheduledCreate) -> Result<ScheduledPromptResult, Error> {
-    let by = actor(args.by);
+    let by = actor(args.by)?;
     let create = Create {
         name: args.name,
         prompt: args.prompt,
@@ -211,7 +222,7 @@ async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResul
         prompt: args.prompt,
         targets: args.sessions.map(targets),
         schedule: schedule(args.every, args.cron, args.timezone)?,
-        updated_by: actor(args.by),
+        updated_by: actor(args.by)?,
         ..Default::default()
     };
     let prompt = ctx.scheduled.patch(&id, patch).await?;
@@ -223,7 +234,7 @@ async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResul
 
 async fn copy(ctx: Arc<Ctx>, args: ScheduledCopy) -> Result<ScheduledPromptResult, Error> {
     let from = ctx.scheduled.get(&prompt_id(&ctx, &args.id)?)?;
-    let by = actor(args.by);
+    let by = actor(args.by)?;
     let create = Create {
         name: args.name.unwrap_or_else(|| format!("{} (copy)", from.name)),
         prompt: from.prompt,

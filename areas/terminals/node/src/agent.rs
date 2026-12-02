@@ -31,7 +31,7 @@ use crate::launch::{Launch, SHELL, check_name};
 use crate::projects;
 
 /// How long `session launch` with a brief waits in all for the agent to take its brief.
-const START_WAIT: Duration = Duration::from_secs(60);
+const START_WAIT: Duration = ahjo_terminals_contract::commands::LAUNCH_WAIT;
 
 /// The longest `session show` waits while the agent works.
 const MAX_WAIT: u64 = 90;
@@ -380,11 +380,7 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
     if brief.as_ref().is_some_and(|brief| brief.len() > MAX_SEND) {
         bail!("the brief is longer than {MAX_SEND} bytes");
     }
-    let size = match (args.cols, args.rows) {
-        (None, None) => None,
-        (Some(cols), Some(rows)) => Some((cols.get(), rows.get())),
-        _ => bail!("cols and rows must be supplied together"),
-    };
+    let size = grid(args.cols, args.rows)?;
     let launcher = ctx.launcher.get();
     let agents: Vec<&crate::launch::Harness> = launcher
         .harnesses
@@ -677,6 +673,18 @@ pub async fn reply(ctx: Arc<Ctx>, args: SessionReply) -> Result<SessionReplied> 
             ReplyKind::Text
         },
     })
+}
+
+/// A launch's first terminal size: both or neither of cols and rows.
+pub(crate) fn grid(
+    cols: Option<std::num::NonZeroU16>,
+    rows: Option<std::num::NonZeroU16>,
+) -> Result<Option<(u16, u16)>> {
+    match (cols, rows) {
+        (None, None) => Ok(None),
+        (Some(cols), Some(rows)) => Ok(Some((cols.get(), rows.get()))),
+        _ => bail!("cols and rows must be supplied together"),
+    }
 }
 
 #[cfg(test)]

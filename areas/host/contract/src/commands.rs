@@ -93,6 +93,7 @@ pub struct ServiceRead {
 }
 
 ahjo_core::typed_commands! {
+    names NAMES;
     HostShow => "host_show", HostShown;
     ServiceList => "service_list", ServicesListed;
     ServiceShow => "service_show", ServiceShown;

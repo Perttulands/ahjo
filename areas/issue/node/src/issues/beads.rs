@@ -120,4 +120,4 @@ impl Bd {
     }
 }
 
-pub use ahjo_issue_ref::store::marker;
+pub use ahjo_issue_contract::issue_ref::store::marker;

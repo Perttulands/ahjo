@@ -6,20 +6,15 @@ use std::sync::Arc;
 
 use crate::{Command, Effect};
 use ahjo_core::{
-    Error, NodeId, TypedCommand,
-    commands::{ConfigShow, ConfigShown, ViewOpen, ViewSend, ViewShow},
+    Error, NodeId,
+    commands::{ConfigShow, ConfigShown},
 };
 
 use crate::config::Config;
 use crate::view::{self, Views};
 
 /// The names of the node's own commands.
-pub const COMMANDS: &[&str] = &[
-    ConfigShow::NAME,
-    ViewShow::NAME,
-    ViewOpen::NAME,
-    ViewSend::NAME,
-];
+pub const COMMANDS: &[&str] = ahjo_core::commands::NAMES;
 
 /// What the node's own commands read.
 pub(crate) struct Own {

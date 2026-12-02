@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 ahjo-core = { path = "../../../kit/core" }
+ahjo-relay-model = { path = "../../../engine/relay-model" }
 jiff = { version = "0.2", features = ["serde"] }
 schemars = { workspace = true, features = ["jiff02"] }
 serde = { version = "1", features = ["derive"] }

@@ -12,11 +12,9 @@ mod skills;
 mod sync;
 mod tools;
 
-use ahjo_core::{Error, TypedCommand};
-use ahjo_harness_contract::agents::*;
+use ahjo_core::Error;
 use ahjo_harness_contract::commands::*;
 use ahjo_harness_contract::quota::ShowQuota;
-use ahjo_harness_contract::shape::Write;
 use ahjo_harness_contract::{FAILED, FETCH_FAILED, REPORT, WATCH};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use ahjo_term::Sessions;
@@ -37,26 +35,10 @@ pub const NAME: &str = "harness";
 pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: &[0x80..=0x8f],
-    commands: &[
-        ShowHarness::NAME,
-        SyncSkills::NAME,
-        LinkSkills::NAME,
-        ShowQuota::NAME,
-        ShowShape::NAME,
-        ReadFile::NAME,
-        Write::NAME,
-        CreateHook::NAME,
-        EditHook::NAME,
-        DeleteHook::NAME,
-        SwitchHook::NAME,
-        EditSetting::NAME,
-        ListSavedAgents::NAME,
-        ShowSavedAgent::NAME,
-        CreateSavedAgent::NAME,
-        EditSavedAgent::NAME,
-        RecordSavedAgent::NAME,
-        DeleteSavedAgent::NAME,
-    ],
+    commands: ahjo_core::command_names!(
+        ahjo_harness_contract::commands::NAMES,
+        ahjo_harness_contract::agents::NAMES,
+    ),
     build: &build,
 };
 

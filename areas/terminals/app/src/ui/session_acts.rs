@@ -55,7 +55,8 @@ impl Terminals {
     }
 
     /// Launches what the session runs again, in its folder, on its node and
-    /// Unix user, named next in its family.
+    /// Unix user, named next in its family: the node's `session copy`, which
+    /// knows the folder the session is in now.
     pub fn copy_session(&mut self, k: &Key) {
         let Some(s) = self.fleet.session(k).cloned() else {
             self.report(
@@ -93,7 +94,8 @@ impl Terminals {
                 && conf.as_ref().is_some_and(|l| l.notify_off.is_none()),
             size: self.launch_grids.borrow()[self.settings.workspace.focus],
         };
-        match self.fleet.launch_on(&k.node, launch.clone(), None) {
+        let hooks = launch.install_completion_hooks;
+        match self.fleet.copy_on(&k.node, &s.id, hooks, launch.size) {
             Some(id) => {
                 let tab = self.settings.workspace.active;
                 self.report(&format!("Copying {} as {name}…", k.name), false, None);

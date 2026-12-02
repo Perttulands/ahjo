@@ -14,7 +14,6 @@ ahjo-harness-contract = { path = "../contract" }
 ahjo-core = { path = "../../../kit/core" }
 ahjo-node-kit = { path = "../../../kit/node-kit" }
 ahjo-relay-engine = { path = "../../../engine/relays" }
-ahjo-relay-model = { path = "../../../engine/relay-model" }
 axum = { version = "0.8", default-features = false, features = ["json"] }
 ahjo-term = { path = "../../../engine/term" }
 schemars.workspace = true

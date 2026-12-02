@@ -11,8 +11,8 @@ use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
 use ahjo_scheduled_contract::commands::{
-    ListedPrompt, ScheduledCopy, ScheduledDelete, ScheduledList, ScheduledPause,
-    ScheduledPromptResult, ScheduledResume, ScheduledSend,
+    ListedPrompt, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult,
+    ScheduledResume, ScheduledSend,
 };
 use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
@@ -22,7 +22,7 @@ use gpui::{
 
 use crate::form::{Mode, PromptForm, Save};
 use crate::state::Scheduled;
-use ahjo_relay_model::USER;
+use ahjo_scheduled_contract::USER;
 
 /// How often the countdowns move: CHROTE's.
 const TICK: Duration = Duration::from_secs(30);
@@ -538,6 +538,8 @@ impl ScheduledPage {
         let (node, save) = (form.node.clone(), form.save());
         let notice = if form.id.is_some() {
             "Prompt updated."
+        } else if form.copy {
+            "Prompt duplicated, paused."
         } else {
             "Prompt scheduled."
         };
@@ -638,43 +640,18 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Copies the prompt on its node, paused and as on or off as it was,
-    /// and opens the copy's form to change what should differ.
+    /// Opens a form for a copy of the prompt, to change what should
+    /// differ; the copy is saved, paused, only when the form is.
     pub(crate) fn duplicate(&mut self, node: &str, id: &str, cx: &mut Context<Self>) {
-        if self.state.busy {
+        let Some(prompt) = self.state.prompt(node, id).cloned() else {
             return;
-        }
-        self.state.busy = true;
-        self.state.error = None;
-        let at = node.to_string();
-        let copy = ScheduledCopy {
-            id: id.to_string(),
-            name: None,
-            by: Some(USER.to_string()),
         };
-        self.call(
-            node,
-            copy,
-            move |page, answer, cx| {
-                page.state.busy = false;
-                match answer {
-                    Ok(copied) => {
-                        let copy = copied.scheduled_prompt;
-                        let sc = &mut page.state;
-                        sc.selected = Some((at.clone(), copy.id.clone()));
-                        sc.nodes.entry(at.clone()).or_default().put(copy.clone());
-                        if sc.open(PromptForm::edit(&at, &copy), now_ms()) {
-                            page.fill(cx);
-                        }
-                        page.state.notice = Some("Prompt duplicated, paused.".into());
-                        page.read(&at, cx);
-                    }
-                    Err(e) => page.state.error = Some(e),
-                }
-                cx.notify();
-            },
-            cx,
-        );
+        if self
+            .state
+            .open(PromptForm::duplicate(node, &prompt), now_ms())
+        {
+            self.fill(cx);
+        }
         cx.notify();
     }
 

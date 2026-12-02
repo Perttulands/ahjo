@@ -9,7 +9,7 @@
 //! answers the last walk at once and, if it is older than [`FRESH`], walks
 //! again behind it, so a project made since shows on the next ask. A
 //! store's name and status are read again only once it changed (its Dolt
-//! manifests' bytes, [`ahjo_issue_ref::store::marker`]).
+//! manifests' bytes, [`ahjo_issue_contract::issue_ref::store::marker`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -272,7 +272,7 @@ impl Projects {
     /// since it was last read. A store whose change Ahjo cannot see is read
     /// each time; one `bd` could not read is tried again next time.
     async fn project(&self, path: String) -> ProjectSummary {
-        let marker = ahjo_issue_ref::store::marker(&path).ok();
+        let marker = ahjo_issue_contract::issue_ref::store::marker(&path).ok();
         let kept = marker.as_ref().and_then(|m| {
             let registers = self.registers.lock().unwrap();
             registers

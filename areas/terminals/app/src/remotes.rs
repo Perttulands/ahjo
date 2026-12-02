@@ -260,6 +260,18 @@ impl Remotes {
         self.get_mut(node)?.launch(l, brief)
     }
 
+    /// Copies a session on its node; `None` when it is not reached now.
+    pub fn copy_on(
+        &mut self,
+        node: &str,
+        session_id: &str,
+        install_completion_hooks: bool,
+        size: Option<(u16, u16)>,
+    ) -> Option<u32> {
+        self.get_mut(node)?
+            .copy(session_id, install_completion_hooks, size)
+    }
+
     /// Subscribes exactly these panes on each node.
     pub fn watch(&mut self, panes: &HashMap<String, HashSet<u32>>) {
         let none = HashSet::new();

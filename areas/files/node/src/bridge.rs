@@ -14,7 +14,18 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, sync::watch};
 
-pub use ahjo_files_contract::{Progress, TransferRequest as Start};
+pub use ahjo_files_contract::Progress;
+
+/// A copy started on this node: its path into the folder on the target
+/// node, under its id.
+#[derive(Clone, Debug)]
+pub struct Start {
+    pub path: String,
+    pub target_node: String,
+    pub folder: String,
+    pub id: String,
+}
+
 /// Each transfer this node started, with what started it, so a failed one
 /// can be resumed by its id alone.
 pub type Jobs = Mutex<HashMap<String, Job>>;
@@ -25,9 +36,6 @@ pub struct Job {
 }
 
 pub fn start(files: Arc<Files>, request: Start) -> Result<(), FilesError> {
-    if request.node != files.node {
-        return Err(FilesError::OtherNode(request.node));
-    }
     if request.target_node != files.node {
         return Err(FilesError::OtherNode(request.target_node));
     }

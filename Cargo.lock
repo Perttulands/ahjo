@@ -384,7 +384,6 @@ dependencies = [
  "ahjo-harness-contract",
  "ahjo-node-kit",
  "ahjo-relay-engine",
- "ahjo-relay-model",
  "ahjo-term",
  "ahjo-terminals",
  "ahjo-testkit",
@@ -502,7 +501,6 @@ version = "0.0.1"
 dependencies = [
  "ahjo-core",
  "ahjo-issue-contract",
- "ahjo-issue-ref",
  "ahjo-node-kit",
  "ahjo-testkit",
  "anyhow",
@@ -689,7 +687,6 @@ version = "0.0.1"
 dependencies = [
  "ahjo-core",
  "ahjo-node-kit",
- "ahjo-relay-model",
  "ahjo-scheduled-contract",
  "ahjo-term",
  "ahjo-terminals",
@@ -713,7 +710,6 @@ dependencies = [
  "ahjo-app-shell",
  "ahjo-core",
  "ahjo-node-kit",
- "ahjo-relay-model",
  "ahjo-scheduled",
  "ahjo-scheduled-contract",
  "ahjo-terminals",
@@ -731,6 +727,7 @@ name = "ahjo-scheduled-contract"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",
+ "ahjo-relay-model",
  "jiff",
  "schemars",
  "serde",
@@ -757,7 +754,7 @@ name = "ahjo-terminals"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",
- "ahjo-issue-ref",
+ "ahjo-issue-contract",
  "ahjo-node-kit",
  "ahjo-term",
  "ahjo-terminals-contract",

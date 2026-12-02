@@ -12,7 +12,7 @@
 //! ```
 mod issues;
 
-use ahjo_core::{Error, NodeId, TypedCommand};
+use ahjo_core::{Error, NodeId};
 use ahjo_issue_contract::commands::*;
 use ahjo_issue_contract::{List, Resolver, Resolving};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
@@ -26,14 +26,7 @@ use std::time::Duration;
 pub const LISTING: Listing = Listing {
     name: "issue",
     kinds: ahjo_issue_contract::KINDS,
-    commands: &[
-        ListIssues::NAME,
-        SearchIssues::NAME,
-        ShowIssue::NAME,
-        CreateIssue::NAME,
-        ReadSnapshot::NAME,
-        SearchSnapshot::NAME,
-    ],
+    commands: ahjo_issue_contract::commands::NAMES,
     build: &build,
 };
 

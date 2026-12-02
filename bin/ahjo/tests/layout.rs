@@ -47,6 +47,8 @@ struct Dependency {
     /// The workspace path it points at, relative to the root
     /// (`areas/terminals/contract`), when it is a crate of the workspace.
     path: Option<String>,
+    /// The features it turns on.
+    features: Vec<String>,
 }
 
 /// A crate's normal and build dependencies, on every target.
@@ -102,11 +104,19 @@ fn dependencies_in(dir: &Path, kinds: &[&str]) -> Vec<Dependency> {
                     let relative = target.strip_prefix(&root).ok()?;
                     Some(relative.to_string_lossy().replace('\\', "/"))
                 });
+                let features = spec
+                    .get("features")
+                    .and_then(|f| f.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| f.as_str().map(str::to_string))
+                    .collect();
                 found.push(Dependency {
                     table: format!("{scope}{kind}"),
                     key: alias.clone(),
                     package: package.unwrap_or(alias).to_string(),
                     path,
+                    features,
                 });
             }
         }
@@ -176,6 +186,33 @@ fn is_plain_engine_crate(path: &str) -> bool {
     }
 }
 
+/// A command is made only from its contract's request (`for_request`): the
+/// node kit's `named-commands`, which makes one from a bare name, is for
+/// tests, so no crate turns it on outside its dev-dependencies.
+#[test]
+fn only_tests_make_a_command_by_name() {
+    for parent in ["kit", "engine", "bin"] {
+        for (name, dir) in crates(&root().join(parent)) {
+            check_named_commands(&format!("{parent}/{name}"), &dir);
+        }
+    }
+    for (area, dir) in crates_of_areas() {
+        for (side, crate_dir) in crates(&dir) {
+            check_named_commands(&format!("areas/{area}/{side}"), &crate_dir);
+        }
+    }
+}
+
+fn check_named_commands(name: &str, dir: &Path) {
+    for dep in dependencies(dir) {
+        assert!(
+            !dep.features.iter().any(|f| f == "named-commands"),
+            "{name} turns on named-commands in {}: only dev-dependencies may",
+            dep.table
+        );
+    }
+}
+
 #[test]
 fn dependencies_point_one_way() {
     for parent in ["kit", "engine"] {
@@ -206,6 +243,12 @@ fn dependencies_point_one_way() {
                     allowed,
                     "areas/{area}/{side} uses {used}: an area reaches another \
                      only by its contract or a provided interface"
+                );
+                assert!(
+                    side == "contract" || !is_plain_engine_crate(&used),
+                    "areas/{area}/{side} uses {used}: plain data shared below \
+                     the areas reaches a node or an app through a contract \
+                     that re-exports it"
                 );
             }
         }

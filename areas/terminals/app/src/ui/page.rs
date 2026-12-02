@@ -854,8 +854,9 @@ impl Terminals {
                 };
                 self.report(&text, false, None);
             }
-            Notice::Launched { id, ok, text } => {
-                self.send_launched(node, id, ok, &text, cx);
+            Notice::Launched { id, answer } => {
+                let session = answer.as_ref().ok().map(|s| s.session.as_str());
+                self.send_launched(node, id, session, cx);
                 let Some(PendingLaunch {
                     launch,
                     window: window_index,
@@ -870,65 +871,66 @@ impl Terminals {
                 // A restart answered: its windows were bound all along.
                 self.restarting
                     .retain(|k| !(k.node == node && k.name == name));
-                if ok {
-                    if remember_folder {
-                        let launched = self
-                            .settings
-                            .launched_folders
-                            .entry(launched_in(node, &launch.user))
-                            .or_default();
-                        sessions::remember(launched, &launch.folder, LAUNCHED_KEPT);
-                    }
-                    let key = Key {
-                        node: node.to_string(),
-                        user: launch.user.clone(),
-                        name: name.clone(),
-                    };
-                    self.settings.restarts.insert(
-                        key.text(),
-                        crate::store::settings::Restart {
-                            id: text.split('\0').next().unwrap_or_default().to_string(),
-                            folder: launch.folder.clone(),
-                            harness: Some(launch.harness.clone()),
-                            flags: launch.flags.clone(),
-                            install_completion_hooks: launch.install_completion_hooks,
-                        },
-                    );
-                    self.save(cx);
-                    if let Some(w) = window_index {
-                        let node = node.to_string();
-                        let user = self
-                            .launchers
-                            .get(w)
-                            .map(|l| l.read(cx).user.clone())
-                            .unwrap_or_default();
+                match answer {
+                    Ok(started) => {
+                        if remember_folder {
+                            let launched = self
+                                .settings
+                                .launched_folders
+                                .entry(launched_in(node, &launch.user))
+                                .or_default();
+                            sessions::remember(launched, &launch.folder, LAUNCHED_KEPT);
+                        }
                         let key = Key {
-                            node,
-                            user,
+                            node: node.to_string(),
+                            user: launch.user.clone(),
                             name: name.clone(),
                         };
-                        self.settings.workspace.bind_in(tab, w, key, None);
+                        self.settings.restarts.insert(
+                            key.text(),
+                            crate::store::settings::Restart {
+                                id: started.session.clone(),
+                                folder: started.folder.clone(),
+                                harness: Some(launch.harness.clone()),
+                                flags: launch.flags.clone(),
+                                install_completion_hooks: launch.install_completion_hooks,
+                            },
+                        );
                         self.save(cx);
-                    }
-                    // After a NUL, what did not go as asked: no completion
-                    // notices, or a harness that did not start.
-                    match text.split_once('\0') {
-                        Some((_, warning)) => {
-                            self.report(&format!("Launched {name}, but {warning}"), true, None)
+                        if let Some(w) = window_index {
+                            let node = node.to_string();
+                            let user = self
+                                .launchers
+                                .get(w)
+                                .map(|l| l.read(cx).user.clone())
+                                .unwrap_or_default();
+                            let key = Key {
+                                node,
+                                user,
+                                name: name.clone(),
+                            };
+                            self.settings.workspace.bind_in(tab, w, key, None);
+                            self.save(cx);
                         }
-                        None if self.status_revision == status_revision => {
-                            self.report(&format!("Launched {name}"), false, None)
+                        match started.warning {
+                            Some(warning) => {
+                                self.report(&format!("Launched {name}, but {warning}"), true, None)
+                            }
+                            None if self.status_revision == status_revision => {
+                                self.report(&format!("Launched {name}"), false, None)
+                            }
+                            None => {}
                         }
-                        None => {}
+                        window.focus(&self.term_focus, cx);
                     }
-                    window.focus(&self.term_focus, cx);
-                } else {
-                    let why = if text.is_empty() {
-                        "the node refused".to_string()
-                    } else {
-                        text
-                    };
-                    self.report(&format!("Could not launch {name}: {why}"), true, None);
+                    Err(why) => {
+                        let why = if why.is_empty() {
+                            "the node refused".to_string()
+                        } else {
+                            why
+                        };
+                        self.report(&format!("Could not launch {name}: {why}"), true, None);
+                    }
                 }
                 if let Some(w) = window_index
                     && let Some(l) = self.launchers.get(w)

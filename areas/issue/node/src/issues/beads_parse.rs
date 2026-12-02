@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ahjo_issue_ref::IssueRef;
+use ahjo_issue_contract::issue_ref::IssueRef;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
