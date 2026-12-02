@@ -419,14 +419,14 @@ impl RelaysPage {
                         rows.push(MenuRow::new("Rename…", move |window, cx| {
                             let _ = rename.update(cx, |p, cx| p.open_relay_rename(window, cx));
                         }));
-                        let unfold = page.clone();
+                        let for_folded = page.clone();
                         let at = Spot::at(e.position(), cx);
                         rows.push(MenuRow::new("Delete…", move |window, cx| {
                             let _ = page.update(cx, |p, cx| p.open_relay_archive(at, window, cx));
                         }));
                         // First, together, what the head had no room for.
                         let folded = |act: HeadAct| {
-                            let page = unfold.clone();
+                            let page = for_folded.clone();
                             MenuRow::new(act.label(), move |_, cx| {
                                 let _ = page.update(cx, |p, cx| act.run(p, cx));
                             })

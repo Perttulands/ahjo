@@ -528,7 +528,7 @@ impl<T> Clone for Fold<T> {
 
 impl<T: Copy + 'static> Fold<T> {
     /// What had no room in the head as it was last drawn, in its order.
-    pub fn folded(&self) -> Vec<T> {
+    fn folded(&self) -> Vec<T> {
         let drawn = self.drawn.borrow();
         let Some(row) = drawn.row else {
             return Vec::new();
