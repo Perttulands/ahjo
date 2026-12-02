@@ -15,71 +15,51 @@ const WHEN_W: f32 = 110.;
 /// The least of the relay's name a narrow head keeps beside its actions.
 const NAME_LEAST: f32 = 96.;
 
-/// What the relay's head measured as it was last drawn: its width, its
-/// actions' together, and each action that can go into its menu.
-#[derive(Default)]
-pub(super) struct HeadMeasure {
-    width: f32,
-    actions: f32,
-    each: std::collections::HashMap<&'static str, f32>,
-    /// The actions in [`FOLDS`] that were drawn in the head.
-    drawn: Vec<&'static str>,
+/// The actions of a relay's head that go into its "…" menu when it is
+/// narrow, the last first.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum HeadAct {
+    AddInput,
+    AddStep,
+    Undo,
+    Redo,
+    /// Shows the panel's activity, or hides it when shown.
+    Activity {
+        shown: bool,
+    },
 }
 
-pub(super) type HeadRoom = std::rc::Rc<std::cell::RefCell<HeadMeasure>>;
-
-/// The actions that go into the head's menu when it is narrow, the last
-/// first: Activity, then Redo and Undo, then adding.
-const FOLDS: [&str; 5] = ["relay-flow", "redo", "undo", "new-step", "new-input"];
-
-/// Which of `shown` (ids in [`FOLDS`]) stay in a head `measure` says is
-/// that wide; the rest go into its menu.
-fn kept(measure: &HeadMeasure, shown: &[&'static str]) -> Vec<&'static str> {
-    if measure.width <= 0. {
-        return shown.to_vec();
-    }
-    let gap = size::HEAD_GAP;
-    let width = |id: &str| measure.each.get(id).copied().unwrap_or(0.);
-    // What stays whatever the room: Start and the menu.
-    let fixed = measure.actions - measure.drawn.iter().map(|id| width(id) + gap).sum::<f32>();
-    let room = measure.width - 2. * size::HEAD_PAD - NAME_LEAST - gap - fixed;
-    let mut used: f32 = shown.iter().map(|id| width(id) + gap).sum();
-    let mut kept = shown.to_vec();
-    for id in FOLDS {
-        if used <= room {
-            break;
-        }
-        if let Some(at) = kept.iter().position(|k| *k == id) {
-            kept.remove(at);
-            used -= width(id) + gap;
+impl HeadAct {
+    fn id(self) -> &'static str {
+        match self {
+            HeadAct::AddInput => "new-input",
+            HeadAct::AddStep => "new-step",
+            HeadAct::Undo => "undo",
+            HeadAct::Redo => "redo",
+            HeadAct::Activity { .. } => "relay-flow",
         }
     }
-    kept
-}
 
-/// Records a width in the head's measure as `set` puts it, which says
-/// whether it changed, and draws again when it did.
-fn record(
-    room: HeadRoom,
-    set: impl Fn(&mut HeadMeasure, f32) -> bool + 'static,
-) -> impl IntoElement {
-    gpui::canvas(
-        move |bounds, window, cx| {
-            if set(&mut room.borrow_mut(), f32::from(bounds.size.width)) {
-                // A refresh asked for while drawing is dropped, so ask after it.
-                window.defer(cx, |window, _| window.refresh());
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
+    fn label(self) -> &'static str {
+        match self {
+            HeadAct::AddInput => "Add input",
+            HeadAct::AddStep => "Add step",
+            HeadAct::Undo => "Undo",
+            HeadAct::Redo => "Redo",
+            HeadAct::Activity { shown: true } => "Hide activity",
+            HeadAct::Activity { shown: false } => "Activity",
+        }
+    }
 
-fn changed(slot: &mut f32, width: f32) -> bool {
-    let changed = (*slot - width).abs() > 0.5;
-    *slot = width;
-    changed
+    fn run(self, page: &mut RelaysPage, cx: &mut Context<RelaysPage>) {
+        match self {
+            HeadAct::AddInput => page.add_card(board::Kind::Input, cx),
+            HeadAct::AddStep => page.add_card(board::Kind::Step, cx),
+            HeadAct::Undo => page.undo(false, cx),
+            HeadAct::Redo => page.undo(true, cx),
+            HeadAct::Activity { shown } => page.toggle_flow(shown, cx),
+        }
+    }
 }
 
 impl RelaysPage {
@@ -301,49 +281,47 @@ impl RelaysPage {
             }
         };
         let failed = self.validation_failed();
-        // What a narrow head has no room for goes into its menu (FOLDS),
-        // so no action's words are cut off at the window's edge.
-        let room = self.head_room.clone();
-        let mut shown = Vec::new();
+        // What a narrow head has no room for goes into its menu, so no
+        // action's words are cut off at the window's edge.
+        let mut acts = Vec::new();
         if relay.input_cards.is_empty() {
-            shown.push("new-input");
+            acts.push(HeadAct::AddInput);
         }
-        shown.push("new-step");
+        acts.push(HeadAct::AddStep);
+        // Undo and Redo only when there is something to undo or redo.
         if self.history.can_undo() {
-            shown.push("undo");
+            acts.push(HeadAct::Undo);
         }
         if self.history.can_redo() {
-            shown.push("redo");
+            acts.push(HeadAct::Redo);
         }
-        shown.push("relay-flow");
-        let keep = kept(&room.borrow(), &shown);
-        room.borrow_mut().drawn.clone_from(&keep);
-        let folded: Vec<&'static str> = shown.into_iter().filter(|id| !keep.contains(id)).collect();
-        let measured = |id: &'static str, act: gpui::Stateful<Div>| {
-            act.relative().child(record(room.clone(), move |m, w| {
-                changed(m.each.entry(id).or_default(), w)
-            }))
-        };
-        let add = |id: &'static str, text: &'static str, kind: board::Kind| {
-            measured(
-                id,
-                pane::act(t, id, text)
-                    .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |p, _, _, cx| p.add_card(kind, cx))),
-            )
-        };
-        let flow_label = if flow_shown {
-            "Hide activity"
-        } else {
-            "Activity"
-        };
+        acts.push(HeadAct::Activity { shown: flow_shown });
+        let acts = acts
+            .into_iter()
+            .map(|act| {
+                let id = act.id();
+                let shown = pane::act(t, id, act.label())
+                    .debug_selector(move || match act {
+                        HeadAct::Undo | HeadAct::Redo if busy => format!("{id}-busy"),
+                        _ => id.into(),
+                    })
+                    .on_click(cx.listener(move |p, _, _, cx| act.run(p, cx)));
+                let shown = match act {
+                    HeadAct::Activity { .. } => shown.tooltip(kit::tip(
+                        "What it is for, who changed what, and the comments",
+                    )),
+                    _ => shown,
+                };
+                (act, shown)
+            })
+            .collect();
+        let fold = self.head_fold.clone();
+        let foldable = pane::folding(&fold, acts);
         let actions = div()
             .flex_none()
-            .relative()
             .flex()
             .items_center()
             .gap(px(size::HEAD_GAP))
-            .child(record(room.clone(), |m, w| changed(&mut m.actions, w)))
             .child(
                 div()
                     .debug_selector(move || {
@@ -354,58 +332,11 @@ impl RelaysPage {
                         }
                     })
                     .child(start),
-            )
-            .when(keep.contains(&"new-input"), |d| {
-                d.child(add("new-input", "Add input", board::Kind::Input))
-            })
-            .when(keep.contains(&"new-step"), |d| {
-                d.child(add("new-step", "Add step", board::Kind::Step))
-            })
-            // Undo and Redo only when there is something to undo or redo.
-            .when(keep.contains(&"undo"), |d| {
-                d.child(measured(
-                    "undo",
-                    pane::act(t, "undo", "Undo")
-                        .debug_selector(move || {
-                            if busy {
-                                "undo-busy".into()
-                            } else {
-                                "undo".into()
-                            }
-                        })
-                        .on_click(cx.listener(|p, _, _, cx| p.undo(false, cx))),
-                ))
-            })
-            .when(keep.contains(&"redo"), |d| {
-                d.child(measured(
-                    "redo",
-                    pane::act(t, "redo", "Redo")
-                        .debug_selector(move || {
-                            if busy {
-                                "redo-busy".into()
-                            } else {
-                                "redo".into()
-                            }
-                        })
-                        .on_click(cx.listener(|p, _, _, cx| p.undo(true, cx))),
-                ))
-            })
-            .when(keep.contains(&"relay-flow"), |d| {
-                d.child(measured(
-                    "relay-flow",
-                    pane::act(t, "relay-flow", flow_label)
-                        .debug_selector(|| "relay-flow".into())
-                        .tooltip(kit::tip(
-                            "What it is for, who changed what, and the comments",
-                        ))
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle_flow(flow_shown, cx))),
-                ))
-            });
+            );
         pane::head(t)
-            .relative()
-            .child(record(room.clone(), |m, w| changed(&mut m.width, w)))
             .child(
                 self.relay_title(t, title)
+                    .flex_basis(px(NAME_LEAST))
                     .child(div().debug_selector(move || {
                         if complete {
                             "relay-validation-complete".into()
@@ -421,8 +352,10 @@ impl RelaysPage {
                         }
                     })),
             )
+            // Start stays where it is whatever the head folds.
+            .child(actions)
+            .child(foldable)
             .child(
-                actions.child(
                 // Gates, limits, ends and comments on the relay are rarer than
                 // steps; renaming and deleting rarer still.
                 pane::act(t, "relay-more", "…")
@@ -438,30 +371,7 @@ impl RelaysPage {
                                 let _ = page.update(cx, |p, cx| p.add_card(kind, cx));
                             })
                         };
-                        // First what the head had no room for, as it says it.
-                        let mut rows: Vec<MenuRow> = folded
-                            .iter()
-                            .map(|id| {
-                                let page = page.clone();
-                                let label = match *id {
-                                    "new-input" => "Add input",
-                                    "new-step" => "Add step",
-                                    "undo" => "Undo",
-                                    "redo" => "Redo",
-                                    _ => flow_label,
-                                };
-                                let id = *id;
-                                MenuRow::new(label, move |_, cx| {
-                                    let _ = page.update(cx, |p, cx| match id {
-                                        "new-input" => p.add_card(board::Kind::Input, cx),
-                                        "new-step" => p.add_card(board::Kind::Step, cx),
-                                        "undo" => p.undo(false, cx),
-                                        "redo" => p.undo(true, cx),
-                                        _ => p.toggle_flow(flow_shown, cx),
-                                    });
-                                })
-                            })
-                            .collect();
+                        let mut rows: Vec<MenuRow> = Vec::new();
                         rows.extend([
                             add("Add gate", board::Kind::Gate),
                             add("Add limit", board::Kind::Limit),
@@ -509,13 +419,21 @@ impl RelaysPage {
                         rows.push(MenuRow::new("Rename…", move |window, cx| {
                             let _ = rename.update(cx, |p, cx| p.open_relay_rename(window, cx));
                         }));
+                        let unfold = page.clone();
                         let at = Spot::at(e.position(), cx);
                         rows.push(MenuRow::new("Delete…", move |window, cx| {
                             let _ = page.update(cx, |p, cx| p.open_relay_archive(at, window, cx));
                         }));
+                        // First, together, what the head had no room for.
+                        let folded = |act: HeadAct| {
+                            let page = unfold.clone();
+                            MenuRow::new(act.label(), move |_, cx| {
+                                let _ = page.update(cx, |p, cx| act.run(p, cx));
+                            })
+                        };
+                        let rows = fold.menu(folded, rows);
                         p.host.menu(rows, e.position(), cx);
                     })),
-                ),
             )
     }
 

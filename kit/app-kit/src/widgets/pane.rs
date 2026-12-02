@@ -494,6 +494,144 @@ pub fn act(t: &Theme, id: impl Into<ElementId>, text: impl Into<SharedString>) -
     crate::widgets::kit::button(t, id, text, crate::widgets::kit::Kind::Quiet)
 }
 
+/// The actions of a head that go into its "…" menu when it is narrow,
+/// as [`folding`] drew them last. A page keeps one per head and names its
+/// actions with `T`, so the menu offers each by what it is.
+pub struct Fold<T> {
+    drawn: std::rc::Rc<std::cell::RefCell<FoldDrawn<T>>>,
+}
+
+struct FoldDrawn<T> {
+    /// Where the actions' row stood, and where each action did.
+    row: Option<Bounds<Pixels>>,
+    acts: Vec<(T, Option<Bounds<Pixels>>)>,
+}
+
+impl<T> Default for Fold<T> {
+    fn default() -> Self {
+        Fold {
+            drawn: std::rc::Rc::new(std::cell::RefCell::new(FoldDrawn {
+                row: None,
+                acts: Vec::new(),
+            })),
+        }
+    }
+}
+
+impl<T> Clone for Fold<T> {
+    fn clone(&self) -> Self {
+        Fold {
+            drawn: self.drawn.clone(),
+        }
+    }
+}
+
+impl<T: Copy + 'static> Fold<T> {
+    /// What had no room in the head as it was last drawn, in its order.
+    pub fn folded(&self) -> Vec<T> {
+        let drawn = self.drawn.borrow();
+        let Some(row) = drawn.row else {
+            return Vec::new();
+        };
+        drawn
+            .acts
+            .iter()
+            .filter(|(_, at)| {
+                at.is_none_or(|at| at.top() >= row.bottom() || at.right() > row.right())
+            })
+            .map(|(act, _)| *act)
+            .collect()
+    }
+
+    /// A head's menu: first, together, what had no room in the head, as
+    /// `row` offers each, then a rule and the menu's own `rows`.
+    pub fn menu(
+        &self,
+        row: impl Fn(T) -> crate::menu::MenuRow,
+        rows: Vec<crate::menu::MenuRow>,
+    ) -> Vec<crate::menu::MenuRow> {
+        let mut menu: Vec<_> = self.folded().into_iter().map(row).collect();
+        if !menu.is_empty() && !rows.is_empty() {
+            menu.push(crate::menu::MenuRow::rule());
+        }
+        menu.extend(rows);
+        menu
+    }
+}
+
+/// How much faster [`folding`]'s actions give way than the title beside
+/// them: all of them go before the title loses more than a pixel.
+const FOLD_FIRST: f32 = 1000.;
+
+/// A head's actions that give way when it is narrow, between the head's
+/// [`title`] and what always stays (its primary action and "…"). Each that
+/// has no room is left out of the head, the last first, and
+/// [`Fold::menu`] offers it in the "…" menu instead: no action's words are
+/// cut off at the window's edge. The head lays them out as it places them
+/// (a row that wraps, its later lines hidden), so even the first frame at
+/// a new width shows only what fits. They give way before the head's
+/// title does, down to the title's basis (`flex_basis`): the least of the
+/// name a head keeps while it still has actions to fold.
+pub fn folding<T: Copy + 'static>(fold: &Fold<T>, acts: Vec<(T, Stateful<Div>)>) -> Div {
+    {
+        let mut drawn = fold.drawn.borrow_mut();
+        drawn.row = None;
+        drawn.acts = acts.iter().map(|(act, _)| (*act, None)).collect();
+    }
+    let at = fold.drawn.clone();
+    let mut line = div()
+        .relative()
+        .min_w_0()
+        // Narrowing takes from these, until all are gone, before the title.
+        .flex_shrink(FOLD_FIRST)
+        // Each action brings its gap before it, so a line with none shown
+        // takes no room from the head, not even the head's gap.
+        .ml(px(-size::HEAD_GAP))
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .justify_end()
+        .content_start()
+        .child(
+            canvas(
+                move |bounds, _, _| at.borrow_mut().row = Some(bounds),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        // Nothing on the line but this, so even the first action wraps
+        // away when it alone has no room.
+        .child(div().flex_none().w_0().h_full());
+    for (index, (_, act)) in acts.into_iter().enumerate() {
+        let at = fold.drawn.clone();
+        line = line.child(
+            div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .ml(px(size::HEAD_GAP))
+                .flex()
+                .items_center()
+                .child(act)
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Some(slot) = at.borrow_mut().acts.get_mut(index) {
+                                slot.1 = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        );
+    }
+    line
+}
+
 /// Send: hands `reference` to a session (the focused one, as Send to
 /// Session aims) through [`Ask::Send`]. The same words in the same place
 /// on every page: last before a head's own actions, or at a row's end.

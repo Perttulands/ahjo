@@ -66,7 +66,7 @@ pub struct RelaysPage {
     /// The panel shows Flow, the relay in words, instead of Activity.
     flow_words: bool,
     /// The relay's head as last drawn, for what goes into its menu.
-    head_room: flow_view::HeadRoom,
+    head_fold: pane::Fold<flow_view::HeadAct>,
     activity: activity::ActivityUi,
     /// The cards the change chosen in Activity touched, marked on the board.
     activity_marks: Vec<String>,
@@ -213,7 +213,7 @@ impl RelaysPage {
             canvas: canvas::View::default(),
             flow_open: None,
             flow_words: false,
-            head_room: Default::default(),
+            head_fold: Default::default(),
             activity: activity::ActivityUi::default(),
             activity_marks: vec![],
             todo_open: false,

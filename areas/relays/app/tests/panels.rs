@@ -322,27 +322,56 @@ fn a_click_on_a_wire_opens_its_panel_where_it_comes_off(cx: &mut TestAppContext)
     until(cx, "its panel put away", |cx| !has(cx, "card-panel"));
 }
 
+/// Whether an action stands in the relay's head, on the line with its
+/// menu, rather than hidden under it.
+fn in_head(cx: &mut VisualTestContext, selector: &str) -> bool {
+    let more = bounds(cx, "relay-more").expect("the head's menu");
+    bounds(cx, selector).is_some_and(|at| at.top() < more.bottom())
+}
+
 /// A narrow head keeps the relay's name, Start and its menu: what has no
 /// room beside them goes into the menu, Activity first, rather than being
-/// cut off at the window's edge.
+/// cut off at the window's edge, from the first frame at that width. The
+/// menu offers what it took first, together, before its own rows.
 #[gpui::test]
 fn a_narrow_head_puts_what_has_no_room_into_its_menu(cx: &mut TestAppContext) {
     let running = start(false);
     let cx = open(cx, &running);
     open_relay(cx, &running);
-    until(cx, "Activity in the head", |cx| has(cx, "relay-flow"));
+    until(cx, "Activity in the head", |cx| in_head(cx, "relay-flow"));
+    assert!(in_head(cx, "new-step"));
     cx.simulate_resize(size(px(560.), px(768.)));
-    until(cx, "Activity in the menu", |cx| {
-        !has(cx, "relay-flow") && has(cx, "relay-more")
-    });
+    // The one frame drawn at the new width already leaves Activity out.
+    assert!(!in_head(cx, "relay-flow"));
     let edge = cx.update(|window, _| window.viewport_size().width);
     let more = bounds(cx, "relay-more").unwrap();
     assert!(more.right() <= edge, "{more:?} past {edge:?}");
+    // Whatever stays in the head ends before the menu does.
+    let step = bounds(cx, "new-step").unwrap();
+    assert!(!in_head(cx, "new-step") || step.right() <= more.left());
+    let step_folded = !in_head(cx, "new-step");
     click(cx, "relay-more");
     until(cx, "Activity among the menu's rows", |cx| {
         has(cx, "menu-label-Activity") || has(cx, "menu-label-Hide activity")
     });
+    let activity = bounds(cx, "menu-label-Activity")
+        .or_else(|| bounds(cx, "menu-label-Hide activity"))
+        .unwrap();
+    let gate = bounds(cx, "menu-label-Add gate").unwrap();
+    assert!(
+        activity.top() < gate.top(),
+        "{activity:?} not above {gate:?}"
+    );
+    if step_folded {
+        let step = bounds(cx, "menu-label-Add step").unwrap();
+        assert!(
+            step.top() < activity.top(),
+            "{step:?} not above {activity:?}"
+        );
+    }
     cx.simulate_resize(size(px(1366.), px(768.)));
     cx.simulate_keystrokes("escape");
-    until(cx, "Activity back in the head", |cx| has(cx, "relay-flow"));
+    until(cx, "Activity back in the head", |cx| {
+        in_head(cx, "relay-flow")
+    });
 }
