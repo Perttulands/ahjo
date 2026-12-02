@@ -575,8 +575,33 @@ impl ScheduledPage {
                     copy,
                     move |page, copied, cx| match copied {
                         Ok(copied) => {
-                            edit.id = copied.scheduled_prompt.id;
-                            page.call(&at, edit, done, cx);
+                            // The copy exists now: the form edits it from
+                            // here on, so a retry after a refused edit does
+                            // not make another, and the list shows it.
+                            let (id, name) =
+                                (copied.scheduled_prompt.id, copied.scheduled_prompt.name);
+                            if let Some(form) = page.state.form.as_mut() {
+                                form.id = Some(id.clone());
+                                form.copy_of = None;
+                            }
+                            page.read(&at, cx);
+                            edit.id = id;
+                            page.call(
+                                &at,
+                                edit,
+                                move |page, edited, cx| {
+                                    done(
+                                        page,
+                                        edited.map_err(|e| {
+                                            format!(
+                                                "{name} is saved, paused, without your changes: {e}"
+                                            )
+                                        }),
+                                        cx,
+                                    )
+                                },
+                                cx,
+                            );
                         }
                         Err(e) => done(page, Err(e), cx),
                     },

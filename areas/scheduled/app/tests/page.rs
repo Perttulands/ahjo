@@ -350,8 +350,9 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
             .unwrap_or_else(|| panic!("{name} listed"))
     };
     let cron = named("echo journey-42 (copy)");
-    // The copy is the node's scheduled_copy, as the CLI's: enabled as the
-    // prompt it copies is.
+    // The copy is the node's scheduled_copy, as the CLI's (form.rs holds
+    // that Duplicate saves through it; the node's tests hold that a copy of
+    // a disabled prompt stays off).
     assert_eq!(cron["enabled"], named("echo journey-42")["enabled"]);
     assert_eq!(cron["schedule"]["type"], "cron");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
