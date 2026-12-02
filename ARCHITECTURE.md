@@ -122,9 +122,9 @@ The build fails when code breaks one of these rules.
    crate. A standalone app that uses an area's data uses that contract too. So
    when a field changes, every caller fails to build.
 2. **Areas register themselves.**
-   - A node area gives `node-kit` its routes, its client actions and its
-     commands. One command definition produces both the CLI verb and the MCP
-     tool.
+   - A node area gives `node-kit` its commands, its client actions and the
+     few routes the one API allows (Node areas, One API). One command
+     definition produces the CLI verb, the MCP tool and the app's call.
    - An app area gives `app-kit` its page. The page declares its frame kinds,
      its channels, the asks it answers and its chords.
    - The binaries hold only the list of areas.
@@ -200,6 +200,25 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     tool carries the effect as annotations. Mark every command that only reads
     as a read. A client such as ChatGPT asks the user before it runs any
     tool not marked read-only.
+- **One API.** Everything that acts on an area, from the app, the command
+  line, MCP or a tool set, runs one of its commands.
+  - `POST /api/call/<command>` runs a command. The body is its typed request
+    as JSON; the answer is its typed response, or `{"error": …}` with the
+    error shape. It refuses requests from the public internet. MCP's
+    `tools/call`, which the command line uses, runs the same handler.
+  - An app calls a command with `Host::call`, given the request type the
+    area's contract declares with `TypedCommand`. The command's name, its
+    request and its response come from that one type, so a field changed on
+    one side fails the build on the other.
+  - An area serves its own HTTP routes only for what a command cannot carry:
+    bytes (Files' file contents and drops) and hooks an outside program posts
+    to (Terminals' `/api/agent/event`). A page that needs something new from
+    the node gets a command, never a route.
+  - `/ws` frames carry what streams: what the node pushes, and a terminal's
+    keys and screen. An action the user takes is a command.
+  - Older paths still break this and are being moved onto commands
+    (ahjo-b5j): Scheduled's `/api/scheduled-prompts`, the Terminals and
+    Harness action frames, and Files' `/api/files/bridge`.
 - **MCP servers.** Each area's tools form an MCP server of their own at
   `/mcp/<area>`.
   - The node's own commands are at `/mcp/node`.
