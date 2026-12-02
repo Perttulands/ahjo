@@ -23,7 +23,7 @@ ahjo relay apply post.toml --dry-run
 ahjo relay apply post.toml
 ```
 
-Give a new relay its own `slug` and `id`, or omit its `id` to assign one. Keep the exported `rev` when editing an existing relay. If apply reports a conflict, export again and merge your edits into that copy. Apply saves drafts and reports validation. Fix the errors before using its run command. Apply refuses to remove a card, seat, port or wire while a comment on it is open: resolve it first. Over MCP, give `relay_apply` the TOML text in `document`.
+Give a new relay its own `slug` and `id`, or omit its `id` to assign one. Keep the exported `rev` when editing an existing relay. If apply reports a conflict, export again and merge your edits into that copy. Apply saves drafts and answers `valid` with the validation; a dry run changes nothing and its `next` is the apply itself. Fix the errors before using its run command. Apply refuses to remove a card, seat, port or wire while a comment on it is open: resolve it first. Over MCP, give `relay_apply` the TOML text in `document`.
 
 Relay files use schema 7 and layout files use schema 4. Existing relay files are upgraded when the node loads them. The relay file uses `[[input_card]]`, `[[step]]`, `[[gate]]`, `[[end]]`, `[[limit]]`, and `[[wire]]`. Each step specifies its formation as `solo`, `peer`, or `orchestrated`. A step nests `input`, `output`, and `seat` tables; a step that runs a command has neither formation nor seats (Command steps). Use saved ids in `from` and `to` as `card:port`, and give every card you connect an id. `ahjo relay export --json` uses the same keys.
 

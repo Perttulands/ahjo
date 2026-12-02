@@ -61,9 +61,27 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
     .unwrap();
     assert_eq!(applied["relay"], "post");
     assert_eq!(applied["rev"], 1);
+    assert_eq!(applied["valid"], true);
     assert_eq!(applied["assigned_ids"], json!([]));
     assert_eq!(applied["validation"]["errors"], json!([]));
     assert!(applied["next"].as_str().unwrap().contains("ahjo relay run"));
+    // The answer says it is valid, in words too.
+    let said =
+        String::from_utf8(cli_relay(&node, &["apply", file.to_str().unwrap()]).await).unwrap();
+    assert!(said.contains("valid: true"), "{said}");
+    // A dry run's next is the real apply of the same file.
+    let preview: Value = serde_json::from_slice(
+        &cli_relay(
+            &node,
+            &["apply", file.to_str().unwrap(), "--dry-run", "--json"],
+        )
+        .await,
+    )
+    .unwrap();
+    let next = preview["next"].as_str().unwrap();
+    assert!(next.starts_with("ahjo relay apply "), "{next}");
+    assert!(next.ends_with(&format!(" '{}'", file.display())), "{next}");
+    assert!(!next.contains("dry"), "{next}");
     let path = relay_path(&node, "post");
     assert_eq!(std::fs::read(&path).unwrap(), source.as_bytes());
     let model = Relay::parse(&source).unwrap();
@@ -100,13 +118,22 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
     assert_eq!(updated["rev"], 2);
     assert_eq!(updated["changed"]["changed"], json!(["rel_example"]));
     let current = std::fs::read(&path).unwrap();
-    for unversioned in [source.clone(), source.replace("rev = 1\n", "")] {
+    for (unversioned, said) in [
+        (
+            source.clone(),
+            "post changed since: it is at rev 2 and the document at rev 1; export it again",
+        ),
+        (
+            source.replace("rev = 1\n", ""),
+            "post exists at rev 2 and the document gives none; add rev = 2, as ahjo relay export post gives it",
+        ),
+    ] {
         let error = node
             .call("relay_apply", json!({"document":unversioned}))
             .await
             .unwrap_err();
         assert_eq!(error.code, "conflict");
-        assert!(error.message.contains("export it again"));
+        assert_eq!(error.message, said);
         assert_eq!(std::fs::read(&path).unwrap(), current);
     }
     node.stop().await;
@@ -143,7 +170,8 @@ step = [
             .unwrap()
             .is_empty()
     );
-    assert_eq!(preview["next"], "ahjo relay apply -");
+    assert_eq!(preview["valid"], false);
+    assert_eq!(preview["next"], "ahjo relay apply <document>");
     let path = relay_path(&node, "draft");
     assert!(!path.exists());
     assert!(!node.dir().join("relays/layout/draft.layout.toml").exists());

@@ -120,7 +120,7 @@ pub async fn run_with_files(
     let mut arguments = line.arguments;
     let tool_name = name(&tool).to_owned();
     let allowed = |field: &str| local_files.contains(&(tool_name.as_str(), field));
-    read_file_arguments(
+    let files = read_file_arguments(
         &tool["inputSchema"],
         &mut arguments,
         &mut std::io::stdin(),
@@ -167,6 +167,9 @@ pub async fn run_with_files(
             false => Value::String("given with --json, as base64".into()),
         };
     }
+    if let Some(next) = value.get_mut("next") {
+        name_files(next, &files);
+    }
     aim(&mut value, named.as_deref(), &tools);
     if json_out {
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
@@ -186,13 +189,15 @@ pub async fn run_with_files(
     Ok(0)
 }
 
-/// Read CLI file arguments only after parsing has selected a node and ruled out help.
+/// Read CLI file arguments only after parsing has selected a node and ruled
+/// out help. Answers each argument read with the file it was given as.
 fn read_file_arguments(
     schema: &Value,
     arguments: &mut Value,
     stdin: &mut impl Read,
     allowed: impl Fn(&str) -> bool,
-) -> Result<()> {
+) -> Result<Vec<(String, String)>> {
+    let mut files = Vec::new();
     for (key, spec) in properties(schema) {
         if spec["x-ahjo-cli-file"] != true || !allowed(&key) {
             continue;
@@ -203,6 +208,7 @@ fn read_file_arguments(
         let path = value
             .as_str()
             .with_context(|| format!("{key} must name a file"))?;
+        files.push((key.clone(), path.to_owned()));
         let document = if path == "-" {
             let mut document = String::new();
             stdin
@@ -214,7 +220,30 @@ fn read_file_arguments(
         };
         *value = Value::String(document);
     }
-    Ok(())
+    Ok(files)
+}
+
+/// A suggested command's `<argument>` for a file argument, as the file
+/// it was given as here, so the suggestion runs as it reads.
+fn name_files(next: &mut Value, files: &[(String, String)]) {
+    match next {
+        Value::String(text) => {
+            for (key, path) in files {
+                let word = if !path.is_empty()
+                    && path
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-.:/".contains(&b))
+                {
+                    path.clone()
+                } else {
+                    format!("'{}'", path.replace('\'', "'\\''"))
+                };
+                *text = text.replace(&format!("<{key}>"), &word);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| name_files(v, files)),
+        _ => {}
+    }
 }
 
 fn write_toml_document(document: &str, json_out: bool, out: &mut impl Write) -> Result<()> {

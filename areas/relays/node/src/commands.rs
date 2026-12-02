@@ -673,7 +673,7 @@ fn apply_document(m: &Relays, input: ApplyRelay) -> Result<AppliedRelay, Error> 
     );
     let slug = shell_word(&applied.relay.slug);
     let next = if input.dry_run {
-        "ahjo relay apply -".to_owned()
+        format!("ahjo relay apply <{}>", DOCUMENT_FILE_ARGUMENTS[0].1)
     } else if !validation.errors.is_empty()
         || validation
             .warnings
@@ -687,6 +687,7 @@ fn apply_document(m: &Relays, input: ApplyRelay) -> Result<AppliedRelay, Error> 
     Ok(AppliedRelay {
         relay: applied.relay.slug,
         rev: applied.relay.rev,
+        valid: validation.errors.is_empty(),
         assigned_ids: applied.assigned_ids,
         changed: applied.changed,
         validation,

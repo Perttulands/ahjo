@@ -46,8 +46,12 @@ pub struct AppliedRelay {
     /// The slug named in the document.
     pub relay: String,
     pub rev: i64,
+    /// Whether the relay has no errors, so it can run as it is saved.
+    pub valid: bool,
     pub assigned_ids: Vec<String>,
     pub changed: DocumentChanges,
     pub validation: Report,
+    /// After a dry run, the apply itself: `<document>` is the document
+    /// given, which the command line fills in with its file.
     pub next: String,
 }

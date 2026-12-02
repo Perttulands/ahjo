@@ -39,11 +39,25 @@ impl Store {
         let before = old_source.as_deref().map(Relay::parse).transpose()?;
         let mut doc = document(source)?;
         if let Some(before) = &before {
-            if doc.get("rev").and_then(toml_edit::Item::as_integer) != Some(before.rev) {
-                return Err(Error::new(
-                    "conflict",
-                    "relay revision changed; export it again",
-                ));
+            let at = before.rev;
+            match doc.get("rev").and_then(toml_edit::Item::as_integer) {
+                Some(rev) if rev == at => {}
+                Some(rev) => {
+                    return Err(Error::new(
+                        "conflict",
+                        format!(
+                            "{slug} changed since: it is at rev {at} and the document at rev {rev}; export it again"
+                        ),
+                    ));
+                }
+                None => {
+                    return Err(Error::new(
+                        "conflict",
+                        format!(
+                            "{slug} exists at rev {at} and the document gives none; add rev = {at}, as ahjo relay export {slug} gives it"
+                        ),
+                    ));
+                }
             }
             if !incoming.id.is_empty() && incoming.id != before.id {
                 return Err(Error::new("conflict", "relay id changed; export it again"));
