@@ -2541,7 +2541,9 @@ impl DeskApp {
             "j" => self.step_ask(cursor::Step::By(1), cx),
             "k" => self.step_ask(cursor::Step::By(-1), cx),
             "pagedown" | "pageup" | "home" | "end" => {
-                if let Some(step) = cursor::Step::of_key(key, cursor::page_in(&self.rail)) {
+                // The rail's children are its asks, one each.
+                let page = cursor::page_in(&self.rail, 0..self.listed().len());
+                if let Some(step) = cursor::Step::of_key(key, page) {
                     self.step_ask(step, cx);
                 }
             }

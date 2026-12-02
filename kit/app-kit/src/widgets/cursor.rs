@@ -39,21 +39,31 @@ pub fn page_rows(height: gpui::Pixels) -> usize {
 }
 
 /// [`page_rows`] for a list drawn in `scroll` whose rows are not one
-/// [`ROW`](crate::theme::size::ROW) tall: as many as fit at the drawn rows'
-/// mean pitch, one fewer, and at least one. One before the list is drawn.
-pub fn page_in(scroll: &gpui::ScrollHandle) -> usize {
-    // Rows that take room; an empty child, such as a placeholder, is none.
-    let rows: Vec<_> = (0..scroll.children_count())
-        .filter_map(|i| scroll.bounds_for_item(i))
-        .filter(|b| b.size.height > gpui::px(0.))
+/// [`ROW`](crate::theme::size::ROW) tall: as many as fit at the rows' mean
+/// pitch, one fewer, and at least one. `rows` are the scroll's children that
+/// are rows; a label or a note among them is no row, so it does not count
+/// towards the pitch. One before the list is drawn.
+pub fn page_in(scroll: &gpui::ScrollHandle, rows: impl IntoIterator<Item = usize>) -> usize {
+    // A row's pitch reaches to the top of the row after it, their gap
+    // included; one followed by no row (a label, the list's thumb, the
+    // end) counts its own height.
+    let rows: std::collections::BTreeSet<usize> = rows.into_iter().collect();
+    let pitches: Vec<f32> = rows
+        .iter()
+        .filter_map(|&i| {
+            let row = scroll.bounds_for_item(i)?;
+            let end = rows
+                .contains(&(i + 1))
+                .then(|| scroll.bounds_for_item(i + 1))
+                .flatten()
+                .map_or(row.bottom(), |next| next.top());
+            Some(f32::from(end - row.top()))
+        })
         .collect();
-    let (Some(top), Some(bottom)) = (
-        rows.iter().map(|b| b.top()).min(),
-        rows.iter().map(|b| b.bottom()).max(),
-    ) else {
+    if pitches.is_empty() {
         return 1;
-    };
-    let pitch = f32::from(bottom - top) / rows.len() as f32;
+    }
+    let pitch = pitches.iter().sum::<f32>() / pitches.len() as f32;
     if pitch <= 0. {
         return 1;
     }

@@ -651,19 +651,12 @@ impl BrainApp {
                 if self.inbox.is_some() =>
             {
                 let order: Vec<usize> = (0..n).collect();
-                let page = cursor::page_in(&self.inbox_scroll);
+                let child = inbox_child(&rows);
+                let page = cursor::page_in(&self.inbox_scroll, order.iter().map(|&i| child(i)));
                 let step = cursor::Step::of_key(key, page).expect("a cursor key");
                 if let Some(to) = cursor::step(&order, self.inbox.as_ref(), step) {
                     self.inbox = Some(to);
-                    // The labels above the waiting and the filed rows are
-                    // children of the list too.
-                    let waiting = rows
-                        .iter()
-                        .filter(|r| matches!(r, InboxRow::Waiting(_)))
-                        .count();
-                    let labels =
-                        usize::from(waiting > 0) + usize::from(to >= waiting && n > waiting);
-                    self.inbox_scroll.scroll_to_item(to + labels);
+                    self.inbox_scroll.scroll_to_item(child(to));
                 }
             }
             "enter" => {
@@ -1154,4 +1147,15 @@ impl BrainApp {
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(ed.clone())
     }
+}
+
+/// The inbox list's child that draws row `i` of `rows`: the labels above
+/// the waiting and the filed rows are children of the list too.
+pub(super) fn inbox_child(rows: &[InboxRow]) -> impl Fn(usize) -> usize {
+    let n = rows.len();
+    let waiting = rows
+        .iter()
+        .filter(|r| matches!(r, InboxRow::Waiting(_)))
+        .count();
+    move |i| i + usize::from(waiting > 0) + usize::from(i >= waiting && n > waiting)
 }

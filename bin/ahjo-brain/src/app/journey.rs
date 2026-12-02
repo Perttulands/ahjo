@@ -201,7 +201,7 @@ fn a_notes_close_closes_the_note_only(cx: &mut TestAppContext) {
 }
 
 /// The inbox's list walks a page at a time, as many rows as it shows less
-/// one, and Home and End reach its ends.
+/// one, its label no row, and Home and End reach its ends.
 #[gpui::test]
 fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
     let dir = scratch("inbox-pages");
@@ -217,10 +217,12 @@ fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let at = |cx: &mut VisualTestContext| {
         app.read_with(cx, |a, _| {
+            let rows = a.inbox_rows();
+            let child = views::inbox_child(&rows);
             (
                 a.inbox,
-                a.inbox_rows().len(),
-                ahjo_app_kit::widgets::cursor::page_in(&a.inbox_scroll),
+                rows.len(),
+                ahjo_app_kit::widgets::cursor::page_in(&a.inbox_scroll, (0..rows.len()).map(child)),
             )
         })
     };
@@ -230,6 +232,14 @@ fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
         page > 1 && page + 1 < n,
         "the list shows some of {n} rows: {page}"
     );
+    // The rows, all one height, go a row's pitch apart; the label above
+    // them is shorter and no row, so it moves the page by nothing.
+    let fits = app.read_with(cx, |a, _| {
+        let s = &a.inbox_scroll;
+        let (row, next) = (s.bounds_for_item(1).unwrap(), s.bounds_for_item(2).unwrap());
+        f32::from(s.bounds().size.height) / f32::from(next.top() - row.top())
+    });
+    assert_eq!(page, (fits.floor() as usize).max(2) - 1, "a page of rows");
     cx.simulate_keystrokes("pagedown");
     assert_eq!(at(cx).0, Some(page), "one page down");
     cx.simulate_keystrokes("end");

@@ -157,7 +157,7 @@ fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpu
     let at = |cx: &mut gpui::VisualTestContext| {
         app.read_with(cx, |a, _| {
             let listed = a.listed();
-            let page = ahjo_app_kit::widgets::cursor::page_in(&a.rail);
+            let page = ahjo_app_kit::widgets::cursor::page_in(&a.rail, 0..listed.len());
             (
                 listed.iter().position(|k| Some(k) == a.current.as_ref()),
                 listed.len(),
