@@ -237,6 +237,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         rename_codes(&mut event);
         rename_fields(&mut event)?;
         rename_user_words(&mut event);
+        rename_changed_flag(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
     }
@@ -529,6 +530,26 @@ const USER_EVENTS: [(&str, &str); 2] = [
     ("human_input_requested", "user_input_requested"),
     ("human_verdict_recorded", "user_verdict_recorded"),
 ];
+
+/// What a run blocked by a folder conflict was told to pass to `ahjo run
+/// show` for every changed path: `--changed-paths` in a build of
+/// 2026-12-01, `--changed` since (ahjo-0je).
+fn rename_changed_flag(event: &mut Value) -> bool {
+    const OLD: &str = " --changed-paths` lists all of them)";
+    const NEW: &str = " --changed` lists all of them)";
+    each_recorded_object(event, &mut |fields| {
+        let mut changed = false;
+        for value in fields.values_mut() {
+            if let Value::String(text) = value
+                && text.contains(OLD)
+            {
+                *text = text.replace(OLD, NEW);
+                changed = true;
+            }
+        }
+        changed
+    })
+}
 
 /// The words settled on 2026-12-01 (ahjo-biq.38.7 and .9): the user,
 /// recorded as `human:<name>` before, is `user`; the gate kind `human` is
@@ -1143,6 +1164,18 @@ mod tests {
         assert!(
             refused.to_string().contains("newer than this build"),
             "{refused}"
+        );
+
+        // A folder conflict's reason from 2026-12-01 names today's flag.
+        let blocked = format!(
+            "{{\"schema\":2,\"seq\":1,\"type\":\"run_blocked\",\"data\":{{\"reason\":\"{}\"}}}}\n",
+            "the folder changed at 12 paths (`ahjo run show r1 --changed-paths` lists all of them)"
+        );
+        let upgraded = upgrade_ledger(&blocked).unwrap().unwrap();
+        let event: Value = serde_json::from_str(upgraded.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            event["data"]["reason"],
+            "the folder changed at 12 paths (`ahjo run show r1 --changed` lists all of them)"
         );
 
         let both = format!(

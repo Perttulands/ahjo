@@ -12,7 +12,9 @@ const RUN_EVENT_MAX_BYTES: usize = 1 << 20;
 /// number is 1. The node upgrades an older ledger when it opens its runs and
 /// refuses a newer one, which a later build wrote.
 /// 2: a routed input's gate reason is `reason`, was `response` (ahjo-biq.38.10).
-pub const LEDGER_SCHEMA: u64 = 2;
+/// 3: a folder conflict's reason names `run show --changed`, was
+/// `--changed-paths` (ahjo-0je).
+pub const LEDGER_SCHEMA: u64 = 3;
 
 /// One durable event. Event data is private until explicitly projected.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

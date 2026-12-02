@@ -70,7 +70,7 @@ fn changed_list(c: &Coordinator, id: &str) -> PathBuf {
 }
 
 /// Moves each blocked run's changed paths from where a build of
-/// 2026-11-30 kept them (`changed`) to where they are kept now, once, as
+/// 2026-12-01 kept them (`changed`) to where they are kept now, once, as
 /// the node starts.
 pub(crate) fn upgrade(root: &Path) -> io::Result<()> {
     let runs = match fs::read_dir(root.join("folder-attempts")) {
