@@ -752,7 +752,13 @@ fn schema_names(at: &str, schema: &Value, relay: bool, found: &mut Vec<String>) 
 /// One JSON-RPC request to `path`: its result.
 #[cfg(unix)]
 async fn rpc(node: SocketAddr, path: &str, method: &str) -> Value {
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": {} }).to_string();
+    rpc_with(node, path, method, json!({})).await
+}
+
+/// [`rpc`] with `params`.
+#[cfg(unix)]
+async fn rpc_with(node: SocketAddr, path: &str, method: &str, params: Value) -> Value {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
     let mut stream = tokio::net::TcpStream::connect(node).await.unwrap();
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: {node}\r\nContent-Type: application/json\r\n\
@@ -955,7 +961,13 @@ async fn every_tool_has_a_satisfiable_schema_and_says_what_it_does() {
             .map(|set| format!("/mcp/{}", set.name)),
     );
     for path in paths {
-        let listed = rpc(node.address, &path, "tools/list").await;
+        // Only ChatGPT's set gives output schemas unasked; the rest are
+        // asked for them here, to read them.
+        let unasked = rpc(node.address, &path, "tools/list").await;
+        let outputs = unasked["tools"][0].get("outputSchema").is_some();
+        assert_eq!(outputs, path == "/mcp/chatgpt", "{path}");
+        let asked = json!({ "_meta": { "ahjo/outputs": true } });
+        let listed = rpc_with(node.address, &path, "tools/list", asked).await;
         let tools = listed["tools"].as_array().unwrap();
         assert!(!tools.is_empty(), "{path}");
         for tool in tools {

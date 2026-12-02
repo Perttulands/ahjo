@@ -133,7 +133,7 @@ async fn speaks_the_mcp_lifecycle_and_offers_every_session_tool() {
         "a notification gets no answer"
     );
 
-    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta":{"ahjo/outputs":true}} });
     let (_, answer) = post(node.addr(), &list.to_string(), "").await;
     let names: Vec<&str> = answer["result"]["tools"]
         .as_array()

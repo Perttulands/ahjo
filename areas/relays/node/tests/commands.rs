@@ -237,7 +237,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
         .request(
             axum::http::Method::POST,
             "/mcp/relays",
-            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})),
+            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"ahjo/outputs":true}}})),
             None,
         )
         .await

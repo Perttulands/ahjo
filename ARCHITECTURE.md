@@ -185,7 +185,12 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - The verb may be several words: `harness_edit_hook` is
     `ahjo harness edit-hook`.
   - The request type gives the description and the input schema. The response
-    type gives the output schema.
+    type gives the output schema. Tool lists leave output schemas out, since
+    an agent's client does not show a model them: ChatGPT's set keeps them
+    (its client checks `structuredContent` against them), and a `tools/list`
+    whose `_meta` has `"ahjo/outputs": true` gets them. A tool's `_meta`
+    names the fields the command line treats apart (`ahjo/toml`,
+    `ahjo/image`).
   - `node-kit` serves each command as an MCP tool and as the CLI verb
     `ahjo noun verb`.
   - A `node` argument names the node that runs the command. MCP's tool lists

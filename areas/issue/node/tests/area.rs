@@ -42,7 +42,7 @@ async fn work_is_pushed_only_while_watched() {
         .request(
             axum::http::Method::POST,
             "/mcp/issue",
-            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})),
+            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"ahjo/outputs":true}}})),
             None,
         )
         .await

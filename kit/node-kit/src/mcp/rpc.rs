@@ -40,7 +40,7 @@ pub(super) async fn answer(
     let answer = match method {
         "initialize" => Ok(initialize(params, &mcp.instructions(reach))),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(mcp.list(reach)),
+        "tools/list" => Ok(mcp.list(reach, params["_meta"][super::OUTPUTS] == true)),
         "tools/call" => call(mcp, reach, caller, params).await,
         _ => Err((METHOD_NOT_FOUND, format!("no method {method}"))),
     };

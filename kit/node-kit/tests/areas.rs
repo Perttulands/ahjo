@@ -855,6 +855,7 @@ const CLOCK_LISTED: Listing = listed("clock", &[], &["clock_read", "clock_reset"
 /// A set for a client that wants the clock and to reach the rest.
 const HOME: ToolSet = ToolSet {
     name: "home",
+    output_schemas: false,
     tools: &["clock_read", "swarm_search", "swarm_read", "swarm_change"],
     instructions: "The home: read the clock, find the rest.",
 };
@@ -1375,7 +1376,18 @@ async fn a_commands_image_is_image_content() {
     let node = start_with(&[CAMERA_LISTED], &[HOME_CAMERA], "")
         .await
         .unwrap();
+    // An area's server leaves the output schema out, naming the image
+    // field in `_meta` for the command line; asked, it gives the schema.
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let (_, body) = rpc(&node, "/mcp/camera", list).await;
+    let listed: Value = serde_json::from_str(&body).unwrap();
+    let tool = &listed["result"]["tools"][0];
+    assert!(tool.get("outputSchema").is_none(), "{tool}");
+    assert_eq!(tool["_meta"]["ahjo/image"], "picture", "{tool}");
+    let list = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+        "params": { "_meta": { "ahjo/outputs": true } },
+    });
     let (_, body) = rpc(&node, "/mcp/camera", list).await;
     let listed: Value = serde_json::from_str(&body).unwrap();
     let output = &listed["result"]["tools"][0]["outputSchema"];
@@ -1414,6 +1426,7 @@ async fn a_commands_image_is_image_content() {
 
 const HOME_CAMERA: ToolSet = ToolSet {
     name: "home",
+    output_schemas: false,
     tools: &["swarm_read"],
     instructions: "The home.",
 };

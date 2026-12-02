@@ -28,6 +28,7 @@ pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, ASSISTANT];
 /// brain interface, not two.
 pub const CHATGPT: ToolSet = ToolSet {
     name: "chatgpt",
+    output_schemas: true,
     tools: &[
         "project_search",
         "session_launch",
@@ -69,6 +70,7 @@ pub const CHATGPT: ToolSet = ToolSet {
 /// `ahjo.perttuland.dev/mcp/assistant` behind Cloudflare Access (srv-nzg1.3).
 pub const ASSISTANT: ToolSet = ToolSet {
     name: "assistant",
+    output_schemas: false,
     tools: &[
         "project_search",
         "session_launch",

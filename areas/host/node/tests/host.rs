@@ -100,7 +100,7 @@ async fn services_and_commands_use_the_same_catalog_and_coded_errors() {
         contract::NOT_FOUND
     );
 
-    let list = json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"});
+    let list = json!({"jsonrpc":"2.0", "id":1, "method":"tools/list", "params":{"_meta":{"ahjo/outputs":true}}});
     let (body, _) = client
         .request(Method::POST, "/mcp", Some(list), None)
         .await

@@ -36,6 +36,9 @@ pub struct ToolSet {
     /// What `initialize` tells a client. Its first 512 characters stand on
     /// their own: ChatGPT may show no more.
     pub instructions: &'static str,
+    /// Its tools carry their output schemas, for a client that reads them
+    /// (ChatGPT checks `structuredContent` against them).
+    pub output_schemas: bool,
 }
 
 pub const SEARCH: &str = "swarm_search";

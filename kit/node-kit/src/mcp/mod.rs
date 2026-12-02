@@ -35,6 +35,7 @@ pub(crate) struct Group {
 struct Set {
     name: &'static str,
     instructions: &'static str,
+    output_schemas: bool,
     tools: Vec<Command>,
 }
 
@@ -70,6 +71,7 @@ impl Mcp {
             .map(|set| Set {
                 name: set.name,
                 instructions: set.instructions,
+                output_schemas: set.output_schemas,
                 // A command of an area turned off is not there to serve.
                 tools: set
                     .tools
@@ -149,8 +151,15 @@ impl Mcp {
     /// The tools `reach` serves, as `tools/list` answers. Each runs on this
     /// node; `node` is taken (the command line names the node with it) but
     /// not listed, since no other node is reached yet.
-    fn list(&self, reach: &Reach) -> Value {
-        let tools: Vec<Value> = self.commands(reach).map(tool).collect();
+    /// Output schemas come with a set that serves them, or when the
+    /// request's `_meta` asks for them ([`OUTPUTS`]).
+    fn list(&self, reach: &Reach, asked: bool) -> Value {
+        let outputs = asked
+            || match reach {
+                Reach::Set(at) => self.sets[*at].output_schemas,
+                Reach::Groups(_) => false,
+            };
+        let tools: Vec<Value> = self.commands(reach).map(|c| tool(c, outputs)).collect();
         json!({ "tools": tools })
     }
 
@@ -243,10 +252,12 @@ impl Set {
 }
 
 /// One tool as `tools/list` gives it: name, title, description, schema and
-/// what it does ([`Effect`]) as MCP's annotations.
-fn tool(command: &Command) -> Value {
+/// what it does ([`Effect`]) as MCP's annotations; its output schema with
+/// `outputs`. An agent's client does not show a model the output schema,
+/// so it is only weight there; the command line finds the two fields it
+/// needs from it in `_meta` ([`TOML`], [`IMAGE`]).
+fn tool(command: &Command, outputs: bool) -> Value {
     let mut schema = (command.schema)();
-    let output = command.output_schema.as_ref().clone();
     // An empty `required` says nothing.
     if let Some(fields) = schema.as_object_mut()
         && fields
@@ -269,14 +280,45 @@ fn tool(command: &Command) -> Value {
         annotations["idempotentHint"] = json!(true);
     }
     annotations["openWorldHint"] = json!(command.open_world);
-    json!({
+    let mut tool = json!({
         "name": command.name,
         "title": command.title(),
         "description": command.description,
         "inputSchema": schema,
-        "outputSchema": output,
         "annotations": annotations,
-    })
+    });
+    if outputs {
+        tool["outputSchema"] = command.output_schema.as_ref().clone();
+    }
+    let mut meta = serde_json::Map::new();
+    if let Some(field) = toml_field(&command.output_schema) {
+        meta.insert(TOML.into(), field.into());
+    }
+    if let Some(field) = image_field(&command.output_schema) {
+        meta.insert(IMAGE.into(), field.into());
+    }
+    if !meta.is_empty() {
+        tool["_meta"] = meta.into();
+    }
+    tool
+}
+
+/// What a `tools/list` request's `_meta` sets true to have every tool's
+/// output schema, as a test or a client that reads them does.
+pub const OUTPUTS: &str = "ahjo/outputs";
+
+/// The output field a tool's `_meta` names as a TOML document, which the
+/// command line writes as it is.
+pub const TOML: &str = "ahjo/toml";
+/// The output field a tool's `_meta` names as its image ([`image_field`]).
+pub const IMAGE: &str = "ahjo/image";
+
+/// The output field marked `x-ahjo-cli-toml`: a TOML document.
+pub(crate) fn toml_field(output_schema: &Value) -> Option<&str> {
+    output_schema["properties"]
+        .as_object()?
+        .iter()
+        .find_map(|(name, spec)| (spec["x-ahjo-cli-toml"] == true).then_some(name.as_str()))
 }
 
 /// The output field a command answers as MCP image content: the one its

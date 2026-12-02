@@ -23,7 +23,9 @@ async fn mcp_lists_derived_scheduled_schemas_and_returns_the_structured_result()
             None,
         )
     };
-    let (answer, _) = rpc("tools/list", json!({})).await.unwrap();
+    let (answer, _) = rpc("tools/list", json!({"_meta": {"ahjo/outputs": true}}))
+        .await
+        .unwrap();
     let tools = answer["result"]["tools"].as_array().unwrap();
     let expected = [
         ("list", "scheduled_prompts"),

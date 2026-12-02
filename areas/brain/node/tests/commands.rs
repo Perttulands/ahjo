@@ -77,7 +77,7 @@ async fn brain_commands_save_and_read_changes() {
         .request(
             Method::POST,
             "/mcp/brain",
-            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})),
+            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"ahjo/outputs":true}}})),
             None,
         )
         .await

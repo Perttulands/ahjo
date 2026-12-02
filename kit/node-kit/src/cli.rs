@@ -149,14 +149,14 @@ pub async fn run_with_files(
     }
     let mut value: Value =
         serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()));
-    if let Some(field) = toml_output_field(&tool["outputSchema"]) {
+    if let Some(field) = tool["_meta"][crate::mcp::TOML].as_str() {
         let document = value[field]
             .as_str()
             .with_context(|| format!("command returned no TOML document in {field:?}"))?;
         write_toml_document(document, json_out, out)?;
         return Ok(0);
     }
-    if let Some(field) = crate::mcp::image_field(&tool["outputSchema"])
+    if let Some(field) = tool["_meta"][crate::mcp::IMAGE].as_str()
         && let Some(picture) = answer["content"]
             .as_array()
             .and_then(|content| content.iter().find(|c| c["type"] == "image"))
@@ -226,13 +226,6 @@ fn write_toml_document(document: &str, json_out: bool, out: &mut impl Write) -> 
         out.write_all(document.as_bytes())?;
     }
     Ok(())
-}
-
-fn toml_output_field(schema: &Value) -> Option<&str> {
-    schema["properties"]
-        .as_object()?
-        .iter()
-        .find_map(|(name, spec)| (spec["x-ahjo-cli-toml"] == true).then_some(name.as_str()))
 }
 
 /// The tool `ahjo <noun> <verb>` names on the node reached. Without a verb
@@ -1449,7 +1442,7 @@ mod tests {
     #[test]
     fn toml_output_writes_exact_bytes_and_json_preserves_keys() {
         let schema = json!({"properties":{"document":{"type":"string","x-ahjo-cli-toml":true}}});
-        assert_eq!(toml_output_field(&schema), Some("document"));
+        assert_eq!(crate::mcp::toml_field(&schema), Some("document"));
         let document = "# Header\nslug = \"demo\"\n[inputCard]\nid = \"i\"";
         let mut output = Vec::new();
         write_toml_document(document, false, &mut output).unwrap();

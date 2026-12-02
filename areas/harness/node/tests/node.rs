@@ -55,7 +55,7 @@ async fn commands_and_channel_work_over_the_node() {
             .iter()
             .any(|area| area == "harness")
     );
-    let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/list", "params":{}});
+    let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/list", "params":{"_meta":{"ahjo/outputs":true}}});
     let (list, _) = client
         .request(Method::POST, "/mcp/harness", Some(request.clone()), None)
         .await

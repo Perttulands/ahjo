@@ -183,7 +183,7 @@ async fn exact_commands_are_exposed_to_mcp_and_cli_and_operate_on_files() {
         .request(
             Method::POST,
             "/mcp",
-            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})),
+            Some(json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"ahjo/outputs":true}}})),
             None,
         )
         .await
