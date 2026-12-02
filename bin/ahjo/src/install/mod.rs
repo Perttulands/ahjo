@@ -681,12 +681,25 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
     for to in &kept {
         put_back = put_back.and_then(|()| place(&previous(to), to));
     }
-    let mut files_back = 0;
-    put_back = put_back.and_then(|()| {
-        let dir = Identity::config_dir().map_err(|e| Error::new("no_home", format!("{e:#}")))?;
-        files_back = ahjo_relays::put_back_upgrades(&dir)?;
-        Ok(())
-    });
+    // The files are put back as well as they can be, but a file that will
+    // not go back never keeps the previous build from starting: it is said.
+    let (mut files_back, mut files_failed) = (0, None);
+    if put_back.is_ok() {
+        let files = Identity::config_dir()
+            .map_err(|e| Error::new("no_home", format!("{e:#}")))
+            .and_then(|dir| ahjo_relays::put_back_upgrades(&dir));
+        match files {
+            Ok(n) => files_back = n,
+            Err(e) => files_failed = Some(e.message),
+        }
+    }
+    let files_said = match &files_failed {
+        None => String::new(),
+        Some(e) => format!(
+            " The stored relay files it had upgraded were not put back ({e}): \
+             the previous build may not read them."
+        ),
+    };
     let back = match put_back {
         Ok(()) => match systemctl(&["start", &service]) {
             Ok(_) => {
@@ -721,7 +734,7 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
                 } else {
                     ""
                 }
-            ),
+            ) + &files_said,
         ),
         Err(again) => Error::new(
             "upgrade_rollback_failed",
@@ -729,7 +742,7 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
                 "the new build {version} failed: {why}. Putting {old} back failed too: {again}. \
                  The previous binary is {}; see journalctl --user -u {service}",
                 previous(&binary).display()
-            ),
+            ) + &files_said,
         ),
     })
 }
