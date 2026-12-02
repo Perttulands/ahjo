@@ -751,13 +751,12 @@ impl DeskApp {
         cx.notify();
     }
 
-    /// Moves to the ask `step` from the one in front, the keyboard staying
-    /// where it is, so the next key walks on.
+    /// Opens the ask `step` from the one in front, the keyboard in his
+    /// reply to it, as any ask opened.
     pub fn step_ask(&mut self, step: cursor::Step, cx: &mut Context<Self>) {
         let queue = self.listed();
         if let Some(to) = cursor::step(&queue, self.current.as_ref(), step) {
-            self.chosen = true;
-            self.show(Some(to), cx);
+            self.open(Some(to), cx);
         }
     }
 

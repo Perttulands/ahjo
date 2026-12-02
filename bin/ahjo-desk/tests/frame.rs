@@ -141,8 +141,11 @@ fn an_outside_edit_to_desk_json_is_picked_up(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The page keys walk the asks a list's height at a time, as many as the
-/// list shows less one, and Home and End go to its ends.
+/// Off the reply field, the page keys walk the asks a list's height at a
+/// time, as many as the list shows less one, and Home and End go to its
+/// ends; the ask opened takes the keyboard into his reply, as any ask
+/// opened does. In the reply they are the field's; Ctrl with them still
+/// steps one ask.
 #[gpui::test]
 fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpui::TestAppContext) {
     let asks = (0..40)
@@ -151,9 +154,6 @@ fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpu
     let desk = FakeDesk::start(asks);
     let dir = scratch("pages");
     let (app, cx) = open(&desk, &dir, cx);
-    // The keys on the ask itself, as after a click on it.
-    app.update(cx, |a, cx| a.aim(ahjo_app_desk::app::Aim::Surface, cx));
-    cx.run_until_parked();
     let at = |cx: &mut gpui::VisualTestContext| {
         app.read_with(cx, |a, _| {
             let listed = a.listed();
@@ -165,20 +165,39 @@ fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpu
             )
         })
     };
-    cx.simulate_keystrokes("home");
+    let replying = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| app.read(cx).words.read(cx).is_focused(window))
+    };
+    // A key on the ask itself, as after a click on it.
+    let on_ask = |key: &str, cx: &mut gpui::VisualTestContext| {
+        app.update(cx, |a, cx| a.aim(ahjo_app_desk::app::Aim::Surface, cx));
+        cx.run_until_parked();
+        assert!(!replying(cx));
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    };
+    assert!(replying(cx), "an opened ask has the keyboard in the reply");
+    on_ask("home", cx);
     let (first, n, page) = at(cx);
     assert_eq!(first, Some(0));
     assert!(
         page > 1 && page + 1 < n,
         "the list shows some of {n} asks: {page}"
     );
-    cx.simulate_keystrokes("pagedown");
+    on_ask("pagedown", cx);
     assert_eq!(at(cx).0, Some(page), "one page down");
-    cx.simulate_keystrokes("end");
+    assert!(replying(cx), "the ask opened has the keyboard in the reply");
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(at(cx).0, Some(page), "in the reply, the key is the field's");
+    cx.simulate_keystrokes("ctrl-pagedown");
+    assert_eq!(at(cx).0, Some(page + 1), "Ctrl steps one ask from anywhere");
+    on_ask("end", cx);
     assert_eq!(at(cx).0, Some(n - 1));
-    cx.simulate_keystrokes("pageup");
+    on_ask("pageup", cx);
     assert_eq!(at(cx).0, Some(n - 1 - page), "one page up");
-    cx.simulate_keystrokes("pageup pageup pageup pageup pageup pageup");
+    for _ in 0..6 {
+        on_ask("pageup", cx);
+    }
     assert_eq!(at(cx).0, Some(0), "stopping at the top");
     let _ = std::fs::remove_dir_all(dir);
 }
