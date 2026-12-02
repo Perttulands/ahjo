@@ -3605,12 +3605,14 @@ fn files_dropped_on_send_are_attached_and_reach_the_session(cx: &mut TestAppCont
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
-/// A paste in a session's terminal is a message for that session: Send
-/// opens aimed at it with the clipboard's text in the message, ready to
-/// send, and the program gets nothing until it is sent. Shift+Insert still
-/// pastes into the program, for a shell.
+/// A paste of more than five lines in a session's terminal is a message
+/// for that session: Send opens aimed at it with the clipboard's text in
+/// the message, ready to send, and the program gets nothing until it is
+/// sent; a middle click pastes the same way. Five lines or fewer go into
+/// the program as a paste, and Shift+Insert pastes anything there (AH40).
+/// Once it has arrived, the word that says so offers Peek at alpha.
 #[gpui::test]
-fn a_paste_in_a_terminal_opens_send_with_it(cx: &mut TestAppContext) {
+fn a_long_paste_in_a_terminal_opens_send_and_a_short_one_goes_in(cx: &mut TestAppContext) {
     let Some(running) = start("send-paste") else {
         return;
     };
@@ -3622,35 +3624,219 @@ fn a_paste_in_a_terminal_opens_send_with_it(cx: &mut TestAppContext) {
     let body = page
         .read_with(cx, |p, _| p.geo.borrow()[0].body)
         .expect("alpha's window");
+    // A command and `extra` lines that do nothing.
+    let lines = |word: &str, extra: usize| {
+        let mut text = format!("echo {word}-$((6*7))");
+        for n in 0..extra {
+            text.push_str(&format!("\n: {n}"));
+        }
+        text
+    };
+
     cx.simulate_click(body.center(), Modifiers::none());
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-        "echo pasted-$((6*7))".into(),
-    ));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(lines("six", 5)));
     cx.simulate_keystrokes("ctrl-v");
     until(cx, "Send aimed at alpha", |cx| {
         cx.debug_bounds("send-aimed-alpha").is_some()
     });
-    assert_eq!(typed(cx), "echo pasted-$((6*7))");
-    assert!(
-        !alpha_screen(&running).contains("pasted-"),
-        "not yet in alpha"
-    );
+    assert_eq!(typed(cx), lines("six", 5));
+    assert!(!alpha_screen(&running).contains("six-"), "not yet in alpha");
     cx.simulate_keystrokes("enter");
     until(cx, "the paste sent into alpha and run", |_| {
-        alpha_screen(&running).contains("pasted-42")
+        alpha_screen(&running).contains("six-42")
     });
     until(cx, "Send closed once sent", |cx| {
         cx.debug_bounds("send-go").is_none()
     });
+    click(cx, "status-action".into());
+    until(cx, "Peek at alpha from the word it arrived", |cx| {
+        page.read_with(cx, |p, _| {
+            p.peek.as_ref().is_some_and(|peek| peek.key.name == "alpha")
+        })
+    });
+    cx.simulate_keystrokes("shift-escape");
+    until(cx, "Peek closed", |cx| {
+        page.read_with(cx, |p, _| p.peek.is_none())
+    });
 
     cx.simulate_click(body.center(), Modifiers::none());
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("echo raw-$((6*7))".into()));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(lines("five", 4)));
+    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes("enter");
+    until(cx, "five lines pasted into alpha itself", |_| {
+        alpha_screen(&running).contains("five-42")
+    });
+    assert!(cx.debug_bounds("send-go").is_none(), "Send stays shut");
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(lines("middle", 5)));
+    cx.simulate_mouse_down(body.center(), gpui::MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(body.center(), gpui::MouseButton::Middle, Modifiers::none());
+    until(cx, "a middle click opens Send with it", |cx| {
+        cx.debug_bounds("send-aimed-alpha").is_some() && typed(cx) == lines("middle", 5)
+    });
+    assert!(!alpha_screen(&running).contains("middle-"), "not in alpha");
+    cx.simulate_keystrokes("escape");
+    until(cx, "Send put away", |cx| {
+        cx.debug_bounds("send-go").is_none()
+    });
+
+    cx.simulate_click(body.center(), Modifiers::none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(lines("raw", 5)));
     cx.simulate_keystrokes("shift-insert");
     cx.simulate_keystrokes("enter");
     until(cx, "Shift+Insert pasted into alpha itself", |_| {
         alpha_screen(&running).contains("raw-42")
     });
     assert!(cx.debug_bounds("send-go").is_none(), "Send stays shut");
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// Each session has its own Send draft: what was written and attached for
+/// alpha is not shown when Send opens for beta, which starts empty, and
+/// comes back when Send opens for alpha again, even after beta's own draft
+/// was sent (AH40).
+#[gpui::test]
+fn each_session_keeps_its_own_send_draft(cx: &mut TestAppContext) {
+    let Some(running) = start("send-drafts") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "send-drafts", cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    until(cx, "beta listed", |cx| {
+        page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
+    });
+    let key = |cx: &mut VisualTestContext, name: &str| {
+        page.read_with(cx, |p, _| {
+            p.fleet
+                .all
+                .iter()
+                .find(|s| s.name == name)
+                .map(Key::of)
+                .unwrap()
+        })
+    };
+    let (alpha, beta) = (key(cx, "alpha"), key(cx, "beta"));
+    let draft = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, cx| {
+            (p.send_message.read(cx).text.clone(), p.send.files.len())
+        })
+    };
+    let open_for = |cx: &mut VisualTestContext, k: &Key| {
+        cx.update(|window, cx| page.update(cx, |p, cx| p.open_send(k.clone(), window, cx)));
+        let aimed: &'static str = Box::leak(format!("send-aimed-{}", k.name).into_boxed_str());
+        until(cx, &format!("Send open for {}", k.name), |cx| {
+            cx.debug_bounds(aimed).is_some()
+        });
+        cx.update(|window, cx| {
+            page.update(cx, |p, cx| {
+                ahjo_app_kit::widgets::field::focus(&p.send_message, window, cx)
+            })
+        });
+    };
+    let file = running.fixture.join("for-alpha.txt");
+    std::fs::write(&file, "for alpha").unwrap();
+
+    open_for(cx, &alpha);
+    cx.simulate_input("for alpha");
+    let at = send_blank(cx);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position: at,
+        paths: gpui::ExternalPaths(std::iter::once(file.clone()).collect()),
+    });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position: at });
+    until(cx, "alpha's file attached", |cx| draft(cx).1 == 1);
+    cx.simulate_keystrokes("escape");
+
+    open_for(cx, &beta);
+    assert_eq!(draft(cx), (String::new(), 0), "beta's draft is its own");
+    cx.simulate_input("echo beta-$((6*7))");
+    cx.simulate_keystrokes("escape");
+
+    open_for(cx, &alpha);
+    assert_eq!(draft(cx), ("for alpha".into(), 1), "alpha's draft back");
+
+    open_for(cx, &beta);
+    assert_eq!(draft(cx), ("echo beta-$((6*7))".into(), 0));
+    cx.simulate_keystrokes("enter");
+    until(cx, "beta's draft sent and run", |_| {
+        tmux(&running, &["capture-pane", "-p", "-t", "beta"]).contains("beta-42")
+    });
+    until(cx, "Send closed once sent", |cx| {
+        cx.debug_bounds("send-go").is_none()
+    });
+
+    open_for(cx, &beta);
+    assert_eq!(draft(cx), (String::new(), 0), "beta's sent draft is gone");
+    open_for(cx, &alpha);
+    assert_eq!(draft(cx), ("for alpha".into(), 1), "alpha's still kept");
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// Files dropped on Peek open Send for the peeked session with them
+/// attached, as a drop on its window does, and Peek makes way (AH40).
+#[gpui::test]
+fn files_dropped_on_peek_open_send_for_its_session(cx: &mut TestAppContext) {
+    let Some(running) = start("send-peek-drop") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "send-peek-drop", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    until(cx, "beta listed", |cx| {
+        page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
+    });
+    let beta = page.read_with(cx, |p, _| {
+        (p.fleet.all.iter())
+            .find(|s| s.name == "beta")
+            .map(Key::of)
+            .unwrap()
+    });
+    cx.update(|window, cx| page.update(cx, |p, cx| p.open_peek(beta.clone(), window, cx)));
+    until(cx, "Peek at beta", |cx| {
+        cx.debug_bounds("peek-body").is_some()
+    });
+    let file = running.fixture.join("on-peek.txt");
+    std::fs::write(&file, "dropped on Peek").unwrap();
+    let at = cx.debug_bounds("peek-body").unwrap().center();
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position: at,
+        paths: gpui::ExternalPaths(std::iter::once(file.clone()).collect()),
+    });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position: at });
+    until(cx, "Send aimed at beta with the file", |cx| {
+        cx.debug_bounds("send-aimed-beta").is_some()
+            && page.read_with(cx, |p, _| p.send.files.len()) == 1
+    });
+    assert!(page.read_with(cx, |p, _| p.peek.is_none()), "Peek made way");
+    cx.simulate_input("about it");
+    assert_eq!(
+        page.read_with(cx, |p, cx| p.send_message.read(cx).text.clone()),
+        "about it",
+        "the keyboard is in the message"
+    );
+    // A long paste in Peek does the same.
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| page.update(cx, |p, cx| p.open_peek(beta.clone(), window, cx)));
+    until(cx, "Peek at beta again", |cx| {
+        cx.debug_bounds("peek-body").is_some()
+    });
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "\n: 1\n: 2\n: 3\n: 4\n: 5\n: 6".into(),
+    ));
+    cx.simulate_keystrokes("ctrl-v");
+    until(cx, "Peek made way for Send", |cx| {
+        page.read_with(cx, |p, _| p.peek.is_none()) && cx.debug_bounds("send-aimed-beta").is_some()
+    });
+    cx.simulate_input(" typed");
+    assert!(
+        page.read_with(cx, |p, cx| p
+            .send_message
+            .read(cx)
+            .text
+            .ends_with(": 6 typed")),
+        "the paste and then the typing in the message"
+    );
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 

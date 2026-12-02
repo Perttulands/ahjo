@@ -10,6 +10,19 @@ use crate::store::sessions::Key;
 use crate::store::sessions::Running;
 use ahjo_terminals_contract::{Outcome, Session};
 
+/// The most lines a paste into a terminal goes straight into its program
+/// as; a longer paste is a message for the session (AH40, the user's "more
+/// than like 5 lines").
+pub const PASTE_LINES: usize = 5;
+
+/// A paste into a terminal (Ctrl+V, a middle click) of `text`, with
+/// `files` when the clipboard holds files or a picture, opens Send with
+/// it: more than [`PASTE_LINES`] lines, or any file. A word, a password or
+/// a command goes straight in.
+pub fn paste_opens_send(text: Option<&str>, files: bool) -> bool {
+    files || text.is_some_and(|t| t.lines().count() > PASTE_LINES)
+}
+
 /// What the session receives: the reference, the message, then
 /// the attached files' paths there, as CHROTE composes it.
 pub fn message(reference: Option<&str>, text: &str, files: &[String]) -> String {
@@ -211,6 +224,25 @@ pub fn bytes(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_of_more_than_five_lines_or_a_file_opens_send() {
+        let lines = |n: usize| vec!["echo hi"; n].join("\n");
+        assert!(
+            !paste_opens_send(Some("hunter2"), false),
+            "a password goes in"
+        );
+        assert!(!paste_opens_send(Some(&lines(5)), false));
+        assert!(!paste_opens_send(Some(&format!("{}\n", lines(5))), false));
+        assert!(paste_opens_send(Some(&lines(6)), false));
+        assert!(paste_opens_send(
+            Some(&lines(6).replace('\n', "\r\n")),
+            false
+        ));
+        assert!(paste_opens_send(None, true), "a picture");
+        assert!(paste_opens_send(Some("a.png"), true), "a file and its name");
+        assert!(!paste_opens_send(None, false));
+    }
 
     #[test]
     fn send_aims_at_the_named_session_else_with_none_named_the_focused_one() {

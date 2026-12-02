@@ -8,6 +8,7 @@ use super::surface::NameAt;
 use crate::remote::SharedScreen;
 use crate::remotes::PaneAt;
 use crate::store::layout::{self, Axis, Side as Edge, Split};
+use crate::store::send;
 use crate::store::sessions::{self, Key};
 use crate::store::workspace::{Binding, LEAST_SHARE, MAX_WINDOWS, TileState, Workspace};
 use crate::term::links::{self, Link};
@@ -25,10 +26,10 @@ use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    AnyElement, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, ElementInputHandler,
-    EntityInputHandler, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollDelta, ScrollEvent, UTF16Selection, Window, canvas, deferred, div, point,
-    prelude::*, px, relative,
+    AnyElement, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, DispatchPhase,
+    ElementInputHandler, EntityInputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, UTF16Selection, Window, canvas,
+    deferred, div, point, prelude::*, px, relative,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -1962,6 +1963,27 @@ impl Terminals {
         cx.notify();
     }
 
+    /// A paste into window `i`'s terminal (Ctrl+V, a middle click): a few
+    /// lines go straight into the program, as Shift+Insert pastes; more, or
+    /// files or a picture, are a message for the session, and Send opens
+    /// with them (`send::paste_opens_send`).
+    fn terminal_paste(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let files = item.entries().iter().any(|e| match e {
+            ClipboardEntry::ExternalPaths(paths) => !paths.paths().is_empty(),
+            ClipboardEntry::Image(_) => true,
+            ClipboardEntry::String(_) => false,
+        });
+        match self.slot_key(i) {
+            Some(session) if send::paste_opens_send(item.text().as_deref(), files) => {
+                self.send_paste(session, window, cx)
+            }
+            _ => self.paste_clipboard(cx),
+        }
+    }
+
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
@@ -2020,12 +2042,11 @@ impl Terminals {
             cx.stop_propagation();
             return;
         }
-        // A paste is a message for the session: Send opens with it, ready
-        // to send. Shift+Insert pastes into the program itself, for a shell.
+        // A long paste is a message for the session: Send opens with it,
+        // ready to send (`terminal_paste`). Shift+Insert pastes anything
+        // into the program itself, for a shell.
         if m.control && !m.alt && k.key == "v" {
-            if let Some(session) = self.slot_key(w) {
-                self.send_paste(session, window, cx);
-            }
+            self.terminal_paste(w, window, cx);
             cx.stop_propagation();
             return;
         }
@@ -2215,7 +2236,12 @@ impl Terminals {
                 self.selecting = Some(i);
                 cx.notify();
             }
-            MouseButton::Middle => self.paste_clipboard(cx),
+            MouseButton::Middle => {
+                self.terminal_paste(i, window, cx);
+                // The focus it gave (the terminal's, or Send's message) is
+                // not to be taken back by what holds the window.
+                window.prevent_default();
+            }
             // A right click copies a selection, else offers the menu.
             MouseButton::Right if !self.copy_selection(i, cx) => {
                 let items = if peek {

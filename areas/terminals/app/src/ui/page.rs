@@ -351,6 +351,9 @@ pub struct Terminals {
     /// The sessions Send sends to, in the order they were chosen.
     pub send_targets: Vec<Key>,
     pub send: super::send::Draft,
+    /// The drafts of the sessions Send is not open for now, each by the
+    /// session it was opened for (`Draft::draft_for`).
+    pub send_drafts: HashMap<Option<Key>, super::send::Kept>,
     /// Send's area: a click in it that gives the keyboard to nothing
     /// there goes on with the draft.
     pub send_area: gpui::FocusHandle,
@@ -527,6 +530,7 @@ impl Terminals {
             send_finder,
             send_targets: vec![],
             send: Default::default(),
+            send_drafts: HashMap::new(),
             find_query,
             find_cursor: 0,
             find_shown: None,

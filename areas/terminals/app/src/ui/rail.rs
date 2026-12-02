@@ -15,13 +15,14 @@ use crate::store::devices;
 use crate::store::sessions::{self, Key};
 use crate::store::workspace::LinkState;
 use crate::theme::{Theme, size, theme};
+use ahjo_app_kit::drag::NodeFile;
 use ahjo_app_kit::widgets::finder::marked_letters;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::{field, pane};
 use ahjo_terminals_contract::{AgentEvent, EventKind, Session};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Subscription, WeakEntity,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, MouseButton, MouseDownEvent,
+    Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 
 /// The rail as the side panel holds it: the page draws it, and it draws
@@ -684,7 +685,7 @@ impl Terminals {
             .where_is(&key.node)
             .map(|p| p.device.to_uppercase())
             .unwrap_or_else(|| "the node".into());
-        let (k1, k2) = (key.clone(), key.clone());
+        let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
         let header = div()
             .flex_none()
             .h(px(size::PEEK_HEAD))
@@ -786,6 +787,16 @@ impl Terminals {
                         .border_1()
                         .border_color(t.accent)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        // Files dropped on Peek go to its session through
+                        // Send, as on a window.
+                        .drag_over::<ExternalPaths>(|d, _, _, _| d.border_2())
+                        .drag_over::<NodeFile>(|d, _, _, _| d.border_2())
+                        .on_drop(cx.listener(move |s, paths: &ExternalPaths, window, cx| {
+                            s.send_dropped(k3.clone(), paths.paths(), window, cx);
+                        }))
+                        .on_drop(cx.listener(move |s, file: &NodeFile, window, cx| {
+                            s.send_dropped_node_file(k4.clone(), file, window, cx);
+                        }))
                         // The scrim covers only the page; a down anywhere
                         // else in the window closes Peek as well.
                         .on_mouse_down_out(

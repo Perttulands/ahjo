@@ -22,17 +22,23 @@
 //! agent…" launches one and pastes the message into it without
 //! submitting, once the node finds it ready for a paste.
 //!
-//! A paste into a session's terminal (Ctrl+V) or files dropped on its
-//! window are a message for that session: Send opens for it with them in
-//! (`send_paste`, `send_dropped`). Shift+Insert and a middle click paste
-//! into the program itself.
+//! A paste into a session's terminal (Ctrl+V or a middle click) of more
+//! than five lines, or of files or a picture, and files dropped on its
+//! window or on Peek, are a message for that session: Send opens for it
+//! with them in (`send_paste`, `send_dropped`). A shorter paste goes into
+//! the program itself, as Shift+Insert pastes anything.
 //!
 //! It never traps the keyboard: a click on a terminal gives that terminal
 //! every key, Escape included, while Send stays open with its draft, and a
-//! click back in it goes on with it. Put away, it keeps the message and
-//! files until a send of them arrives.
+//! click back in it goes on with it. Each session has a draft of its own,
+//! the message and files written while Send was open for it: opened for
+//! another, Send shows that one's (empty if none), and the first comes back
+//! when it is opened for the first again. Sessions marked besides the one it
+//! was opened for share that draft, not their own. Put away, each draft
+//! stays until a send of it arrives.
 //!
-//! A send that arrived everywhere closes the panel; where one failed the
+//! A send that arrived everywhere closes the panel, and the word that it
+//! arrived offers Peek where it went to one session; where one failed the
 //! panel stays, keeps only the sessions it did not reach and says why for
 //! each. Where the reason is a rule rather than a failure (a shell would
 //! run the line naming a session; an outcome unknown might have arrived),
@@ -40,7 +46,7 @@
 //! from anywhere in the panel. The rules are `store::send`'s.
 
 use super::launcher::SEND;
-use super::page::Terminals;
+use super::page::{Act, Terminals};
 use super::surface;
 use crate::http;
 use crate::store::send;
@@ -71,6 +77,10 @@ const WAITING: &str = "waiting";
 /// last send went.
 #[derive(Default)]
 pub struct Draft {
+    /// The session Send was opened for (none when it was opened for none),
+    /// whose draft the message and files are; marking other sessions to
+    /// send the same message to does not move it.
+    pub draft_for: Option<Key>,
     /// The one line naming the object handed over.
     pub reference: Option<String>,
     /// The session Send was opened from: it is aimed at it, and the line
@@ -107,6 +117,14 @@ pub struct Draft {
     pub uploading: bool,
     /// The focused window's grid as the panel opened, for its launch.
     pub launch_grid: Option<super::page::Grid>,
+}
+
+/// A session's draft while Send is open for another: what was written
+/// and attached for it.
+#[derive(Default)]
+pub struct Kept {
+    pub message: String,
+    pub files: Vec<Attachment>,
 }
 
 /// A local file, a clipboard image kept in memory until sent, or a file
@@ -231,12 +249,13 @@ impl Terminals {
             self.show_in_panel(surface::SEND, window, cx);
             return;
         }
-        // What the user wrote and attached stays, put away with Escape or
-        // not, until a send of it arrives (`settle`): only what it is aimed
-        // at and hands over is new.
-        let files = std::mem::take(&mut self.send.files);
+        // Each session has its own draft, kept, put away with Escape or
+        // not, until a send of it arrives (`settle`): opened for another,
+        // the one shown is kept and that session's own comes back.
+        let files = self.swap_draft(target.as_ref(), cx);
         let launch_grid = self.launch_grids.borrow()[self.settings.workspace.focus];
         self.send = Draft {
+            draft_for: target.clone(),
             reference,
             source,
             names_a_session,
@@ -247,6 +266,31 @@ impl Terminals {
         self.send_targets = target.into_iter().collect();
         self.send_finder.update(cx, |f, cx| f.clear(cx));
         self.show_in_panel(surface::SEND, window, cx);
+    }
+
+    /// Keeps the draft shown for the session it was written for and puts
+    /// `target`'s own in the message (empty if it has none); answers its
+    /// files. Opened for the same session again, the message is left as
+    /// it is, caret and all.
+    fn swap_draft(&mut self, target: Option<&Key>, cx: &mut Context<Self>) -> Vec<Attachment> {
+        let files = std::mem::take(&mut self.send.files);
+        if self.send.draft_for.as_ref() == target {
+            return files;
+        }
+        let message = self.send_message.read(cx).text.clone();
+        let shown = self.send.draft_for.take();
+        if message.is_empty() && files.is_empty() {
+            self.send_drafts.remove(&shown);
+        } else {
+            self.send_drafts.insert(shown, Kept { message, files });
+        }
+        let kept = self
+            .send_drafts
+            .remove(&target.cloned())
+            .unwrap_or_default();
+        self.send_message
+            .update(cx, |f, cx| f.set(&kept.message, false, cx));
+        kept.files
     }
 
     /// The user came back to the panel: the keyboard goes to the
@@ -486,10 +530,15 @@ impl Terminals {
             if reached.is_empty() {
                 return;
             }
+            // Sent to one session, the word it arrived offers a look at it.
+            let peek = match reached.as_slice() {
+                [name] => self.send_targets.iter().find(|k| &k.name == name).cloned(),
+                _ => None,
+            };
             self.send.files.clear();
             self.send_message.update(cx, |f, cx| f.set("", false, cx));
             self.host.close_panel(surface::SEND, cx);
-            self.report(&send::arrived_all(&reached, enter), false, None);
+            self.report(&send::arrived_all(&reached, enter), false, peek_at(peek));
             self.save(cx);
         } else {
             // Only those not reached stay to be sent again.
@@ -540,7 +589,8 @@ impl Terminals {
                 self.send.files.clear();
                 self.send_message.update(cx, |f, cx| f.set("", false, cx));
                 self.host.close_panel(surface::SEND, cx);
-                self.report(&send::arrived(&k.name, launched, enter), false, None);
+                let said = send::arrived(&k.name, launched, enter);
+                self.report(&said, false, peek_at(Some(k)));
                 self.save(cx);
                 cx.notify();
                 return;
@@ -635,8 +685,10 @@ impl Terminals {
     }
 
     /// Opens Send from `session` for what the user hands it there, the
-    /// keyboard in the message. Refused, saying so, while the last send is
-    /// on its way: what it carries is cleared once it arrives.
+    /// keyboard in the message; handed in Peek, Peek makes way, as its
+    /// Send button does, or it would keep the keyboard. Refused, saying so,
+    /// while the last send is on its way: what it carries is cleared once
+    /// it arrives.
     fn send_from(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy() {
             self.show_in_panel(surface::SEND, window, cx);
@@ -647,6 +699,9 @@ impl Terminals {
             );
             cx.notify();
             return false;
+        }
+        if self.peek.as_ref().is_some_and(|p| p.key == session) {
+            self.close(surface::PEEK, cx);
         }
         self.open_send(session, window, cx);
         ahjo_app_kit::widgets::field::focus(&self.send_message, window, cx);
@@ -1161,6 +1216,12 @@ impl Terminals {
         }
         list
     }
+}
+
+/// The button on the word that a send arrived: Peek at the session it
+/// went to.
+fn peek_at(session: Option<Key>) -> Option<(String, Act)> {
+    session.map(|k| ("Peek".to_string(), Act::Peek(k)))
 }
 
 /// Writes each file on the target's node, in order: their paths there, or
