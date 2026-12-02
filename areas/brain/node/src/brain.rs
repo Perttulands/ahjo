@@ -90,7 +90,8 @@ impl Brain {
     }
 
     /// Has Citadel write the page at `path` and commit it, with `summary` as
-    /// its message (`Edit <path>` when empty).
+    /// its message (`Edit <path>` when empty). With `base`, the page's newest
+    /// commit as the editor read it, Citadel refuses a page that has moved.
     pub async fn save(
         &self,
         path: &str,
@@ -111,19 +112,21 @@ impl Brain {
             given => given.to_owned(),
         };
         let one = self.saving.clone().lock_owned().await;
-        unchanged_since(corpus.root(), path, base, "saving").await?;
         let (root, path, text) = (corpus.root().to_owned(), path.to_owned(), text.to_owned());
+        let base = base.map(str::to_owned);
         finished(async move {
             let _one = one;
-            citadel.write(&root, &path, &text, &message).await?;
+            citadel
+                .write(&root, &path, &text, &message, base.as_deref())
+                .await?;
             latest(&root, &path).await.map(Option::unwrap_or_default)
         })
         .await
     }
 
     /// Has Citadel remove the page at `path` and commit the removal alone,
-    /// with `summary` as its message. Refused while another page links to
-    /// it, naming those pages: their links are fixed first.
+    /// with `summary` as its message. Citadel refuses it while another page
+    /// links to it (its brain check), and the refusal says which.
     pub async fn delete(
         &self,
         path: &str,
@@ -139,38 +142,17 @@ impl Brain {
         let owned = path.to_owned();
         blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
         let one = self.saving.clone().lock_owned().await;
-        unchanged_since(corpus.root(), path, base, "deleting").await?;
-        let kept = history::git(
-            corpus.root(),
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-        )
-        .await
-        .map_err(|why| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why))?;
-        let owned = path.to_owned();
-        let linking = blocking(corpus.clone(), move |c| c.linking(&owned, &kept)).await?;
-        if !linking.is_empty() {
-            return Err(Refusal::new(
-                StatusCode::CONFLICT,
-                format!(
-                    "{path} is still linked to from {}; remove or redirect those links first",
-                    linking.join(", ")
-                ),
-            ));
-        }
-        let (root, path, message) = (
+        let (root, path, message, base) = (
             corpus.root().to_owned(),
             path.to_owned(),
             summary.trim().to_owned(),
+            base.map(str::to_owned),
         );
         finished(async move {
             let _one = one;
-            citadel.delete(&root, &path, &message).await?;
+            citadel
+                .delete(&root, &path, &message, base.as_deref())
+                .await?;
             latest(&root, &path).await?.ok_or_else(|| {
                 let why = format!("git has no commit removing {path}");
                 Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why)
@@ -248,31 +230,6 @@ impl Brain {
             .clone()
             .ok_or_else(|| unconfigured("No corpus is configured ([brain].corpus)"))
     }
-}
-
-/// Refuses, before `doing` the page at `path`, when `base` is given and is
-/// not the page's newest commit.
-async fn unchanged_since(
-    root: &Path,
-    path: &str,
-    base: Option<&str>,
-    doing: &str,
-) -> Result<(), Refusal> {
-    let Some(base) = base else {
-        return Ok(());
-    };
-    let (history, error) = history::page(root, path).await;
-    if let Some(error) = error {
-        return Err(Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error));
-    }
-    let current = history.first().map_or("", |commit| commit.hash.as_str());
-    if current != base {
-        return Err(Refusal::new(
-            StatusCode::CONFLICT,
-            format!("{path} changed since the base revision; read it again before {doing}"),
-        ));
-    }
-    Ok(())
 }
 
 /// Runs a read of the corpus off the async threads.

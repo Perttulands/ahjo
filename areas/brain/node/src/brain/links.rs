@@ -195,7 +195,7 @@ impl Index {
             index.by_path.entry(path.to_owned()).or_insert(i);
             index
                 .by_slug
-                .entry(slug_of_path(path).to_lowercase())
+                .entry(slug_of_path(path).to_owned())
                 .or_insert(i);
             for alias in aliases {
                 index.by_alias.entry(alias.to_lowercase()).or_insert(i);
@@ -207,23 +207,23 @@ impl Index {
         index
     }
 
-    /// The position of the page `target` names: a wiki link by its slug (in
-    /// any case), then an alias, then a title; a file link by its path, then
+    /// The position of the page `target` names: a wiki link by its slug,
+    /// then an alias or a title in any case; a file link by its path, then
     /// its slug.
     pub fn resolve(&self, target: &Target) -> Option<usize> {
         match target {
             Target::Wiki(written) => {
-                let written = written.trim().to_lowercase();
-                let slug = strip_md(written.rsplit('/').next().unwrap_or(&written));
+                let slug = strip_md(written.rsplit('/').next().unwrap_or(written));
+                let named = written.trim().to_lowercase();
                 self.by_slug
                     .get(slug)
-                    .or_else(|| self.by_alias.get(&written))
-                    .or_else(|| self.by_title.get(&written))
+                    .or_else(|| self.by_alias.get(&named))
+                    .or_else(|| self.by_title.get(&named))
             }
             Target::File(path) => self
                 .by_path
                 .get(path)
-                .or_else(|| self.by_slug.get(&slug_of_path(path).to_lowercase())),
+                .or_else(|| self.by_slug.get(slug_of_path(path))),
         }
         .copied()
     }
@@ -288,7 +288,8 @@ mod tests {
         assert_eq!(wiki("tiling"), Some(0));
         assert_eq!(wiki("seam blending"), Some(1));
         assert_eq!(wiki("blending"), Some(1));
-        assert_eq!(wiki("Tiling"), Some(0));
+        assert_eq!(wiki("Tiling"), Some(0), "by its title");
+        assert_eq!(wiki("Seams"), None, "a slug in another case names nothing");
         assert_eq!(wiki("study"), Some(2));
         assert_eq!(wiki("missing"), None);
         assert_eq!(file("knowledge/seams.md"), Some(1));

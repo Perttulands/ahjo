@@ -421,6 +421,15 @@ async fn citadel_writes(root: &Path, asked: Asked) -> String {
                 format!("{rel} has an uncommitted change by another writer; try again shortly"),
             );
         }
+        if let Some(base) = body.get("base").and_then(Value::as_str) {
+            let newest = run(&["log", "-1", "--format=%H", "--", rel]).stdout;
+            if String::from_utf8_lossy(&newest).trim() != base {
+                return refuse(
+                    409,
+                    format!("{rel} changed since the base revision; read it again before writing"),
+                );
+            }
+        }
         let file = root.join(rel);
         let before = std::fs::read_to_string(&file).ok();
         if removing {
@@ -595,9 +604,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A page is removed through Citadel as one commit of its own, only with a
-/// reason, from its base, while clean and while no page links to it.
+/// reason; Citadel's refusals (a stale base, a dirty page, its brain check
+/// finding a page that still links to it) come back with its reason.
 #[tokio::test]
-async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
+async fn a_delete_is_one_commit_and_says_why_citadel_refuses_one() {
     let corpus = shelved("delete");
     corpus.write("knowledge/tiles.md", "# Tiles\n\nSee [[seams]].\n");
     git(&corpus.0, &["add", "-A"]);
@@ -609,74 +619,18 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     let head = git(&corpus.0, &["rev-parse", "HEAD"]);
     let head = head.trim();
 
-    // Linked to from tiles: refused, naming it.
-    let seams = git(
-        &corpus.0,
-        &["log", "-1", "--format=%H", "--", "knowledge/seams.md"],
-    );
-    let (status, body) = put(
-        addr,
-        "brain_delete",
-        delete("knowledge/seams.md", seams.trim()),
-    )
-    .await;
-    assert_eq!(status, 409, "{body}");
-    let message = body["error"]["message"].as_str().unwrap();
-    assert!(message.contains("knowledge/tiles.md"), "{message}");
-
-    // Linked by an alias, from front matter, or from a dot-folder: each
-    // refused, naming the page that links. By its title, or from a page git
-    // ignores, it is not linked.
-    corpus.write(
-        "knowledge/upscaling.md",
-        "---\nkind: topic\naliases: [Tile work, upscale]\n---\n# Tiled upscaling\n\nTiles.\n",
-    );
-    corpus.write("self/upscaling-alias.md", "# Alias\n\nSee [[Upscale]].\n");
-    corpus.write(
-        "self/upscaling-front.md",
-        "---\nrelated: \"[[upscaling]]\"\n---\n# Front\n",
-    );
-    corpus.write(
-        ".drafts/upscaling-draft.md",
-        "# Draft\n\n[Up](../knowledge/upscaling.md)\n",
-    );
-    corpus.write(
-        "self/upscaling-title.md",
-        "# Title\n\nSee [[Tiled upscaling]].\n",
-    );
-    corpus.write(".gitignore", ".trash/\n");
-    corpus.write(".trash/old.md", "# Old\n\nSee [[upscaling]].\n");
-    git(&corpus.0, &["add", "-A"]);
-    git(
-        &corpus.0,
-        &["commit", "-q", "-m", "Link upscaling three ways"],
-    );
-    let up = git(
-        &corpus.0,
-        &["log", "-1", "--format=%H", "--", "knowledge/upscaling.md"],
-    );
-    let (status, body) = put(
-        addr,
-        "brain_delete",
-        delete("knowledge/upscaling.md", up.trim()),
-    )
-    .await;
-    assert_eq!(status, 409, "{body}");
-    let message = body["error"]["message"].as_str().unwrap();
-    for linking in [
-        ".drafts/upscaling-draft.md",
-        "self/upscaling-alias.md",
-        "self/upscaling-front.md",
-    ] {
-        assert!(message.contains(linking), "{linking}: {message}");
-    }
-    for not_linking in ["self/upscaling-title.md", ".trash/old.md"] {
-        assert!(!message.contains(not_linking), "{not_linking}: {message}");
-    }
-    // Not from its newest commit: refused.
+    // Not from its newest commit: Citadel refuses, and the base reached it.
     let (status, body) = put(addr, "brain_delete", delete("knowledge/tiles.md", "f00")).await;
     assert_eq!(status, 409, "{body}");
-    // No reason given: refused.
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed since the base"),
+        "{body}"
+    );
+    assert_eq!(asked.lock().unwrap().last().unwrap()["base"], "f00");
+    // No reason given: refused by the node.
     let (status, _) = request(
         addr,
         "brain_delete",
@@ -697,9 +651,8 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     assert_eq!(commit["author"], "Citadel");
     assert_eq!(
         asked.lock().unwrap().last().unwrap(),
-        &json!({ "route": "delete", "path": "knowledge/tiles.md",
+        &json!({ "route": "delete", "path": "knowledge/tiles.md", "base": head,
                  "message": "Superseded by tiles", "root": named(&corpus.0) }),
-        "only what passed the node's refusals reached Citadel"
     );
     assert_eq!(
         commit["hash"],
@@ -720,9 +673,6 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         "only the removal is committed"
     );
 
-    // With nothing linking to it any more, seams goes too.
-    let (status, _) = put(addr, "brain_delete", delete("knowledge/seams.md", "")).await;
-    assert_eq!(status, 409, "an empty base is not its newest commit");
     let merged = json!({ "path": "knowledge/seams.md", "summary": "Merged into upscaling" });
     let (status, commit) = put(addr, "brain_delete", merged).await;
     assert_eq!(status, 200, "{commit}");
@@ -731,17 +681,28 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         assert_eq!(status, expected, "{path}: {body}");
     }
 
-    // A removal Citadel refuses says why, and the page is as it was.
+    // A removal Citadel's check refuses (here a page still linking to it)
+    // says Citadel's reason under its own code, and the page is as it was.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let hook = corpus.0.join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\necho 'broken link [[upscaling]] in self/elsewhere.md' >&2\nexit 1\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let alias = json!({ "path": "self/upscaling-alias.md", "summary": "Gone" });
-        let (status, body) = put(addr, "brain_delete", alias).await;
-        assert_eq!(status, 500, "{body}");
-        assert!(corpus.0.join("self/upscaling-alias.md").exists());
+        let linked = json!({ "path": "knowledge/upscaling.md", "summary": "Gone" });
+        let (status, body) = put(addr, "brain_delete", linked).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["error"]["code"], "check_refused", "{body}");
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("broken link [[upscaling]] in self/elsewhere.md"),
+            "{message}"
+        );
+        assert!(corpus.0.join("knowledge/upscaling.md").exists());
         assert_eq!(
             git(&corpus.0, &["status", "--porcelain"]).trim(),
             "M self/pace.md",
@@ -991,7 +952,7 @@ async fn a_write_citadel_refuses_says_why_and_leaves_the_page() {
 
     let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
     let (status, body) = put(addr, "brain_write", save).await;
-    assert_eq!(status, 500, "{body}");
+    assert_eq!(status, 422, "{body}");
     assert!(
         body["error"]["message"]
             .as_str()
@@ -1085,4 +1046,31 @@ async fn a_corpus_git_will_not_read_says_why() {
         std::fs::read_to_string(corpus.0.join("knowledge/a.md")).unwrap(),
         "# A\n"
     );
+}
+
+/// A Citadel that does not let the node write says the node's setting is
+/// the cause, as a refusal, not as the caller's missing sign-in.
+#[tokio::test]
+async fn a_citadel_that_will_not_let_the_node_write_names_the_setting() {
+    let corpus = shelved("unlet");
+    for refused in [401u16, 403] {
+        let router = axum::Router::new().route(
+            "/v1/library/write",
+            post(move || async move {
+                (
+                    StatusCode::from_u16(refused).unwrap(),
+                    Json(json!({ "error": "this caller may not write" })),
+                )
+            }),
+        );
+        let citadel = format!("http://{}", serve(router).await);
+        let addr = serve_brain(Some(&corpus.0), Some(&citadel)).await;
+        let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
+        let (status, body) = put(addr, "brain_write", save).await;
+        assert_eq!(status, 403, "{refused}: {body}");
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(message.contains("this caller may not write"), "{message}");
+        assert!(message.contains("[brain].citadel"), "{message}");
+        assert!(message.contains(&citadel), "{message}");
+    }
 }

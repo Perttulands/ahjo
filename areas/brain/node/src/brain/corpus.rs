@@ -313,45 +313,6 @@ impl Corpus {
     }
 }
 
-impl Corpus {
-    /// Every page that links to the page at `path`, by its path, as the
-    /// reader's backlinks resolve links, but by its slug or an alias only,
-    /// not its title, as Citadel does: any page file git keeps or would keep
-    /// in the checkout (dot-folders included; ignored ones, such as a
-    /// trash, not), linking in its body or its front matter. `kept` is
-    /// what `git ls-files -z --cached --others --exclude-standard` lists.
-    pub fn linking(&self, path: &str, kept: &str) -> Result<Vec<String>, Refusal> {
-        self.existing(path)?;
-        let mut pages: Vec<(String, String, Vec<String>)> = Vec::new();
-        for listed in kept.split('\0') {
-            if listed.is_empty() || page::strip_md(listed) == listed {
-                continue;
-            }
-            let Ok(text) = read_page(&self.root.join(listed)) else {
-                continue;
-            };
-            let aliases = page::parse(listed, &text).aliases;
-            pages.push((listed.to_owned(), text, aliases));
-        }
-        let index = Index::new(pages.iter().map(|(p, _, a)| (p.as_str(), "", a.as_slice())));
-        let Some(target) = index.resolve(&super::links::Target::File(path.to_owned())) else {
-            return Ok(Vec::new());
-        };
-        let mut linking: Vec<String> = pages
-            .iter()
-            .filter(|(other, _, _)| other != path)
-            .filter(|(other, text, _)| {
-                references(other, text)
-                    .iter()
-                    .any(|r| index.resolve(&r.to) == Some(target))
-            })
-            .map(|(other, _, _)| other.clone())
-            .collect();
-        linking.sort();
-        Ok(linking)
-    }
-}
-
 /// The page in `file`, at `path`, by its title and kind.
 fn reference(file: &Path, path: String) -> Option<PageRef> {
     let text = read_page(file).ok()?;

@@ -12,6 +12,9 @@ pub const CONFLICT: &str = "conflict";
 pub const TOO_LARGE: &str = "too_large";
 pub const UNAVAILABLE: &str = "unavailable";
 pub const BRAIN_ERROR: &str = "brain_error";
+/// Citadel's brain check refused the change (a broken link, missing front
+/// matter); the message says what to fix.
+pub const CHECK_REFUSED: &str = "check_refused";
 
 /// One hit, in Citadel's order: best first. The snippet marks matched words
 /// between `»` and `«`.

@@ -68,11 +68,18 @@ async fn brain_commands_save_and_read_changes() {
                 let root = corpus.clone();
                 async move {
                     let path = body["path"].as_str().unwrap();
+                    // Citadel refuses a page moved since the base.
+                    if let Some(base) = body["base"].as_str()
+                        && git(&root, &["log", "-1", "--format=%H", "--", path]) != base
+                    {
+                        let error = json!({"error": format!("{path} changed since the base revision")});
+                        return (axum::http::StatusCode::CONFLICT, axum::Json(error));
+                    }
                     std::fs::write(root.join(path), body["content"].as_str().unwrap()).unwrap();
                     let message = format!("{} (local)", body["message"].as_str().unwrap());
                     git(&root, &["add", path]);
                     git(&root, &["commit", "-qm", &message, "--", path]);
-                    axum::Json(json!({"committed": true}))
+                    (axum::http::StatusCode::OK, axum::Json(json!({"committed": true})))
                 }
             }),
         );

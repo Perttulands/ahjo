@@ -92,15 +92,28 @@ impl Citadel {
         path: &str,
         content: &str,
         message: &str,
+        base: Option<&str>,
     ) -> Result<(), Refusal> {
-        let body = serde_json::json!({ "path": path, "content": content, "message": message });
+        let mut body = serde_json::json!({ "path": path, "content": content, "message": message });
+        if let Some(base) = base {
+            body["base"] = base.into();
+        }
         self.change("write", root, &body).await
     }
 
     /// Removes the page at `path` from the checkout at `root` and commits
     /// that, with `message`.
-    pub async fn delete(&self, root: &Path, path: &str, message: &str) -> Result<(), Refusal> {
-        let body = serde_json::json!({ "path": path, "message": message });
+    pub async fn delete(
+        &self,
+        root: &Path,
+        path: &str,
+        message: &str,
+        base: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let mut body = serde_json::json!({ "path": path, "message": message });
+        if let Some(base) = base {
+            body["base"] = base.into();
+        }
         self.change("delete", root, &body).await
     }
 
@@ -135,6 +148,18 @@ impl Citadel {
         let why = serde_json::from_slice::<Refused>(&answer)
             .map(|r| r.error.trim().to_owned())
             .unwrap_or_else(|_| format!("status {status}"));
+        if matches!(status.as_u16(), 401 | 403) {
+            // Citadel does not let this node write: the node's setting is
+            // the cause, not the caller.
+            return Err(Refusal::new(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "Citadel refused the {route}: {why}. The node's [brain].citadel \
+                     (http://{}{}) names a Citadel that does not let this machine write",
+                    self.authority, self.prefix
+                ),
+            ));
+        }
         let status = if status.is_client_error() {
             status
         } else {

@@ -84,8 +84,11 @@ relays. Fleet is planned as an area after the first release.
   brain area's node side serves the `ahjo brain` commands and the panel.
   Its writes and removals go through Citadel too (`write`, and `delete`, a
   route no MCP tool has), naming the checkout the node reads; Citadel
-  refuses a node whose checkout is not its own. Without a Citadel the node
-  only reads.
+  refuses a node whose checkout is not its own. Citadel's rules are the only
+  ones for a change: it checks the base the editor read, refuses a removal
+  while a page links to it, and refuses a page outside its collections, as
+  the Brain app already lives with; the node passes its reason on. Without a
+  Citadel the node only reads.
 - **Terminals.** The terminals area launches sessions and carries agent events.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.

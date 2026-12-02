@@ -1,6 +1,6 @@
 use crate::brain::{Brain, Refusal, refusal_code};
 use ahjo_brain_contract::{
-    BAD_REQUEST, BRAIN_ERROR, NOT_FOUND, UNAVAILABLE,
+    BAD_REQUEST, BRAIN_ERROR, CHECK_REFUSED, NOT_FOUND, UNAVAILABLE,
     commands::{
         BrainChange, BrainChangesResult, BrainCollectionResult, BrainCollectionsResult,
         BrainDelete, BrainDeleted, BrainFilesResult, BrainListChanges, BrainListCollection,
@@ -63,8 +63,8 @@ pub fn commands(
                 page,
             })
         }),
-        command(&ctx, Effect::Writes, save),
-        command(&ctx, Effect::Destroys, delete),
+        command(&ctx, Effect::Writes, save).with_error_status(change_status),
+        command(&ctx, Effect::Destroys, delete).with_error_status(change_status),
         command(
             &ctx,
             Effect::Reads,
@@ -107,6 +107,11 @@ pub fn commands(
         ),
         command(&ctx, Effect::Writes, send),
     ]
+}
+
+/// A change Citadel's brain check refused is the caller's to fix.
+fn change_status(error: &Error) -> Option<axum::http::StatusCode> {
+    (error.code == CHECK_REFUSED).then_some(axum::http::StatusCode::UNPROCESSABLE_ENTITY)
 }
 
 async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
