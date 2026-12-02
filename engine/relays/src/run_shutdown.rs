@@ -98,7 +98,9 @@ mod tests {
     use super::*;
     use ahjo_relay_model::RunStart;
 
-    /// A run that waits on the user's gate, and its live control.
+    /// A run that waits on the user's gate, with its worker idle until woken:
+    /// a worker still looping would see a stop begin and end the run by
+    /// itself before the test's abort reached it.
     fn waiting_on_a_gate(label: &str) -> (std::path::PathBuf, Coordinator, String) {
         let root = ahjo_testkit::fresh_dir(label).join("relays");
         std::fs::create_dir_all(root.join("relays")).unwrap();
@@ -127,7 +129,9 @@ mod tests {
             })
             .unwrap();
         let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
-        while c.run(&id).unwrap().waiting_gates.is_empty() {
+        let control = c.inner.controls.lock().unwrap().get(&id).cloned().unwrap();
+        while c.run(&id).unwrap().waiting_gates.is_empty() || !control.idle.load(Ordering::Acquire)
+        {
             assert!(Instant::now() < deadline, "the run never reached its gate");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -163,13 +167,20 @@ mod tests {
             .unwrap();
         drop(c);
 
-        // The next node leaves it to the person, who aborts it again.
-        let c = Coordinator::open(
-            &root,
-            crate::RunSettings::default(),
-            Box::new(crate::LabExecutor),
-        )
-        .unwrap();
+        // The next node leaves it to the person, who aborts it again. The
+        // stopped worker's thread may still be letting go of the lock.
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+        let c = loop {
+            match Coordinator::open(
+                &root,
+                crate::RunSettings::default(),
+                Box::new(crate::LabExecutor),
+            ) {
+                Ok(c) => break c,
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => panic!("open: {e}"),
+            }
+        };
         let run = c.run(&id).unwrap();
         assert_eq!(run.status, "blocked");
         assert!(!run.events.iter().any(|e| e.kind == "run_resumed"));

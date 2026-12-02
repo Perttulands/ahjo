@@ -456,7 +456,12 @@ pub(crate) fn schedule(
                 return Ok(Outcome::Succeeded(end_ids));
             }
         }
-        wake_rx.recv().map_err(io::Error::other)?;
+        #[cfg(test)]
+        control.idle.store(true, Ordering::Release);
+        let woken = wake_rx.recv();
+        #[cfg(test)]
+        control.idle.store(false, Ordering::Release);
+        woken.map_err(io::Error::other)?;
     }
 }
 

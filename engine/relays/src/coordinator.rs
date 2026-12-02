@@ -82,6 +82,11 @@ pub(crate) struct Control {
     /// What the worker could not record of how the run ended, and why, for
     /// an abort waiting on it to answer with.
     pub unrecorded: Mutex<Option<String>>,
+    /// The worker has nothing to do until it is woken (the run waits on a
+    /// gate, say): it reads no flag again before then. Tests wait for it
+    /// before they act on a run that waits.
+    #[cfg(test)]
+    pub idle: AtomicBool,
 }
 pub(crate) struct Inner {
     pub root: PathBuf,
