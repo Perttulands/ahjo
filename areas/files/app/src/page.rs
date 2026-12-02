@@ -971,7 +971,7 @@ impl FilesPage {
         let node = self.tree.node.clone();
         self.call(
             NodeId(node.clone()),
-            FileList { path: None },
+            FileList::default(),
             move |p, answer, cx| {
                 if p.tree.node != node {
                     return;
@@ -1102,6 +1102,7 @@ impl FilesPage {
             self.node(),
             FileList {
                 path: Some(path.clone()),
+                ..FileList::default()
             },
             cx,
         );
@@ -1175,22 +1176,42 @@ impl FilesPage {
         }
     }
     pub fn list(&mut self, path: String, cx: &mut Context<Self>) {
+        self.list_on(path, None, Vec::new(), cx);
+    }
+    /// One page of a folder's entries, after `cursor`, joined to those of
+    /// the pages before: the tree shows a folder whole.
+    fn list_on(
+        &mut self,
+        path: String,
+        cursor: Option<String>,
+        mut before: Vec<ahjo_files_contract::Entry>,
+        cx: &mut Context<Self>,
+    ) {
         let node = self.tree.node.clone();
         self.listing.insert(path.clone());
         self.call(
             NodeId(node.clone()),
             FileList {
                 path: Some(path.clone()),
+                cursor,
+                ..FileList::default()
             },
             move |p, answer, cx| {
                 p.listing.remove(&path);
-                let step_due = p.step_due.take_if(|due| *due == path).is_some();
                 if p.tree.node != node {
                     return;
                 }
-                match answer.map(|answer| answer.content) {
+                let answer = answer.map(|answer| (answer.content, answer.next_cursor));
+                if let Ok((ListContent::Folder(l), Some(next))) = answer {
+                    before.extend(l.entries);
+                    p.list_on(path, Some(next), before, cx);
+                    return;
+                }
+                let step_due = p.step_due.take_if(|due| *due == path).is_some();
+                match answer.map(|(content, _)| content) {
                     Ok(ListContent::Folder(l)) => {
-                        p.tree.listed(path.clone(), l.entries);
+                        before.extend(l.entries);
+                        p.tree.listed(path.clone(), before);
                         p.ask_status(&path, cx);
                         // Folders kept or asked open inside it show now: read them.
                         p.read_unread(cx);
@@ -1369,6 +1390,7 @@ impl FilesPage {
             FileSearch {
                 path: folder,
                 query,
+                cursor: None,
             },
             cx,
         );
@@ -2420,10 +2442,8 @@ impl FilesPage {
                 FileWrite {
                     path: made.clone(),
                     text: String::new(),
-                    base: None,
                     new: Some(true),
-                    base64: false,
-                    replace: false,
+                    ..FileWrite::default()
                 },
                 cx,
             );
@@ -2436,6 +2456,7 @@ impl FilesPage {
                     FileMove {
                         path: from.clone(),
                         to: made.clone(),
+                        base: None,
                     },
                     cx,
                 ),
@@ -2509,7 +2530,10 @@ impl FilesPage {
         let node = self.tree.node.clone();
         self.call(
             NodeId(node.clone()),
-            FileDelete { path: path.clone() },
+            FileDelete {
+                path: path.clone(),
+                base: None,
+            },
             move |p, answer, cx| {
                 if let Err(error) = answer {
                     p.fail(error.message, cx);

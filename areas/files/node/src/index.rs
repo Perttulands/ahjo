@@ -68,9 +68,9 @@ pub struct Index {
 impl Index {
     /// What changed most recently, newest first, as [`super::recent`]
     /// sums it up.
-    pub fn recent(self: &Arc<Self>, roots: &Roots) -> Vec<Changed> {
+    pub fn recent(self: &Arc<Self>, roots: &Roots, most: usize) -> Vec<Changed> {
         let items = self.items(roots, FRESH, false);
-        recent_of(&items, roots, RECENT)
+        recent_of(&items, roots, most)
     }
 
     /// Files whose path holds every word of `query`: those under `near`
@@ -113,7 +113,12 @@ impl Index {
 
     /// The files changed most recently under `folder`, newest first, each
     /// as itself: what one line of [`Self::recent`] stands for.
-    pub fn recent_under(self: &Arc<Self>, roots: &Roots, folder: &Path) -> Vec<Changed> {
+    pub fn recent_under(
+        self: &Arc<Self>,
+        roots: &Roots,
+        folder: &Path,
+        most: usize,
+    ) -> Vec<Changed> {
         let items = self.items(roots, FRESH, false);
         let mut inside: Vec<&Item> = items
             .iter()
@@ -127,7 +132,7 @@ impl Index {
         inside
             .into_iter()
             .filter(|i| !ignored.contains(&i.path))
-            .take(RECENT)
+            .take(most)
             .map(|i| Changed {
                 path: i.path.clone(),
                 modified: i.modified,
@@ -579,7 +584,7 @@ mod tests {
         fs::write(root.join("target/b.rs"), "b").unwrap();
         let roots = Roots::new(&[root.clone(), root.join("src")], None).unwrap();
         let index = Arc::new(Index::default());
-        let recent = index.recent(&roots);
+        let recent = index.recent(&roots, RECENT);
         assert_eq!(recent.len(), 1);
         assert!(recent[0].path.ends_with("/src/a.rs"));
         let found = index.find(&roots, "a.rs", None);
@@ -664,7 +669,7 @@ mod tests {
         fs::write(root.join("a/x.lock"), "x").unwrap();
         let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
         let index = Arc::new(Index::default());
-        let under = index.recent_under(&roots, &root.join("a"));
+        let under = index.recent_under(&roots, &root.join("a"), RECENT);
         let names: Vec<&str> = under
             .iter()
             .map(|c| c.path.rsplit(['/', '\\']).next().unwrap())

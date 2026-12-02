@@ -5,23 +5,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Diff, Listing, Matches, Progress, Recent, RepoStatus, Root};
 
-/// List the roots or the entries in one folder.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// The most entries `file_list` gives at once unless asked for more.
+pub const LIST_LIMIT: usize = 1000;
+
+/// List the roots or the entries in one folder, by name, a page at a time.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileList {
     /// Folder to list. Omit it to list the node's roots.
+    #[schemars(extend("x-ahjo-cli-positional" = true))]
     pub path: Option<String>,
+    /// Most entries to give. Defaults to 1000; next_cursor says where the rest go on.
+    #[schemars(range(min = 1))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Go on after this entry: the next_cursor of the page before. Best effort: an entry added or removed between pages shows by where its name falls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
-/// Read a file and its version. Use --base64 to read bytes in full.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Read a text file, whole or some of its lines, with its version. Use --base64 for bytes.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileRead {
     /// File to read.
     pub path: String,
-    /// Return the bytes as base64. The default is a text preview.
+    /// Return the bytes as base64, in full. The default is text, up to 256 KiB.
     #[serde(default)]
     pub base64: bool,
+    /// First line to give, from 1. The answer says which lines it gave and how many the file has.
+    #[schemars(range(min = 1))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// How many lines to give, from line (or the first). Defaults to the rest, up to 256 KiB.
+    #[schemars(range(min = 1))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<usize>,
 }
 
 /// Show a file's diff against HEAD.
@@ -50,22 +69,22 @@ pub struct FileListRecent {
     pub path: Option<String>,
 }
 
-/// Save text, or create a file from base64 bytes.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Create a file, or replace one from the version you read (base). Text the file already has is a no-op.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileWrite {
     /// File to write.
     pub path: String,
     /// File contents. With --base64, give the encoded bytes here.
     pub text: String,
-    /// Version read before editing text. Refuse a stale edit.
+    /// Version file_read gave. Needed to replace an existing file; refused as file_changed when the file changed since.
     pub base: Option<String>,
-    /// Create a text file only if the name is free.
+    /// Only create: refused as already_exists when the name is taken.
     pub new: Option<bool>,
-    /// Decode the contents from base64 and create a new file.
+    /// Decode the contents from base64.
     #[serde(default)]
     pub base64: bool,
-    /// Allow a base64 write to replace an existing file.
+    /// Replace an existing file without a base, whatever it now holds.
     #[serde(default)]
     pub replace: bool,
 }
@@ -78,22 +97,28 @@ pub struct FileCreateFolder {
     pub path: String,
 }
 
-/// Move or rename a file or folder.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Move or rename a file or folder to a free name; never replaces.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileMove {
     /// File or folder to move.
     pub path: String,
     /// New path, including the new name.
     pub to: String,
+    /// Version file_read gave, for a file: refused as file_changed when it changed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
-/// Delete a file or folder.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Delete a file, or a folder with everything in it.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileDelete {
     /// File or folder to delete.
     pub path: String,
+    /// Version file_read gave, for a file: refused as file_changed when it changed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// Find files by path or words, across the roots or under one folder.
@@ -110,14 +135,17 @@ pub struct FileSearchPaths {
     pub beside: Option<bool>,
 }
 
-/// Find text under a folder.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Find text under a folder: matching lines in path order, 200 at a time.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSearch {
     /// Folder to search.
     pub path: String,
     /// Text to look for within files.
     pub query: String,
+    /// Go on after the last match given: the next_cursor of the answer before. Best effort: a file changed between pages is read as it is then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 /// Copy to another folder on this node.
@@ -153,6 +181,9 @@ pub struct FileListed {
     pub node: String,
     #[serde(flatten)]
     pub content: ListContent,
+    /// More entries follow: pass this as cursor for the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -175,15 +206,31 @@ pub struct FileReadResult {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ReadContent {
-    Text { text: String, truncated: bool },
-    Base64 { data: String },
+    Text {
+        text: String,
+        /// The text stops short of what was asked, at 256 KiB.
+        truncated: bool,
+        /// The first line given, from 1.
+        line: usize,
+        /// How many lines were given; a line cut short counts.
+        lines: usize,
+        /// How many lines the file has.
+        total_lines: usize,
+    },
+    Base64 {
+        data: String,
+    },
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct FileWritten {
     pub node: String,
     pub path: String,
+    /// The file's version now: the base for the next write.
     pub version: String,
+    /// The file already held this; nothing was written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
     /// Decoded byte count of a base64 write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<usize>,
@@ -193,6 +240,9 @@ pub struct FileWritten {
 pub struct FilePath {
     pub node: String,
     pub path: String,
+    /// A moved file's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -207,6 +257,9 @@ pub struct FileSearched {
     pub node: String,
     #[serde(flatten)]
     pub results: Matches,
+    /// More matches may follow: pass this as cursor to go on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

@@ -577,14 +577,23 @@ async fn files_cli_finds_recent_changes_and_names_and_round_trips_binary() {
     out.clear();
     assert_eq!(cli::run("file", &args, &mut out).await.unwrap(), 0);
     assert_eq!(std::fs::read(&dest).unwrap(), bytes);
-    assert_eq!(
-        node.call("file_write", json!({"path":dest,"text":data,"base64":true}))
-            .await
-            .unwrap_err()
-            .code,
-        "already_exists"
-    );
     let replaced = [42, 0xfe, 0xff, 0];
+    // The same bytes again are already there; others need --replace or --base.
+    let again = node
+        .call("file_write", json!({"path":dest,"text":data,"base64":true}))
+        .await
+        .unwrap();
+    assert_eq!(again["unchanged"], true);
+    assert_eq!(
+        node.call(
+            "file_write",
+            json!({"path":dest,"text":STANDARD.encode(replaced),"base64":true})
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "base_required"
+    );
     out.clear();
     assert_eq!(
         cli::run(
@@ -699,7 +708,7 @@ async fn files_work_as_the_files_view_does_under_the_roots() {
             json!({ "path": notes, "text": "lost\n", "base": version }),
         )
         .await;
-    assert!(stale.unwrap_err().message.contains("Changed"));
+    assert_eq!(stale.unwrap_err().code, ahjo_files_contract::FILE_CHANGED);
     let client = NodeClient::new(Some(&node.url())).unwrap();
     for (verb, args, status, code) in [
         (

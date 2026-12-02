@@ -16,12 +16,9 @@ const VISIT_LIMIT: usize = 100_000;
 pub use ahjo_files_contract::Match;
 pub use ahjo_files_contract::Matches;
 
-pub fn search(
-    roots: &Roots,
-    path: &str,
-    query: &str,
-    content: bool,
-) -> Result<Matches, FilesError> {
+/// Files and folders under `path` whose path from it holds `query`, those
+/// whose name holds it first.
+pub fn search(roots: &Roots, path: &str, query: &str) -> Result<Matches, FilesError> {
     let root = roots.existing(path)?;
     if !root.is_dir() {
         return Err(FilesError::NotFolder);
@@ -30,33 +27,192 @@ pub fn search(
     let (mut found, mut truncated) = if needle.is_empty() {
         (Vec::new(), false)
     } else {
-        walk(roots, &root, &needle, content)?
+        walk(roots, &root, &needle)?
     };
-    if !content {
-        found.sort_by(|a, b| {
-            let a_name = a.name.to_lowercase().contains(&needle);
-            let b_name = b.name.to_lowercase().contains(&needle);
-            b_name
-                .cmp(&a_name)
-                .then(a.path.len().cmp(&b.path.len()))
-                .then(a.path.cmp(&b.path))
-        });
-    }
-    let most = if content {
-        // The walk goes last folder first: a reader wants them in order.
-        found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-        LINES
-    } else {
-        RESULTS
-    };
-    if found.len() > most {
-        found.truncate(most);
+    found.sort_by(|a, b| {
+        let a_name = a.name.to_lowercase().contains(&needle);
+        let b_name = b.name.to_lowercase().contains(&needle);
+        b_name
+            .cmp(&a_name)
+            .then(a.path.len().cmp(&b.path.len()))
+            .then(a.path.cmp(&b.path))
+    });
+    if found.len() > RESULTS {
+        found.truncate(RESULTS);
         truncated = true;
     }
     Ok(Matches {
         matches: found,
         truncated,
     })
+}
+
+/// Where a text search stopped: after this line of the file at this path
+/// from the searched folder, or after the whole file. As a cursor it reads
+/// `<line>:<path>`, `*` for the whole file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct After {
+    pub path: PathBuf,
+    pub line: Option<usize>,
+}
+
+impl After {
+    /// The cursor a search gave, or none when `cursor` is not one.
+    pub fn parse(cursor: &str) -> Option<After> {
+        let (line, path) = cursor.split_once(':')?;
+        let line = match line {
+            "*" => None,
+            digits => Some(digits.parse().ok()?),
+        };
+        let path = PathBuf::from(path);
+        (path.is_relative() && !path.as_os_str().is_empty()).then_some(After { path, line })
+    }
+
+    pub fn cursor(&self) -> String {
+        let line = self.line.map_or("*".to_owned(), |line| line.to_string());
+        format!("{line}:{}", self.path.to_string_lossy())
+    }
+}
+
+/// The lines under `path` holding `query`, in path order: a folder's
+/// entries by name, each folder's files where its name falls. At most
+/// [`LINES`]; when more may follow, where to go on from. With `after`, only
+/// what follows it.
+pub fn search_text(
+    roots: &Roots,
+    path: &str,
+    query: &str,
+    after: Option<&After>,
+) -> Result<(Matches, Option<After>), FilesError> {
+    let root = roots.existing(path)?;
+    if !root.is_dir() {
+        return Err(FilesError::NotFolder);
+    }
+    let needle = query.trim().to_lowercase();
+    let mut found: Vec<Match> = Vec::new();
+    if needle.is_empty() {
+        return Ok((
+            Matches {
+                matches: found,
+                truncated: false,
+            },
+            None,
+        ));
+    }
+    let mounts = mount_points();
+    let mut visited = 0;
+    let mut done: Option<PathBuf> = None;
+    // Popped smallest first: a folder's entries go on in name order, and a
+    // folder's own come before the next entry's.
+    // A failure to read the chosen folder is an error, not an empty result.
+    let mut pending = sorted(fs::read_dir(&root)?);
+    while let Some(entry) = pending.pop() {
+        let path = entry.path();
+        let relative = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+        // Whatever lies wholly before the cursor was given already.
+        if let Some(after) = after
+            && relative < after.path
+            && !after.path.starts_with(&relative)
+        {
+            continue;
+        }
+        visited += 1;
+        if visited > VISIT_LIMIT {
+            let next = done.map(|path| After { path, line: None });
+            return Ok((
+                Matches {
+                    matches: found,
+                    truncated: true,
+                },
+                next,
+            ));
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let name = entry.file_name();
+            if !skipped(&name.to_string_lossy())
+                && !mounts.contains(&path)
+                && let Ok(inside) = fs::read_dir(&path)
+            {
+                pending.extend(sorted(inside));
+            }
+            continue;
+        }
+        let from = match after {
+            Some(after) if after.path == relative => match after.line {
+                Some(line) => line,
+                None => continue,
+            },
+            _ => 0,
+        };
+        let file = if kind.is_symlink() {
+            linked_file(roots, &path)
+        } else {
+            kind.is_file().then(|| path.clone())
+        };
+        for (line, text) in file
+            .and_then(|file| text_of(roots, &file))
+            .iter()
+            .flat_map(|text| text.lines().enumerate())
+            .map(|(index, text)| (index + 1, text))
+            .filter(|(line, text)| *line > from && text.to_lowercase().contains(&needle))
+        {
+            if found.len() == LINES {
+                let last = found.last().expect("LINES matches");
+                let next = After {
+                    path: Path::new(&last.path)
+                        .strip_prefix(&root)
+                        .unwrap_or(Path::new(&last.path))
+                        .to_path_buf(),
+                    line: last.line,
+                };
+                return Ok((
+                    Matches {
+                        matches: found,
+                        truncated: true,
+                    },
+                    Some(next),
+                ));
+            }
+            let (Some(path_text), Some(name)) =
+                (path.to_str(), path.file_name().and_then(|n| n.to_str()))
+            else {
+                break;
+            };
+            found.push(Match {
+                path: path_text.into(),
+                name: name.into(),
+                line: Some(line),
+                text: Some(text.chars().take(500).collect()),
+            });
+        }
+        done = Some(relative);
+    }
+    Ok((
+        Matches {
+            matches: found,
+            truncated: false,
+        },
+        None,
+    ))
+}
+
+/// A folder's entries, largest name first, to be popped smallest first.
+fn sorted(entries: fs::ReadDir) -> Vec<fs::DirEntry> {
+    let mut entries: Vec<_> = entries.flatten().take(VISIT_LIMIT + 1).collect();
+    entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+    entries
+}
+
+/// A file's text, when it is text and small enough to search.
+fn text_of(roots: &Roots, file: &Path) -> Option<String> {
+    let opened = roots.open_file(file, None).ok()?;
+    if opened.metadata().ok()?.len() > FILE_LIMIT {
+        return None;
+    }
+    read_text(opened).filter(|text| !text.contains('\0'))
 }
 
 /// What a query that is a path names: the file itself; or, for a folder or
@@ -127,12 +283,7 @@ pub fn named(roots: &Roots, home: Option<&Path>, query: &str) -> Option<Matches>
     })
 }
 
-fn walk(
-    roots: &Roots,
-    root: &Path,
-    needle: &str,
-    content: bool,
-) -> Result<(Vec<Match>, bool), FilesError> {
+fn walk(roots: &Roots, root: &Path, needle: &str) -> Result<(Vec<Match>, bool), FilesError> {
     let mounts = mount_points();
     let mut found = Vec::new();
     let mut visited = 0;
@@ -166,9 +317,9 @@ fn walk(
                     pending.push((path, None));
                 }
             } else if kind.is_file() {
-                collect(root, path, needle, content, roots, false, &mut found);
+                collect(root, path, needle, roots, false, &mut found);
             } else if kind.is_symlink() {
-                collect(root, path, needle, content, roots, true, &mut found);
+                collect(root, path, needle, roots, true, &mut found);
             }
         }
     }
@@ -216,10 +367,9 @@ fn collect(
     root: &Path,
     path: PathBuf,
     needle: &str,
-    content: bool,
     roots: &Roots,
-    // Whether `path` is a link: followed only when its name matches or its
-    // text is to be read, and only to a file under the roots.
+    // Whether `path` is a link: followed only when its name matches, and
+    // only to a file under the roots.
     is_link: bool,
     found: &mut Vec<Match>,
 ) {
@@ -228,43 +378,19 @@ fn collect(
         return;
     };
     let name = name.to_owned();
-    let read = || match is_link {
-        true => linked_file(roots, &path),
-        false => Some(path.clone()),
-    };
-    if !content {
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if relative.to_lowercase().contains(needle) && read().is_some() {
-            found.push(Match {
-                path: path_text.into(),
-                name,
-                line: None,
-                text: None,
-            });
-        }
-    } else if let Some(read) = read()
-        && let Ok(file) = roots.open_file(&read, None)
-        && file.metadata().is_ok_and(|m| m.len() <= FILE_LIMIT)
-        && let Some(text) = read_text(file)
-        && !text.contains('\0')
+    let relative = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    if relative.to_lowercase().contains(needle) && (!is_link || linked_file(roots, &path).is_some())
     {
-        for (index, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains(needle) {
-                found.push(Match {
-                    path: path_text.into(),
-                    name: name.clone(),
-                    line: Some(index + 1),
-                    text: Some(line.chars().take(500).collect()),
-                });
-                if found.len() >= CANDIDATES {
-                    break;
-                }
-            }
-        }
+        found.push(Match {
+            path: path_text.into(),
+            name,
+            line: None,
+            text: None,
+        });
     }
 }
 
@@ -291,9 +417,9 @@ mod tests {
         fs::write(root.join("target/note.txt"), "world").unwrap();
         let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
         let path = root.to_str().unwrap();
-        let names = search(&roots, path, "SRC", false).unwrap();
+        let names = search(&roots, path, "SRC").unwrap();
         assert_eq!(names.matches.len(), 1);
-        let contents = search(&roots, path, "world", true).unwrap();
+        let contents = search_text(&roots, path, "world", None).unwrap().0;
         assert_eq!(contents.matches.len(), 1);
         assert_eq!(contents.matches[0].line, Some(2));
     }
@@ -341,14 +467,14 @@ mod tests {
         std::os::unix::fs::symlink(".", root.join("55-loop")).unwrap();
         let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
         let path = root.to_str().unwrap();
-        let names: Vec<_> = search(&roots, path, "55-", false)
+        let names: Vec<_> = search(&roots, path, "55-")
             .unwrap()
             .matches
             .into_iter()
             .map(|m| m.name)
             .collect();
         assert_eq!(names, ["55-link.txt", "55-target.txt"]);
-        let words = search(&roots, path, "words", true).unwrap().matches;
+        let words = search_text(&roots, path, "words", None).unwrap().0.matches;
         let found: Vec<_> = words.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(found, ["55-link.txt", "55-target.txt"]);
         // A folder's files, as a typed path offers them, have the link too.
@@ -409,16 +535,16 @@ mod tests {
             fs::write(root.join(format!("needle-{n:02}.txt")), "needle").unwrap();
         }
         let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
-        let result = search(&roots, root.to_str().unwrap(), "needle", false).unwrap();
+        let result = search(&roots, root.to_str().unwrap(), "needle").unwrap();
         assert_eq!(result.matches.len(), 50);
         assert!(result.truncated);
         assert!(result.matches.iter().all(|m| m.name.starts_with("needle-")));
         assert!(matches!(
-            search(&roots, scratch.path().to_str().unwrap(), "x", false),
+            search(&roots, scratch.path().to_str().unwrap(), "x"),
             Err(FilesError::Outside)
         ));
         assert!(
-            search(&roots, root.to_str().unwrap(), " ", false)
+            search(&roots, root.to_str().unwrap(), " ")
                 .unwrap()
                 .matches
                 .is_empty()

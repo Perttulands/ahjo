@@ -1,10 +1,27 @@
 //! Local files and resumable copies within this node's configured roots.
+//!
+//! Its `config.toml` section:
+//!
+//! ```toml
+//! [files]
+//! roots = ["~"]            # the folders it serves; the home folder by default
+//! drops = "/path"          # where attachments for sessions land
+//! guards = ["/srv/ops/doc-guard/doc-guard"]
+//! ```
+//!
+//! `guards` are programs asked before an agent's command (MCP, and the
+//! `ahjo` command line, which speaks it) creates or replaces a path: a
+//! write, a move's or copy's destination, a new folder. The app's own calls
+//! are the user's and are not asked. None by default; each is an absolute
+//! path, `~/` or one from the config's folder, and [`guard`] says what it
+//! is given and how it answers.
 mod access;
 pub mod bridge;
 pub mod diff;
 pub mod disk;
 pub mod error;
 pub mod find;
+pub mod guard;
 mod identity;
 mod images;
 mod index;
@@ -32,6 +49,7 @@ pub struct Files {
     jobs: bridge::Jobs,
     receiving: Mutex<()>,
     index: Arc<index::Index>,
+    guards: guard::Guards,
 }
 
 impl Files {
@@ -44,7 +62,14 @@ impl Files {
             jobs: Mutex::default(),
             receiving: Mutex::default(),
             index: Arc::default(),
+            guards: guard::Guards::default(),
         })
+    }
+
+    /// The programs asked before an agent's command writes a path.
+    pub fn with_guards(mut self, programs: Vec<PathBuf>) -> Self {
+        self.guards = guard::Guards::new(programs);
+        self
     }
 
     pub fn with_events(mut self, events: Arc<Log>) -> Self {
@@ -94,9 +119,31 @@ impl Files {
     pub fn delete(&self, path: &str) -> Result<(), FilesError> {
         disk::delete(&self.roots, path)
     }
-    /// Names (or, with `content`, text) under `path`.
-    pub fn find(&self, path: &str, query: &str, content: bool) -> Result<Matches, FilesError> {
-        find::search(&self.roots, path, query, content)
+    /// Files and folders under `path` by their path from it.
+    pub fn find(&self, path: &str, query: &str) -> Result<Matches, FilesError> {
+        find::search(&self.roots, path, query)
+    }
+    /// Lines holding `query` under `path`, in path order, from after
+    /// `cursor`; and the cursor to go on from when more may follow. Best
+    /// effort: a file changed between pages is read as it is then.
+    pub fn find_text(
+        &self,
+        path: &str,
+        query: &str,
+        cursor: Option<&str>,
+    ) -> Result<(Matches, Option<String>), ahjo_core::Error> {
+        let after = cursor
+            .map(|cursor| {
+                find::After::parse(cursor).ok_or_else(|| {
+                    ahjo_core::Error::new(
+                        "bad_request",
+                        "cursor is not one a search gave: pass its next_cursor as it is",
+                    )
+                })
+            })
+            .transpose()?;
+        let (found, next) = find::search_text(&self.roots, path, query, after.as_ref())?;
+        Ok((found, next.map(|after| after.cursor())))
     }
     /// Files under every root by the words of `query` in their path. A
     /// query that is itself a path (absolute, or from `~`) answers the file
@@ -123,17 +170,21 @@ impl Files {
     /// The files changed most recently under the roots, or with a folder
     /// the files changed most recently under it, each as itself.
     pub fn recent(&self, under: Option<&str>) -> Result<ahjo_files_contract::Recent, FilesError> {
-        let files = match under {
+        let mut files = match under {
             Some(folder) => {
                 let folder = self.roots.existing(folder)?;
                 if !folder.is_dir() {
                     return Err(FilesError::NotFolder);
                 }
-                self.index.recent_under(&self.roots, &folder)
+                self.index
+                    .recent_under(&self.roots, &folder, index::RECENT + 1)
             }
-            None => self.index.recent(&self.roots),
+            None => self.index.recent(&self.roots, index::RECENT + 1),
         };
-        Ok(ahjo_files_contract::Recent { files })
+        // Asked for one more than shown, to tell whether more changed.
+        let truncated = files.len() > index::RECENT;
+        files.truncate(index::RECENT);
+        Ok(ahjo_files_contract::Recent { files, truncated })
     }
     pub fn stat(&self, paths: &[String]) -> Vec<Option<u64>> {
         disk::stat(&self.roots, paths)
@@ -192,6 +243,7 @@ pub const LISTING: AreaListing = AreaListing {
 struct Section {
     roots: Option<Vec<PathBuf>>,
     drops: Option<PathBuf>,
+    guards: Vec<PathBuf>,
 }
 
 struct FilesArea {
@@ -205,8 +257,14 @@ pub fn build(setup: &Setup) -> anyhow::Result<Built> {
         Some(roots) => roots.iter().map(|p| setup.config.path(p)).collect(),
         None => setup.home.iter().cloned().collect(),
     };
+    let guards = section
+        .guards
+        .iter()
+        .map(|p| setup.config.path(p))
+        .collect();
     let files = Files::new(setup.node.id.to_string(), &roots, setup.home.as_deref())?
-        .with_events(setup.events.clone());
+        .with_events(setup.events.clone())
+        .with_guards(guards);
     let dir = section
         .drops
         .map(|p| setup.config.path(&p))

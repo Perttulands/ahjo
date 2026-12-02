@@ -1445,3 +1445,64 @@ const HOME_CAMERA: ToolSet = ToolSet {
     tools: &["swarm_read"],
     instructions: "The home.",
 };
+
+/// A command knows which door its call came in by, on a blocking thread
+/// too: MCP, directly or through `swarm_change`, or the app's `/api/call`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_knows_its_calls_transport() {
+    use ahjo_node_kit::mcp::{Transport, blocking, transport};
+
+    /// Say which transport called.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct Ask {}
+
+    struct Door;
+    impl Area for Door {
+        fn commands(&self) -> Vec<Command> {
+            vec![Command::named(
+                "door_mark",
+                Effect::Writes,
+                |_: Ask| async {
+                    let here = transport();
+                    let there = blocking(transport).await.unwrap();
+                    assert_eq!(here, there, "a blocking thread sees the call's transport");
+                    Ok(match here {
+                        Some(Transport::Mcp) => "mcp",
+                        Some(Transport::App) => "app",
+                        None => "none",
+                    })
+                },
+            )]
+        }
+    }
+    fn door(_: &Setup) -> anyhow::Result<Built> {
+        Built::now(Door)
+    }
+    const SET: ToolSet = ToolSet {
+        name: "doors",
+        output_schemas: false,
+        tools: &["swarm_change"],
+        instructions: "Doors.",
+    };
+    let node = start_with(&[listed("door", &[], &["door_mark"], &door)], &[SET], "")
+        .await
+        .unwrap();
+    assert_eq!(
+        called(&node, "/mcp", "door_mark", json!({})).await,
+        Ok(json!("mcp"))
+    );
+    assert_eq!(
+        called(
+            &node,
+            "/mcp/doors",
+            "swarm_change",
+            json!({"command": "door_mark", "arguments": {}})
+        )
+        .await,
+        Ok(json!({"result": "mcp"}))
+    );
+    let (status, body) = post(&node, "/api/call/door_mark", json!({}), "").await;
+    assert_eq!((status, body.as_str()), (200, "\"app\""));
+    assert_eq!(transport(), None, "outside a call");
+    node.stop().await.unwrap();
+}

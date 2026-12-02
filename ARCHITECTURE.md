@@ -251,6 +251,10 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     as JSON; the answer is its typed response, or `{"error": …}` with the
     error shape. It refuses requests from the public internet. MCP's
     `tools/call`, which the command line uses, runs the same handler.
+  - A handler may hold an agent's call to more than the user's: Files asks
+    its `[files] guards` before an MCP call creates or replaces a path, and
+    not before the app's. `node-kit`'s `mcp::transport()` says which way the
+    call came in.
   - An app calls a command with `Host::call`, given the request type the
     area's contract declares with `ahjo_core::typed_commands!`. The command's name, its
     request and its response come from that one type, so a field changed on

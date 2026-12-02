@@ -110,6 +110,9 @@ pub struct Changed {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct Recent {
     pub files: Vec<Changed>,
+    /// More changed than these.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Progress of a copy started on this node.
@@ -175,5 +178,13 @@ pub const TOO_LARGE: &str = "too_large";
 pub const RANGE_NOT_SATISFIABLE: &str = "range_not_satisfiable";
 pub const UNKNOWN_NODE: &str = "unknown_node";
 pub const IO_ERROR: &str = "io_error";
+/// Replacing an existing file needs the version read (base) or replace.
+pub const BASE_REQUIRED: &str = "base_required";
+/// A guard program paused a write an agent asked for; the same call again
+/// goes through if the guard allows it then.
+pub const GUARD_PAUSED: &str = "guard_paused";
+/// A guard program could not run or gave no answer it understood: nothing
+/// was written.
+pub const GUARD_FAILED: &str = "guard_failed";
 /// Not a PNG, JPEG or WebP image, whatever its name says.
 pub const NOT_IMAGE: &str = "not_image";

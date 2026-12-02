@@ -21,6 +21,39 @@ pub use http::PATH;
 pub use sets::{SET_TOOLS, ToolSet, check};
 pub use stdio::stdio;
 
+/// Which door a command call came in by: MCP, which agents and the `ahjo`
+/// command line use, or the app's `/api/call`. A command that holds agents
+/// to more than the user (the files area's guards) asks [`transport`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    Mcp,
+    App,
+}
+
+tokio::task_local! {
+    static TRANSPORT: Transport;
+}
+
+/// The transport of the call the current command runs for; none outside a
+/// call, as when a test calls a command directly. It is the task's, so work
+/// a command moves to a blocking thread goes through [`blocking`].
+pub fn transport() -> Option<Transport> {
+    TRANSPORT.try_with(|transport| *transport).ok()
+}
+
+/// Runs `work` on a blocking thread as part of the current call, so
+/// [`transport`] answers there as it does in the command.
+pub async fn blocking<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, tokio::task::JoinError> {
+    let transport = transport();
+    tokio::task::spawn_blocking(move || match transport {
+        Some(transport) => TRANSPORT.sync_scope(transport, work),
+        None => work(),
+    })
+    .await
+}
+
 /// The group the node's own commands ([`crate::own`]) are served in. No
 /// area takes this name: it is the config's `[node]` section.
 pub const NODE: &str = crate::config::NODE;
@@ -187,7 +220,13 @@ impl Mcp {
         mut args: Value,
     ) -> Result<Value, Error> {
         let outcome = match target(&self.node, &mut args) {
-            Ok(()) => (command.call)(args).await,
+            Ok(()) => {
+                let transport = match caller.transport {
+                    "api" => Transport::App,
+                    _ => Transport::Mcp,
+                };
+                TRANSPORT.scope(transport, (command.call)(args)).await
+            }
             Err(error) => Err(error),
         };
         call_log::record(

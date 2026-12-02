@@ -3,15 +3,16 @@
 use crate::{Files, FilesError};
 use ahjo_core::{Error, TypedCommand};
 use ahjo_files_contract::{
-    Diff, IO_ERROR, Matches, NOT_FOUND, RepoStatus,
+    BASE_REQUIRED, Diff, FILE_CHANGED, IO_ERROR, Matches, NOT_FOUND, RepoStatus,
     commands::{
         FileCopy, FileCreateFolder, FileDelete, FileDeleted, FileDiff, FileList, FileListChanges,
         FileListImages, FileListRecent, FileListed, FileMove, FilePath, FileRead, FileReadImage,
         FileReadResult, FileResume, FileSearch, FileSearchPaths, FileSearched, FileShowTransfer,
-        FileStat, FileStated, FileTransferResult, FileWrite, FileWritten, ListContent, ReadContent,
+        FileStat, FileStated, FileTransferResult, FileWrite, FileWritten, LIST_LIMIT, ListContent,
+        ReadContent,
     },
 };
-use ahjo_node_kit::{Command, Effect};
+use ahjo_node_kit::{Command, Effect, mcp::Transport};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use schemars::JsonSchema;
 use std::{path::Path, sync::Arc, time::Duration};
@@ -45,7 +46,7 @@ where
     Command::for_request(effect, move |args| {
         let files = files.clone();
         async move {
-            tokio::task::spawn_blocking(move || work(&files, args))
+            ahjo_node_kit::mcp::blocking(move || work(&files, args))
                 .await
                 .map_err(|error| Error::new(IO_ERROR, error.to_string()))?
         }
@@ -80,25 +81,38 @@ pub fn commands(files: Arc<Files>) -> Vec<Command> {
         blocking(&files, Effect::Destroys, write),
         blocking(&files, Effect::Sets, |files, args: FileCreateFolder| {
             on_path(files, &args.path, |at| {
+                guard(files, at)?;
                 files.create_folder(at)?;
                 Ok(FilePath {
                     node: files.node.clone(),
                     path: at.into(),
+                    version: None,
                 })
             })
         }),
         blocking(&files, Effect::Writes, |files, args: FileMove| {
             on_path(files, &args.path, |at| {
                 let to = path(files, &args.to)?;
+                let version = match &args.base {
+                    Some(base) => Some(unchanged_since(files, at, base)?),
+                    None => None,
+                };
+                guard(files, &to)?;
                 files.rename(at, &to)?;
+                let version =
+                    version.or_else(|| files.read(&to, crate::MAX_BYTES).ok().map(|r| r.1));
                 Ok(FilePath {
                     node: files.node.clone(),
                     path: to,
+                    version,
                 })
             })
         }),
         blocking(&files, Effect::Destroys, |files, args: FileDelete| {
             on_path(files, &args.path, |at| {
+                if let Some(base) = &args.base {
+                    unchanged_since(files, at, base)?;
+                }
                 files.delete(at)?;
                 Ok(FileDeleted {
                     node: files.node.clone(),
@@ -110,9 +124,12 @@ pub fn commands(files: Arc<Files>) -> Vec<Command> {
         blocking(&files, Effect::Reads, locate),
         blocking(&files, Effect::Reads, |files, args: FileSearch| {
             on_path(files, &args.path, |at| {
+                let (results, next_cursor) =
+                    files.find_text(at, &args.query, args.cursor.as_deref())?;
                 Ok(FileSearched {
                     node: files.node.clone(),
-                    results: files.find(at, &args.query, true)?,
+                    results,
+                    next_cursor,
                 })
             })
         }),
@@ -135,6 +152,12 @@ pub fn commands(files: Arc<Files>) -> Vec<Command> {
                 let from = path(&files, &args.path)?;
                 let to = path(&files, &args.to)?;
                 let target = args.to_node.as_deref().unwrap_or(&files.node);
+                if target == files.node
+                    && let Some(name) = Path::new(&from).file_name()
+                {
+                    let into = Path::new(&to).join(name);
+                    guard(&files, &into.to_string_lossy())?;
+                }
                 let id = files.copy(&from, target, &to)?;
                 wait(&files, id).await
             }
@@ -185,38 +208,61 @@ fn on_path<T>(
 }
 
 fn list(files: &Files, args: FileList) -> Result<FileListed, Error> {
-    let content = match args.path {
-        Some(raw) => on_path(files, &raw, |at| Ok(ListContent::Folder(files.list(at)?)))?,
-        None => ListContent::Roots {
-            roots: files.roots(),
-        },
+    let Some(raw) = args.path else {
+        return Ok(FileListed {
+            node: files.node.clone(),
+            content: ListContent::Roots {
+                roots: files.roots(),
+            },
+            next_cursor: None,
+        });
     };
+    if let Some(cursor) = &args.cursor
+        && (cursor.is_empty() || cursor.contains(['/', '\\']))
+    {
+        return Err(bad(
+            "cursor is the next_cursor of a page before: one entry's name",
+        ));
+    }
+    let limit = args.limit.unwrap_or(LIST_LIMIT);
+    if limit == 0 {
+        return Err(bad("limit is at least 1"));
+    }
+    let mut listing = on_path(files, &raw, |at| Ok(files.list(at)?))?;
+    if let Some(cursor) = &args.cursor {
+        listing
+            .entries
+            .retain(|e| e.name.as_str() > cursor.as_str());
+    }
+    let next_cursor = (listing.entries.len() > limit).then(|| {
+        listing.entries.truncate(limit);
+        listing.entries[limit - 1].name.clone()
+    });
     Ok(FileListed {
         node: files.node.clone(),
-        content,
+        content: ListContent::Folder(listing),
+        next_cursor,
     })
 }
 
+/// The most text `file_read` gives at once.
+const TEXT_LIMIT: usize = 256 * 1024;
+
 fn read(files: &Files, args: FileRead) -> Result<FileReadResult, Error> {
+    if args.base64 && (args.line.is_some() || args.lines.is_some()) {
+        return Err(bad("--line and --lines are for text reads"));
+    }
+    if args.line == Some(0) || args.lines == Some(0) {
+        return Err(bad("--line counts from 1, and --lines is at least 1"));
+    }
     on_path(files, &args.path, |at| {
-        let (bytes, version) = files.read(at, crate::routes::MAX_BYTES)?;
+        let (bytes, version) = files.read(at, crate::MAX_BYTES)?;
         let content = if args.base64 {
             ReadContent::Base64 {
                 data: STANDARD.encode(&bytes),
             }
         } else {
-            let shown = &bytes[..bytes.len().min(256 * 1024)];
-            let text = match std::str::from_utf8(shown) {
-                Ok(text) => text,
-                Err(error) if error.error_len().is_none() => {
-                    std::str::from_utf8(&shown[..error.valid_up_to()]).unwrap()
-                }
-                Err(_) => return Err(bad("file is not text; add --base64 to read its bytes")),
-            };
-            ReadContent::Text {
-                text: text.into(),
-                truncated: shown.len() < bytes.len(),
-            }
+            text_lines(&bytes, args.line.unwrap_or(1), args.lines)?
         };
         Ok(FileReadResult {
             node: files.node.clone(),
@@ -228,38 +274,168 @@ fn read(files: &Files, args: FileRead) -> Result<FileReadResult, Error> {
     })
 }
 
+/// `count` lines of `bytes` from `first` (or the rest), cut at
+/// [`TEXT_LIMIT`].
+fn text_lines(bytes: &[u8], first: usize, count: Option<usize>) -> Result<ReadContent, Error> {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(
+            bytes
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| **b == b'\n')
+                .map(|(at, _)| at + 1),
+        )
+        .filter(|&at| at < bytes.len())
+        .collect();
+    let total_lines = starts.len();
+    if first > total_lines.max(1) {
+        return Err(bad(format!(
+            "line {first} is past the end: the file has {total_lines} lines"
+        )));
+    }
+    let from = starts.get(first - 1).copied().unwrap_or(bytes.len());
+    let last = count.map_or(total_lines, |count| (first - 1 + count).min(total_lines));
+    let to = starts.get(last).copied().unwrap_or(bytes.len());
+    let shown = &bytes[from..to.min(from + TEXT_LIMIT)];
+    let text = match std::str::from_utf8(shown) {
+        Ok(text) => text,
+        // Cut inside a character at the limit.
+        Err(error) if error.error_len().is_none() && shown.len() < to - from => {
+            std::str::from_utf8(&shown[..error.valid_up_to()]).unwrap()
+        }
+        Err(_) => return Err(bad("file is not text; add --base64 to read its bytes")),
+    };
+    let truncated = text.len() < to - from;
+    let lines = if truncated {
+        // Whole lines given, and the one cut short.
+        starts[first - 1..last]
+            .iter()
+            .take_while(|&&start| start < from + text.len())
+            .count()
+    } else {
+        // An empty file has no first line.
+        (last + 1).saturating_sub(first)
+    };
+    Ok(ReadContent::Text {
+        text: text.into(),
+        truncated,
+        line: first,
+        lines,
+        total_lines,
+    })
+}
+
 fn write(files: &Files, args: FileWrite) -> Result<FileWritten, Error> {
     let new = args.new.unwrap_or_default();
-    if args.replace && !args.base64 {
-        return Err(bad("--replace requires --base64"));
-    }
-    if args.base64 && (new || args.base.is_some()) {
-        return Err(bad("--new and --base are for text writes"));
+    if [new, args.base.is_some(), args.replace]
+        .iter()
+        .filter(|given| **given)
+        .count()
+        > 1
+    {
+        return Err(bad("give one of --new, --base and --replace"));
     }
     on_path(files, &args.path, |at| {
-        let (bytes, create) = if args.base64 {
+        let bytes = if args.base64 {
             let bytes = STANDARD
                 .decode(&args.text)
                 .map_err(|error| bad(error.to_string()))?;
-            if bytes.len() > crate::routes::MAX_BYTES as usize {
+            if bytes.len() > crate::MAX_BYTES as usize {
                 return Err(FilesError::TooLarge.into());
             }
-            (bytes, !args.replace)
+            bytes
         } else {
-            (args.text.into_bytes(), new)
+            args.text.into_bytes()
         };
-        if create {
-            files.create(at, &bytes)?;
-        } else {
-            files.save(at, &bytes, args.base.as_deref())?;
-        }
-        Ok(FileWritten {
+        let version = crate::version(&bytes);
+        let written = |unchanged| FileWritten {
             node: files.node.clone(),
             path: at.into(),
-            version: crate::version(&bytes),
+            version: version.clone(),
+            unchanged,
             size: args.base64.then_some(bytes.len()),
-        })
+        };
+        if !new {
+            // What is there now: the same bytes are already written, so a
+            // retry of a write whose answer was lost succeeds; other bytes
+            // are replaced only from the version read, or on purpose.
+            match files.read(at, crate::MAX_BYTES) {
+                Ok((now, _)) if now == bytes => return Ok(written(true)),
+                Ok((_, now)) if args.base.is_none() && !args.replace => {
+                    return Err(base_required(at, &format!("its version is {now}")));
+                }
+                Err(FilesError::TooLarge) if args.base.is_none() && !args.replace => {
+                    return Err(base_required(at, "it is too large to read here"));
+                }
+                Ok(_) | Err(FilesError::NotFound | FilesError::TooLarge) => {}
+                Err(other) => return Err(other.into()),
+            }
+        }
+        guard(files, at)?;
+        match (&args.base, args.replace) {
+            (Some(base), _) => files
+                .save(at, &bytes, Some(base))
+                .map_err(|error| changed(files, at, error.into()))?,
+            (None, true) => files.save(at, &bytes, None)?,
+            // Created, never over a file made since the look above.
+            (None, false) => files.create(at, &bytes)?,
+        }
+        Ok(written(false))
     })
+}
+
+fn base_required(at: &str, now: &str) -> Error {
+    Error::new(
+        BASE_REQUIRED,
+        format!(
+            "{at} already exists and {now}; to change it, file_read it and pass its version \
+             as base (--base), so a change made since is not lost, or pass replace (--replace) \
+             to overwrite it whatever it holds"
+        ),
+    )
+}
+
+/// A file changed since the version an agent read, said with what it is
+/// now, so the agent knows to read it again.
+fn changed(files: &Files, at: &str, error: Error) -> Error {
+    if error.code != FILE_CHANGED {
+        return error;
+    }
+    let now = match files.read(at, crate::MAX_BYTES) {
+        Ok((_, version)) => format!("it is now version {version}"),
+        Err(FilesError::NotFound) => "it is gone now".to_owned(),
+        Err(other) => format!("it cannot be read now: {other}"),
+    };
+    Error::new(
+        FILE_CHANGED,
+        format!(
+            "{at} changed since that version was read, so nothing was done; {now}. Read it \
+             again with file_read and decide from what it holds"
+        ),
+    )
+}
+
+/// The current version of the file at `at`, refused as changed unless it is
+/// `base`.
+fn unchanged_since(files: &Files, at: &str, base: &str) -> Result<String, Error> {
+    match files.read(at, crate::MAX_BYTES) {
+        Ok((_, version)) if version == base => Ok(version),
+        Ok(_) | Err(FilesError::NotFound | FilesError::TooLarge) => {
+            Err(changed(files, at, FilesError::Changed.into()))
+        }
+        Err(FilesError::NotFile) => Err(bad("--base is for a file, not a folder")),
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// Asks the guards ([`crate::guard`]) about a write to `at`, when an
+/// agent's call asked for it: the app's own are the user's.
+fn guard(files: &Files, at: &str) -> Result<(), Error> {
+    if ahjo_node_kit::mcp::transport() == Some(Transport::Mcp) {
+        files.guards.check(Path::new(at))
+    } else {
+        Ok(())
+    }
 }
 
 fn locate(files: &Files, args: FileSearchPaths) -> Result<Matches, Error> {
@@ -268,9 +444,7 @@ fn locate(files: &Files, args: FileSearchPaths) -> Result<Matches, Error> {
         if args.near.is_some() || beside {
             return Err(bad("--under cannot be combined with --near or --beside"));
         }
-        return on_path(files, &under, |at| {
-            Ok(files.find(at, &args.query, false)?)
-        });
+        return on_path(files, &under, |at| Ok(files.find(at, &args.query)?));
     }
     let near = args
         .near
