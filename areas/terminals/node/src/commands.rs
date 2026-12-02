@@ -446,7 +446,8 @@ async fn seen(ctx: Arc<Ctx>, args: SessionMarkSeen) -> Result<SessionSeenResult>
     let session = find(&ctx, &args.session)?;
     let reports = ctx.hub.events(&ctx.hub.sessions());
     if let Some(report) = reports.get(&session.id) {
-        ctx.hub.event_seen(&session.id, report.at);
+        ctx.hub
+            .event_seen(&session.id, args.at.unwrap_or(report.at));
     }
     Ok(SessionSeenResult {
         node: ctx.node.clone(),

@@ -16,6 +16,9 @@ pub use down::{
 
 /// Every frame kind the area owns, both ways. 0x1b (the fleet's nodes) and
 /// 0x04, 0x1c, 0x1d and 0x2a (settings) keep their numbers for those areas.
+/// 0x17, 0x18, 0x1e, 0x1f, 0x25 and 0x2b were a session's launch, kill,
+/// seen, rename, their answer and the mouse, which are commands now
+/// ([`commands`]); they stay the area's, unused.
 pub const KINDS: Kinds = &[0x01..=0x02, 0x10..=0x1a, 0x1e..=0x29, 0x2b..=0x2b];
 
 /// A harness option reported by its help output.
@@ -75,14 +78,8 @@ pub const CLAIM: u8 = 0x13;
 pub const RELEASE: u8 = 0x14;
 pub const SEND: u8 = 0x15;
 pub const OVERVIEW: u8 = 0x16;
-pub const LAUNCH: u8 = 0x17;
-pub const DELETE: u8 = 0x18;
 pub const SEARCH: u8 = 0x19;
 pub const HISTORY_OF: u8 = 0x1a;
-pub const SEEN: u8 = 0x1e;
-pub const RENAME: u8 = 0x1f;
-/// Up, though past the node-to-client block's start: 0x10-0x1f is full.
-pub const MOUSE: u8 = 0x2b;
 
 /// Node to client.
 pub const SESSIONS: u8 = 0x01;
@@ -92,7 +89,6 @@ pub const OUTPUT: u8 = 0x21;
 pub const PANE_GONE: u8 = 0x22;
 pub const DELIVERED: u8 = 0x23;
 pub const THUMBNAIL: u8 = 0x24;
-pub const DONE: u8 = 0x25;
 pub const MATCH: u8 = 0x26;
 pub const SEARCHED: u8 = 0x27;
 pub const HISTORY: u8 = 0x28;
@@ -122,29 +118,6 @@ pub enum Up {
     },
     /// Start (true) or stop the overview's thumbnails. No pane.
     Overview(bool),
-    /// Create a session and start a harness in it. No pane; `id` comes back
-    /// in the done frame.
-    Launch {
-        id: u32,
-        launch: Launch,
-    },
-    /// Kill exactly this session, by its id like `$3`. No pane.
-    Delete {
-        id: u32,
-        session: String,
-    },
-    /// Rename exactly this session, by its id, to `name`. No pane.
-    Rename {
-        id: u32,
-        session: String,
-        name: String,
-    },
-    /// Turn tmux's mouse mode on (true) or off on every tmux server the
-    /// node follows. No pane; `id` comes back in the done frame.
-    Mouse {
-        id: u32,
-        on: bool,
-    },
     /// Search every pane's scrollback; an empty query stops the search
     /// running. No pane; matches and the end carry `id`.
     Search {
@@ -156,24 +129,6 @@ pub enum Up {
         pane: PaneId,
         id: u32,
     },
-    /// The user looked at this session, by its hub id, when its agent
-    /// event was the one heard at `event` (its `at`): that event is no
-    /// longer news. No pane.
-    Seen {
-        session: String,
-        event: u64,
-    },
-}
-
-/// A launch's `<cols>x<rows>`: the grid of the window it goes into.
-fn launch_size(text: &str) -> Result<(u16, u16), Error> {
-    let grid = text
-        .split_once('x')
-        .and_then(|(cols, rows)| Some((cols.parse().ok()?, rows.parse().ok()?)));
-    match grid {
-        Some((cols, rows)) if cols > 0 && rows > 0 => Ok((cols, rows)),
-        _ => Err(bad(format!("launch size is <cols>x<rows>, not {text:?}"))),
-    }
 }
 
 pub fn decode_up(frame: &[u8]) -> Result<Up, Error> {
@@ -187,25 +142,6 @@ pub fn decode_up(frame: &[u8]) -> Result<Up, Error> {
             };
             return Ok(Up::Overview(*on != 0));
         }
-        MOUSE => {
-            let [a, b, c, d, on] = rest else {
-                bail!("mouse frame needs an id and one byte");
-            };
-            return Ok(Up::Mouse {
-                id: u32::from_le_bytes([*a, *b, *c, *d]),
-                on: *on != 0,
-            });
-        }
-        SEEN => {
-            if rest.len() < 8 {
-                bail!("seen frame has no event");
-            }
-            return Ok(Up::Seen {
-                event: u64::from_le_bytes(rest[..8].try_into().unwrap()),
-                session: String::from_utf8(rest[8..].to_vec())
-                    .map_err(|_| bad("session is not UTF-8"))?,
-            });
-        }
         SEARCH => {
             if rest.len() < 4 {
                 bail!("search frame has no id");
@@ -214,56 +150,6 @@ pub fn decode_up(frame: &[u8]) -> Result<Up, Error> {
                 id: u32::from_le_bytes(rest[..4].try_into().unwrap()),
                 query: String::from_utf8(rest[4..].to_vec())
                     .map_err(|_| bad("query is not UTF-8"))?,
-            });
-        }
-        LAUNCH | DELETE | RENAME => {
-            if rest.len() < 4 {
-                bail!("frame 0x{kind:02x} has no id");
-            }
-            let id = u32::from_le_bytes(rest[..4].try_into().unwrap());
-            let text =
-                std::str::from_utf8(&rest[4..]).map_err(|_| bad("frame text is not UTF-8"))?;
-            if kind == DELETE {
-                return Ok(Up::Delete {
-                    id,
-                    session: text.to_owned(),
-                });
-            }
-            if kind == RENAME {
-                let Some((session, name)) = text.split_once('\0') else {
-                    bail!("rename frame needs a session and a name");
-                };
-                return Ok(Up::Rename {
-                    id,
-                    session: session.to_owned(),
-                    name: name.to_owned(),
-                });
-            }
-            let fields: Vec<&str> = text.split('\0').collect();
-            // A fifth field, the user, is optional: none means the service
-            // user's own tmux server. A sixth, "1", asks for completion hooks.
-            // A seventh, `<cols>x<rows>`, is the grid of the window the
-            // session is launched into.
-            let (&[harness, folder, name, flags], user, hooks, size) = match fields[..] {
-                [a, b, c, d] => (&[a, b, c, d], "", "", None),
-                [a, b, c, d, user] => (&[a, b, c, d], user, "", None),
-                [a, b, c, d, user, hooks] => (&[a, b, c, d], user, hooks, None),
-                [a, b, c, d, user, hooks, size] => {
-                    (&[a, b, c, d], user, hooks, Some(launch_size(size)?))
-                }
-                _ => bail!("launch frame needs four to seven fields"),
-            };
-            return Ok(Up::Launch {
-                id,
-                launch: Launch {
-                    harness: harness.into(),
-                    folder: folder.into(),
-                    name: name.into(),
-                    flags: flags.into(),
-                    user: user.into(),
-                    install_completion_hooks: hooks == "1",
-                    size,
-                },
             });
         }
         _ => {}
@@ -333,40 +219,6 @@ pub fn encode_up(up: &Up) -> Vec<u8> {
             (SEND, *pane, &body_bytes)
         }
         Up::Overview(on) => return vec![OVERVIEW, u8::from(*on)],
-        Up::Launch { id, launch } => {
-            let mut text = [&launch.harness, &launch.folder, &launch.name, &launch.flags]
-                .map(String::as_str)
-                .join("\0");
-            if !launch.user.is_empty() || launch.install_completion_hooks || launch.size.is_some() {
-                text.push('\0');
-                text.push_str(&launch.user);
-            }
-            if launch.install_completion_hooks || launch.size.is_some() {
-                text.push('\0');
-                text.push_str(if launch.install_completion_hooks {
-                    "1"
-                } else {
-                    ""
-                });
-            }
-            if let Some((cols, rows)) = launch.size {
-                text.push_str(&format!("\0{cols}x{rows}"));
-            }
-            return [&[LAUNCH][..], &id.to_le_bytes(), text.as_bytes()].concat();
-        }
-        Up::Delete { id, session } => {
-            return [&[DELETE][..], &id.to_le_bytes(), session.as_bytes()].concat();
-        }
-        Up::Rename { id, session, name } => {
-            let text = format!("{session}\0{name}");
-            return [&[RENAME][..], &id.to_le_bytes(), text.as_bytes()].concat();
-        }
-        Up::Mouse { id, on } => {
-            return [&[MOUSE][..], &id.to_le_bytes(), &[u8::from(*on)]].concat();
-        }
-        Up::Seen { session, event } => {
-            return [&[SEEN][..], &event.to_le_bytes(), session.as_bytes()].concat();
-        }
         Up::Search { id, query } => {
             return [&[SEARCH][..], &id.to_le_bytes(), query.as_bytes()].concat();
         }
@@ -382,7 +234,7 @@ pub fn encode_up(up: &Up) -> Vec<u8> {
     frame
 }
 
-/// One launch, as a client asks for it.
+/// One launch, as the app asks for it and the node's hub makes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
     pub harness: String,
@@ -404,19 +256,6 @@ pub struct Launch {
 /// A sizing claim was refused, with the pane id and an explanation.
 pub fn claim_refused(pane: PaneId, reason: &str) -> Vec<u8> {
     [&[CLAIM_REFUSED][..], &pane.to_le_bytes(), reason.as_bytes()].concat()
-}
-
-/// `0x25`, id u32, ok u8, then UTF-8 text: the answer to launch or delete
-/// frame `id`. A launch that worked carries the new session's id; anything
-/// that failed carries why.
-pub fn done(id: u32, ok: bool, text: &str) -> Vec<u8> {
-    [
-        &[DONE][..],
-        &id.to_le_bytes(),
-        &[u8::from(ok)],
-        text.as_bytes(),
-    ]
-    .concat()
 }
 
 /// `0x28`, id u32, pane u32, ok u8, then the pane's history and screen with
@@ -506,13 +345,8 @@ mod tests {
             RELEASE,
             SEND,
             OVERVIEW,
-            LAUNCH,
-            DELETE,
             SEARCH,
             HISTORY_OF,
-            SEEN,
-            RENAME,
-            MOUSE,
             SESSIONS,
             LAUNCHER,
             SCREEN,
@@ -520,7 +354,6 @@ mod tests {
             PANE_GONE,
             DELIVERED,
             THUMBNAIL,
-            DONE,
             MATCH,
             SEARCHED,
             HISTORY,
@@ -558,74 +391,11 @@ mod tests {
             },
             Up::Overview(true),
             Up::Overview(false),
-            Up::Launch {
-                id: 3,
-                launch: Launch {
-                    harness: "claude-code".into(),
-                    folder: "~/work".into(),
-                    name: "claude-work".into(),
-                    flags: "--model x".into(),
-                    user: String::new(),
-                    install_completion_hooks: false,
-                    size: None,
-                },
-            },
-            Up::Launch {
-                id: 5,
-                launch: Launch {
-                    harness: "shell".into(),
-                    folder: "~".into(),
-                    name: "fitted".into(),
-                    flags: String::new(),
-                    user: String::new(),
-                    install_completion_hooks: false,
-                    size: Some((97, 31)),
-                },
-            },
-            Up::Launch {
-                id: 4,
-                launch: Launch {
-                    harness: "codex".into(),
-                    folder: "~".into(),
-                    name: "told".into(),
-                    flags: String::new(),
-                    user: String::new(),
-                    install_completion_hooks: true,
-                    size: None,
-                },
-            },
-            Up::Launch {
-                id: 8,
-                launch: Launch {
-                    harness: "shell".into(),
-                    folder: "~".into(),
-                    name: "theirs".into(),
-                    flags: String::new(),
-                    user: "alice".into(),
-                    install_completion_hooks: true,
-                    size: Some((300, 80)),
-                },
-            },
-            Up::Delete {
-                id: 4,
-                session: "$7".into(),
-            },
-            Up::Rename {
-                id: 6,
-                session: "$3@alice".into(),
-                name: "renamed-2".into(),
-            },
-            Up::Mouse { id: 7, on: true },
-            Up::Mouse { id: 8, on: false },
             Up::Search {
                 id: 5,
                 query: "erreur é".into(),
             },
             Up::History { pane: 6, id: 7 },
-            Up::Seen {
-                session: "$3@alice".into(),
-                event: 1_762_370_000_123,
-            },
         ] {
             assert_eq!(decode_up(&encode_up(&up)).unwrap(), up);
         }
@@ -633,7 +403,7 @@ mod tests {
 
     /// The app's encoders, carried as bytes: what a client puts on the wire.
     #[test]
-    fn encodes_send_launch_and_rename() {
+    fn encodes_send() {
         let send = |id, enter, ready| {
             encode_up(&Up::Send {
                 pane: 3,
@@ -650,53 +420,6 @@ mod tests {
         assert_eq!(f[9], 1);
         assert_eq!(&f[10..], b"go");
         assert_eq!(send(12, false, true)[9], 2);
-        let launch = |harness: &str,
-                      folder: &str,
-                      name: &str,
-                      flags: &str,
-                      user: &str,
-                      install_completion_hooks,
-                      size| {
-            encode_up(&Up::Launch {
-                id: 2,
-                launch: Launch {
-                    harness: harness.into(),
-                    folder: folder.into(),
-                    name: name.into(),
-                    flags: flags.into(),
-                    user: user.into(),
-                    install_completion_hooks,
-                    size,
-                },
-            })
-        };
-        assert_eq!(
-            &launch("claude", "~", "c", "", "", true, None)[5..],
-            b"claude\0~\0c\0\0\x001"
-        );
-        assert_eq!(
-            &launch("shell", "/", "s", "-x", "bob", false, None)[5..],
-            b"shell\0/\0s\0-x\0bob"
-        );
-        assert_eq!(
-            &launch("shell", "/", "s", "", "", false, Some((97, 31)))[5..],
-            b"shell\0/\0s\0\0\0\x0097x31"
-        );
-        let r = encode_up(&Up::Rename {
-            id: 4,
-            session: "$3@bob".into(),
-            name: "omega".into(),
-        });
-        assert_eq!((r[0], &r[1..5]), (RENAME, &4u32.to_le_bytes()[..]));
-        assert_eq!(&r[5..], b"$3@bob\0omega");
-        assert_eq!(
-            encode_up(&Up::Mouse { id: 5, on: true }),
-            [MOUSE, 5, 0, 0, 0, 1]
-        );
-        assert_eq!(
-            encode_up(&Up::Mouse { id: 6, on: false }),
-            [MOUSE, 6, 0, 0, 0, 0]
-        );
     }
 
     #[test]
@@ -709,15 +432,11 @@ mod tests {
         assert!(decode_up(&[SEND, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0xff]).is_err());
         assert!(decode_up(&[OVERVIEW]).is_err());
         assert!(decode_up(&[OVERVIEW, 1, 0]).is_err());
-        assert!(decode_up(&[LAUNCH, 1, 0, 0]).is_err());
-        assert!(decode_up(&[RENAME, 1, 0, 0, 0, b'$', b'3']).is_err());
-        assert!(decode_up(&[MOUSE, 1, 0, 0, 0]).is_err());
-        assert!(decode_up(&[MOUSE, 1, 0, 0, 0, 1, 1]).is_err());
-        assert!(decode_up(&[LAUNCH, 1, 0, 0, 0, b'a', 0, b'b']).is_err());
-        for size in ["", "80", "0x24", "80x0", "80x24x1", "-1x24"] {
-            let text = format!("shell\0~\0s\0\0\0\0{size}");
-            let frame = [&[LAUNCH, 1, 0, 0, 0][..], text.as_bytes()].concat();
-            assert!(decode_up(&frame).is_err(), "{size:?}");
+        // A session's launch, kill, rename, seen and mouse are commands:
+        // their old frames are refused.
+        for kind in [0x17, 0x18, 0x1e, 0x1f, 0x2b] {
+            let frame = [&[kind, 1, 0, 0, 0][..], b"$3\0x"].concat();
+            assert!(decode_up(&frame).is_err(), "{kind:#04x}");
         }
     }
 
@@ -733,7 +452,6 @@ mod tests {
             thumbnail(3, 80, 2, "a\n"),
             vec![THUMBNAIL, 3, 0, 0, 0, 80, 0, 2, 0, b'a', b'\n']
         );
-        assert_eq!(done(5, false, "no"), vec![DONE, 5, 0, 0, 0, 0, b'n', b'o']);
         assert_eq!(
             delivered(2, 7, Outcome::Delivered),
             vec![DELIVERED, 2, 0, 0, 0, 7, 0, 0, 0, 1]

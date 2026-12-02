@@ -347,7 +347,7 @@ impl HarnessPage {
         setup: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let busy = self.state.asked(agents::SYNC, node, path);
+        let busy = self.state.asked(agents::Asked::Sync, node, path);
         let why = if setup {
             "Fetch, fast-forward to its upstream and run its setup, in a new session"
         } else {
@@ -379,7 +379,7 @@ impl HarnessPage {
         path: &str,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let busy = self.state.asked(agents::LINK, node, path);
+        let busy = self.state.asked(agents::Asked::Link, node, path);
         let (n, p) = (node.to_string(), path.to_string());
         let selector = format!("agents-link-{node}-{name}");
         let b = kit::button(

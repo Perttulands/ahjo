@@ -32,14 +32,14 @@ mod tokens {
     pub const KEY_W: f32 = 220.;
 }
 use ahjo_app_kit::frame::Status;
-use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::theme::Theme;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::{Host, Mounted, Page, mount};
 use ahjo_core::NodeId;
+use ahjo_harness_contract::commands::{LinkSkills, SyncSkills};
 use ahjo_terminals_contract::SessionList;
 use gpui::{App, Context, Entity, IntoElement, Render, SharedString, Window, div, prelude::*};
-use state::{HarnessState, Synced, WATCH};
+use state::{Asked, HarnessState, Synced, WATCH};
 use std::collections::BTreeMap;
 
 /// The page's views: what an agent gets and the skills.
@@ -151,28 +151,82 @@ impl HarnessPage {
         }
     }
     fn harness_sync(&mut self, node: &str, checkout: &str, cx: &mut Context<Self>) {
-        let frame = self.state.sync(node, checkout);
-        if !self.host.send(&NodeId::from(node), frame, cx) {
-            self.state.dropped(node);
-            self.host.report(
-                Status::failure(format!("Sync of {checkout} did not start: not connected")),
-                cx,
-            );
+        if !self.state.ask(Asked::Sync, node, checkout) {
+            return;
         }
-        cx.notify();
+        let sync = SyncSkills {
+            checkout: checkout.to_string(),
+        };
+        let asked = self.host.call(NodeId::from(node), sync, cx);
+        let shown = checkout.to_string();
+        self.answer(Asked::Sync, node, checkout, cx, async move {
+            let started = asked.await?;
+            Ok(Synced::Started {
+                checkout: shown,
+                session: started.session,
+            })
+        });
     }
 }
 impl HarnessPage {
     fn harness_link(&mut self, node: &str, checkout: &str, cx: &mut Context<Self>) {
-        let frame = self.state.link(node, checkout);
-        if !self.host.send(&NodeId::from(node), frame, cx) {
-            self.state.dropped(node);
-            self.host.report(
-                Status::failure(format!("{checkout} not linked: not connected")),
-                cx,
-            );
+        if !self.state.ask(Asked::Link, node, checkout) {
+            return;
         }
+        let link = LinkSkills {
+            checkout: checkout.to_string(),
+        };
+        let asked = self.host.call(NodeId::from(node), link, cx);
+        let shown = checkout.to_string();
+        self.answer(Asked::Link, node, checkout, cx, async move {
+            let made = asked.await?;
+            Ok(Synced::Linked {
+                checkout: shown,
+                links: made.linked.len(),
+            })
+        });
+    }
+
+    /// Says what the node answered to a sync or a link once it has.
+    fn answer(
+        &mut self,
+        fix: Asked,
+        node: &str,
+        checkout: &str,
+        cx: &mut Context<Self>,
+        asked: impl std::future::Future<Output = Result<Synced, ahjo_core::Error>> + 'static,
+    ) {
+        let (node, checkout) = (node.to_string(), checkout.to_string());
+        cx.spawn(async move |page, cx| {
+            let answer = asked.await;
+            let _ = page.update(cx, |page, cx| {
+                let said = page.state.answered(fix, &node, &checkout, answer);
+                page.say(said, cx);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    fn say(&mut self, said: Synced, cx: &mut Context<Self>) {
+        match said {
+            Synced::Started { checkout, session } => self.host.toast(
+                &format!("Syncing {checkout} in {session}; refresh when done"),
+                cx,
+            ),
+            Synced::Linked { checkout, links } => self.host.toast(
+                &format!(
+                    "Linked {links} skill{} from {checkout}",
+                    if links == 1 { "" } else { "s" }
+                ),
+                cx,
+            ),
+            Synced::Refused { code, .. } if code == ahjo_harness_contract::FETCH_FAILED => {}
+            Synced::Refused { checkout, why, .. } => self
+                .host
+                .report(Status::failure(format!("{checkout}: {why}")), cx),
+        }
     }
 }
 impl Page for HarnessPage {
@@ -210,46 +264,8 @@ impl Page for HarnessPage {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.state.frame(node.as_str(), kind, body) {
-            Some(Some(Synced::Started { checkout, session })) => self.host.toast(
-                &format!("Syncing {checkout} in {session}; refresh when done"),
-                cx,
-            ),
-            Some(Some(Synced::Linked { checkout, links })) => self.host.toast(
-                &format!(
-                    "Linked {links} skill{} from {checkout}",
-                    if links == 1 { "" } else { "s" }
-                ),
-                cx,
-            ),
-            Some(Some(Synced::Refused { code, .. }))
-                if code == ahjo_harness_contract::FETCH_FAILED => {}
-            Some(Some(Synced::Refused { checkout, why, .. })) => self
-                .host
-                .report(Status::failure(format!("{checkout}: {why}")), cx),
-            _ => {}
-        }
+        self.state.frame(node.as_str(), kind, body);
         cx.notify();
-    }
-    fn link(
-        &mut self,
-        node: &NodeId,
-        state: Option<LinkState>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if state != Some(LinkState::Open) {
-            let pending = self.state.dropped(node.as_str());
-            if !pending.is_empty() {
-                self.host.report(
-                    Status::failure(format!(
-                        "Outcome unknown after disconnect: {}",
-                        pending.join(", ")
-                    )),
-                    cx,
-                );
-            }
-        }
     }
 }
 impl Render for HarnessPage {

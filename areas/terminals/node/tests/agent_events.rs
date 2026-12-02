@@ -6,10 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use ahjo_terminals_contract::{self as protocol, Up};
+use ahjo_terminals_contract as protocol;
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::Server as Tmux;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use tokio_tungstenite::tungstenite::Message;
 
 type Ws =
@@ -80,23 +80,15 @@ async fn an_agents_report_reaches_the_client_until_it_is_seen() {
         .await
         .unwrap();
 
-    let launch = protocol::Launch {
-        harness: "codex".into(),
-        folder: "/tmp".into(),
-        name: "told".into(),
-        flags: "--search".into(),
-        user: String::new(),
-        install_completion_hooks: true,
-        size: None,
-    };
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Launch { id: 1, launch }).into(),
-    ))
-    .await
-    .unwrap();
-    let done = until(&mut ws, "the launch answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(&done[1..6], &[1, 0, 0, 0, 1]);
-    let session = String::from_utf8(done[6..].to_vec()).unwrap();
+    let launched = node
+        .call(
+            "session_launch",
+            serde_json::json!({"harness": "codex", "folder": "/tmp", "name": "told",
+                "flags": "--search", "install_completion_hooks": true}),
+        )
+        .await
+        .unwrap();
+    let session = launched["session"].as_str().unwrap().to_owned();
     let url = format!(
         "http://{addr}/api/agent/event?session=%24{}&event=finished",
         &session[1..]
@@ -135,9 +127,10 @@ async fn an_agents_report_reaches_the_client_until_it_is_seen() {
     let at = &text[text.find(event).unwrap() + event.len()..];
     let at: u64 = at[..at.find(',').unwrap()].parse().unwrap();
 
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Seen { session, event: at }).into(),
-    ))
+    node.call(
+        "session_mark_seen",
+        serde_json::json!({"session": session, "at": at}),
+    )
     .await
     .unwrap();
     until(&mut ws, "the look", |f| {

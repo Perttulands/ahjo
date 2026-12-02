@@ -4,8 +4,8 @@
 use serde::Deserialize;
 
 use crate::{
-    CLAIM_REFUSED, DELIVERED, DONE, HISTORY, LAUNCHER, MATCH, OUTPUT, Outcome, PANE_GONE, PaneId,
-    SCREEN, SEARCHED, SESSIONS, THUMBNAIL,
+    CLAIM_REFUSED, DELIVERED, HISTORY, LAUNCHER, MATCH, OUTPUT, Outcome, PANE_GONE, PaneId, SCREEN,
+    SEARCHED, SESSIONS, THUMBNAIL,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -156,11 +156,6 @@ pub enum Down {
         rows: u16,
         text: String,
     },
-    Done {
-        id: u32,
-        ok: bool,
-        text: String,
-    },
     Match {
         id: u32,
         pane: PaneId,
@@ -226,11 +221,6 @@ pub fn decode_down(kind: u8, b: &[u8]) -> Option<Down> {
             cols: u16_at(b, 4)?,
             rows: u16_at(b, 6)?,
             text: text(b, 8),
-        },
-        DONE => Down::Done {
-            id: u32_at(b, 0)?,
-            ok: *b.get(4)? == 1,
-            text: text(b, 5),
         },
         MATCH => {
             let all = text(b, 12);
@@ -355,7 +345,6 @@ mod tests {
 
     #[test]
     fn a_short_frame_is_not_a_frame() {
-        assert_eq!(decode(&[DONE, 1, 0]), None);
         assert_eq!(decode(&[]), None);
     }
 }

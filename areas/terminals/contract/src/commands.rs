@@ -135,6 +135,8 @@ pub enum MouseMode {
 pub struct SessionMarkSeen {
     /// A session id or name.
     pub session: String,
+    /// The report's time (its `at`) when it was seen: a newer report stays unseen. Defaults to the latest report.
+    pub at: Option<u64>,
 }
 
 /// Find project folders on this node by name or path, best match first. Retired projects are left out.

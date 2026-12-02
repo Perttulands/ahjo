@@ -1,5 +1,6 @@
 //! The page and what it draws.
 
+mod actions;
 mod chords;
 mod diagram;
 mod events;

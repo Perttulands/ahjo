@@ -2,7 +2,9 @@
 //! launcher), the pane screens fed on the network thread, and the requests
 //! in flight. It knows the terminals wire and nothing of views; it turns
 //! frames into state and notices, and the page decides what to show. What it
-//! sends waits in `out` until the page hands it to the node.
+//! sends waits in `out` until the page hands it to the node; a session's
+//! launch, kill, rename, mouse and look wait in `actions` until the page
+//! calls their commands.
 
 use crate::store::sessions;
 use crate::store::workspace::LinkState;
@@ -98,12 +100,40 @@ pub struct Thumb {
 }
 
 enum Request {
-    Launch,
-    Delete,
-    Rename,
-    Mouse,
     Send,
     History,
+}
+
+/// What the page asks of a node's sessions through its commands; each that
+/// answers carries the id its notice names.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// A launch; with a brief, an agent given it once ready, as
+    /// `session launch` does.
+    Launch {
+        id: u32,
+        launch: Launch,
+        brief: Option<String>,
+    },
+    Delete {
+        id: u32,
+        session: String,
+    },
+    Rename {
+        id: u32,
+        session: String,
+        name: String,
+    },
+    Mouse {
+        id: u32,
+        on: bool,
+    },
+    /// The user looked at the session while its report heard at `at` was
+    /// news; no answer is awaited.
+    Seen {
+        session: String,
+        at: u64,
+    },
 }
 
 pub struct Remote {
@@ -113,6 +143,8 @@ pub struct Remote {
     pub state: LinkState,
     /// Frames for the node, in order, until the page sends them.
     pub out: Vec<Vec<u8>>,
+    /// Session actions, in order, until the page calls them.
+    pub actions: Vec<Action>,
     pub sessions: Vec<Session>,
     /// This connection has sent a session list.
     pub known: bool,
@@ -134,6 +166,7 @@ impl Remote {
             node: node.to_string(),
             state: LinkState::Connecting,
             out: vec![],
+            actions: vec![],
             sessions: vec![],
             known: false,
             launcher: None,
@@ -287,13 +320,6 @@ impl Remote {
                 self.thumbs.insert(pane, Thumb { text });
                 vec![]
             }
-            Down::Done { id, ok, text } => match self.pending.remove(&id) {
-                Some(Request::Launch) => vec![Notice::Launched { id, ok, text }],
-                Some(Request::Delete) => vec![Notice::Deleted { id, ok, text }],
-                Some(Request::Rename) => vec![Notice::Renamed { id, ok, text }],
-                Some(Request::Mouse) => vec![Notice::Moused { id, ok, text }],
-                _ => vec![],
-            },
             Down::Delivered { id, outcome } => match self.pending.remove(&id) {
                 Some(Request::Send) => vec![Notice::Delivered { id, outcome }],
                 _ => vec![],
@@ -496,55 +522,43 @@ impl Remote {
         Ok(id)
     }
 
-    pub fn launch(&mut self, launch: Launch) -> Option<u32> {
-        if !self.open() {
-            return None;
-        }
-        let id = self.request(Request::Launch);
-        self.send(Up::Launch { id, launch });
+    pub fn launch(&mut self, launch: Launch, brief: Option<String>) -> Option<u32> {
+        let id = self.act(|id| Action::Launch { id, launch, brief })?;
         Some(id)
     }
 
     /// Tells the node the user looked at this session while it showed
     /// the event heard at `at`.
     pub fn seen(&mut self, session_id: &str, at: u64) {
-        self.send(Up::Seen {
-            session: session_id.to_string(),
-            event: at,
-        });
+        if self.open() {
+            self.actions.push(Action::Seen {
+                session: session_id.to_string(),
+                at,
+            });
+        }
     }
 
     pub fn delete(&mut self, session_id: &str) -> Option<u32> {
-        if !self.open() {
-            return None;
-        }
-        let id = self.request(Request::Delete);
-        self.send(Up::Delete {
-            id,
-            session: session_id.to_string(),
-        });
-        Some(id)
+        let session = session_id.to_string();
+        self.act(|id| Action::Delete { id, session })
     }
 
     pub fn rename(&mut self, session_id: &str, name: &str) -> Option<u32> {
-        if !self.open() {
-            return None;
-        }
-        let id = self.request(Request::Rename);
-        self.send(Up::Rename {
-            id,
-            session: session_id.to_string(),
-            name: name.to_string(),
-        });
-        Some(id)
+        let (session, name) = (session_id.to_string(), name.to_string());
+        self.act(|id| Action::Rename { id, session, name })
     }
 
     pub fn mouse(&mut self, on: bool) -> Option<u32> {
+        self.act(|id| Action::Mouse { id, on })
+    }
+
+    /// Queues an action under a new id; `None` while the node is away.
+    fn act(&mut self, action: impl FnOnce(u32) -> Action) -> Option<u32> {
         if !self.open() {
             return None;
         }
-        let id = self.request(Request::Mouse);
-        self.send(Up::Mouse { id, on });
+        let id = next_request();
+        self.actions.push(action(id));
         Some(id)
     }
 

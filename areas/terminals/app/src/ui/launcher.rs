@@ -379,7 +379,7 @@ impl Launcher {
                     s.launch_grids.borrow().get(index).copied().flatten()
                 },
             };
-            let id = s.fleet.launch_on(&node, l.clone())?;
+            let id = s.fleet.launch_on(&node, l.clone(), None)?;
             let tab = s.settings.workspace.active;
             let window = (index != SEND).then_some(index);
             s.report(&format!("Launching {name}…"), false, None);

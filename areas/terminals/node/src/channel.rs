@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::frames;
 use crate::hub::{Hub, HubSent};
-use crate::launch::{self, Config};
+use crate::launch::Config;
 use crate::launcher::Launcher;
 
 /// Frames queued for one client before it counts as stuck.
@@ -40,7 +40,6 @@ const OVERVIEW_BATCH: usize = 20;
 pub(crate) struct Terminal {
     me: u64,
     hub: Arc<Hub>,
-    launcher: Arc<Launcher>,
     outbox: mpsc::Sender<Vec<u8>>,
     outgoing: mpsc::Receiver<Vec<u8>>,
     changes: watch::Receiver<u64>,
@@ -73,7 +72,6 @@ impl Terminal {
         Terminal {
             me: client.id,
             hub,
-            launcher,
             outbox,
             outgoing,
             changes,
@@ -151,55 +149,6 @@ impl Terminal {
                     self.overview = Some(tokio::spawn(thumbnails(hub.clone(), outbox.clone())));
                 }
             }
-            Up::Launch { id, launch } => {
-                let (hub, launcher, outbox) = (hub.clone(), self.launcher.get(), outbox.clone());
-                tokio::spawn(async move {
-                    let frame = match hub.launch(&launcher, &launch).await {
-                        Ok((session, None)) => contract::done(id, true, &session),
-                        Ok((session, Some(warning))) => {
-                            eprintln!("ahjo: launching {}: {warning}", launch.name);
-                            contract::done(id, true, &format!("{session}\0{warning}"))
-                        }
-                        Err(error) => {
-                            eprintln!("ahjo: launching {}: {error:#}", launch.name);
-                            contract::done(id, false, &format!("{error:#}"))
-                        }
-                    };
-                    let _ = outbox.send(frame).await;
-                });
-            }
-            Up::Delete { id, session } => {
-                let (hub, outbox) = (hub.clone(), outbox.clone());
-                tokio::spawn(async move {
-                    let deleted = match hub.session(&session) {
-                        Ok((server, id)) => launch::delete(server.backend(), id).await,
-                        Err(error) => Err(error),
-                    };
-                    let frame = match deleted {
-                        Ok(()) => contract::done(id, true, &session),
-                        Err(error) => contract::done(id, false, &format!("{error:#}")),
-                    };
-                    let _ = outbox.send(frame).await;
-                });
-            }
-            Up::Rename { id, session, name } => {
-                let (hub, outbox) = (hub.clone(), outbox.clone());
-                tokio::spawn(async move {
-                    let frame = match hub.rename(&session, &name).await {
-                        Ok(()) => contract::done(id, true, &session),
-                        Err(error) => contract::done(id, false, &format!("{error:#}")),
-                    };
-                    let _ = outbox.send(frame).await;
-                });
-            }
-            Up::Mouse { id, on } => {
-                let (hub, outbox) = (hub.clone(), outbox.clone());
-                tokio::spawn(async move {
-                    let mouse = hub.mouse(on).await;
-                    let ok = mouse.failures.is_empty();
-                    let _ = outbox.send(contract::done(id, ok, &mouse.text(on))).await;
-                });
-            }
             Up::Search { id, query } => {
                 if let Some(old) = self.searching.take() {
                     old.abort();
@@ -222,7 +171,6 @@ impl Terminal {
                     let _ = outbox.send(frame).await;
                 });
             }
-            Up::Seen { session, event } => hub.event_seen(&session, event),
         }
     }
 }

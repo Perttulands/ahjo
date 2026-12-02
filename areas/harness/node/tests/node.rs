@@ -1,8 +1,7 @@
 //! The Harness commands and channel on an isolated node and scratch home.
 use std::time::Duration;
 
-use ahjo_core::Error;
-use ahjo_harness_contract::{FAILED, REPORT, SYNC, SYNCED, WATCH};
+use ahjo_harness_contract::{FAILED, REPORT, WATCH};
 use ahjo_node_kit::{NodeClient, NodeError, cli};
 use ahjo_testkit::{fresh_dir, node::Node, sessions};
 use axum::http::Method;
@@ -157,16 +156,10 @@ async fn commands_and_channel_work_over_the_node() {
     let frame = next_kind(&mut ws, REPORT).await;
     let report: Value = serde_json::from_slice(&frame[1..]).unwrap();
     assert_eq!(report["skills"][0]["name"], "example");
-    ws.send(Message::Binary(
-        [&[SYNC][..], &42_u32.to_le_bytes(), b"~/not-a-checkout"]
-            .concat()
-            .into(),
-    ))
-    .await
-    .unwrap();
-    let frame = next_kind(&mut ws, SYNCED).await;
-    assert_eq!(&frame[1..6], &[42, 0, 0, 0, 0]);
-    let error: Error = serde_json::from_slice(&frame[6..]).unwrap();
+    let error = node
+        .call("harness_sync", json!({"checkout":"~/not-a-checkout"}))
+        .await
+        .unwrap_err();
     assert_eq!(error.code, FAILED);
     assert!(error.message.contains("not a checkout"));
     ws.send(Message::Binary(vec![WATCH, 0].into()))
@@ -568,17 +561,10 @@ async fn watching_does_not_fetch_and_sync_failures_survive_refresh_and_other_wat
         !home.join("fetch-log").exists(),
         "reading or watching must not fetch"
     );
-    first
-        .send(Message::Binary(
-            [&[SYNC][..], &17_u32.to_le_bytes(), b"~/first"]
-                .concat()
-                .into(),
-        ))
+    let error = node
+        .call("harness_sync", json!({"checkout":"~/first"}))
         .await
-        .unwrap();
-    let answer = next_kind(&mut first, SYNCED).await;
-    assert_eq!(answer[5], 0);
-    let error: Error = serde_json::from_slice(&answer[6..]).unwrap();
+        .unwrap_err();
     assert_eq!(error.code, "harness_fetch_failed");
     assert!(error.message.contains("credentials unavailable"));
     let other = next_report_with_failure(&mut second, "first", 1).await;
@@ -625,16 +611,15 @@ async fn watching_does_not_fetch_and_sync_failures_survive_refresh_and_other_wat
         2
     );
     // A second Sync can arrive while a first is in flight, and the first
-    // watcher can disconnect without losing either checkout's result.
+    // caller can go without losing either checkout's result.
     std::fs::write(home.join("block-fetch"), "").unwrap();
-    first
-        .send(Message::Binary(
-            [&[SYNC][..], &18_u32.to_le_bytes(), b"~/first"]
-                .concat()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let node = std::sync::Arc::new(node);
+    let asked = node.clone();
+    let first_sync = tokio::spawn(async move {
+        asked
+            .call("harness_sync", json!({"checkout":"~/first"}))
+            .await
+    });
     tokio::time::timeout(Duration::from_secs(10), async {
         while !home.join("fetch-started").exists() {
             tokio::task::yield_now().await;
@@ -642,19 +627,18 @@ async fn watching_does_not_fetch_and_sync_failures_survive_refresh_and_other_wat
     })
     .await
     .expect("first fetch started");
-    second
-        .send(Message::Binary(
-            [&[SYNC][..], &19_u32.to_le_bytes(), b"~/second"]
-                .concat()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let asked = node.clone();
+    let second_sync = tokio::spawn(async move {
+        asked
+            .call("harness_sync", json!({"checkout":"~/second"}))
+            .await
+    });
+    first_sync.abort();
+    let _ = first_sync.await;
     drop(first);
     std::fs::write(home.join("continue-fetch"), "").unwrap();
-    let answer = next_kind(&mut second, SYNCED).await;
-    assert_eq!(&answer[1..5], &19_u32.to_le_bytes());
-    assert_eq!(answer[5], 0);
+    let error = second_sync.await.unwrap().unwrap_err();
+    assert_eq!(error.code, "harness_fetch_failed");
     let after_disconnect = node.call("harness_show", json!({})).await.unwrap();
     assert_eq!(
         after_disconnect["checkouts"]
@@ -672,6 +656,9 @@ async fn watching_does_not_fetch_and_sync_failures_survive_refresh_and_other_wat
         "only explicit Sync commands fetch: {log}"
     );
     drop(second);
+    let Ok(node) = std::sync::Arc::try_unwrap(node) else {
+        panic!("every call has ended")
+    };
     node.stop().await;
     std::fs::remove_dir_all(home).unwrap();
 }

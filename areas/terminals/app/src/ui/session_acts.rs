@@ -93,7 +93,7 @@ impl Terminals {
                 && conf.as_ref().is_some_and(|l| l.notify_off.is_none()),
             size: self.launch_grids.borrow()[self.settings.workspace.focus],
         };
-        match self.fleet.launch_on(&k.node, launch.clone()) {
+        match self.fleet.launch_on(&k.node, launch.clone(), None) {
             Some(id) => {
                 let tab = self.settings.workspace.active;
                 self.report(&format!("Copying {} as {name}…", k.name), false, None);
@@ -159,7 +159,7 @@ impl Terminals {
                 && conf.notify_off.is_none(),
             size: self.launch_grids.borrow()[self.settings.workspace.focus],
         };
-        match self.fleet.launch_on(node, launch.clone()) {
+        match self.fleet.launch_on(node, launch.clone(), None) {
             Some(id) => {
                 let tab = self.settings.workspace.active;
                 self.report(&format!("Starting {name} in {folder}…"), false, None);

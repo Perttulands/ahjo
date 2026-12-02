@@ -588,29 +588,16 @@ async fn a_client_launches_and_deletes_a_session() {
             .contains("\"folders\":[\"/tmp\"]")
     );
 
-    let launch = protocol::Launch {
-        harness: "shell".into(),
-        folder: "/tmp".into(),
-        name: "fresh".into(),
-        flags: String::new(),
-        user: String::new(),
-        install_completion_hooks: false,
-        // The grid of the window it is launched into (#161).
-        size: Some((90, 28)),
-    };
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Launch { id: 9, launch }).into(),
-    ))
-    .await
-    .unwrap();
-    let done = until(&mut ws, "the launch answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(
-        &done[1..6],
-        &[9, 0, 0, 0, 1],
-        "{:?}",
-        String::from_utf8_lossy(&done[6..])
-    );
-    let session = String::from_utf8(done[6..].to_vec()).unwrap();
+    // The grid of the window it is launched into (#161).
+    let launched = node
+        .call(
+            "session_launch",
+            json!({"harness": "shell", "folder": "/tmp", "name": "fresh",
+                "cols": 90, "rows": 28}),
+        )
+        .await
+        .unwrap();
+    let session = launched["session"].as_str().unwrap().to_owned();
     assert!(
         listed(&node)
             .await
@@ -620,13 +607,11 @@ async fn a_client_launches_and_deletes_a_session() {
     );
     assert_eq!(tmux.window_size("fresh"), "90x28");
 
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Delete { id: 10, session }).into(),
-    ))
-    .await
-    .unwrap();
-    let done = until(&mut ws, "the delete answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(&done[1..6], &[10, 0, 0, 0, 1]);
+    let killed = node
+        .call("session_delete", json!({"session": session}))
+        .await
+        .unwrap();
+    assert_eq!(killed["killed"], true);
     assert_eq!(
         tmux.run(&["list-sessions", "-F", "#{session_name}"]).trim(),
         "keep"
@@ -850,28 +835,14 @@ async fn a_client_sees_and_uses_another_users_server() {
     assert_eq!(u32::from_le_bytes(found[5..9].try_into().unwrap()), pane);
 
     // A launch for them lands on their server only.
-    let launch = protocol::Launch {
-        harness: "shell".into(),
-        folder: "/tmp".into(),
-        name: "fresh".into(),
-        flags: String::new(),
-        user: user.clone(),
-        install_completion_hooks: false,
-        size: None,
-    };
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Launch { id: 9, launch }).into(),
-    ))
-    .await
-    .unwrap();
-    let done = until(&mut ws, "the launch answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(
-        &done[1..6],
-        &[9, 0, 0, 0, 1],
-        "{:?}",
-        String::from_utf8_lossy(&done[6..])
-    );
-    let session = String::from_utf8(done[6..].to_vec()).unwrap();
+    let launched = node
+        .call(
+            "session_launch",
+            json!({"harness": "shell", "folder": "/tmp", "name": "fresh", "user": user}),
+        )
+        .await
+        .unwrap();
+    let session = launched["session"].as_str().unwrap().to_owned();
     assert_eq!(session, format!("$1@{user}"));
     let names = |tmux: &Tmux| tmux.run(&["list-sessions", "-F", "#{session_name}"]);
     assert_eq!(
@@ -882,23 +853,12 @@ async fn a_client_sees_and_uses_another_users_server() {
 
     // Renaming it by the hub's id (#184) renames it there, even though the
     // service user's server has a session of that name.
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Rename {
-            id: 11,
-            session: session.clone(),
-            name: "mine".into(),
-        })
-        .into(),
-    ))
+    node.call(
+        "session_edit",
+        json!({"session": session.clone(), "name": "mine"}),
+    )
     .await
     .unwrap();
-    let done = until(&mut ws, "the rename answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(
-        &done[1..6],
-        &[11, 0, 0, 0, 1],
-        "{:?}",
-        String::from_utf8_lossy(&done[6..])
-    );
     assert_eq!(
         names(&other).lines().collect::<Vec<_>>(),
         ["mine", "theirs"]
@@ -913,19 +873,14 @@ async fn a_client_sees_and_uses_another_users_server() {
     );
 
     // The mouse toggle (#184) reaches every server the hub follows.
-    for (id, on, word) in [(12, true, "on"), (13, false, "off")] {
-        ws.send(Message::Binary(
-            protocol::encode_up(&Up::Mouse { id, on }).into(),
-        ))
-        .await
-        .unwrap();
-        let done = until(&mut ws, "the mouse answered", |f| f[0] == protocol::DONE).await;
+    for word in ["on", "off"] {
+        let set = node
+            .call("session_edit_mouse", json!({"mouse": word}))
+            .await
+            .unwrap();
         assert_eq!(
-            (&done[1..6], String::from_utf8_lossy(&done[6..])),
-            (
-                &[id as u8, 0, 0, 0, 1][..],
-                format!("mouse {word}, on 2 of 2 tmux servers").into()
-            )
+            (set["applied"].as_u64(), set["total"].as_u64()),
+            (Some(2), Some(2))
         );
         for tmux in [&own, &other] {
             assert_eq!(tmux.run(&["show-options", "-gv", "mouse"]).trim(), word);
@@ -933,13 +888,9 @@ async fn a_client_sees_and_uses_another_users_server() {
     }
 
     // Deleting it by the hub's id kills it there.
-    ws.send(Message::Binary(
-        protocol::encode_up(&Up::Delete { id: 10, session }).into(),
-    ))
-    .await
-    .unwrap();
-    let done = until(&mut ws, "the delete answered", |f| f[0] == protocol::DONE).await;
-    assert_eq!(&done[1..6], &[10, 0, 0, 0, 1]);
+    node.call("session_delete", json!({"session": session}))
+        .await
+        .unwrap();
     assert_eq!(names(&other).trim(), "theirs");
     assert_eq!(names(&own).trim(), "mine");
 

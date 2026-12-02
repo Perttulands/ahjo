@@ -25,8 +25,8 @@ use ahjo_core::NodeId;
 use ahjo_core::frame::Kinds;
 use ahjo_terminals_contract::{Launch, SessionList, decode_down};
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    MouseDownEvent, Pixels, Point, Render, ScrollHandle, Task, WeakEntity, Window,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
+    IntoElement, MouseDownEvent, Pixels, Point, Render, ScrollHandle, Task, WeakEntity, Window,
 };
 use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
@@ -277,6 +277,8 @@ const LAUNCHED_KEPT: usize = 5;
 pub struct Terminals {
     pub host: Host,
     pub me: WeakEntity<Self>,
+    /// The window the page is in, where a command's answer is heard.
+    pub(super) window: AnyWindowHandle,
     pub focus: FocusHandle,
     pub term_focus: FocusHandle,
     /// Peek needs its own focus while another surface is underneath it.
@@ -482,6 +484,7 @@ impl Terminals {
         let mut s = Self {
             host,
             me: weak,
+            window: window.window_handle(),
             focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             peek_focus: cx.focus_handle(),
@@ -690,7 +693,10 @@ impl Terminals {
     // ---- the nodes ----
 
     /// Hands the app what the page asked of the nodes and said since.
-    pub fn flush(&mut self, cx: &mut App) {
+    pub fn flush(&mut self, cx: &mut Context<Self>) {
+        for (node, action) in self.fleet.actions() {
+            self.call_action(node, action, cx);
+        }
         for (node, frames) in self.fleet.outbox() {
             let node = NodeId(node);
             for frame in frames {
@@ -747,7 +753,7 @@ impl Terminals {
 
     /// What follows anything a node said: its sessions remembered, a
     /// launched session's message delivered, and the panes watched.
-    fn after_news(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn after_news(&mut self, cx: &mut Context<Self>) {
         self.remember_sessions(cx);
         self.send_waited(cx);
         self.sync(cx);
@@ -832,7 +838,13 @@ impl Terminals {
         }
     }
 
-    fn notice(&mut self, node: &str, n: Notice, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn notice(
+        &mut self,
+        node: &str,
+        n: Notice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match n {
             Notice::Reported(list) => self.reported(list, window, cx),
             Notice::Waiting(names) => {
@@ -1595,7 +1607,7 @@ impl Terminals {
             .map_or(ws.focus, |(_, w)| w);
         let mut launch = restart_launch(&k, self.settings.restarts.get(&k.text()));
         launch.size = self.launch_grids.borrow()[target];
-        match self.fleet.launch_on(&k.node, launch.clone()) {
+        match self.fleet.launch_on(&k.node, launch.clone(), None) {
             Some(id) => {
                 let tab = self.settings.workspace.active;
                 self.report(&format!("Restarting {}…", k.name), false, None);

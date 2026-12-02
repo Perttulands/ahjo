@@ -127,6 +127,19 @@ impl Remotes {
     }
 
     /// Every frame waiting for its node, by node, in order.
+    /// Each node's session actions, to call as commands, in order.
+    pub fn actions(&mut self) -> Vec<(String, crate::remote::Action)> {
+        self.list
+            .iter_mut()
+            .flat_map(|c| {
+                let node = c.node.clone();
+                std::mem::take(&mut c.actions)
+                    .into_iter()
+                    .map(move |a| (node.clone(), a))
+            })
+            .collect()
+    }
+
     pub fn outbox(&mut self) -> Vec<(String, Vec<Vec<u8>>)> {
         self.list
             .iter_mut()
@@ -241,9 +254,10 @@ impl Remotes {
         }
     }
 
-    /// Launches on one node; `None` when it is not reached now.
-    pub fn launch_on(&mut self, node: &str, l: Launch) -> Option<u32> {
-        self.get_mut(node)?.launch(l)
+    /// Launches on one node, with a brief for its agent if given; `None`
+    /// when it is not reached now.
+    pub fn launch_on(&mut self, node: &str, l: Launch, brief: Option<String>) -> Option<u32> {
+        self.get_mut(node)?.launch(l, brief)
     }
 
     /// Subscribes exactly these panes on each node.

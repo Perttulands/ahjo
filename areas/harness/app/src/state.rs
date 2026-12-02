@@ -1,5 +1,5 @@
 pub use ahjo_harness_contract::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 
 /// Gold needs the user, error is broken, plain is worth knowing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,7 +423,14 @@ pub enum Chosen {
     Checkout(String),
 }
 
-/// What a sync or a link frame answered.
+/// A fix of a checkout the page asked a node for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Asked {
+    Sync,
+    Link,
+}
+
+/// What a sync or a link answered.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Synced {
     Started {
@@ -447,9 +454,8 @@ pub struct HarnessState {
     pub reports: BTreeMap<String, Report>,
     pub frame_errors: BTreeMap<(String, u8), String>,
     pub chosen: Chosen,
-    /// Asked syncs and links by id: (node, checkout path, SYNC or LINK).
-    syncs: HashMap<u32, (String, String, u8)>,
-    next: u32,
+    /// Syncs and links on their way: node, checkout path, which.
+    asked: HashSet<(String, String, Asked)>,
 }
 
 impl Default for HarnessState {
@@ -458,8 +464,7 @@ impl Default for HarnessState {
             reports: BTreeMap::new(),
             frame_errors: BTreeMap::new(),
             chosen: Chosen::Overview,
-            syncs: HashMap::new(),
-            next: 1,
+            asked: HashSet::new(),
         }
     }
 }
@@ -500,76 +505,38 @@ impl HarnessState {
                 self.reports.insert(node.to_string(), r);
                 Ok(Some(None))
             }
-            SYNCED | LINKED if body.len() >= 5 => {
-                let id = u32::from_le_bytes(body[..4].try_into().expect("four bytes"));
-                let ok = body[4] == 1;
-                let Some((_, checkout, _)) = self.syncs.remove(&id) else {
-                    return Ok(None);
-                };
-                Ok(Some(Some(if ok && kind == LINKED {
-                    let made = serde_json::from_slice::<Vec<serde_json::Value>>(&body[5..])?;
-                    Synced::Linked {
-                        checkout,
-                        links: made.len(),
-                    }
-                } else if ok {
-                    Synced::Started {
-                        checkout,
-                        session: String::from_utf8_lossy(&body[5..]).into_owned(),
-                    }
-                } else {
-                    let error = serde_json::from_slice::<ahjo_core::Error>(&body[5..])?;
-                    Synced::Refused {
-                        checkout,
-                        code: error.code,
-                        why: error.message,
-                    }
-                })))
-            }
             _ => Ok(None),
         }
     }
 
-    /// A sync of `checkout` on `node`: the frame to send.
-    pub fn sync(&mut self, node: &str, checkout: &str) -> Vec<u8> {
-        self.ask(SYNC, node, checkout)
+    /// Asks for `fix` of `checkout` on `node`: false while one is on its way.
+    pub fn ask(&mut self, fix: Asked, node: &str, checkout: &str) -> bool {
+        self.asked
+            .insert((node.to_string(), checkout.to_string(), fix))
     }
 
-    /// A link of `checkout`'s skills on `node`: the frame to send.
-    pub fn link(&mut self, node: &str, checkout: &str) -> Vec<u8> {
-        self.ask(LINK, node, checkout)
+    /// Is `fix` of this checkout on this node on its way?
+    pub fn asked(&self, fix: Asked, node: &str, checkout: &str) -> bool {
+        self.asked
+            .contains(&(node.to_string(), checkout.to_string(), fix))
     }
 
-    fn ask(&mut self, kind: u8, node: &str, checkout: &str) -> Vec<u8> {
-        let id = self.next;
-        self.next += 1;
-        self.syncs
-            .insert(id, (node.to_string(), checkout.to_string(), kind));
-        let mut f = vec![kind];
-        f.extend_from_slice(&id.to_le_bytes());
-        f.extend_from_slice(checkout.as_bytes());
-        f
-    }
-
-    /// Is a sync (`SYNC`) or a link (`LINK`) of this checkout on this node
-    /// on its way?
-    pub fn asked(&self, kind: u8, node: &str, checkout: &str) -> bool {
-        self.syncs
-            .values()
-            .any(|(n, c, k)| n == node && c == checkout && *k == kind)
-    }
-
-    /// A node's link dropped: its asked syncs' outcomes are unknown.
-    pub fn dropped(&mut self, node: &str) -> Vec<String> {
-        let gone: Vec<u32> = self
-            .syncs
-            .iter()
-            .filter(|(_, (n, _, _))| n == node)
-            .map(|(id, _)| *id)
-            .collect();
-        gone.into_iter()
-            .filter_map(|id| self.syncs.remove(&id).map(|(_, c, _)| c))
-            .collect()
+    /// The node answered `fix` of `checkout`: a sync with the session it
+    /// runs in, a link with how many links it made.
+    pub fn answered(
+        &mut self,
+        fix: Asked,
+        node: &str,
+        checkout: &str,
+        answer: Result<Synced, ahjo_core::Error>,
+    ) -> Synced {
+        self.asked
+            .remove(&(node.to_string(), checkout.to_string(), fix));
+        answer.unwrap_or_else(|error| Synced::Refused {
+            checkout: checkout.to_string(),
+            code: error.code,
+            why: error.message,
+        })
     }
 }
 
@@ -745,55 +712,44 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_answer_names_its_checkout_and_a_drop_settles_it() {
+    fn a_fix_is_asked_once_until_its_answer_settles_it() {
         let mut a = HarnessState::default();
-        let f = a.sync("n1", "~/agent-kit");
-        assert_eq!(f[0], SYNC);
-        assert!(a.asked(SYNC, "n1", "~/agent-kit"));
-        assert!(!a.asked(LINK, "n1", "~/agent-kit"));
-        let mut body = f[1..5].to_vec();
-        body.push(1);
-        body.extend_from_slice(b"sync-agent-kit");
+        assert!(a.ask(Asked::Sync, "n1", "~/agent-kit"));
+        assert!(!a.ask(Asked::Sync, "n1", "~/agent-kit"), "on its way");
+        assert!(a.asked(Asked::Sync, "n1", "~/agent-kit"));
+        assert!(!a.asked(Asked::Link, "n1", "~/agent-kit"));
+        let started = Synced::Started {
+            checkout: "~/agent-kit".into(),
+            session: "sync-agent-kit".into(),
+        };
         assert_eq!(
-            a.frame("n1", SYNCED, &body),
-            Some(Some(Synced::Started {
-                checkout: "~/agent-kit".into(),
-                session: "sync-agent-kit".into()
-            }))
+            a.answered(Asked::Sync, "n1", "~/agent-kit", Ok(started.clone())),
+            started
         );
-        let f = a.link("n1", "~/agent-kit");
-        assert_eq!(f[0], LINK);
-        assert!(a.asked(LINK, "n1", "~/agent-kit"));
-        let mut body = f[1..5].to_vec();
-        body.push(1);
-        body.extend_from_slice(br#"[{"skill":"handoff","folder":"~/.agents/skills"}]"#);
+        assert!(!a.asked(Asked::Sync, "n1", "~/agent-kit"));
+        assert!(a.ask(Asked::Link, "n1", "~/agent-kit"));
+        let refused = a.answered(
+            Asked::Link,
+            "n1",
+            "~/agent-kit",
+            Err(ahjo_core::Error::new(FAILED, "not a checkout")),
+        );
         assert_eq!(
-            a.frame("n1", LINKED, &body),
-            Some(Some(Synced::Linked {
+            refused,
+            Synced::Refused {
                 checkout: "~/agent-kit".into(),
-                links: 1
-            }))
+                code: FAILED.into(),
+                why: "not a checkout".into()
+            }
         );
-        assert!(!a.asked(LINK, "n1", "~/agent-kit"));
-        a.sync("n1", "~/x");
-        assert_eq!(a.dropped("n1"), vec!["~/x".to_string()]);
-        assert!(!a.asked(SYNC, "n1", "~/x"));
+        assert!(!a.asked(Asked::Link, "n1", "~/agent-kit"));
     }
 
     #[test]
-    fn unreadable_report_and_action_frames_set_errors() {
+    fn an_unreadable_report_sets_an_error_until_one_reads() {
         let mut agents = HarnessState::default();
         agents.frame("node", REPORT, b"{");
-        for (kind, request, ok) in [
-            (SYNCED, agents.sync("node", "~/kit"), 0),
-            (LINKED, agents.link("node", "~/kit"), 1),
-        ] {
-            let mut body = request[1..5].to_vec();
-            body.extend_from_slice(&[ok, b'{']);
-            agents.frame("node", kind, &body);
-            assert!(!agents.asked(request[0], "node", "~/kit"));
-        }
-        assert_eq!(agents.frame_errors.len(), 3);
+        assert_eq!(agents.frame_errors.len(), 1);
         assert!(
             agents
                 .frame_errors
@@ -801,7 +757,6 @@ mod tests {
                 .all(|error| error.starts_with("The node sent agents data this app cannot read:"))
         );
         agents.frame("node", REPORT, &serde_json::to_vec(&report()).unwrap());
-        assert!(!agents.frame_errors.contains_key(&("node".into(), REPORT)));
-        assert_eq!(agents.frame_errors.len(), 2);
+        assert!(agents.frame_errors.is_empty());
     }
 }
