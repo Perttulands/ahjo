@@ -238,7 +238,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let link = Command::for_request(Effect::Writes, move |args: LinkSkills| {
+        let link = Command::for_request(Effect::Sets, move |args: LinkSkills| {
             let (home, node, sync_state) = (home.clone(), node.clone(), sync_state.clone());
             async move {
                 let home =

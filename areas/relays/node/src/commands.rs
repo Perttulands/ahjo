@@ -136,7 +136,7 @@ pub fn commands(m: &Relays) -> Vec<Command> {
             )
         }),
         command(m, Destroys, reply),
-        command(m, Sets, resolve),
+        command(m, Writes, resolve),
         command(m, Reads, |m, args: LayoutShow| {
             let layout = m.store.layout_edit(required(&args.relay, "relay")?)?;
             Ok(LayoutShown {

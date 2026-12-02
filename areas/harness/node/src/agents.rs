@@ -142,7 +142,7 @@ pub fn commands(service: Arc<Service>, node: String) -> Vec<Command> {
     });
     let edit_service = service.clone();
     let edit_node = node.clone();
-    let edit = Command::for_request(Effect::Sets, move |input: EditSavedAgent| {
+    let edit = Command::for_request(Effect::Destroys, move |input: EditSavedAgent| {
         let service = edit_service.clone();
         let node = edit_node.clone();
         async move { service.edit(input, node) }

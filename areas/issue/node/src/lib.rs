@@ -238,11 +238,14 @@ impl Area for WorkArea {
                 Ok(SnapshotMatches { references })
             }
         });
-        // Tracker reads and writes may reach GitHub.
-        [list, search, show, create, text, snapshot_search]
+        // Tracker reads and writes may reach GitHub; the snapshot search
+        // reads only what the node holds.
+        let mut commands: Vec<Command> = [list, search, show, create, text]
             .into_iter()
             .map(Command::open_world)
-            .collect()
+            .collect();
+        commands.push(snapshot_search);
+        commands
     }
     fn channel(&self, _: Client) -> Option<Box<dyn Channel>> {
         Some(Box::new(Socket(issues::Channel::new(self.work.clone()))))
