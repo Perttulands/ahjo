@@ -892,4 +892,10 @@ node's home is the test's own, and so is the test process's (`HOME` and the
 XDG folders). A program an area runs on the user's own state (`[terminals]
 bd`) is one that is not there unless the test's config names a stand-in, so a
 test that forgets fails rather than reading the user's stores.
+A node built for tests (`check-outputs`, which `testkit` turns on) checks
+every command's answer against the output schema it publishes and stops
+the process at the first mismatch, so every area test is also a contract
+test for the commands it reaches. What each command does (its effect, and
+whether it reaches beyond this machine) is a reviewed list in
+`bin/ahjo/tests/effects.txt`.
 `bin/ahjo` holds the few tests that need the whole binary.

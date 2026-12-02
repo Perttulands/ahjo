@@ -8,6 +8,8 @@ mod area;
 pub mod cli;
 mod client;
 pub mod config;
+#[cfg(any(test, feature = "check-outputs"))]
+pub mod conforms;
 pub mod drops;
 pub mod events;
 pub mod hook;

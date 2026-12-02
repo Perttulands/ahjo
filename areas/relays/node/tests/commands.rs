@@ -402,6 +402,28 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
     node.stop().await;
 }
 
+/// Every example relay_list_examples offers is one relay_create starts from.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_listed_example_starts_a_relay() {
+    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
+        .await
+        .unwrap();
+    let listed = node.call("relay_list_examples", json!({})).await.unwrap();
+    let examples = listed["examples"].as_array().unwrap();
+    assert!(!examples.is_empty(), "{listed}");
+    for (at, example) in examples.iter().enumerate() {
+        let name = example["name"].as_str().unwrap();
+        let slug = format!("from-example-{at}");
+        node.call("relay_create", json!({"slug": slug, "example": name}))
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        node.call("relay_show", json!({"relay": slug}))
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+    node.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn relay_edit_rejects_an_unknown_agent_and_uses_work_in_both_brief_operations() {
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")

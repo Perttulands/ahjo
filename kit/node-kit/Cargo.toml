@@ -30,9 +30,13 @@ libc = "0.2"
 # `Command::named`: a command under a name no contract type gives, for tests
 # that make commands up. Areas name theirs with `Command::for_request`.
 named-commands = []
+# Every command's answer is checked against its published output schema
+# (`conforms`), and a mismatch stops the process naming the command, where
+# and the rule. Testkit turns it on, so every test's node checks.
+check-outputs = []
 
 [dev-dependencies]
-ahjo-node-kit = { path = ".", features = ["named-commands"] }
+ahjo-node-kit = { path = ".", features = ["named-commands", "check-outputs"] }
 tempfile = "3"
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

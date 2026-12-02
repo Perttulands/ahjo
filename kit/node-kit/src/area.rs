@@ -188,19 +188,27 @@ impl Command {
             .into_iter()
             .flat_map(|properties| properties.keys().cloned())
             .collect();
+        let output_schema: Arc<Value> = Arc::new(output.into());
+        #[cfg(feature = "check-outputs")]
+        let published = output_schema.clone();
         Self {
             name,
             effect,
             open_world: false,
             description: Cow::Owned(description),
             schema: Arc::new(move || input.clone()),
-            output_schema: Arc::new(output.into()),
+            output_schema,
             call: Arc::new(move |args| {
                 let pending = typed_arguments(args, &fields).map(&handler);
+                #[cfg(feature = "check-outputs")]
+                let published = published.clone();
                 Box::pin(async move {
-                    serde_json::to_value(pending?.await?).map_err(|error| {
+                    let answer = serde_json::to_value(pending?.await?).map_err(|error| {
                         Error::new("internal", format!("cannot encode {name} output: {error}"))
-                    })
+                    })?;
+                    #[cfg(feature = "check-outputs")]
+                    check_output(name, &published, &answer);
+                    Ok(answer)
                 })
             }),
             error_status: |_| None,
@@ -251,6 +259,35 @@ impl Command {
             first.make_ascii_uppercase();
         }
         words
+    }
+}
+
+/// Stops the process when `answer` is not what `name` publishes, naming
+/// where and the rule: a test's node must not answer outside its contract,
+/// and a stop is the one failure no caller can take for an ordinary error
+/// or ignore. With `AHJO_CHECKED_OUTPUTS` naming a file, each checked
+/// command's name is added to it as a line, so a run can say which
+/// commands its tests reached.
+#[cfg(feature = "check-outputs")]
+fn check_output(name: &str, published: &Value, answer: &Value) {
+    if let Some(path) = std::env::var_os("AHJO_CHECKED_OUTPUTS") {
+        use std::io::Write;
+        let added = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(format!("{name}\n").as_bytes()));
+        if let Err(error) = added {
+            panic!("check-outputs: adding to {}: {error}", path.display());
+        }
+    }
+    if let Err(mismatch) = crate::conforms::conforms(published, answer) {
+        let answer = answer.to_string();
+        let shown: String = answer.chars().take(4000).collect();
+        eprintln!(
+            "check-outputs: {name} answered outside its output schema {mismatch}\nanswer: {shown}"
+        );
+        std::process::abort();
     }
 }
 
