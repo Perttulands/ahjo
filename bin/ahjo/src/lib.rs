@@ -39,6 +39,10 @@ pub const CHATGPT: ToolSet = ToolSet {
         "issue_show",
         "issue_create",
         "host_show",
+        "file_list",
+        "file_search_paths",
+        "file_search",
+        "file_read",
         "file_list_images",
         "file_read_image",
         "swarm_search",
@@ -55,8 +59,9 @@ pub const CHATGPT: ToolSet = ToolSet {
         Every tool runs on the user's machine as the user. A launched session shows in the \
         Swarm app, where the user can watch and type into it; its name is how to follow it \
         later. session_list shows every session, including ones the user started. \
-        To see a screenshot or render an agent made, file_list_images in the folder it \
-        saved to, then file_read_image, which gives the picture itself.",
+        To read a file: file_search_paths or file_list, then file_read. file_search finds \
+        text under a folder. To see a screenshot or render an agent made, file_list_images \
+        in the folder it saved to, then file_read_image, which gives the picture itself.",
 };
 
 /// A remote assistant's (Grok, Claude): ChatGPT's set plus the brain, since
@@ -75,6 +80,10 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "issue_show",
         "issue_create",
         "host_show",
+        "file_list",
+        "file_search_paths",
+        "file_search",
+        "file_read",
         "file_list_images",
         "file_read_image",
         "brain_search",
@@ -98,8 +107,9 @@ pub const ASSISTANT: ToolSet = ToolSet {
         brain_search and brain_read find what we already know; brain_write saves a page. \
         To browse the brain, brain_list_collections names its collections (projects, \
         knowledge, self) and brain_list_collection lists one's pages with their paths. \
-        To see a screenshot or render an agent made, file_list_images in the folder it \
-        saved to, then file_read_image, which gives the picture itself.",
+        To read a file: file_search_paths or file_list, then file_read. file_search finds \
+        text under a folder. To see a screenshot or render an agent made, file_list_images \
+        in the folder it saved to, then file_read_image, which gives the picture itself.",
 };
 
 /// The binary's own first words, which no area's command noun may take.
