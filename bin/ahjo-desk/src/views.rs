@@ -272,6 +272,7 @@ impl DeskApp {
             close: Rc::new(move |_, cx| {
                 let _ = close.update(cx, |app, cx| app.toggle_fold(cx));
             }),
+            escape: None,
             close_keys: "Esc, Ctrl+B",
             sized: Rc::new(move |width, keep, _, cx| {
                 let _ = sized.update(cx, |app, cx| {

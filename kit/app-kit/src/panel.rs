@@ -186,7 +186,8 @@ type Sized = Rc<dyn Fn(f32, bool, &mut Window, &mut App)>;
 /// panel, and a standalone app's own column (Desk's list of asks). One
 /// header (Back where it applies, the content's head, its close control), the content
 /// under it, sized by the grip on its inner edge ([`kit::grip`]), sliding
-/// in and out ([`Slide`]). Escape with the keyboard in it closes it. It
+/// in and out ([`Slide`]). Escape with the keyboard in it closes it, or
+/// does what [`EdgeColumn::escape`] says. It
 /// takes the place it is put in a row; the page beside gives way.
 pub struct EdgeColumn {
     /// Names its elements: `panel` is Swarm's.
@@ -205,6 +206,9 @@ pub struct EdgeColumn {
     /// Back, when it applies.
     pub back: Option<Act>,
     pub close: Act,
+    /// What Escape does where it is not Close: Swarm's panel steps back to
+    /// the content it opened over.
+    pub escape: Option<Act>,
     /// The keys that close it, in Close's tip.
     pub close_keys: &'static str,
     /// The width dragged, and whether to keep it (the grip let go).
@@ -225,10 +229,11 @@ impl EdgeColumn {
             focus,
             back,
             close,
+            escape,
             close_keys,
             sized,
         } = self;
-        let on_escape = close.clone();
+        let on_escape = escape.unwrap_or_else(|| close.clone());
         let column = div()
             .id(format!("{id}-content"))
             .track_focus(&focus)

@@ -4117,8 +4117,8 @@ fn a_tab_rename_over_peek_is_kept_when_peek_attaches(cx: &mut TestAppContext) {
 
 /// Send asked from what shows in the panel (the Brain, a file) opens over
 /// it, and gives it the keyboard back when it closes, sent or gone back
-/// from, not to the terminal (ahjo-4y1); Escape puts the panel away and
-/// gives the terminal the keyboard.
+/// from, not to the terminal (ahjo-4y1); Escape goes back to it as Back does,
+/// and at it puts the panel away and gives the terminal the keyboard.
 #[gpui::test]
 fn send_from_the_panel_gives_the_keyboard_back_to_what_it_opened_over(cx: &mut TestAppContext) {
     let Some(running) = start("terminals-send-beside") else {
@@ -4173,8 +4173,14 @@ fn send_from_the_panel_gives_the_keyboard_back_to_what_it_opened_over(cx: &mut T
         note_focused(cx),
         "a send gives the view beside the keyboard back"
     );
-    // Escape puts the panel away; the terminal takes the keyboard.
+    // Escape goes back to the view, as Back does; at the view it puts the
+    // panel away and the terminal takes the keyboard.
     ask(cx, "echo beside-esc");
+    cx.simulate_keystrokes("escape");
+    until(cx, "Send gone back from", |cx| {
+        cx.debug_bounds("send-drawer").is_none()
+    });
+    assert!(note_focused(cx), "Escape gives the view the keyboard back");
     cx.simulate_keystrokes("escape");
     until(cx, "the panel away", |cx| {
         cx.debug_bounds("panel-right").is_none()
@@ -4444,7 +4450,8 @@ fn launcher_completes_a_folder_outside_files_roots(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
-/// A launch the node refused leaves its folder out of the recent ones, so
+/// A launch the node refused says why on the launcher's problem line, and
+/// leaves its folder out of the recent ones, so
 /// the next launch does not start from a folder that is not there.
 #[gpui::test]
 fn a_failed_launch_is_not_offered_again(cx: &mut TestAppContext) {
@@ -4455,7 +4462,7 @@ fn a_failed_launch_is_not_offered_again(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
     let (url, path) = (running.url.clone(), settings.clone());
-    let (shell, cx) = cx.add_window_view(move |window, cx| {
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
         ahjo_app_shell::start(&[terminals], Some(url), Some(path), window, cx)
     });
     until(cx, "fake harness offered", |cx| {
@@ -4472,15 +4479,7 @@ fn a_failed_launch_is_not_offered_again(cx: &mut TestAppContext) {
     cx.simulate_input(&missing.display().to_string());
     cx.simulate_keystrokes("enter");
     until(cx, "the node refused", |cx| {
-        shell.read_with(cx, |s, cx| {
-            s.hub()
-                .read(cx)
-                .frame
-                .read(cx)
-                .status
-                .as_ref()
-                .is_some_and(|s| s.text.starts_with("Could not launch"))
-        })
+        cx.debug_bounds("launch-problem-0").is_some()
     });
     page.read_with(cx, |p, _| {
         let recent: Vec<&String> = p.settings.launched_folders.values().flatten().collect();

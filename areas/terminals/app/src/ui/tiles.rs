@@ -140,9 +140,11 @@ pub struct Dragged {
     pub from: Option<usize>,
 }
 
-/// Where in a window a drop is: near an edge, beside it; else in it.
+/// Where in a window a drop is: on its head, among its sessions; near an
+/// edge, beside it; else in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
+    Head,
     Center,
     Edge(Edge),
 }
@@ -152,6 +154,9 @@ const EDGE_REACH: f32 = 0.25;
 
 /// The zone of a window at `b` the pointer at `p` is in.
 pub fn zone(b: Bounds<Pixels>, p: gpui::Point<Pixels>) -> Zone {
+    if f32::from(p.y - b.origin.y) < size::TILE_HEAD {
+        return Zone::Head;
+    }
     let w = f32::from(b.size.width).max(1.);
     let h = f32::from(b.size.height).max(1.);
     let x = f32::from(p.x - b.origin.x) / w;
@@ -2762,6 +2767,9 @@ mod tests {
             "from the rail too"
         );
         assert_eq!(at("a", Some(0), 1, Zone::Center), Some(Landing::Into(1)));
+        // On a head it joins the window's sessions, and never splits.
+        assert_eq!(at("c", Some(1), 0, Zone::Head), Some(Landing::Into(0)));
+        assert_eq!(at("c", Some(1), 1, Zone::Head), None);
         // An empty window is filled, whatever the zone.
         assert_eq!(at("b", Some(1), 2, right), Some(Landing::Into(2)));
         // A session on no window splits beside one.
@@ -2782,7 +2790,12 @@ mod tests {
         assert_eq!(zone(b, point(px(300.), px(200.))), Zone::Center);
         assert_eq!(zone(b, point(px(120.), px(200.))), Zone::Edge(Edge::Left));
         assert_eq!(zone(b, point(px(480.), px(150.))), Zone::Edge(Edge::Right));
-        assert_eq!(zone(b, point(px(300.), px(110.))), Zone::Edge(Edge::Top));
+        assert_eq!(zone(b, point(px(300.), px(140.))), Zone::Edge(Edge::Top));
+        assert_eq!(
+            zone(b, point(px(120.), px(110.))),
+            Zone::Head,
+            "beside the tags"
+        );
         assert_eq!(zone(b, point(px(300.), px(290.))), Zone::Edge(Edge::Bottom));
     }
 

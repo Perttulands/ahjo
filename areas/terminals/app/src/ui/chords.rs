@@ -61,7 +61,8 @@ fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
             "/",
             "Session search; Enter peeks the match",
             Action::SearchSessions,
-        ),
+        )
+        .alt("p", Some(false)),
         chord("n", "Launcher in the focused window", Action::Launcher).alt("n", Some(false)),
         chord("tab", "Sessions panel", Action::Sessions).alt("a", Some(false)),
         chord("s", "Send from the focused session", Action::Send).alt("s", Some(false)),

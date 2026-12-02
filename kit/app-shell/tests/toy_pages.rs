@@ -1083,7 +1083,20 @@ fn the_panel_shows_one_content_beside_the_page_and_never_keeps_the_keys(cx: &mut
     assert!(focused(cx, &first), "the keyboard goes back with it");
     assert!(cx.debug_bounds("panel-back").is_none());
 
-    // Escape with the keyboard in it puts it away: the page gets its room
+    // Escape over the first goes back to it, as Back does, and leaves the
+    // panel open.
+    cx.update(|window, cx| {
+        alpha_host.show_panel(Panel::new("second", second.clone()), cx);
+        let focus = second.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("note-1").is_some() && cx.debug_bounds("note-2").is_none());
+    assert!(focused(cx, &first), "the keyboard goes back with it");
+
+    // Escape at the first puts it away: the page gets its room
     // and the keyboard back.
     cx.simulate_keystrokes("escape");
     settled(cx, false);

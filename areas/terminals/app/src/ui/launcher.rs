@@ -207,6 +207,14 @@ impl Launcher {
         cx.notify();
     }
 
+    /// The node refused the launch: why, on the problem line, with the
+    /// values kept.
+    pub fn refused(&mut self, why: String, cx: &mut Context<Self>) {
+        self.pending = false;
+        self.problem = Some(why);
+        cx.notify();
+    }
+
     /// Back to the node's flags for this harness, forgetting the ones used.
     fn reset_flags(&mut self, harness: &str, default: &str, cx: &mut Context<Self>) {
         self.flags_touched = false;
@@ -939,11 +947,11 @@ impl Render for Launcher {
             .flex()
             .flex_col()
             .child(fields)
-            .children(
-                self.problem
-                    .clone()
-                    .map(|p| kit::note(&t, p, Some(t.error)).px(px(16.))),
-            )
+            .children(self.problem.clone().map(|p| {
+                kit::note(&t, p, Some(t.error))
+                    .px(px(16.))
+                    .debug_selector(move || format!("launch-problem-{i}"))
+            }))
             .child(
                 div()
                     .flex_none()

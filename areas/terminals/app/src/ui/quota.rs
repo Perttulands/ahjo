@@ -76,7 +76,7 @@ impl Terminals {
                 div()
                     .text_size(px(size::NOTE))
                     .text_color(t.dim)
-                    .child(format!("Quota unread: {e}"))
+                    .child(format!("Quota not read: {e}"))
                     .into_any_element(),
             ],
         };
@@ -168,7 +168,7 @@ fn tip_lines(lines: &mut Vec<String>, h: &Quota, now: i64) {
             }
             (Some(w), _, None) => window(&a.name, w),
             (None, Some(e), _) => format!("{:<10}{e}", a.name),
-            (None, None, _) => format!("{:<10}unread", a.name),
+            (None, None, _) => format!("{:<10}not read", a.name),
         });
     }
 }
@@ -191,7 +191,7 @@ fn row(t: &Theme, h: &Quota, now: i64) -> AnyElement {
     let ms = minute_ms;
     let Some((w, five)) = h.binding().filter(|_| h.error.is_none()) else {
         return line
-            .child(div().text_color(t.dim).child("unread"))
+            .child(div().text_color(t.dim).child("not read"))
             .into_any_element();
     };
     if five {

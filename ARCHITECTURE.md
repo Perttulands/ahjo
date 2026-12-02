@@ -469,7 +469,8 @@ the real list.
   relay's card stands in the panel only on Relays.
 
   Three things put the panel away: its ×, Escape while the panel has the
-  keyboard, and the content's own chord. Each works only when the content
+  keyboard, and the content's own chord. Escape in content opened over other
+  content goes Back to it instead, as the panel's Back does. Each works only when the content
   allows it (`PanelView::may_close`). For example, content with unsaved edits
   asks first. The content's own chord brings it back.
 

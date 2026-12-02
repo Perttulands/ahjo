@@ -940,7 +940,14 @@ impl Terminals {
                         } else {
                             why
                         };
-                        self.report(&format!("Could not launch {name}: {why}"), true, None);
+                        let why = format!("Could not launch {name}: {why}");
+                        // A window's launcher says so on its problem line
+                        // and keeps what was typed, to change and try again.
+                        match window_index.and_then(|w| self.launchers.get(w)) {
+                            Some(l) => l.update(cx, |l, cx| l.refused(why, cx)),
+                            None => self.report(&why, true, None),
+                        }
+                        return;
                     }
                 }
                 if let Some(w) = window_index

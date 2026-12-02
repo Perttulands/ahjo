@@ -505,7 +505,8 @@ impl Shell {
         // least: the panel gives way, the kept width stays for a wider window.
         let width = width.min(most);
         let shell = cx.entity().downgrade();
-        let (back_to, close) = (shell.clone(), shell);
+        let (back_to, close, under) = (shell.clone(), shell.clone(), shell);
+        let has_under = hub.panel.has_under();
         let hub = self.hub.clone();
         let column = EdgeColumn {
             id: "panel",
@@ -524,6 +525,13 @@ impl Shell {
             }),
             close: Rc::new(move |window, cx| {
                 let _ = close.update(cx, |s, cx| s.put_panel_away(window, cx));
+            }),
+            // Over other content, Escape goes back to it; at the first, away.
+            escape: has_under.then(|| {
+                let escape: Act = Rc::new(move |window, cx| {
+                    let _ = under.update(cx, |s, cx| s.panel_back(window, cx));
+                });
+                escape
             }),
             close_keys: "Esc",
             sized: Rc::new(move |width, keep, _, cx| {
