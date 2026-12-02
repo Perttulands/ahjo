@@ -95,7 +95,8 @@ pub fn version(bytes: &[u8]) -> String {
 }
 
 /// The most of a file read to tell whether it is still the version an
-/// editor started from: more than any file an editor is given.
+/// editor started from: the most an editor is given, so a file grown past
+/// it is no version an editor read.
 const BASE_LIMIT: u64 = 64 << 20;
 
 /// Writes through a temporary sibling so a failed write leaves the original
@@ -106,10 +107,12 @@ pub fn save(roots: &Roots, path: &str, bytes: &[u8], base: Option<&str>) -> Resu
     match roots.open(path) {
         Ok((opened, file)) => {
             let meta = opened.metadata()?;
-            if let Some(base) = base
-                && version(&super::roots::read_up_to(opened, BASE_LIMIT)?) != base
-            {
-                return Err(FilesError::Changed);
+            if let Some(base) = base {
+                match super::roots::read_up_to(opened, BASE_LIMIT) {
+                    Ok(now) if version(&now) == base => {}
+                    Ok(_) | Err(FilesError::TooLarge) => return Err(FilesError::Changed),
+                    Err(other) => return Err(other),
+                }
             }
             // Check the file itself is writable, as an in-place save would,
             // not waiting for a pipe swapped in since.
@@ -489,6 +492,18 @@ mod tests {
             Err(FilesError::Changed)
         ));
         assert!(!file.exists(), "a file deleted since is not made again");
+        // Grown past what an editor is given: changed, not too large.
+        fs::write(&file, "read by the editor").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_len(BASE_LIMIT + 1)
+            .unwrap();
+        assert!(matches!(
+            save(&roots, s(&file), b"x", Some(&base)),
+            Err(FilesError::Changed)
+        ));
     }
 
     #[test]
