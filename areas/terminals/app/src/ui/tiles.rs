@@ -16,6 +16,7 @@ use crate::term::screen::Screen;
 use crate::term::{keys, mouse};
 use crate::theme::{Theme, alpha, size, theme};
 use ahjo_app_kit::Ask;
+use ahjo_app_kit::drag::NodeFile;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::zoom::{self, Zoom};
 use ahjo_core::NodeId;
@@ -646,7 +647,22 @@ impl Terminals {
                 if let Some(l) = l {
                     s.land(d, l, window, cx);
                 }
-            }));
+            }))
+            // Files dropped on a session's window go to it through Send.
+            .when_some(binding.as_ref().map(|b| b.key.clone()), |d, key| {
+                let accent = t.accent;
+                let file_key = key.clone();
+                d.drag_over::<gpui::ExternalPaths>(move |d, _, _, _| d.border_color(accent))
+                    .drag_over::<NodeFile>(move |d, _, _, _| d.border_color(accent))
+                    .on_drop(
+                        cx.listener(move |s, paths: &gpui::ExternalPaths, window, cx| {
+                            s.send_dropped(key.clone(), paths.paths(), window, cx)
+                        }),
+                    )
+                    .on_drop(cx.listener(move |s, file: &NodeFile, window, cx| {
+                        s.send_dropped_node_file(file_key.clone(), file, window, cx)
+                    }))
+            });
         let body: AnyElement = match state {
             // Only the focused empty window offers the launcher; others
             // say what they are for, and a click there brings it.
@@ -1945,7 +1961,7 @@ impl Terminals {
         }
     }
 
-    pub fn term_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn term_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
         let w = self.active_slot(cx);
@@ -1956,7 +1972,16 @@ impl Terminals {
             cx.stop_propagation();
             return;
         }
-        if (m.control && !m.alt && k.key == "v") || (m.shift && !m.control && k.key == "insert") {
+        // A paste is a message for the session: Send opens with it, ready
+        // to send. Shift+Insert pastes into the program itself, for a shell.
+        if m.control && !m.alt && k.key == "v" {
+            if let Some(session) = self.slot_key(w) {
+                self.send_paste(session, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if m.shift && !m.control && k.key == "insert" {
             self.paste_clipboard(cx);
             cx.stop_propagation();
             return;

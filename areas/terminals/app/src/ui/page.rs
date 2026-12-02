@@ -450,13 +450,10 @@ impl Terminals {
         };
         let field = |cx: &mut Context<Self>, p: &str| cx.new(|cx| TextField::new(cx, p));
         let rail_search = field(cx, "Sessions…");
-        let send_message = cx.new(|cx| {
-            TextField::new(cx, "Message to send")
-                .multiline()
-                .attachments()
-        });
+        let send_message = cx.new(|cx| TextField::new(cx, "Message to send").fill().attachments());
         let send_finder = cx.new(|cx| {
-            ahjo_app_kit::widgets::finder::Finder::new("send-target", "Find sessions…", cx)
+            let find = "Find sessions; Tab marks several";
+            ahjo_app_kit::widgets::finder::Finder::new("send-target", find, cx)
                 .several()
                 .rows(crate::theme::size::SEND_TARGET_ROWS as usize)
         });

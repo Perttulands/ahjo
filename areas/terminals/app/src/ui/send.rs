@@ -10,7 +10,8 @@
 //! falling back to the focused session. The reference is shown, not
 //! edited, and the message under it is the user's. It sends to one session or several, found
 //! and marked in the shared finder ([`ahjo_app_kit::widgets::finder`]):
-//! Enter takes the lit one, Tab marks another. Enter in the message sends
+//! Enter takes the lit one, Tab marks another, and once sessions are marked
+//! Enter goes on to the message. Enter in the message sends
 //! (paste and submit), Shift+Enter breaks the line, Ctrl+Enter or Paste
 //! only pastes. Files dropped on the panel (from the computer, or from
 //! Files) or attached land on each target's node and their paths follow
@@ -21,9 +22,15 @@
 //! agent…" launches one and pastes the message into it without
 //! submitting, once the node finds it ready for a paste.
 //!
+//! A paste into a session's terminal (Ctrl+V) or files dropped on its
+//! window are a message for that session: Send opens for it with them in
+//! (`send_paste`, `send_dropped`). Shift+Insert and a middle click paste
+//! into the program itself.
+//!
 //! It never traps the keyboard: a click on a terminal gives that terminal
 //! every key, Escape included, while Send stays open with its draft, and a
-//! click back in it goes on with it.
+//! click back in it goes on with it. Put away, it keeps the message and
+//! files until a send of them arrives.
 //!
 //! A send that arrived everywhere closes the panel; where one failed the
 //! panel stays, keeps only the sessions it did not reach and says why for
@@ -194,8 +201,8 @@ impl Terminals {
     }
 
     /// Opens Send to Session with `reference`, the line naming what the
-    /// user was looking at, aimed at `target`. A fresh opening is a
-    /// fresh message: the last message belonged to something else.
+    /// user was looking at, aimed at `target`. The message and files the
+    /// user left in it stay until a send of them arrives.
     pub fn open_send_with(
         &mut self,
         reference: Option<String>,
@@ -224,13 +231,10 @@ impl Terminals {
             self.show_in_panel(surface::SEND, window, cx);
             return;
         }
-        // Opened again while open, it keeps what the user wrote and
-        // attached.
-        let open = self.in_panel(surface::SEND, cx);
-        let files = match open {
-            true => std::mem::take(&mut self.send.files),
-            false => vec![],
-        };
+        // What the user wrote and attached stays, put away with Escape or
+        // not, until a send of it arrives (`settle`): only what it is aimed
+        // at and hands over is new.
+        let files = std::mem::take(&mut self.send.files);
         let launch_grid = self.launch_grids.borrow()[self.settings.workspace.focus];
         self.send = Draft {
             reference,
@@ -242,9 +246,6 @@ impl Terminals {
         };
         self.send_targets = target.into_iter().collect();
         self.send_finder.update(cx, |f, cx| f.clear(cx));
-        if !open {
-            self.send_message.update(cx, |f, cx| f.set("", false, cx));
-        }
         self.show_in_panel(surface::SEND, window, cx);
     }
 
@@ -594,6 +595,62 @@ impl Terminals {
         self.send_targets = vec![key.clone()];
         self.send.pane = None;
         self.deliver(vec![key], enter, true, cx);
+    }
+
+    /// A paste into a session's terminal (Ctrl+V): Send opens for that
+    /// session with the clipboard in it, its text in the message at the
+    /// draft's caret and its files or picture attached, ready to send.
+    /// Shift+Insert and a middle click still paste into the program.
+    pub(super) fn send_paste(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.read_from_clipboard().is_some() && self.send_from(session, window, cx) {
+            self.send_message.update(cx, |f, cx| f.paste_clipboard(cx));
+        }
+    }
+
+    /// Files dropped on a session's window, from this computer: Send
+    /// opens for that session with them attached.
+    pub(super) fn send_dropped(
+        &mut self,
+        session: Key,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.send_from(session, window, cx) {
+            self.send_attach(paths, cx);
+        }
+    }
+
+    /// A file on a node, dragged from Files onto a session's window.
+    pub(super) fn send_dropped_node_file(
+        &mut self,
+        session: Key,
+        file: &NodeFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.send_from(session, window, cx) {
+            self.send_attach_node(file, cx);
+        }
+    }
+
+    /// Opens Send from `session` for what the user hands it there, the
+    /// keyboard in the message. Refused, saying so, while the last send is
+    /// on its way: what it carries is cleared once it arrives.
+    fn send_from(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.busy() {
+            self.show_in_panel(surface::SEND, window, cx);
+            self.report(
+                "Send is still sending; hand it this again once it has.",
+                true,
+                None,
+            );
+            cx.notify();
+            return false;
+        }
+        self.open_send(session, window, cx);
+        ahjo_app_kit::widgets::field::focus(&self.send_message, window, cx);
+        true
     }
 
     /// Files from this computer, dropped on the panel or picked.

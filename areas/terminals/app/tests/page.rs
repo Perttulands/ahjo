@@ -3456,11 +3456,15 @@ fn send_opened_from_a_session_is_aimed_at_it_and_delivers_there(cx: &mut TestApp
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
-/// A point in the Send drawer where nothing but the drawer is: below what
-/// its body holds.
+/// A point in the Send drawer where nothing but the drawer is: the far end
+/// of the line naming whom it goes to (the message takes the room below).
 fn send_blank(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
     let body = ahjo_testkit::app::held_still(cx, "send-body");
-    gpui::point(body.center().x, body.bottom() - px(24.))
+    let aimed = ["send-aimed-alpha", "send-aimed-none"]
+        .into_iter()
+        .find_map(|line| cx.debug_bounds(line))
+        .expect("the line naming whom Send goes to");
+    gpui::point(body.right() - px(24.), aimed.center().y)
 }
 
 /// Send lies beside the windows and never traps the keyboard: a click on a
@@ -3597,6 +3601,115 @@ fn files_dropped_on_send_are_attached_and_reach_the_session(cx: &mut TestAppCont
         "the computer's file copied to the node"
     );
     let _ = std::fs::remove_dir_all(computer);
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// A paste in a session's terminal is a message for that session: Send
+/// opens aimed at it with the clipboard's text in the message, ready to
+/// send, and the program gets nothing until it is sent. Shift+Insert still
+/// pastes into the program, for a shell.
+#[gpui::test]
+fn a_paste_in_a_terminal_opens_send_with_it(cx: &mut TestAppContext) {
+    let Some(running) = start("send-paste") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "send-paste", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let typed = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, cx| p.send_message.read(cx).text.clone())
+    };
+    let body = page
+        .read_with(cx, |p, _| p.geo.borrow()[0].body)
+        .expect("alpha's window");
+    cx.simulate_click(body.center(), Modifiers::none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "echo pasted-$((6*7))".into(),
+    ));
+    cx.simulate_keystrokes("ctrl-v");
+    until(cx, "Send aimed at alpha", |cx| {
+        cx.debug_bounds("send-aimed-alpha").is_some()
+    });
+    assert_eq!(typed(cx), "echo pasted-$((6*7))");
+    assert!(
+        !alpha_screen(&running).contains("pasted-"),
+        "not yet in alpha"
+    );
+    cx.simulate_keystrokes("enter");
+    until(cx, "the paste sent into alpha and run", |_| {
+        alpha_screen(&running).contains("pasted-42")
+    });
+    until(cx, "Send closed once sent", |cx| {
+        cx.debug_bounds("send-go").is_none()
+    });
+
+    cx.simulate_click(body.center(), Modifiers::none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("echo raw-$((6*7))".into()));
+    cx.simulate_keystrokes("shift-insert");
+    cx.simulate_keystrokes("enter");
+    until(cx, "Shift+Insert pasted into alpha itself", |_| {
+        alpha_screen(&running).contains("raw-42")
+    });
+    assert!(cx.debug_bounds("send-go").is_none(), "Send stays shut");
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// Files dropped on a session's window open Send for that session with
+/// them attached. Put away with Escape, Send keeps its message and files:
+/// opened again they are there, until a send of them arrives. Its message
+/// takes the room the panel leaves it.
+#[gpui::test]
+fn files_dropped_on_a_window_open_send_and_its_draft_outlives_escape(cx: &mut TestAppContext) {
+    let Some(running) = start("send-window-drop") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "send-window-drop", cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let typed = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, cx| p.send_message.read(cx).text.clone())
+    };
+    let attached = |cx: &mut VisualTestContext| page.read_with(cx, |p, _| p.send.files.clone());
+    let file = running.fixture.join("dropped.txt");
+    std::fs::write(&file, "dropped on the window").unwrap();
+    let body = page
+        .read_with(cx, |p, _| p.geo.borrow()[0].body)
+        .expect("alpha's window");
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position: body.center(),
+        paths: gpui::ExternalPaths(std::iter::once(file.clone()).collect()),
+    });
+    cx.simulate_event(gpui::FileDropEvent::Submit {
+        position: body.center(),
+    });
+    until(cx, "Send aimed at alpha with the file", |cx| {
+        cx.debug_bounds("send-aimed-alpha").is_some() && attached(cx).len() == 1
+    });
+    cx.simulate_input("about this file");
+    assert_eq!(
+        typed(cx),
+        "about this file",
+        "the keyboard is in the message"
+    );
+    let field = ahjo_testkit::app::held_still(cx, "send-body");
+    let message = page
+        .read_with(cx, |p, cx| p.send_message.read(cx).bounds())
+        .expect("the message drawn");
+    assert!(
+        message.size.height > field.size.height / 3.,
+        "the message takes the room left: {message:?} in {field:?}"
+    );
+
+    cx.simulate_keystrokes("escape");
+    until(cx, "Send put away", |cx| {
+        cx.debug_bounds("send-go").is_none()
+    });
+    cx.simulate_click(body.center(), Modifiers::none());
+    cx.simulate_keystrokes("alt-s");
+    until(cx, "Send open again", |cx| {
+        cx.debug_bounds("send-aimed-alpha").is_some()
+    });
+    assert_eq!(typed(cx), "about this file", "the message kept");
+    assert_eq!(attached(cx).len(), 1, "the file kept");
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
