@@ -240,7 +240,9 @@ impl DeskApp {
                     .child(div().min_w_0().truncate().text_color(t.dim).child(state)),
             );
         }
-        let kept = (self.config.path())
+        let kept = self
+            .config
+            .path()
             .map(|p| format!("Settings are kept in {}.", p.display()))
             .unwrap_or_default();
         section(

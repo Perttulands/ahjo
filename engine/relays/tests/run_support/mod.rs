@@ -12,6 +12,8 @@ impl Scratch {
             .join(format!("ahjo-99-run-parity-{}", u64::from_ne_bytes(b)))
             .join("relays");
         std::fs::create_dir_all(p.join("relays")).unwrap();
+        // The engine runs git itself: it reads the test's home, not the user's.
+        ahjo_testkit::home(&p.with_file_name("home"));
         std::fs::create_dir_all(p.join("roles")).unwrap();
         std::fs::write(
             p.join("roles/critic.toml"),

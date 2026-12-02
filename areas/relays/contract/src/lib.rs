@@ -87,6 +87,10 @@ pub struct EditLayout {
     pub arrange: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cards: Option<Vec<LayoutCard>>,
+    /// With `cards`: false puts them back as places nobody chose by hand,
+    /// as an undo of Arrange does; by hand unless said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edges: Option<Vec<LayoutEdge>>,
 }

@@ -102,6 +102,8 @@ impl Server {
             // (ahjo-4c6).
             .env("HOME", self.dir.join(HOME))
             .env_remove("HISTFILE")
+            // What a POSIX shell runs as it starts.
+            .env_remove("ENV")
             .env("SHELL", self.dir.join(SHELL))
             .env("PATH", stubbed_path(&self.dir.join("no-harness")));
         for (name, under) in crate::XDG {
@@ -122,8 +124,8 @@ impl Server {
     }
 
     /// A detached session running a plain shell with a fixed prompt. It
-    /// returns once the shell runs: until then the pane's program is tmux's
-    /// own child, then `env`, and a test reading it would see those.
+    /// returns once the prompt shows: a line typed before then is echoed
+    /// ahead of the prompt, and its output lands after `$ ` on that line.
     pub fn new_session(&self, name: &str, cols: u16, rows: u16) {
         self.run(&[
             "new-session",
@@ -226,10 +228,6 @@ impl Server {
         }
     }
 
-    /// Stops this test's server, if one runs, and waits until its process has
-    /// exited and nothing listens on its socket. The socket is in this test's
-    /// private directory, so whatever answers there is this test's; it is
-    /// stopped by its process id.
     /// Whether its shells had a home of a test's own, whoever started it:
     /// this server (its own folder) or a node the test started (the
     /// process's test home, [`crate::home`]). A server started with the
@@ -253,6 +251,10 @@ impl Server {
         Ok(())
     }
 
+    /// Stops this test's server, if one runs, and waits until its process has
+    /// exited and nothing listens on its socket. The socket is in this test's
+    /// private directory, so whatever answers there is this test's; it is
+    /// stopped by its process id.
     fn stop(&self) -> Result<(), String> {
         let deadline = Instant::now() + crate::timeout(Duration::from_secs(10));
         let pid = loop {
@@ -587,10 +589,33 @@ mod tests {
         for n in 0..20 {
             let name = format!("s{n}");
             server.new_session(&name, 80, 24);
+            server.run(&[
+                "send-keys",
+                "-t",
+                &name,
+                &format!("echo ready-{n}"),
+                "Enter",
+            ]);
+            let said = format!("ready-{n}");
+            let deadline = Instant::now() + crate::timeout(Duration::from_secs(10));
+            let screen = loop {
+                let screen = capture(&server, &name);
+                // Its output, on a line of its own or after a prompt.
+                if screen
+                    .lines()
+                    .any(|l| l.ends_with(&said) && !l.contains("echo"))
+                {
+                    break screen;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{name} never answered: {screen:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            };
             assert!(
-                capture(&server, &name).starts_with('$'),
-                "{name} was handed over before its prompt: {:?}",
-                capture(&server, &name)
+                screen.lines().any(|l| l == said),
+                "{name} was handed over before its prompt: {screen:?}"
             );
         }
     }

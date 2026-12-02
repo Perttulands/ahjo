@@ -107,6 +107,11 @@ The words and what they mean are in `GLOSSARY.md`.
   a schema (ahjo-biq.38.10) reads past the number, so rolling back to one can
   append the old `response` field to a schema 2 ledger, which is not walked
   again. That rollback case is accepted.
+- A relay's layout records `by_hand` once a person (or an agent) places its
+  cards (ahjo-jlr), an added optional field. The layout file refuses fields
+  it does not know, so a build from before it cannot read a layout placed
+  by hand since, and answers an error for that board's layout. That rollback
+  case is accepted.
 
 These code names stand for screen words:
 

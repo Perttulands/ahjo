@@ -486,6 +486,7 @@ fn edit_layout(m: &Relays, args: LayoutEdit) -> Result<LayoutShown, Error> {
         return arrange(m, id, args.etag.as_deref());
     }
     let patch = match (args.change.cards, args.change.edges) {
+        (Some(nodes), _) if args.change.by_hand == Some(false) => LayoutPatch::Arranged(nodes),
         (Some(nodes), _) => LayoutPatch::Cards(nodes),
         (None, Some(edges)) => LayoutPatch::Edges(edges),
         (None, None) => return Err(bad("layout needs cards, edges or arrange")),

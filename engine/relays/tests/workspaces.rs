@@ -12,6 +12,8 @@ impl Scratch {
         let root =
             std::env::temp_dir().join(format!("ahjo-103-workspaces-{}", u64::from_ne_bytes(bytes)));
         std::fs::create_dir_all(root.join("checkout")).unwrap();
+        // The engine runs git itself: it reads the test's home, not the user's.
+        ahjo_testkit::home(&root.join("home"));
         let repo = root.join("checkout");
         git(&repo, &["init", "-b", "main"]);
         git(&repo, &["config", "user.name", "Test"]);

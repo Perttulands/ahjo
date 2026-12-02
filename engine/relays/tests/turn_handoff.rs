@@ -17,6 +17,8 @@ impl Scratch {
             .join(format!("ahjo-121-handoff-{}", u64::from_ne_bytes(bytes)))
             .join("relays");
         std::fs::create_dir_all(&root).unwrap();
+        // The engine runs git itself: it reads the test's home, not the user's.
+        ahjo_testkit::home(&root.with_file_name("home"));
         git(
             &root,
             &["init", "--quiet", "--bare", "-b", "main", "remote.git"],

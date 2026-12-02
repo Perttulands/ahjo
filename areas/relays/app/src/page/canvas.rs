@@ -1226,6 +1226,8 @@ impl RelaysPage {
         };
         let rev = relay.rev;
         let generation = self.generation;
+        // An undo puts back whose the places were, as well as the places.
+        let by_hand = self.state.layout.as_ref().is_some_and(|l| l.by_hand);
         self.writing = true;
         let asked = self.host.call(
             NodeId(node),
@@ -1253,7 +1255,7 @@ impl RelaysPage {
                         }
                         let entry = undo::Entry {
                             label: "move".into(),
-                            steps: vec![undo::Step::Layout(reverse)],
+                            steps: vec![undo::Step::Layout(reverse, by_hand)],
                         };
                         p.history.wrote(undo::Version {
                             rev,

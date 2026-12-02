@@ -304,16 +304,47 @@ fn a_board_placed_by_hand_keeps_its_places_when_loaded_again(cx: &mut TestAppCon
         "the reading rows put the step after its input"
     );
 
+    // Whether the node's layout says a person placed the cards.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
+    let by_hand = |want: bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let shown = rt
+                .block_on(common::call(
+                    &client,
+                    "layout_show",
+                    serde_json::json!({"relay":"hello"}),
+                ))
+                .unwrap();
+            if shown["layout"]["by_hand"].as_bool().unwrap_or(false) == want {
+                return;
+            }
+            assert!(Instant::now() < deadline, "by_hand never {want}: {shown}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
     // The step goes to the left of its input, by hand.
-    let step = cx.debug_bounds("relay-card-fmn_work").unwrap();
-    let input = cx.debug_bounds("relay-card-inp_hello").unwrap();
-    let start = step.center();
-    let end = point(input.origin.x - step.size.width, start.y);
-    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    let drag = |cx: &mut VisualTestContext| {
+        let step = cx.debug_bounds("relay-card-fmn_work").unwrap();
+        let input = cx.debug_bounds("relay-card-inp_hello").unwrap();
+        let start = step.center();
+        let end = point(input.origin.x - step.size.width, start.y);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    };
+    drag(cx);
     until(cx, "move saved", |cx| cx.debug_bounds("undo").is_some());
+    by_hand(true);
     assert!(left_of_input(cx), "moved by hand");
+    // Undone, the places are nobody's again, as they were.
+    click(cx, "undo");
+    by_hand(false);
+    until(cx, "the reading rows again", |cx| !left_of_input(cx));
+    drag(cx);
+    by_hand(true);
+    until(cx, "moved by hand again", |cx| left_of_input(cx));
 
     // Another relay, then this one again: the board is loaded anew.
     click(cx, relay("other"));
