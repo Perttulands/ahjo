@@ -190,7 +190,7 @@ async fn retry_with_original_request_id_survives_a_removed_step() {
         ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
     }
     const LAB: ahjo_node_kit::Listing = ahjo_node_kit::Listing {
-        build: lab,
+        build: &lab,
         ..ahjo_relays::LISTING
     };
     let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")

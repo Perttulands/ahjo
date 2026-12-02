@@ -1,7 +1,7 @@
 //! What a command line hands the node's tool: a value that looks like one of
 //! the command line's own flags stays a value, and the node it names is the
 //! one asked.
-use ahjo_node_kit::{Area, Built, Command, Config, Listing, Options, Running, Setup, cli};
+use ahjo_node_kit::{Area, Build, Built, Command, Config, Listing, Options, Running, Setup, cli};
 use serde_json::{Value, json};
 
 /// Save a note.
@@ -43,7 +43,7 @@ fn one(_: &Setup) -> anyhow::Result<Built> {
 fn two(_: &Setup) -> anyhow::Result<Built> {
     Built::now(Echo("two"))
 }
-const fn listing(build: fn(&Setup) -> anyhow::Result<Built>) -> Listing {
+const fn listing(build: Build) -> Listing {
     Listing {
         name: "notes",
         kinds: &[],
@@ -52,7 +52,7 @@ const fn listing(build: fn(&Setup) -> anyhow::Result<Built>) -> Listing {
     }
 }
 
-async fn start(name: &str, build: fn(&Setup) -> anyhow::Result<Built>) -> (Running, String) {
+async fn start(name: &str, build: Build) -> (Running, String) {
     let dir = std::env::temp_dir().join(format!("ahjo-cli-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let node = ahjo_node_kit::start(
@@ -80,8 +80,8 @@ async fn run(args: &[&str]) -> (i32, String) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn values_stay_values_and_the_named_node_is_asked() {
-    let (one, url_one) = start("one", one).await;
-    let (two, url_two) = start("two", two).await;
+    let (one, url_one) = start("one", &one).await;
+    let (two, url_two) = start("two", &two).await;
 
     // A text that is the command line's own flag stays the text, and the
     // `--new` guard after it reaches the tool.

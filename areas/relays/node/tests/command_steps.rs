@@ -13,7 +13,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
     ahjo_relays::build_with_executor(setup, Some(Box::new(UnavailableExecutor)))
 }
 const NO_SEATS: Listing = Listing {
-    build,
+    build: &build,
     ..ahjo_relays::LISTING
 };
 const AREAS: &[Listing] = &[sessions::LISTING, ahjo_issue::LISTING, NO_SEATS];

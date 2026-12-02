@@ -43,7 +43,7 @@ const AGENTS: Listing = Listing {
     name: "test-agents",
     kinds: &[],
     commands: &[ListSavedAgents::NAME],
-    build,
+    build: &build,
 };
 fn start() -> Served<()> {
     // The node checks a chosen model against this host's Codex models; give

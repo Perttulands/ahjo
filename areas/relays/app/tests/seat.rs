@@ -17,62 +17,84 @@ use gpui::{App, Context, IntoElement, ParentElement, TestAppContext, Window, div
 use serde_json::json;
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
-static OPENED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
-static SESSIONS: Mutex<Option<Arc<FakeSessions>>> = Mutex::new(None);
-static NODE: Mutex<String> = Mutex::new(String::new());
-static RELEASE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
-/// What was written into a seat's session, as `(session, text)`.
-static WRITTEN: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-/// How often a seat's screen was read.
-static READS: AtomicUsize = AtomicUsize::new(0);
+/// What one test's node answers to and saw.
+#[derive(Default)]
+struct Lab {
+    sessions: OnceLock<Arc<FakeSessions>>,
+    node: OnceLock<String>,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+    /// What was written into a seat's session, as `(session, text)`.
+    written: Mutex<Vec<(String, String)>>,
+    /// How often a seat's screen was read.
+    reads: AtomicUsize,
+}
+impl Lab {
+    fn node(&self) -> NodeId {
+        NodeId(self.node.get().expect("the node started").clone())
+    }
+}
+/// What the toy terminal page was asked to reveal, in this test's app.
+#[derive(Clone, Default)]
+struct Opened(Arc<Mutex<Vec<Ask>>>);
+impl gpui::Global for Opened {}
 /// What a seat's session shows, as the terminals area would read it.
 const SCREEN: &str =
     "● Read(src/drafts/autosave.rs)\n  ⎿  Read 131 lines\n\n> fixing the save order";
 /// The terminals area's read and send, as a seat's session answers them.
-struct Screens;
+struct Screens(Arc<Lab>);
 impl Area for Screens {
     fn commands(&self) -> Vec<Command> {
+        let (lab, sent) = (self.0.clone(), self.0.clone());
         vec![
-            Command::for_request(Effect::Reads, |read: SessionRead| async move {
-                READS.fetch_add(1, Ordering::SeqCst);
-                Ok(SessionReadout {
-                    node: NodeId(NODE.lock().unwrap().clone()),
-                    session: read.session,
-                    pane: 1,
-                    cut: None,
-                    input_blocked: None,
-                    text: SCREEN.into(),
-                })
+            Command::for_request(Effect::Reads, move |read: SessionRead| {
+                let lab = lab.clone();
+                async move {
+                    lab.reads.fetch_add(1, Ordering::SeqCst);
+                    Ok(SessionReadout {
+                        node: lab.node(),
+                        session: read.session,
+                        pane: 1,
+                        cut: None,
+                        input_blocked: None,
+                        text: SCREEN.into(),
+                    })
+                }
             }),
-            Command::for_request(Effect::Writes, |send: SessionSend| async move {
-                WRITTEN
-                    .lock()
-                    .unwrap()
-                    .push((send.session.clone(), send.text));
-                Ok(SessionSent {
-                    node: NodeId(NODE.lock().unwrap().clone()),
-                    session: send.session,
-                    pane: 1,
-                    sent: true,
-                })
+            Command::for_request(Effect::Writes, move |send: SessionSend| {
+                let lab = sent.clone();
+                async move {
+                    lab.written
+                        .lock()
+                        .unwrap()
+                        .push((send.session.clone(), send.text));
+                    Ok(SessionSent {
+                        node: lab.node(),
+                        session: send.session,
+                        pane: 1,
+                        sent: true,
+                    })
+                }
             }),
         ]
     }
 }
-const SCREENS: Listing = Listing {
-    name: "test-screens",
-    kinds: &[],
-    commands: &[SessionRead::NAME, SessionSend::NAME],
-    build: |_| Ok(Built::Now(Arc::new(Screens))),
-};
-struct ToyTerminal;
+fn screens(lab: &Arc<Lab>) -> Listing {
+    let lab = lab.clone();
+    Listing {
+        name: "test-screens",
+        kinds: &[],
+        commands: &[SessionRead::NAME, SessionSend::NAME],
+        build: Box::leak(Box::new(move |_: &Setup| Built::now(Screens(lab.clone())))),
+    }
+}
+struct ToyTerminal(Opened);
 impl gpui::Render for ToyTerminal {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().child("Terminal")
@@ -83,24 +105,25 @@ impl Page for ToyTerminal {
     const TITLE: &'static str = "Terminal";
     const ANSWERS: &'static [Answers] = &[Answers::Reveal("session")];
     fn answer(&mut self, ask: Ask, _: &'static str, _: &mut Window, _: &mut Context<Self>) {
-        OPENED.lock().unwrap().push(ask);
+        self.0.0.lock().unwrap().push(ask);
     }
 }
 fn terminal(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
-    mount(host, window, cx, |_, _, _| ToyTerminal)
+    let opened = cx.global::<Opened>().clone();
+    mount(host, window, cx, |_, _, _| ToyTerminal(opened))
 }
-struct SeatLab;
+struct SeatLab(Arc<Lab>);
 impl Executor for SeatLab {
     fn execute_step(
         &self,
         request: StepExecution,
         sink: ExecutionSink,
     ) -> Result<StepResult, ahjo_core::Error> {
-        let sessions = SESSIONS.lock().unwrap().clone().unwrap();
+        let sessions = self.0.sessions.get().expect("fake Sessions").clone();
         let name = format!("seat-{}", request.step.id);
         let session = sessions.add(&name);
         let seat = request.step.seats[0].id.clone();
-        let node = NODE.lock().unwrap().clone();
+        let node = self.0.node().0;
         sink.emit(ExecutionEvent {
             kind: "seat_created".into(),
             seat_id: seat.clone(),
@@ -110,7 +133,7 @@ impl Executor for SeatLab {
                     .unwrap()
                     .clone(),
         })?;
-        let receiver = RELEASE.lock().unwrap().take().unwrap();
+        let receiver = self.0.release.lock().unwrap().take().unwrap();
         receiver
             .recv_timeout(Duration::from_secs(120))
             .map_err(|e| ahjo_core::Error::new("test", e.to_string()))?;
@@ -126,19 +149,22 @@ impl Executor for SeatLab {
         Ok(result)
     }
 }
-fn build(setup: &Setup) -> anyhow::Result<Built> {
-    ahjo_relays::build_with_executor(setup, Some(Box::new(SeatLab)))
+fn relays(lab: &Arc<Lab>) -> Listing {
+    let lab = lab.clone();
+    Listing {
+        build: Box::leak(Box::new(move |setup: &Setup| {
+            ahjo_relays::build_with_executor(setup, Some(Box::new(SeatLab(lab.clone()))))
+        })),
+        ..ahjo_relays::LISTING
+    }
 }
-const RELAYS: Listing = Listing {
-    build,
-    ..ahjo_relays::LISTING
-};
 struct Running {
     url: String,
     node: String,
     run: String,
     session: String,
     seq: u64,
+    lab: Arc<Lab>,
     release: Option<mpsc::Sender<()>>,
     stop: mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -158,12 +184,20 @@ fn start() -> Running {
     let (ready, wait) = mpsc::channel();
     let (stop, stopped) = mpsc::channel();
     let (release, receiver) = mpsc::channel();
-    *RELEASE.lock().unwrap() = Some(receiver);
+    let lab = Arc::new(Lab::default());
+    *lab.release.lock().unwrap() = Some(receiver);
+    let areas = [
+        sessions::LISTING,
+        ahjo_issue::LISTING,
+        relays(&lab),
+        screens(&lab),
+    ];
+    let held = lab.clone();
     let thread = std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async move {
-        let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, RELAYS, SCREENS], "").await.unwrap();
-        *SESSIONS.lock().unwrap() = Some(node.fake_sessions());
-        *NODE.lock().unwrap() = node.id();
+        let node = Node::start(&areas, "").await.unwrap();
+        assert!(held.sessions.set(node.fake_sessions()).is_ok());
+        held.node.set(node.id()).unwrap();
         let dir = node.dir().join("relays/relays");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("hello.relay.toml"), include_str!("fixtures/solo-lab.relay.toml")).unwrap();
@@ -181,7 +215,6 @@ fn start() -> Running {
         ready.send((node.url(), node.id(), run, session, seq)).unwrap();
         while stopped.try_recv().is_err() { tokio::time::sleep(Duration::from_millis(20)).await; }
         node.stop().await;
-        *SESSIONS.lock().unwrap() = None;
     })
     });
     let (url, node, run, session, seq) = wait.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -191,6 +224,7 @@ fn start() -> Running {
         run,
         session,
         seq,
+        lab,
         release: Some(release),
         stop,
         thread: Some(thread),
@@ -198,7 +232,8 @@ fn start() -> Running {
 }
 #[gpui::test]
 fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut TestAppContext) {
-    OPENED.lock().unwrap().clear();
+    let opened = Opened::default();
+    cx.update(|cx| cx.set_global(opened.clone()));
     let mut running = start();
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -248,7 +283,7 @@ fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut Test
     });
     click(cx, &step);
     until(cx, "step terminal ask", |_| {
-        !OPENED.lock().unwrap().is_empty()
+        !opened.0.lock().unwrap().is_empty()
     });
     let expected = Ask::Reveal {
         what: "session".into(),
@@ -257,7 +292,7 @@ fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut Test
         part: None,
         beside: false,
     };
-    assert_eq!(OPENED.lock().unwrap().last().unwrap(), &expected);
+    assert_eq!(opened.0.lock().unwrap().last().unwrap(), &expected);
     shell.update(cx, |shell, cx| {
         Host::new(shell.hub())
             .for_page("test", &[])
@@ -283,9 +318,9 @@ fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut Test
     });
     click(cx, &bar);
     until(cx, "bar terminal ask", |_| {
-        OPENED.lock().unwrap().len() == 2
+        opened.0.lock().unwrap().len() == 2
     });
-    assert_eq!(OPENED.lock().unwrap().last().unwrap(), &expected);
+    assert_eq!(opened.0.lock().unwrap().last().unwrap(), &expected);
     running.release.take().unwrap().send(()).unwrap();
     shell.update(cx, |shell, cx| {
         Host::new(shell.hub())
@@ -310,7 +345,7 @@ fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut Test
     });
     cx.run_until_parked();
     assert_eq!(
-        OPENED.lock().unwrap().len(),
+        opened.0.lock().unwrap().len(),
         2,
         "ended seat must not open a terminal"
     );
@@ -349,7 +384,8 @@ fn step_and_run_bar_open_the_owned_session_and_disable_ended_seats(cx: &mut Test
 
 #[gpui::test]
 fn a_running_steps_panel_shows_its_seat_live_and_writes_to_it(cx: &mut TestAppContext) {
-    OPENED.lock().unwrap().clear();
+    let opened = Opened::default();
+    cx.update(|cx| cx.set_global(opened.clone()));
     let mut running = start();
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -410,18 +446,18 @@ fn a_running_steps_panel_shows_its_seat_live_and_writes_to_it(cx: &mut TestAppCo
     cx.simulate_input("Check the save order first");
     click(cx, "run-seat-send-seat_work");
     until(cx, "the message written", |_| {
-        !WRITTEN.lock().unwrap().is_empty()
+        !running.lab.written.lock().unwrap().is_empty()
     });
     assert_eq!(
-        WRITTEN.lock().unwrap().last().unwrap(),
+        running.lab.written.lock().unwrap().last().unwrap(),
         &(running.session.clone(), "Check the save order first".into())
     );
     click(cx, "run-seat-open-seat_work");
     until(cx, "the session shown", |_| {
-        !OPENED.lock().unwrap().is_empty()
+        !opened.0.lock().unwrap().is_empty()
     });
     assert_eq!(
-        OPENED.lock().unwrap().last().unwrap(),
+        opened.0.lock().unwrap().last().unwrap(),
         &Ask::Reveal {
             what: "session".into(),
             id: running.session.clone(),
@@ -480,25 +516,25 @@ fn a_running_steps_panel_shows_its_seat_live_and_writes_to_it(cx: &mut TestAppCo
                 .unwrap()
         });
     };
-    let before = READS.load(Ordering::SeqCst);
+    let before = running.lab.reads.load(Ordering::SeqCst);
     hears(true, cx);
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
     }
     until(cx, "the screen read while it writes", |_| {
-        READS.load(Ordering::SeqCst) >= before + 3
+        running.lab.reads.load(Ordering::SeqCst) >= before + 3
     });
     hears(false, cx);
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
-    let quiet = READS.load(Ordering::SeqCst);
+    let quiet = running.lab.reads.load(Ordering::SeqCst);
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
     }
     assert_eq!(
-        READS.load(Ordering::SeqCst),
+        running.lab.reads.load(Ordering::SeqCst),
         quiet,
         "a quiet session's screen is not read on a timer"
     );

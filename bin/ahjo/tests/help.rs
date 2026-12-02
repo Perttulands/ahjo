@@ -28,13 +28,13 @@ const ALPHA: Listing = Listing {
     name: "alpha",
     kinds: &[],
     commands: &["alpha_show"],
-    build: alpha,
+    build: &alpha,
 };
 const BETA: Listing = Listing {
     name: "beta",
     kinds: &[],
     commands: &["beta_show"],
-    build: beta,
+    build: &beta,
 };
 
 #[tokio::test(flavor = "multi_thread")]

@@ -10,7 +10,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::sync::mpsc;
@@ -440,11 +440,12 @@ async fn lead_output_reaches_gate_and_lost_workers_are_reported() {
 }
 
 // The same real SeatExecutor is driven through the node's public CLI here.
-static CLI_SEATS: Mutex<Option<Arc<LabSeats>>> = Mutex::new(None);
-struct CliSeatExecutor(tokio::runtime::Handle);
+/// The test's seats, set once the node has started and has sessions.
+type CliSeats = Arc<OnceLock<Arc<LabSeats>>>;
+struct CliSeatExecutor(tokio::runtime::Handle, CliSeats);
 impl ahjo_relay_engine::Executor for CliSeatExecutor {
     fn seats(&self, run_id: &str) -> Result<Vec<AgentSeat>, ahjo_relay_engine::Error> {
-        CLI_SEATS.lock().unwrap().as_ref().unwrap().seats(run_id)
+        self.1.get().unwrap().seats(run_id)
     }
 
     fn execute_step(
@@ -452,7 +453,7 @@ impl ahjo_relay_engine::Executor for CliSeatExecutor {
         execution: ahjo_relay_engine::StepExecution,
         sink: ahjo_relay_engine::ExecutionSink,
     ) -> Result<ahjo_relay_engine::StepResult, ahjo_relay_engine::Error> {
-        let seats = CLI_SEATS.lock().unwrap().as_ref().unwrap().clone();
+        let seats = self.1.get().unwrap().clone();
         ahjo_relay_engine::Executor::execute_step(
             &SeatExecutor::new(seats, self.0.clone()),
             execution,
@@ -460,16 +461,21 @@ impl ahjo_relay_engine::Executor for CliSeatExecutor {
         )
     }
 }
-fn cli_build(setup: &ahjo_node_kit::Setup) -> anyhow::Result<ahjo_node_kit::Built> {
-    ahjo_relays::build_with_executor(
-        setup,
-        Some(Box::new(CliSeatExecutor(tokio::runtime::Handle::current()))),
-    )
+fn cli_relays(seats: &CliSeats) -> ahjo_node_kit::Listing {
+    let seats = seats.clone();
+    ahjo_node_kit::Listing {
+        build: Box::leak(Box::new(move |setup: &ahjo_node_kit::Setup| {
+            ahjo_relays::build_with_executor(
+                setup,
+                Some(Box::new(CliSeatExecutor(
+                    tokio::runtime::Handle::current(),
+                    seats.clone(),
+                ))),
+            )
+        })),
+        ..ahjo_relays::LISTING
+    }
 }
-const CLI_RELAYS: ahjo_node_kit::Listing = ahjo_node_kit::Listing {
-    build: cli_build,
-    ..ahjo_relays::LISTING
-};
 async fn cli(node: &Node, noun: &str, args: &[&str]) -> serde_json::Value {
     let mut argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     argv.extend(["--node".into(), format!("{}/", node.url()), "--json".into()]);
@@ -487,16 +493,24 @@ async fn cli(node: &Node, noun: &str, args: &[&str]) -> serde_json::Value {
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_runs_orchestration_to_end_with_lead_and_worker_seats() {
-    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, CLI_RELAYS], "")
-        .await
-        .unwrap();
+    let cli_seats = CliSeats::default();
+    let node = Node::start(
+        &[
+            sessions::LISTING,
+            ahjo_issue::LISTING,
+            cli_relays(&cli_seats),
+        ],
+        "",
+    )
+    .await
+    .unwrap();
     let root = node.dir().join("relays");
     let seats = Arc::new(LabSeats {
         sessions: node.sessions(),
         root: root.clone(),
         entries: Default::default(),
     });
-    *CLI_SEATS.lock().unwrap() = Some(seats.clone());
+    assert!(cli_seats.set(seats.clone()).is_ok());
     let relay = include_str!("parity/runs/relays/solo-lab.relay.toml")
         .replace("formation = \"solo\"", "formation = \"orchestrated\"")
         .replace("id = \"seat_work\"", "id = \"seat_lead\"\nlead = true")
@@ -615,5 +629,4 @@ async fn cli_runs_orchestration_to_end_with_lead_and_worker_seats() {
             .any(|e| e.kind == "card_output" && e.card_id == "fmn_work")
     );
     node.stop().await;
-    *CLI_SEATS.lock().unwrap() = None;
 }

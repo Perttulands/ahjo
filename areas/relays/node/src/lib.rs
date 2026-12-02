@@ -27,7 +27,7 @@ pub const LISTING: Listing = Listing {
     name: "relays",
     kinds: ahjo_relays_contract::KINDS,
     commands: commands::NAMES,
-    build,
+    build: &build,
 };
 
 /// The relays' own verbs: a comment and an annotation are written with them.

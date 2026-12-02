@@ -22,7 +22,7 @@ pub const LISTING: Listing = Listing {
     name: "fake-sessions",
     kinds: &[],
     commands: &[],
-    build,
+    build: &build,
 };
 
 /// One text delivered to a session's pane.

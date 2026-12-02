@@ -31,7 +31,7 @@ struct Lights {
 const LIGHTS: Kinds = &[0x60..=0x61];
 
 /// The lights as a binary lists them.
-const LIGHTS_LISTED: Listing = listed("lights", LIGHTS, &["lights_switch"], lights);
+const LIGHTS_LISTED: Listing = listed("lights", LIGHTS, &["lights_switch"], &lights);
 
 const fn listed(
     name: &'static str,
@@ -262,19 +262,19 @@ async fn refusal(second: Listing) -> String {
 /// the ones it is listed with.
 #[tokio::test(flavor = "multi_thread")]
 async fn areas_that_would_share_a_kind_a_name_or_a_command_refuse_to_start() {
-    let error = refusal(listed("lamps", &[0x61..=0x62], &["lamps_switch"], lights)).await;
+    let error = refusal(listed("lamps", &[0x61..=0x62], &["lamps_switch"], &lights)).await;
     assert!(
         error.contains("lights") && error.contains("lamps") && error.contains("frame kinds"),
         "{error}"
     );
-    let error = refusal(listed("lamps", &[0x70..=0x70], &["lights_switch"], lights)).await;
+    let error = refusal(listed("lamps", &[0x70..=0x70], &["lights_switch"], &lights)).await;
     assert!(
         error.contains("lights") && error.contains("lamps") && error.contains("lights_switch"),
         "{error}"
     );
     let error = refusal(LIGHTS_LISTED).await;
     assert!(error.contains("two areas are named lights"), "{error}");
-    let error = refusal(listed("lamps", &[0x00..=0x00], &[], lights)).await;
+    let error = refusal(listed("lamps", &[0x00..=0x00], &[], &lights)).await;
     assert!(
         error.contains("lamps") && error.contains("hello"),
         "{error}"
@@ -286,7 +286,7 @@ async fn areas_that_would_share_a_kind_a_name_or_a_command_refuse_to_start() {
         })
     }
     // Listed with one command, it has another.
-    let error = refusal(listed("lamps", &[0x70..=0x70], &["lamps_switch"], lamps)).await;
+    let error = refusal(listed("lamps", &[0x70..=0x70], &["lamps_switch"], &lamps)).await;
     assert!(
         error.contains("lamps") && error.contains("lamps_switch") && error.contains("lamps_dim"),
         "{error}"
@@ -335,8 +335,8 @@ fn reading_word(_: &Setup) -> anyhow::Result<Built> {
     })
 }
 
-const LIGHTS_OFFERING: Listing = listed("lights", LIGHTS, &["lights_switch"], offering_word);
-const LAMPS_READING: Listing = listed("lamps", &[], &["lamps_say"], reading_word);
+const LIGHTS_OFFERING: Listing = listed("lights", LIGHTS, &["lights_switch"], &offering_word);
+const LAMPS_READING: Listing = listed("lamps", &[], &["lamps_say"], &reading_word);
 
 struct Said {
     word: &'static str,
@@ -397,7 +397,7 @@ async fn areas_read_what_others_provide_in_any_order() {
     let error = match start(
         &[
             LIGHTS_OFFERING,
-            listed("lamps", &[], &["lamps_switch"], reading_early),
+            listed("lamps", &[], &["lamps_switch"], &reading_early),
         ],
         "",
     )
@@ -656,7 +656,7 @@ async fn typed_calls_share_mcp_authority_arguments_and_execution() {
     let node = start(
         &[
             LIGHTS_LISTED,
-            listed("vault", &[], &["vault_delete"], vault),
+            listed("vault", &[], &["vault_delete"], &vault),
         ],
         "",
     )
@@ -741,7 +741,7 @@ fn tool_names(answer: &str) -> Vec<String> {
 /// the command line still sees every command.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_area_is_an_mcp_server_and_the_cli_sees_them_all() {
-    let shades_listed = listed("shades", &[], &["shades_close"], shades);
+    let shades_listed = listed("shades", &[], &["shades_close"], &shades);
     let node = start(&[LIGHTS_LISTED, shades_listed], "").await.unwrap();
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
     let names = async |path: &str| {
@@ -850,7 +850,7 @@ fn clock(_: &Setup) -> anyhow::Result<Built> {
     Built::now(Clock)
 }
 
-const CLOCK_LISTED: Listing = listed("clock", &[], &["clock_read", "clock_reset"], clock);
+const CLOCK_LISTED: Listing = listed("clock", &[], &["clock_read", "clock_reset"], &clock);
 
 /// A set for a client that wants the clock and to reach the rest.
 const HOME: ToolSet = ToolSet {
@@ -1101,7 +1101,7 @@ async fn an_area_turned_off_is_no_mcp_server_and_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn config_show_answers_the_file_and_each_section() {
     let node = start(
-        &[listed("files", &[], &[], files), LIGHTS_LISTED],
+        &[listed("files", &[], &[], &files), LIGHTS_LISTED],
         "[files]\nroots = [\"/srv/notes\"]\n[lights]\nenabled = true\n",
     )
     .await
@@ -1365,7 +1365,7 @@ impl Area for Camera {
     }
 }
 
-const CAMERA_LISTED: Listing = listed("camera", &[], &["camera_snap"], |_| Built::now(Camera));
+const CAMERA_LISTED: Listing = listed("camera", &[], &["camera_snap"], &|_| Built::now(Camera));
 
 /// MCP gives a command's image as image content after the text, called
 /// directly or through `swarm_read`, and its structured result keeps it:

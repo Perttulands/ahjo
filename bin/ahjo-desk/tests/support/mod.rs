@@ -180,9 +180,6 @@ pub fn open<'a>(
     dir: &std::path::Path,
     cx: &'a mut TestAppContext,
 ) -> (Entity<DeskApp>, &'a mut VisualTestContext) {
-    // SAFETY: set before the app starts, and every test of this binary sets
-    // its own folder the same way before reading it.
-    unsafe { std::env::set_var("AHJO_DESK_CONFIG", dir.join("desk.json")) };
     cx.executor().allow_parking();
     cx.update(|cx| {
         cx.set_global(ahjo_app_kit::theme::Theme::default());

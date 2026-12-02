@@ -19,9 +19,10 @@ use crate::{Provided, Setup};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Builds an area from the node's setup, once, when the node starts. The
-/// binary lists it in the area's [`crate::Listing`]; an area whose config
-/// section says `enabled = false` is not built.
-pub type Build = fn(&Setup) -> anyhow::Result<Built>;
+/// binary lists it in the area's [`crate::Listing`] (`build: &build`); an
+/// area whose config section says `enabled = false` is not built. A test
+/// may list a closure that holds its fakes.
+pub type Build = &'static (dyn Fn(&Setup) -> anyhow::Result<Built> + Send + Sync);
 
 /// What a [`Build`] answers. Areas are built in two steps, so their order in
 /// the binary's list never matters: each is built and fills the interfaces it

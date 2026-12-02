@@ -77,7 +77,7 @@ async fn a_silent_client_is_let_go_and_an_answering_one_kept() {
         name: "holding",
         kinds: KINDS,
         commands: &[],
-        build: holding,
+        build: &holding,
     };
     let node = ahjo_node_kit::start(
         Options {

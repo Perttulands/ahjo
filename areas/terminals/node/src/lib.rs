@@ -73,7 +73,7 @@ pub const LISTING: Listing = Listing {
         "session_reply",
         "project_search",
     ],
-    build,
+    build: &build,
 };
 
 #[derive(Debug, Default, Deserialize)]

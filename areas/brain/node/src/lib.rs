@@ -22,7 +22,7 @@ pub const LISTING: Listing = Listing {
         "brain_list_collection",
         "brain_send",
     ],
-    build,
+    build: &build,
 };
 
 #[derive(Default, Deserialize)]

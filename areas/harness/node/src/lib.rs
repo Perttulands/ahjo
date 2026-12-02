@@ -55,7 +55,7 @@ pub const LISTING: Listing = Listing {
         "agent_record",
         "agent_delete",
     ],
-    build,
+    build: &build,
 };
 
 struct HarnessArea {

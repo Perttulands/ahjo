@@ -5,10 +5,11 @@ use ahjo_testkit::{node::Node, sessions};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-struct Scripted;
-/// A run folder the judge changes behind the attempts' backs, when a test
-/// sets one: someone else editing it while the run goes on.
-static INTRUDE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+struct Scripted {
+    /// A run folder the judge changes behind the attempts' backs, when a
+    /// test sets one: someone else editing it while the run goes on.
+    intrude: Option<std::path::PathBuf>,
+}
 impl Executor for Scripted {
     fn execute_step(
         &self,
@@ -24,7 +25,7 @@ impl Executor for Scripted {
             .as_ref()
             .is_some_and(|b| b.goal.contains("alwaysfail"));
         let mut result = LabExecutor.execute_step(request, sink)?;
-        if judge && let Some(folder) = INTRUDE.lock().unwrap().as_ref() {
+        if judge && let Some(folder) = &self.intrude {
             for n in 0..12 {
                 std::fs::write(
                     folder.join(format!("edited-{attempt}-{n:02}")),
@@ -50,10 +51,18 @@ impl Executor for Scripted {
     }
 }
 fn build(setup: &Setup) -> anyhow::Result<Built> {
-    ahjo_relays::build_with_executor(setup, Some(Box::new(Scripted)))
+    ahjo_relays::build_with_executor(setup, Some(Box::new(Scripted { intrude: None })))
 }
 const LAB: Listing = Listing {
-    build,
+    build: &build,
+    ..ahjo_relays::LISTING
+};
+/// The lab, its judge editing the node's folder behind the attempts.
+const INTRUDING: Listing = Listing {
+    build: &|setup| {
+        let intrude = Some(setup.dir.clone());
+        ahjo_relays::build_with_executor(setup, Some(Box::new(Scripted { intrude })))
+    },
     ..ahjo_relays::LISTING
 };
 fn relay(best: bool) -> String {
@@ -270,10 +279,9 @@ async fn show_puts_a_spent_limit_and_its_resume_command_first() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_folder_changed_under_an_attempt_blocks_with_its_resume_command() {
-    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, LAB], "")
+    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, INTRUDING], "")
         .await
         .unwrap();
-    *INTRUDE.lock().unwrap() = Some(node.dir().to_owned());
     let id = start(&node, relay(false)).await;
     let waiting = cli(&node, &["wait", &id, "--timeout", "10"]).await;
     assert_eq!(waiting["status"], "blocked", "{waiting}");

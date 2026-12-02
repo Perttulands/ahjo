@@ -118,7 +118,7 @@ mod tests {
             name,
             kinds,
             commands,
-            build: none,
+            build: &none,
         }
     }
 

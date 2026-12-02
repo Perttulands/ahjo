@@ -18,7 +18,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
     )
 }
 const WORK: Listing = Listing {
-    build,
+    build: &build,
     ..ahjo_issue::LISTING
 };
 

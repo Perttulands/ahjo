@@ -34,7 +34,7 @@ pub const LISTING: Listing = Listing {
         "issue_read_snapshot",
         "issue_search_snapshot",
     ],
-    build,
+    build: &build,
 };
 
 #[derive(Default, Deserialize)]

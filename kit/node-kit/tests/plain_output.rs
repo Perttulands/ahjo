@@ -52,7 +52,7 @@ const AREA: Listing = Listing {
     name: "fixtures",
     kinds: &[],
     commands: NAMES,
-    build,
+    build: &build,
 };
 
 #[tokio::test(flavor = "multi_thread")]

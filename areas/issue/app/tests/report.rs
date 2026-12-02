@@ -21,7 +21,7 @@ fn build_work(setup: &Setup) -> anyhow::Result<Built> {
     )
 }
 const WORK: Listing = Listing {
-    build: build_work,
+    build: &build_work,
     ..ahjo_issue::LISTING
 };
 use std::time::Duration;

@@ -65,7 +65,7 @@ pub const LISTING: Listing = Listing {
         "scheduled_send",
         "scheduled_delete",
     ],
-    build,
+    build: &build,
 };
 
 /// How long the timer waits for the sessions to be listed before firing

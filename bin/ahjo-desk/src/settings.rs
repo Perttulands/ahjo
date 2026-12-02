@@ -3,7 +3,7 @@
 //! is chosen with the kit's picker, as in Ahjo Swarm.
 
 use crate::app::{DeskApp, Reach};
-use crate::desk::{self, Order};
+use crate::desk::Order;
 use crate::tokens::{self, GAP, GAP_SMALL, META, PAD};
 use crate::views::{button, chip};
 use ahjo_app_kit::theme::{Direction, Theme, theme};
@@ -240,7 +240,7 @@ impl DeskApp {
                     .child(div().min_w_0().truncate().text_color(t.dim).child(state)),
             );
         }
-        let kept = desk::config_path()
+        let kept = (self.config.path())
             .map(|p| format!("Settings are kept in {}.", p.display()))
             .unwrap_or_default();
         section(

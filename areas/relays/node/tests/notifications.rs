@@ -4,21 +4,28 @@ use ahjo_testkit::sessions;
 use serde_json::Value;
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
-static LOG: Mutex<Option<Arc<ahjo_node_kit::events::Log>>> = Mutex::new(None);
-fn lab(setup: &Setup) -> anyhow::Result<Built> {
-    *LOG.lock().unwrap() = Some(setup.events.clone());
-    ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
-}
-const LAB: Listing = Listing {
-    build: lab,
-    ..ahjo_relays::LISTING
-};
-async fn start(root: &Path, config: &str) -> Running {
-    ahjo_node_kit::start(
+type Log = Arc<OnceLock<Arc<ahjo_node_kit::events::Log>>>;
+/// A node on `root`, and the event log its relays area writes to.
+async fn start(root: &Path, config: &str) -> (Running, Log) {
+    let log = Log::default();
+    let lab = Listing {
+        build: Box::leak(Box::new({
+            let log = log.clone();
+            move |setup: &Setup| -> anyhow::Result<Built> {
+                assert!(log.set(setup.events.clone()).is_ok());
+                ahjo_relays::build_with_executor(
+                    setup,
+                    Some(Box::new(ahjo_relay_engine::LabExecutor)),
+                )
+            }
+        })),
+        ..ahjo_relays::LISTING
+    };
+    let running = ahjo_node_kit::start(
         Options {
             dir: root.into(),
             config: Config::parse(config, root.into()).unwrap(),
@@ -26,10 +33,11 @@ async fn start(root: &Path, config: &str) -> Running {
             home: Some(root.join("home")),
             liveness: Default::default(),
         },
-        &[sessions::LISTING, ahjo_issue::LISTING, LAB],
+        &[sessions::LISTING, ahjo_issue::LISTING, lab],
     )
     .await
-    .unwrap()
+    .unwrap();
+    (running, log)
 }
 async fn cli(node: &Running, noun: &str, args: &[&str]) -> Value {
     let mut args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
@@ -68,7 +76,7 @@ async fn node_restart_does_not_resend_and_old_final_runs_are_ignored() {
         .replace("[[end]]", "[[gate]]\nid = \"gate_review\"\ntitle = \"Review\"\nkinds = [\"user\"]\ncriterion = \"Ready?\"\n\n[[end]]")
         .replace("to = \"end_done:in\"", "to = \"gate_review:in\"\n\n[[wire]]\nid = \"edge_pass\"\nfrom = \"gate_review:pass\"\nto = \"end_done:in\"\n\n[[end]]\nid = \"end_rejected\"\ntitle = \"Rejected\"\noutcome = \"rejected\"\n\n[[wire]]\nid = \"edge_fail\"\nfrom = \"gate_review:fail\"\nto = \"end_rejected:in\"");
     std::fs::write(folder.join("review.relay.toml"), review).unwrap();
-    let first = start(&root, "").await;
+    let (first, _) = start(&root, "").await;
     let old = cli(
         &first,
         "relay",
@@ -97,7 +105,7 @@ async fn node_restart_does_not_resend_and_old_final_runs_are_ignored() {
         ),
     );
     let config = format!("[relays]\nnotify_command = '{}'\n", command.display());
-    let second = start(&root, &config).await;
+    let (second, _) = start(&root, &config).await;
     let started = cli(
         &second,
         "relay",
@@ -128,11 +136,9 @@ async fn node_restart_does_not_resend_and_old_final_runs_are_ignored() {
     })
     .await;
     second.stop().await.unwrap();
-    let third = start(&root, &config).await;
+    let (third, log) = start(&root, &config).await;
     until(|| {
-        LOG.lock()
-            .unwrap()
-            .as_ref()
+        log.get()
             .unwrap()
             .listen()
             .0
@@ -142,6 +148,5 @@ async fn node_restart_does_not_resend_and_old_final_runs_are_ignored() {
     .await;
     third.stop().await.unwrap();
     assert_eq!(std::fs::read_to_string(&output).unwrap(), before);
-    *LOG.lock().unwrap() = None;
     std::fs::remove_dir_all(root).unwrap();
 }

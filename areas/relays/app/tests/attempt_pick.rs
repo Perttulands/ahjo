@@ -13,7 +13,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
     ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
 }
 const RELAYS: Listing = Listing {
-    build,
+    build: &build,
     ..ahjo_relays::LISTING
 };
 fn start() -> Served<()> {

@@ -18,7 +18,7 @@ const FILES: Listing = Listing {
     name: "files",
     kinds: &[],
     commands: &[],
-    build: files,
+    build: &files,
 };
 
 /// Whether the element named `selector` is drawn.

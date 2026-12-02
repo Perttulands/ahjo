@@ -141,10 +141,10 @@ pub fn config_path() -> Option<PathBuf> {
     ahjo_app_kit::settings::path().map(|p| p.with_file_name("desk.json"))
 }
 
-/// His unsent answers and marks, beside `desk.json`, so closing the window
-/// loses none of them.
-pub fn drafts_path() -> Option<PathBuf> {
-    config_path().map(|p| p.with_file_name("desk-drafts.json"))
+/// His unsent answers and marks, beside `desk.json` at `config`, so closing
+/// the window loses none of them.
+pub fn drafts_path(config: &std::path::Path) -> PathBuf {
+    config.with_file_name("desk-drafts.json")
 }
 
 /// A file of the Desk's own at `path` that could not be read or written.
@@ -177,10 +177,10 @@ pub fn write_drafts(path: &std::path::Path, text: &str) -> Result<(), Error> {
     std::fs::rename(&part, path).map_err(fail)
 }
 
-/// The whole app's size once zoomed here (`zoom::app`), beside `desk.json`:
-/// the Desk opens at Ahjo Swarm's until it has its own.
-pub fn size_path() -> Option<PathBuf> {
-    config_path().map(|p| p.with_file_name("desk-size.json"))
+/// The whole app's size once zoomed here (`zoom::app`), beside `desk.json`
+/// at `config`: the Desk opens at Ahjo Swarm's until it has its own.
+pub fn size_path(config: &std::path::Path) -> PathBuf {
+    config.with_file_name("desk-size.json")
 }
 
 #[derive(Default, Serialize, Deserialize)]

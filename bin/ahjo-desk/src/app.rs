@@ -399,7 +399,7 @@ impl DeskApp {
         })
         .detach();
         // What he had written and marked when the window last closed.
-        let (drafts, drafts_at, notice) = match desk::drafts_path() {
+        let (drafts, drafts_at, notice) = match config.path().map(desk::drafts_path) {
             Some(path) => match desk::read_drafts(&path) {
                 Ok(drafts) => (drafts, Some(path), notice),
                 Err(e) => (
@@ -1835,7 +1835,7 @@ impl DeskApp {
         };
         self.app_size = to;
         window.set_ui_scale(app::scale(to), cx);
-        match desk::size_path().map(|p| desk::write_size(&p, to)) {
+        match (self.config.path()).map(|p| desk::write_size(&desk::size_path(p), to)) {
             Some(Err(e)) => self.fail(format!("{} · not kept: {}", app::words(to), e.message), cx),
             _ => self.toast(app::words(to), cx),
         }

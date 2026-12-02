@@ -10,7 +10,7 @@ fn lab(setup: &Setup) -> anyhow::Result<Built> {
     ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
 }
 const RELAYS: Listing = Listing {
-    build: lab,
+    build: &lab,
     ..ahjo_relays::LISTING
 };
 struct Fixture {

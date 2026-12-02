@@ -88,7 +88,7 @@ pub fn run() {
                 |window, cx| {
                     // Its own size once zoomed here, else the one chosen in
                     // Ahjo Swarm.
-                    let own = desk::size_path().map(|p| desk::read_size(&p));
+                    let own = desk::config_path().map(|p| desk::read_size(&desk::size_path(&p)));
                     let scale = match &own {
                         Some(Ok(Some(size))) => ahjo_app_kit::zoom::app::scale(*size),
                         _ => ahjo_app_kit::theme::chosen_scale(),

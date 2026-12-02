@@ -204,7 +204,7 @@ pub const LISTING: AreaListing = AreaListing {
         "file_list_images",
         "file_read_image",
     ],
-    build,
+    build: &build,
 };
 
 #[derive(Default, Deserialize)]

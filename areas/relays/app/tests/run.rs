@@ -16,16 +16,34 @@ use gpui::{
     VisualTestContext, Window, point, px,
 };
 use serde_json::json;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-static FAIL_GATE_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static WATCHES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
-struct ObservedArea(Arc<dyn ahjo_node_kit::Area>);
-struct ObservedChannel(Box<dyn ahjo_node_kit::Channel>);
+/// What one test's relays area answers to: the node's fake sessions, the
+/// step it holds until the test releases it, the frames its channels saw,
+/// and whether reading a run fails.
+struct Lab {
+    sessions: OnceLock<Arc<FakeSessions>>,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+    watches: Mutex<Vec<Vec<u8>>>,
+    fail_gate_read: AtomicBool,
+}
+impl Lab {
+    fn new(release: mpsc::Receiver<()>) -> Arc<Lab> {
+        Arc::new(Lab {
+            sessions: OnceLock::new(),
+            release: Mutex::new(Some(release)),
+            watches: Mutex::default(),
+            fail_gate_read: AtomicBool::new(false),
+        })
+    }
+}
+struct ObservedArea(Arc<dyn ahjo_node_kit::Area>, Arc<Lab>);
+struct ObservedChannel(Box<dyn ahjo_node_kit::Channel>, Arc<Lab>);
 impl ahjo_node_kit::Channel for ObservedChannel {
     fn receive(&mut self, frame: Vec<u8>) -> ahjo_node_kit::BoxFuture<'_, ()> {
-        WATCHES.lock().unwrap().push(frame.clone());
+        self.1.watches.lock().unwrap().push(frame.clone());
         self.0.receive(frame)
     }
     fn next(&mut self) -> ahjo_node_kit::BoxFuture<'_, Option<Vec<u8>>> {
@@ -43,8 +61,9 @@ impl ahjo_node_kit::Area for ObservedArea {
             .map(|mut command| {
                 if command.name == "run_show" {
                     let original = command.call.clone();
+                    let lab = self.1.clone();
                     command.call = Arc::new(move |args| {
-                        if FAIL_GATE_READ.load(std::sync::atomic::Ordering::SeqCst) {
+                        if lab.fail_gate_read.load(Ordering::SeqCst) {
                             Box::pin(async {
                                 Err(ahjo_core::Error::new(
                                     "test_gate_read",
@@ -61,9 +80,9 @@ impl ahjo_node_kit::Area for ObservedArea {
             .collect()
     }
     fn channel(&self, client: ahjo_node_kit::Client) -> Option<Box<dyn ahjo_node_kit::Channel>> {
-        self.0
-            .channel(client)
-            .map(|channel| Box::new(ObservedChannel(channel)) as Box<dyn ahjo_node_kit::Channel>)
+        self.0.channel(client).map(|channel| {
+            Box::new(ObservedChannel(channel, self.1.clone())) as Box<dyn ahjo_node_kit::Channel>
+        })
     }
     fn stop(&self) -> ahjo_node_kit::BoxFuture<'_, ()> {
         self.0.stop()
@@ -83,15 +102,9 @@ fn other(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
     mount(host, window, cx, |_, _, _| Other)
 }
 
-static FAKE: Mutex<Option<Arc<FakeSessions>>> = Mutex::new(None);
-/// These tests share `FAKE`, `RELEASE`, `WATCHES` and `FAIL_GATE_READ`, so
-/// they take turns: under `cargo test` they run as threads of one process,
-/// and a second test would replace the first one's fakes and channel.
-/// (nextest gives each test its own process.)
-static TURN: Mutex<()> = Mutex::new(());
-static RELEASE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
 struct FakeSeatLab {
     runtime: tokio::runtime::Handle,
+    lab: Arc<Lab>,
 }
 impl Executor for FakeSeatLab {
     fn execute_step(
@@ -99,7 +112,7 @@ impl Executor for FakeSeatLab {
         execution: StepExecution,
         sink: ExecutionSink,
     ) -> Result<StepResult, ahjo_core::Error> {
-        let sessions = FAKE.lock().unwrap().clone().expect("fake Sessions");
+        let sessions = self.lab.sessions.get().expect("fake Sessions").clone();
         let id = sessions.add(&format!("seat-{}", execution.step.id));
         self.runtime
             .block_on(async {
@@ -110,37 +123,49 @@ impl Executor for FakeSeatLab {
                 Ok::<_, anyhow::Error>(())
             })
             .map_err(|e| ahjo_core::Error::new("test", e.to_string()))?;
-        let receiver = RELEASE.lock().unwrap().take().expect("release receiver");
+        let receiver = self
+            .lab
+            .release
+            .lock()
+            .unwrap()
+            .take()
+            .expect("release receiver");
         receiver
             .recv_timeout(Duration::from_secs(20))
             .expect("test releases step");
         LabExecutor.execute_step(execution, sink)
     }
 }
-fn build(setup: &Setup) -> anyhow::Result<Built> {
+fn build(setup: &Setup, lab: &Arc<Lab>) -> anyhow::Result<Built> {
     let built = ahjo_relays::build_with_executor(
         setup,
         Some(Box::new(FakeSeatLab {
             runtime: tokio::runtime::Handle::current(),
+            lab: lab.clone(),
         })),
     )?;
+    let lab = lab.clone();
     Ok(match built {
-        Built::Now(area) => Built::Now(Arc::new(ObservedArea(area))),
+        Built::Now(area) => Built::Now(Arc::new(ObservedArea(area, lab))),
         Built::Then(finish) => Built::Then(Box::new(move |provided| {
-            Ok(Arc::new(ObservedArea(finish(provided)?)))
+            Ok(Arc::new(ObservedArea(finish(provided)?, lab)))
         })),
     })
 }
-const RELAYS: Listing = Listing {
-    build,
-    ..ahjo_relays::LISTING
-};
-fn start(required_journey: bool) -> Served<std::path::PathBuf> {
+fn start(required_journey: bool, lab: &Arc<Lab>) -> Served<std::path::PathBuf> {
+    let lab = lab.clone();
     serve(move || async move {
-        let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, RELAYS], "")
+        let relays = Listing {
+            build: Box::leak(Box::new({
+                let lab = lab.clone();
+                move |setup: &Setup| build(setup, &lab)
+            })),
+            ..ahjo_relays::LISTING
+        };
+        let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, relays], "")
             .await
             .unwrap();
-        *FAKE.lock().unwrap() = Some(node.fake_sessions());
+        assert!(lab.sessions.set(node.fake_sessions()).is_ok());
         let dir = node.dir().join("relays/relays");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -165,7 +190,7 @@ fn start(required_journey: bool) -> Served<std::path::PathBuf> {
             std::fs::write(dir.join("required-journey.relay.toml"), journey).unwrap();
         }
         let node_dir = node.dir().to_owned();
-        Started::new(node, node_dir).then(|| *FAKE.lock().unwrap() = None)
+        Started::new(node, node_dir)
     })
 }
 fn click(cx: &mut VisualTestContext, selector: &str) {
@@ -183,10 +208,9 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
 fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     cx: &mut TestAppContext,
 ) {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (release, receiver) = mpsc::channel();
-    *RELEASE.lock().unwrap() = Some(receiver);
-    let running = start(false);
+    let lab = Lab::new(receiver);
+    let running = start(false, &lab);
     let settings = std::env::temp_dir()
         .join(format!("ahjo-relays-run-{}", std::process::id()))
         .join("app.json");
@@ -420,7 +444,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
         cx,
         "relay list channel off while run channel stays on",
         |_| {
-            let frames = WATCHES.lock().unwrap();
+            let frames = lab.watches.lock().unwrap();
             frames
                 .iter()
                 .any(|frame| frame.as_slice() == [ahjo_relays_contract::WATCH, 0])
@@ -430,7 +454,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
         },
     );
     assert!(
-        !WATCHES
+        !lab.watches
             .lock()
             .unwrap()
             .iter()
@@ -440,7 +464,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     cx.run_until_parked();
     cx.deactivate_window();
     assert!(!cx.update(|window, _| window.is_window_active()));
-    FAIL_GATE_READ.store(true, std::sync::atomic::Ordering::SeqCst);
+    lab.fail_gate_read.store(true, Ordering::SeqCst);
     release.send(()).unwrap();
     until(cx, "hidden relays count", |cx| {
         cx.debug_bounds("relays-count-1").is_some()
@@ -477,7 +501,7 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     });
     click(cx, "gate-reason");
     cx.simulate_input("Approved after review");
-    FAIL_GATE_READ.store(false, std::sync::atomic::Ordering::SeqCst);
+    lab.fail_gate_read.store(false, Ordering::SeqCst);
     click(cx, "gate-retry");
     until(cx, "gate request", |cx| {
         cx.debug_bounds("gate-request-loaded").is_some()
@@ -681,10 +705,9 @@ fn assert_missing_input_visible(
 
 #[gpui::test]
 fn missing_start_inputs_are_visible_and_the_draft_survives(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (release, receiver) = mpsc::channel();
-    *RELEASE.lock().unwrap() = Some(receiver);
-    let running = start(true);
+    let lab = Lab::new(receiver);
+    let running = start(true, &lab);
     let settings = running.value.join("app-settings.json");
     cx.executor().allow_parking();
     cx.update(|cx| {

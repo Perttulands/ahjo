@@ -11,14 +11,17 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use std::{
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-static OPENED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
+/// What the toy Files page was asked to open, in this test's app.
+#[derive(Clone, Default)]
+struct Asked(Arc<Mutex<Vec<Ask>>>);
+impl gpui::Global for Asked {}
 /// Answers as Files does: a beside ask opens the file in the window's
 /// panel, beside the page that asked.
-struct ToyFiles(Host);
+struct ToyFiles(Host, Asked);
 struct Opened;
 impl gpui::Render for Opened {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -47,11 +50,12 @@ impl Page for ToyFiles {
             self.0
                 .show_panel(ahjo_app_kit::panel::Panel::new("file", view), cx);
         }
-        OPENED.lock().unwrap().push(ask);
+        self.1.0.lock().unwrap().push(ask);
     }
 }
 fn toy_files(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
-    mount(host, window, cx, |host, _, _| ToyFiles(host))
+    let asked = cx.global::<Asked>().clone();
+    mount(host, window, cx, |host, _, _| ToyFiles(host, asked))
 }
 struct Scripted;
 impl Executor for Scripted {
@@ -90,7 +94,7 @@ fn build(setup: &Setup) -> anyhow::Result<Built> {
     ahjo_relays::build_with_executor(setup, Some(Box::new(Scripted)))
 }
 const RELAYS: Listing = Listing {
-    build,
+    build: &build,
     ..ahjo_relays::LISTING
 };
 fn relay() -> String {
@@ -174,7 +178,8 @@ fn reveal_control(cx: &mut VisualTestContext, selector: &str) {
 }
 #[gpui::test]
 fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
-    OPENED.lock().unwrap().clear();
+    let asked = Asked::default();
+    cx.update(|cx| cx.set_global(asked.clone()));
     let running = start();
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -257,12 +262,12 @@ fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
             .is_some()
     });
     click(cx, &file_selector);
-    until(cx, "file ask", |_| !OPENED.lock().unwrap().is_empty());
+    until(cx, "file ask", |_| !asked.0.lock().unwrap().is_empty());
     until(cx, "the file shown beside the run", |cx| {
         cx.debug_bounds("opened-file").is_some() && cx.debug_bounds("panel-right").is_some()
     });
     assert_eq!(
-        OPENED.lock().unwrap().last().unwrap(),
+        asked.0.lock().unwrap().last().unwrap(),
         &Ask::OpenPath {
             node: NodeId(running.id.clone()),
             path: file_path,
@@ -277,9 +282,9 @@ fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
         .unwrap();
     let brief_selector = format!("run-brief-{}", brief["dispatch_seq"].as_u64().unwrap());
     click(cx, &brief_selector);
-    until(cx, "brief ask", |_| OPENED.lock().unwrap().len() >= 2);
+    until(cx, "brief ask", |_| asked.0.lock().unwrap().len() >= 2);
     assert_eq!(
-        OPENED.lock().unwrap().last().unwrap(),
+        asked.0.lock().unwrap().last().unwrap(),
         &Ask::OpenPath {
             node: NodeId(running.id.clone()),
             path: brief["path"].as_str().unwrap().into(),

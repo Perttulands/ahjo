@@ -44,7 +44,7 @@ done
 /// The area with its waits shortened to what the stand-in needs: it
 /// writes at least every 0.2 s while it works, so a second's quiet is idle.
 const TERMINALS: Listing = Listing {
-    build,
+    build: &build,
     ..ahjo_terminals::LISTING
 };
 

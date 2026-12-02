@@ -22,7 +22,7 @@ pub const LISTING: Listing = Listing {
         ServiceRestart::NAME,
         ServiceRead::NAME,
     ],
-    build,
+    build: &build,
 };
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

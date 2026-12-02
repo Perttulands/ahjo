@@ -238,7 +238,7 @@ async fn read(socket: &mut Socket) -> tokio_tungstenite::tungstenite::Bytes {
 
 /// The area reading the host every second while someone looks.
 const QUICK: Listing = Listing {
-    build: |setup| {
+    build: &|setup| {
         let every = Duration::from_secs(1);
         let idle = ahjo_host::HostTimings::default().idle;
         ahjo_host::build_timed(setup, ahjo_host::HostTimings { every, idle })

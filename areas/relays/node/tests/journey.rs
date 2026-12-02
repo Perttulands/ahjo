@@ -8,14 +8,18 @@ use ahjo_testkit::{
     sessions::{self, FakeSessions},
 };
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 // The executor delivers each step to the testkit's fake Sessions, then uses
 // the deterministic lab answer. It runs no real terminal or model.
-static LOG: Mutex<Option<Arc<ahjo_node_kit::events::Log>>> = Mutex::new(None);
-static FAKE: Mutex<Option<Arc<FakeSessions>>> = Mutex::new(None);
+#[derive(Default)]
+struct Lab {
+    log: OnceLock<Arc<ahjo_node_kit::events::Log>>,
+    sessions: OnceLock<Arc<FakeSessions>>,
+}
 struct FakeSeatLab {
     runtime: tokio::runtime::Handle,
+    lab: Arc<Lab>,
 }
 impl Executor for FakeSeatLab {
     fn execute_step(
@@ -26,10 +30,7 @@ impl Executor for FakeSeatLab {
         if execution.step.title == "Break" {
             return Err(ahjo_core::Error::new("test_failure", "test block"));
         }
-        let sessions = FAKE
-            .lock()
-            .unwrap()
-            .clone()
+        let sessions = (self.lab.sessions.get().cloned())
             .ok_or_else(|| ahjo_core::Error::new("test", "fake Sessions unavailable"))?;
         let id = sessions.add(&format!("seat-{}", execution.step.id));
         self.runtime
@@ -54,19 +55,22 @@ impl Executor for FakeSeatLab {
         Ok(result)
     }
 }
-fn build(setup: &Setup) -> anyhow::Result<Built> {
-    *LOG.lock().unwrap() = Some(setup.events.clone());
-    ahjo_relays::build_with_executor(
-        setup,
-        Some(Box::new(FakeSeatLab {
-            runtime: tokio::runtime::Handle::current(),
+fn relays(lab: &Arc<Lab>) -> Listing {
+    let lab = lab.clone();
+    Listing {
+        build: Box::leak(Box::new(move |setup: &Setup| -> anyhow::Result<Built> {
+            assert!(lab.log.set(setup.events.clone()).is_ok());
+            ahjo_relays::build_with_executor(
+                setup,
+                Some(Box::new(FakeSeatLab {
+                    runtime: tokio::runtime::Handle::current(),
+                    lab: lab.clone(),
+                })),
+            )
         })),
-    )
+        ..ahjo_relays::LISTING
+    }
 }
-const RELAYS: Listing = Listing {
-    build,
-    ..ahjo_relays::LISTING
-};
 async fn cli(node: &Node, noun: &str, args: &[&str]) -> Value {
     let mut args: Vec<String> = args.iter().map(|s| (*s).into()).collect();
     args.extend(["--node".into(), format!("{}/", node.url()), "--json".into()]);
@@ -100,11 +104,15 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
         ),
     );
     let config = format!("[relays]\nnotify_command = '{}'\n", command.display());
-    let node = Node::start(&[sessions::LISTING, ahjo_issue::LISTING, RELAYS], &config)
-        .await
-        .unwrap();
+    let lab = Arc::new(Lab::default());
+    let node = Node::start(
+        &[sessions::LISTING, ahjo_issue::LISTING, relays(&lab)],
+        &config,
+    )
+    .await
+    .unwrap();
     let fake = node.fake_sessions();
-    *FAKE.lock().unwrap() = Some(fake.clone());
+    assert!(lab.sessions.set(fake.clone()).is_ok());
     cli(&node, "relay", &["create", "relay", "--title", "Relay"]).await;
     let started = edit(
         &node,
@@ -240,9 +248,8 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     assert_eq!(message["ask"], "Is this ready?");
     assert_eq!(std::fs::read_to_string(&output).unwrap().lines().count(), 1);
     assert!(
-        LOG.lock()
-            .unwrap()
-            .as_ref()
+        lab.log
+            .get()
             .unwrap()
             .listen()
             .0
@@ -417,9 +424,8 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     let block = cli(&node, "run", &["wait", broken_id, "--timeout", "10"]).await;
     assert_eq!(block["status"], "blocked");
     assert!(
-        LOG.lock()
-            .unwrap()
-            .as_ref()
+        lab.log
+            .get()
             .unwrap()
             .listen()
             .0
@@ -429,8 +435,6 @@ async fn cli_authors_two_steps_answers_gate_and_finishes_with_fake_sessions() {
     let delivered = fake.delivered();
     assert_eq!(delivered.len(), 3);
     assert!(delivered.iter().all(|d| d.enter));
-    *FAKE.lock().unwrap() = None;
     node.stop().await;
-    *LOG.lock().unwrap() = None;
     std::fs::remove_dir_all(scratch).unwrap();
 }

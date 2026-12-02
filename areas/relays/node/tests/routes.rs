@@ -169,7 +169,7 @@ fn lab(setup: &ahjo_node_kit::Setup) -> anyhow::Result<ahjo_node_kit::Built> {
     ahjo_relays::build_with_executor(setup, Some(Box::new(ahjo_relay_engine::LabExecutor)))
 }
 const LAB: Listing = Listing {
-    build: lab,
+    build: &lab,
     ..ahjo_relays::LISTING
 };
 

@@ -37,7 +37,7 @@ const FAKE: Listing = Listing {
     name: "host",
     kinds: &[wire::HOST..=wire::HOST_EVENT],
     commands: &["service_list", "service_read", "service_restart"],
-    build,
+    build: &build,
 };
 fn build(setup: &Setup) -> anyhow::Result<Built> {
     Built::now(FakeArea(
