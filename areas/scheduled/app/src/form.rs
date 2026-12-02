@@ -2,7 +2,7 @@
 //! interval and cron, the editor Every, Daily, Weekly and Cron; and the plain
 //! words a prompt is described in.
 
-use ahjo_scheduled_contract::commands::{ScheduledCreate, ScheduledEdit};
+use ahjo_scheduled_contract::commands::{ScheduledCopy, ScheduledCreate, ScheduledEdit};
 use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
 use jiff::Timestamp;
 
@@ -477,9 +477,10 @@ pub struct PromptForm {
     /// the form cannot say (a `duration`, a zone left to the node) is never
     /// rewritten.
     pub opened: Option<ScheduleForm>,
-    /// A duplicate of another prompt: nothing is saved until the form is,
-    /// and then it is a new prompt, paused.
-    pub copy: bool,
+    /// The prompt this form duplicates: nothing is saved until the form is,
+    /// and then it is that prompt's copy (`scheduled_copy`, paused, enabled
+    /// as it was) with the form's changes.
+    pub copy_of: Option<String>,
 }
 
 impl PromptForm {
@@ -492,17 +493,16 @@ impl PromptForm {
             targets,
             schedule: ScheduleForm::default(),
             opened: None,
-            copy: false,
+            copy_of: None,
         }
     }
 
-    /// A new prompt like `t`, named as its copy, saved paused.
+    /// A copy of `t`, named as its copy, saved paused.
     pub fn duplicate(node: &str, t: &ScheduledPrompt) -> PromptForm {
         PromptForm {
             id: None,
             name: format!("{} (copy)", t.name),
-            opened: None,
-            copy: true,
+            copy_of: Some(t.id.clone()),
             ..PromptForm::edit(node, t)
         }
     }
@@ -516,7 +516,7 @@ impl PromptForm {
             targets: t.targets.clone(),
             schedule: ScheduleForm::of(&t.schedule),
             opened: Some(ScheduleForm::of(&t.schedule)),
-            copy: false,
+            copy_of: None,
         }
     }
 
@@ -550,7 +550,8 @@ impl PromptForm {
     }
 
     /// The command that saves the form: an edit of the prompt it opened,
-    /// or a new prompt. The name defaults to the prompt's first line. An
+    /// a copy of the one it duplicates then an edit of the copy, or a new
+    /// prompt. The name defaults to the prompt's first line. An
     /// edit leaves what the form does not show (enabled, paused) as it is.
     pub fn save(&self) -> Save {
         let name = match self.name.trim() {
@@ -565,32 +566,42 @@ impl PromptForm {
                 .collect(),
             n => n.to_string(),
         };
-        let sessions = self.targets.iter().map(Target::label).collect();
+        let sessions: Vec<String> = self.targets.iter().map(Target::label).collect();
         let (every, cron, timezone) = match self.schedule_to_save() {
             None => (None, None, None),
             Some(s) if s.kind == "cron" => (None, Some(s.expression), Some(s.timezone)),
             Some(s) => (Some(s.every_minutes), None, Some(s.timezone)),
         };
         let by = Some(USER.to_string());
-        match &self.id {
-            Some(id) => Save::Edit(ScheduledEdit {
-                id: id.clone(),
-                name: Some(name),
-                prompt: Some(self.prompt.clone()),
-                sessions: Some(sessions),
-                every,
-                cron,
-                timezone,
-                by,
-            }),
-            None => Save::Create(ScheduledCreate {
+        let edit = |id: &str| ScheduledEdit {
+            id: id.into(),
+            name: Some(name.clone()),
+            prompt: Some(self.prompt.clone()),
+            sessions: Some(sessions.clone()),
+            every,
+            cron: cron.clone(),
+            timezone: timezone.clone(),
+            by: by.clone(),
+        };
+        match (&self.id, &self.copy_of) {
+            (Some(id), _) => Save::Edit(edit(id)),
+            // The copy's id is the node's to give: the page sets it.
+            (None, Some(from)) => Save::Copy(
+                ScheduledCopy {
+                    id: from.clone(),
+                    name: Some(name.clone()),
+                    by: by.clone(),
+                },
+                edit(""),
+            ),
+            (None, None) => Save::Create(ScheduledCreate {
                 name,
                 prompt: self.prompt.clone(),
                 sessions,
                 every,
                 cron,
                 timezone,
-                paused: self.copy.then_some(true),
+                paused: None,
                 by,
             }),
         }
@@ -602,6 +613,8 @@ impl PromptForm {
 pub enum Save {
     Create(ScheduledCreate),
     Edit(ScheduledEdit),
+    /// The copy, then the edit of it the form's changes make.
+    Copy(ScheduledCopy, ScheduledEdit),
 }
 
 #[cfg(test)]
@@ -750,23 +763,29 @@ mod tests {
         assert!(said.get("paused").is_none(), "{said}");
     }
 
-    /// A duplicate is a new prompt, named as the copy, paused, with the
-    /// original's whole schedule; nothing was saved before it.
+    /// A duplicate is the prompt's copy, which the node makes as the CLI
+    /// does (paused, enabled as it was), then the form's changes to it.
     #[test]
-    fn a_duplicate_saves_as_a_new_paused_prompt() {
+    fn a_duplicate_saves_as_the_prompts_copy() {
         let prompt: ScheduledPrompt = serde_json::from_str(
             r#"{"id":"tsk_1","name":"daily","prompt":"p","targets":[{"session_name":"ops"}],
             "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
             "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"#,
         )
         .unwrap();
-        let Save::Create(create) = PromptForm::duplicate("n", &prompt).save() else {
-            panic!("a duplicate saves as a new prompt")
+        let mut form = PromptForm::duplicate("n", &prompt);
+        form.prompt = "p, changed".into();
+        let Save::Copy(copy, edit) = form.save() else {
+            panic!("a duplicate saves as the prompt's copy")
         };
-        assert_eq!(create.name, "daily (copy)");
-        assert_eq!(create.paused, Some(true));
-        assert_eq!(create.every, Some(5));
-        assert_eq!(create.sessions, ["ops"]);
+        assert_eq!(
+            (copy.id.as_str(), copy.name.as_deref()),
+            ("tsk_1", Some("daily (copy)"))
+        );
+        assert_eq!(edit.prompt.as_deref(), Some("p, changed"));
+        assert_eq!(edit.sessions.as_deref(), Some(&["ops".to_string()][..]));
+        // The schedule is the copy's, as the node made it, unless changed.
+        assert_eq!(edit.every, None);
     }
 
     #[test]

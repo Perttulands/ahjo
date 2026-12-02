@@ -538,7 +538,7 @@ impl ScheduledPage {
         let (node, save) = (form.node.clone(), form.save());
         let notice = if form.id.is_some() {
             "Prompt updated."
-        } else if form.copy {
+        } else if form.copy_of.is_some() {
             "Prompt duplicated, paused."
         } else {
             "Prompt scheduled."
@@ -568,6 +568,21 @@ impl ScheduledPage {
         match save {
             Save::Create(create) => self.call(&node, create, done, cx),
             Save::Edit(edit) => self.call(&node, edit, done, cx),
+            Save::Copy(copy, mut edit) => {
+                let at = node.clone();
+                self.call(
+                    &node,
+                    copy,
+                    move |page, copied, cx| match copied {
+                        Ok(copied) => {
+                            edit.id = copied.scheduled_prompt.id;
+                            page.call(&at, edit, done, cx);
+                        }
+                        Err(e) => done(page, Err(e), cx),
+                    },
+                    cx,
+                )
+            }
         }
         cx.notify();
     }

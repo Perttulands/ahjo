@@ -342,10 +342,17 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         cx.debug_bounds("scheduled-banner-Prompt duplicated, paused.")
             .is_some()
     });
-    let cron = listed()
-        .into_iter()
-        .find(|t| t["name"] == "echo journey-42 (copy)")
-        .expect("copied cron prompt");
+    let prompts = listed();
+    let named = |name: &str| {
+        (prompts.iter())
+            .find(|t| t["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} listed"))
+    };
+    let cron = named("echo journey-42 (copy)");
+    // The copy is the node's scheduled_copy, as the CLI's: enabled as the
+    // prompt it copies is.
+    assert_eq!(cron["enabled"], named("echo journey-42")["enabled"]);
     assert_eq!(cron["schedule"]["type"], "cron");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert_eq!(cron["paused"], true, "a copy starts paused");

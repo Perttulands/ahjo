@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 
 use ahjo_scheduled_contract::{
-    SUBMIT_KEY_DISPATCHED, ScheduledPrompt, actor_from, normalize_targets, valid_actor,
+    SUBMIT_KEY_DISPATCHED, ScheduledPrompt, USER, actor_from, normalize_targets, valid_actor,
 };
 use serde_json::{Value, json};
 
@@ -105,7 +105,9 @@ impl Store {
             );
         }
         prompt.targets = normalize_targets(prompt.targets);
-        let migrated = agent_actors(&mut prompt) || migrated;
+        let migrated = upgrade_actors(&mut prompt)
+            .with_context(|| format!("upgrading scheduled prompt {}", path.display()))?
+            || migrated;
         // The prompt reads the same either way: a file that cannot be
         // rewritten now is said, and rewritten on a later read.
         if migrated && let Err(e) = self.write(&path, &prompt) {
@@ -175,11 +177,12 @@ pub fn move_old_folder(node_dir: &Path) -> Result<()> {
         .with_context(|| format!("moving {} to {}", old.display(), new.display()))
 }
 
-/// Who acted, as the commands name an actor now (ahjo-b5j): a bare name
+/// Who acted, as the commands name an actor now (ahjo-b5j): CHROTE's
+/// `user:<where>` and the older `human:<name>` are the user, and a bare name
 /// such as the node's own `ahjo` or a session's `claude-7` is that agent,
-/// `agent:<name>`. A name that makes no actor even so is left as written.
-/// Whether any was rewritten.
-fn agent_actors(prompt: &mut ScheduledPrompt) -> bool {
+/// `agent:<name>`. Whether any was rewritten; a name that makes no actor
+/// even so is an error naming it, as the prompt cannot say who acted.
+fn upgrade_actors(prompt: &mut ScheduledPrompt) -> Result<bool> {
     let mut rewrote = false;
     let actors = [&mut prompt.created_by, &mut prompt.updated_by]
         .into_iter()
@@ -188,13 +191,20 @@ fn agent_actors(prompt: &mut ScheduledPrompt) -> bool {
         if actor.is_empty() || valid_actor(actor) {
             continue;
         }
-        let agent = actor_from(actor);
-        if valid_actor(&agent) {
-            *actor = agent;
-            rewrote = true;
+        let now = if actor.starts_with("user:") || actor.starts_with("human:") {
+            USER.to_owned()
+        } else {
+            actor_from(actor)
+        };
+        if !valid_actor(&now) {
+            bail!(
+                "{actor:?} names no actor: the user, or an agent's name of letters, digits and ._@-"
+            );
         }
+        *actor = now;
+        rewrote = true;
     }
-    rewrote
+    Ok(rewrote)
 }
 
 /// Brings an older prompt file to the current spelling, so the wire types
@@ -408,7 +418,8 @@ mod tests {
             "audit":[{"at":"2026-06-27T14:00:00Z","actor":"ahjo","action":"created"},
                      {"at":"2026-06-27T14:01:00Z","actor":"agent:writer","action":"paused"},
                      {"at":"2026-06-27T14:02:00Z","actor":"claude-7","action":"resumed"},
-                     {"at":"2026-06-27T14:03:00Z","actor":"two words","action":"paused"}]}"#,
+                     {"at":"2026-06-27T14:03:00Z","actor":"user:dashboard","action":"paused"},
+                     {"at":"2026-06-27T14:04:00Z","actor":"human:perttu","action":"resumed"}]}"#,
         )
         .unwrap();
         let prompt = store.get("tsk_actors").unwrap().unwrap();
@@ -419,7 +430,13 @@ mod tests {
         let actors: Vec<_> = prompt.audit.iter().map(|a| a.actor.as_str()).collect();
         assert_eq!(
             actors,
-            ["agent:ahjo", "agent:writer", "agent:claude-7", "two words"]
+            [
+                "agent:ahjo",
+                "agent:writer",
+                "agent:claude-7",
+                "user",
+                "user"
+            ]
         );
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("\"ahjo\""), "{saved}");
@@ -430,6 +447,27 @@ mod tests {
             written,
             "rewritten once"
         );
+    }
+
+    /// An actor the upgrade cannot name is said, not kept as written: the
+    /// prompt is listed as unreadable, with the name.
+    #[test]
+    fn an_actor_that_names_nobody_is_an_upgrade_failure() {
+        let dir = ahjo_testkit::fresh_dir("scheduled-bad-actor");
+        let store = Store::new(dir.clone());
+        std::fs::write(
+            dir.join("tsk_bad.json"),
+            r#"{"id":"tsk_bad","name":"n","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"interval","every_minutes":5,"timezone":"UTC"},
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z",
+            "updated_at":"2026-06-27T14:00:00Z","created_by":"two words","updated_by":"user",
+            "audit":[]}"#,
+        )
+        .unwrap();
+        let (prompts, broken) = store.list_all().unwrap();
+        assert!(prompts.is_empty());
+        assert_eq!(broken.len(), 1);
+        assert!(format!("{:#}", broken[0].1).contains("\"two words\" names no actor"));
     }
 
     /// A rewrite only of how a file is spelled never stops the prompt: a
