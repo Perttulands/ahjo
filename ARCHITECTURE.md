@@ -726,7 +726,9 @@ the app all use that shape. Nothing returns a bare string.
 The command line reports how a command ended in its exit code:
 
 - 0: done.
-- 1: the command ran and failed.
+- 1: the command ran and failed, or its answer says that what it did does
+  not hold (an output field marked `x-ahjo-cli-ok` is false, as relay
+  apply's `valid`).
 - 2: the command line was wrong (`bad_arguments`).
 - 3: no node answers (`no_node`).
 

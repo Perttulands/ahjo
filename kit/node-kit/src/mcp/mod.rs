@@ -255,7 +255,7 @@ impl Set {
 /// what it does ([`Effect`]) as MCP's annotations; its output schema with
 /// `outputs`. An agent's client does not show a model the output schema,
 /// so it is only weight there; the command line finds the two fields it
-/// needs from it in `_meta` ([`TOML`], [`IMAGE`]).
+/// needs from it in `_meta` ([`TOML`], [`IMAGE`], [`OK`]).
 fn tool(command: &Command, outputs: bool) -> Value {
     let mut schema = (command.schema)();
     // An empty `required` says nothing.
@@ -297,6 +297,9 @@ fn tool(command: &Command, outputs: bool) -> Value {
     if let Some(field) = image_field(&command.output_schema) {
         meta.insert(IMAGE.into(), field.into());
     }
+    if let Some(field) = marked(&command.output_schema, "x-ahjo-cli-ok") {
+        meta.insert(OK.into(), field.into());
+    }
     if !meta.is_empty() {
         tool["_meta"] = meta.into();
     }
@@ -313,12 +316,22 @@ pub const TOML: &str = "ahjo/toml";
 /// The output field a tool's `_meta` names as its image ([`image_field`]).
 pub const IMAGE: &str = "ahjo/image";
 
+/// The output field a tool's `_meta` names as whether what it did holds
+/// (relay apply's `valid`): the command line prints the answer and exits 1
+/// when it is false.
+pub const OK: &str = "ahjo/ok";
+
 /// The output field marked `x-ahjo-cli-toml`: a TOML document.
 pub(crate) fn toml_field(output_schema: &Value) -> Option<&str> {
+    marked(output_schema, "x-ahjo-cli-toml")
+}
+
+/// The output field whose schema sets `mark` true.
+fn marked<'a>(output_schema: &'a Value, mark: &str) -> Option<&'a str> {
     output_schema["properties"]
         .as_object()?
         .iter()
-        .find_map(|(name, spec)| (spec["x-ahjo-cli-toml"] == true).then_some(name.as_str()))
+        .find_map(|(name, spec)| (spec[mark] == true).then_some(name.as_str()))
 }
 
 /// The output field a command answers as MCP image content: the one its

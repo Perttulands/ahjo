@@ -7,22 +7,25 @@ use std::path::PathBuf;
 const AREAS: &[Listing] = &[sessions::LISTING, ahjo_issue::LISTING, ahjo_relays::LISTING];
 
 async fn cli_relay(node: &Node, args: &[&str]) -> Vec<u8> {
+    let (exit, output) = cli_exit(node, args).await;
+    assert_eq!(exit, 0, "{args:?}");
+    output
+}
+
+/// `ahjo relay <args>` against `node`: its exit code and stdout.
+async fn cli_exit(node: &Node, args: &[&str]) -> (i32, Vec<u8>) {
     let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     args.extend(["--node".into(), format!("{}/", node.url())]);
     let mut output = Vec::new();
-    assert_eq!(
-        cli::run_with_files(
-            "relay",
-            &args,
-            &mut output,
-            ahjo_relays::DOCUMENT_FILE_ARGUMENTS
-        )
-        .await
-        .unwrap(),
-        0,
-        "{args:?}",
-    );
-    output
+    let exit = cli::run_with_files(
+        "relay",
+        &args,
+        &mut output,
+        ahjo_relays::DOCUMENT_FILE_ARGUMENTS,
+    )
+    .await
+    .unwrap();
+    (exit, output)
 }
 
 fn relay_path(node: &Node, slug: &str) -> PathBuf {
@@ -68,7 +71,7 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
     // The answer says it is valid, in words too.
     let said =
         String::from_utf8(cli_relay(&node, &["apply", file.to_str().unwrap()]).await).unwrap();
-    assert!(said.contains("valid: true"), "{said}");
+    assert!(said.contains("valid: yes"), "{said}");
     // A dry run's next is the real apply of the same file.
     let preview: Value = serde_json::from_slice(
         &cli_relay(
@@ -171,7 +174,8 @@ step = [
             .is_empty()
     );
     assert_eq!(preview["valid"], false);
-    assert_eq!(preview["next"], "ahjo relay apply <document>");
+    // Over MCP the apply is the same call: no placeholder to fill in.
+    assert_eq!(preview["next"], "ahjo relay apply");
     let path = relay_path(&node, "draft");
     assert!(!path.exists());
     assert!(!node.dir().join("relays/layout/draft.layout.toml").exists());
@@ -441,5 +445,48 @@ effort = "ultra"
         std::fs::read_to_string(relay_path(&node, "effort")).unwrap(),
         stored
     );
+    node.stop().await;
+}
+
+/// An apply answers valid as relay validate does: a relay with no errors
+/// that cannot run (an unwired Input card) is not valid, its next is its
+/// export, the text says no, and the command line exits 1 after saying it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apply_that_cannot_run_is_not_valid_and_exits_1() {
+    let node = Node::start(AREAS, "").await.unwrap();
+    let file = node.dir().join("unwired.toml");
+    std::fs::write(
+        &file,
+        "schema = 9\nslug = \"unwired\"\ntitle = \"Unwired\"\n[[input_card]]\ntitle = \"Start\"\n",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    // A dry run says so in words, and names the apply of the same file.
+    let (exit, said) = cli_exit(&node, &["apply", file, "--dry-run"]).await;
+    let said = String::from_utf8(said).unwrap();
+    assert_eq!(exit, 1, "{said}");
+    assert!(said.contains("valid: no"), "{said}");
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("next: ahjo relay apply ") && line.ends_with(file)),
+        "{said}"
+    );
+    let (exit, said) = cli_exit(&node, &["apply", file, "--json"]).await;
+    let applied: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(exit, 1, "{applied}");
+    assert_eq!(applied["validation"]["errors"], json!([]), "{applied}");
+    assert_eq!(applied["valid"], false);
+    let next = applied["next"].as_str().unwrap();
+    assert!(
+        next.starts_with("ahjo relay export ") && next.ends_with(" unwired"),
+        "{next}"
+    );
+    let validated = node
+        .call("relay_validate", json!({"relay":"unwired"}))
+        .await
+        .unwrap();
+    assert_eq!(validated["valid"], applied["valid"]);
+    // Saved all the same, as a draft.
+    assert!(relay_path(&node, "unwired").exists());
     node.stop().await;
 }

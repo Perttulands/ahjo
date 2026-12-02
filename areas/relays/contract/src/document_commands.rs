@@ -46,12 +46,16 @@ pub struct AppliedRelay {
     /// The slug named in the document.
     pub relay: String,
     pub rev: i64,
-    /// Whether the relay has no errors, so it can run as it is saved.
+    /// Whether the relay can run as it is saved (or would be): no errors
+    /// and nothing unwired that keeps it from running, as relay validate
+    /// says. The command line exits 1 when it is not.
+    #[schemars(extend("x-ahjo-cli-ok" = true))]
     pub valid: bool,
     pub assigned_ids: Vec<String>,
     pub changed: DocumentChanges,
     pub validation: Report,
-    /// After a dry run, the apply itself: `<document>` is the document
-    /// given, which the command line fills in with its file.
+    /// After a dry run, the apply itself, of the same document: over MCP
+    /// relay_apply without dry_run; the command line adds the file it read.
+    /// After an apply, the run command when valid, else the export.
     pub next: String,
 }

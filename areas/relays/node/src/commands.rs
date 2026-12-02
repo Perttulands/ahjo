@@ -688,22 +688,23 @@ fn apply_document(m: &Relays, input: ApplyRelay) -> Result<AppliedRelay, Error> 
         &Harnesses::from_host(),
     );
     let slug = shell_word(&applied.relay.slug);
+    // Valid as relay validate says it: no errors and nothing that keeps
+    // it from running, so valid and its run command go together.
+    let valid = validation.errors.is_empty()
+        && !(validation.warnings.iter())
+            .any(|finding| finding.code == wire::Code::RelayNotRunnable);
     let next = if input.dry_run {
-        format!("ahjo relay apply <{}>", DOCUMENT_FILE_ARGUMENTS[0].1)
-    } else if !validation.errors.is_empty()
-        || validation
-            .warnings
-            .iter()
-            .any(|finding| finding.code == wire::Code::RelayNotRunnable)
-    {
-        format!("ahjo relay export {slug}")
-    } else {
+        // The same document again, which the command line names.
+        "ahjo relay apply".to_owned()
+    } else if valid {
         run_command(&slug, &applied.relay)
+    } else {
+        format!("ahjo relay export {slug}")
     };
     Ok(AppliedRelay {
         relay: applied.relay.slug,
         rev: applied.relay.rev,
-        valid: validation.errors.is_empty(),
+        valid,
         assigned_ids: applied.assigned_ids,
         changed: applied.changed,
         validation,

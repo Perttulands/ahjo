@@ -168,8 +168,13 @@ pub async fn run_with_files(
         };
     }
     if let Some(next) = value.get_mut("next") {
-        name_files(next, &files);
+        name_files(next, &format!("ahjo {noun} {verb}"), &files);
     }
+    // A command whose answer says whether what it did holds fails when it
+    // does not, after saying what it did.
+    let held = tool["_meta"][crate::mcp::OK]
+        .as_str()
+        .is_none_or(|field| value[field] != Value::Bool(false));
     aim(&mut value, named.as_deref(), &tools);
     if json_out {
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
@@ -186,7 +191,7 @@ pub async fn run_with_files(
         }
         write!(out, "{}", render(&value))?;
     }
-    Ok(0)
+    Ok(if held { 0 } else { 1 })
 }
 
 /// Read CLI file arguments only after parsing has selected a node and ruled
@@ -223,25 +228,28 @@ fn read_file_arguments(
     Ok(files)
 }
 
-/// A suggested command's `<argument>` for a file argument, as the file
-/// it was given as here, so the suggestion runs as it reads.
-fn name_files(next: &mut Value, files: &[(String, String)]) {
+/// A suggested `next` that is this command itself, bare (a dry run's
+/// apply), with the files it was given here, so the suggestion runs as it
+/// reads. One read from standard input is given there again.
+fn name_files(next: &mut Value, own: &str, files: &[(String, String)]) {
     match next {
-        Value::String(text) => {
+        Value::String(text) if text == own => {
             for (key, path) in files {
-                let word = if !path.is_empty()
+                text.push(' ');
+                if path == "-" {
+                    text.push_str(&format!("- with the same {key} on standard input"));
+                } else if !path.is_empty()
                     && path
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"_-.:/".contains(&b))
                 {
-                    path.clone()
+                    text.push_str(path);
                 } else {
-                    format!("'{}'", path.replace('\'', "'\\''"))
-                };
-                *text = text.replace(&format!("<{key}>"), &word);
+                    text.push_str(&format!("'{}'", path.replace('\'', "'\\''")));
+                }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|v| name_files(v, files)),
+        Value::Array(items) => items.iter_mut().for_each(|v| name_files(v, own, files)),
         _ => {}
     }
 }
@@ -1125,6 +1133,9 @@ fn inline_list(value: &Value) -> Option<String> {
 fn scalar(value: &Value) -> String {
     match value {
         Value::String(s) => s.trim_end().to_owned(),
+        // As a person says it, and as a flag takes it.
+        Value::Bool(true) => "yes".to_owned(),
+        Value::Bool(false) => "no".to_owned(),
         _ => value.to_string(),
     }
 }
@@ -1253,6 +1264,25 @@ fn render_text(text: &str, indent: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_next_of_the_command_itself_names_the_files_it_was_given() {
+        let own = "ahjo relay apply";
+        let named = |path: &str| {
+            let mut next = json!(["ahjo relay apply", "ahjo relay run x"]);
+            name_files(&mut next, own, &[("document".into(), path.into())]);
+            next
+        };
+        assert_eq!(
+            named("a/b.toml"),
+            json!(["ahjo relay apply a/b.toml", "ahjo relay run x"])
+        );
+        assert_eq!(named("it's.toml")[0], r"ahjo relay apply 'it'\''s.toml'");
+        assert_eq!(
+            named("-")[0],
+            "ahjo relay apply - with the same document on standard input"
+        );
+    }
 
     #[test]
     fn a_short_list_of_plain_values_stays_on_one_line() {
@@ -1772,7 +1802,7 @@ mod tests {
                 "node: local\n",
                 "none: none\n",
                 "host:\n  cpu:\n    percent: 0\n  gpu:\n    reason: unavailable\n",
-                "scheduled_prompts:\n  name=check\n    targets:\n      name=agent\tpaused=false\n",
+                "scheduled_prompts:\n  name=check\n    targets:\n      name=agent\tpaused=no\n",
                 "  name=review\n    schedule:\n      every: 15\n",
             )
         );
@@ -1782,7 +1812,7 @@ mod tests {
     fn renders_mixed_arrays_multiline_text_and_empty_values() {
         assert_eq!(
             render(&json!(["one", null, ["two", 0], {"text": "first\nsecond", "off": false}])),
-            "- one\n-\n  - two\n  - 0\noff=false\n  text:\n  first\n  second\n"
+            "- one\n-\n  - two\n  - 0\noff=no\n  text:\n  first\n  second\n"
         );
         assert_eq!(
             render(&json!({"warning": null, "empty": [null, {}], "blank": "  "})),
