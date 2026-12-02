@@ -18,6 +18,7 @@ use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::{self, Popup, Spot};
 use ahjo_app_kit::settings::KnownNode;
+use ahjo_app_kit::widgets::cursor;
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::widgets::inline_edit::{InlineEdit, InlineEditEvent};
 use ahjo_app_kit::{Answers, Ask, Page, Setting};
@@ -389,6 +390,9 @@ pub struct Terminals {
     /// The rail's rows as last drawn, in order: what a Shift+click range
     /// and Kill N count from.
     pub rail_shown: Vec<Key>,
+    /// The row Up and Down chose while the rail's filter holds words;
+    /// none chosen means its first row. Enter peeks at it.
+    pub rail_at: Option<Key>,
     /// The rail takes focus on a pick, to hold Delete and Escape.
     pub rail_focus: FocusHandle,
     /// Mouse changes asked of nodes, by node and request: the device's name.
@@ -542,6 +546,7 @@ impl Terminals {
             kills: Default::default(),
             pick: Default::default(),
             rail_shown: vec![],
+            rail_at: None,
             rail_focus: cx.focus_handle(),
             mice: HashMap::new(),
             renames: HashMap::new(),
@@ -580,14 +585,19 @@ impl Terminals {
             &self.rail_search.clone(),
             window,
             |s, _, ev, window, cx| match ev {
-                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Changed => {
+                    s.rail_at = None;
+                    cx.notify();
+                }
+                FieldEvent::Up | FieldEvent::Down => {
+                    let step = cursor::Step::By(if matches!(ev, FieldEvent::Up) { -1 } else { 1 });
+                    let at = s.rail_chosen();
+                    s.rail_at = cursor::step(&s.rail_shown, at.as_ref(), step);
+                    cx.notify();
+                }
                 FieldEvent::Submit => {
-                    // Enter on a search peeks at the first session found.
-                    let q = s.rail_search.read(cx).text.clone();
-                    if let Some(k) = sessions::search(&s.fleet.all, &q)
-                        .first()
-                        .map(|x| Key::of(x))
-                    {
+                    // Enter on a search peeks at the row it chose, as drawn.
+                    if let Some(k) = s.rail_chosen() {
                         // The words found the session; the list comes back
                         // whole for the next look.
                         s.clear_rail_search(cx);
@@ -1874,6 +1884,15 @@ impl Terminals {
     }
 
     /// Empties the rail's filter, so the whole list shows again.
+    /// The rail's row Enter in its filter takes: the one Up and Down chose,
+    /// else the first drawn; none while the filter is empty.
+    pub fn rail_chosen(&self) -> Option<Key> {
+        self.rail_at
+            .clone()
+            .filter(|k| self.rail_shown.contains(k))
+            .or_else(|| self.rail_shown.first().cloned())
+    }
+
     pub fn clear_rail_search(&mut self, cx: &mut Context<Self>) {
         self.rail_search.update(cx, |f, cx| f.set("", false, cx));
     }

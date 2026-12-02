@@ -182,6 +182,15 @@ impl Terminals {
             }
             list = list.child(block.when(!d.live, |b| b.opacity(crate::theme::fade::DIMMED)));
         }
+        // A row chosen that is no longer drawn: the first is chosen again.
+        if self
+            .rail_at
+            .as_ref()
+            .is_some_and(|k| !self.rail_shown.contains(k))
+        {
+            self.rail_at = None;
+            cx.notify();
+        }
         if shown == 0 && here.is_some_and(|c| c.known) {
             list = list.child(quiet(if query.trim().is_empty() {
                 "No sessions. New starts one.".to_string()
@@ -402,6 +411,12 @@ impl Terminals {
         let shown = self.settings.workspace.bound(&key);
         let in_focused = self.in_focused(&key);
         let picked = self.pick.has(&key.text());
+        // While the filter holds words, the row Enter would peek at.
+        let chosen = !self.rail_search.read(cx).text.is_empty()
+            && self
+                .rail_at
+                .as_ref()
+                .map_or(self.rail_shown.first() == Some(&key), |k| *k == key);
         let (asks, mark) = self.row_marks(s);
         let activity = if live {
             sessions::activity(s, super::page::now_ms())
@@ -437,6 +452,7 @@ impl Terminals {
                 d.bg(t.raised).font_weight(FontWeight::SEMIBOLD)
             })
             .when(picked, |d| d.bg(t.accent_light()))
+            .when(chosen, |d| d.bg(t.accent_soft()))
             .hover(|d| d.bg(t.accent_soft()))
             // The news dot keeps its room on every row, so the names stand
             // in one column; what a session runs is said on the right.

@@ -5050,3 +5050,48 @@ fn a_window_head_starts_splits_maximizes_and_closes(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
+
+/// Words in the rail's filter: Enter peeks at the row drawn first, and Up
+/// and Down choose another row for it, shown on its fill.
+#[gpui::test]
+fn enter_in_the_rail_filter_peeks_at_the_row_its_arrows_chose(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-rail-filter") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "rail-filter", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let peeked = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| p.peek.as_ref().map(|k| k.key.name.clone()))
+    };
+    let filter = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            page.update(cx, |p, cx| {
+                ahjo_app_kit::widgets::field::focus(&p.rail_search, window, cx)
+            })
+        });
+        cx.simulate_input("a");
+        until(cx, "both rows found", |cx| {
+            page.read_with(cx, |p, _| p.rail_shown.len() == 2)
+        });
+    };
+    filter(cx);
+    let first = page.read_with(cx, |p, _| p.rail_shown[0].name.clone());
+    cx.simulate_keystrokes("enter");
+    until(cx, "the first row peeked", |cx| {
+        peeked(cx) == Some(first.clone())
+    });
+    cx.simulate_keystrokes("shift-escape");
+    until(cx, "the peek gone", |cx| peeked(cx).is_none());
+
+    filter(cx);
+    let second = page.read_with(cx, |p, _| p.rail_shown[1].name.clone());
+    cx.simulate_keystrokes("down");
+    until(cx, "the second row chosen", |cx| {
+        page.read_with(cx, |p, _| p.rail_chosen().map(|k| k.name)) == Some(second.clone())
+    });
+    cx.simulate_keystrokes("enter");
+    until(cx, "the chosen row peeked", |cx| {
+        peeked(cx) == Some(second.clone())
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
