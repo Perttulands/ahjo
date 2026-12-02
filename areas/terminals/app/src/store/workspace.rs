@@ -121,6 +121,14 @@ pub struct Tab {
     pub count: usize,
     /// How the shown windows share the tab: its leaves are `0..count`.
     pub layout: Split,
+    /// The window that had the keyboard when the tab was left, so coming
+    /// back types where the user was, not into the first window.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub focus: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A tab as stored: today's, or one from before the layout tree, whose
@@ -138,6 +146,8 @@ struct StoredTab {
     layout: Option<Split>,
     #[serde(default)]
     sizes: Option<OldSizes>,
+    #[serde(default)]
+    focus: usize,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +178,7 @@ impl From<StoredTab> for Tab {
             windows: s.windows,
             count,
             layout,
+            focus: s.focus,
         };
         mend(&mut t);
         t
@@ -192,6 +203,7 @@ impl Tab {
             windows: windows(),
             count: 1,
             layout: Split::Window(0),
+            focus: 0,
         }
     }
 
@@ -347,8 +359,7 @@ impl Workspace {
             return false;
         }
         self.count += 1;
-        self.active = self.count - 1;
-        self.focus = 0;
+        self.leave_tab(self.count - 1);
         true
     }
 
@@ -358,11 +369,15 @@ impl Workspace {
         if self.count <= 1 || index >= self.count {
             return false;
         }
+        let leaving = index == self.active;
         let tab = self.tabs.remove(index);
         self.tabs.insert(self.count - 1, tab);
         self.count -= 1;
         if self.active > index || self.active >= self.count {
             self.active = self.active.saturating_sub(1);
+        }
+        if leaving {
+            self.focus = self.tab().focus;
         }
         self.focus = self.focus.min(self.windows().len() - 1);
         true
@@ -372,9 +387,16 @@ impl Workspace {
         if index >= self.count || index == self.active {
             return false;
         }
-        self.active = index;
-        self.focus = 0;
+        self.leave_tab(index);
         true
+    }
+
+    /// Makes tab `index` active: the tab left keeps its focused window,
+    /// and the one shown gets its own back.
+    fn leave_tab(&mut self, index: usize) {
+        self.tabs[self.active].focus = self.focus;
+        self.active = index;
+        self.focus = self.tab().focus.min(self.tab().count - 1);
     }
 
     /// Shows one more window: the next hidden one, with what it held, in
@@ -954,6 +976,32 @@ mod tests {
         ws.set_windows(0, 99);
         assert_eq!(ws.windows().len(), MAX_WINDOWS);
         assert!(ws.tab().layout.holds_exactly(MAX_WINDOWS));
+    }
+
+    /// Coming back to a tab types where the user was: switching to tab 2
+    /// and back once sent the keys to tab 1's first window.
+    #[test]
+    fn each_tab_keeps_its_focused_window() {
+        let mut ws = Workspace::default();
+        ws.add_window();
+        ws.bind(0, key("a"), None);
+        ws.bind(1, key("b"), None);
+        ws.focus = 1;
+        assert!(ws.add_tab());
+        assert_eq!(ws.focus, 0, "a new tab starts at its first window");
+        ws.add_window();
+        ws.focus = 1;
+        assert!(ws.show_tab(0));
+        assert_eq!(ws.focus, 1);
+        assert!(ws.show_tab(1));
+        assert_eq!(ws.focus, 1);
+        assert!(ws.close_tab(1));
+        assert_eq!(
+            ws.focus, 1,
+            "closing the tab shown goes back to where tab 1 was"
+        );
+        let back = Workspace::parse(serde_json::to_value(&ws).unwrap()).unwrap();
+        assert_eq!(back.tabs[0].focus, ws.tabs[0].focus);
     }
 
     #[test]

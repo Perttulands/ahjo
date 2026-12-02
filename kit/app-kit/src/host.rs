@@ -695,11 +695,7 @@ impl Host {
     pub fn side_room(&self, cx: &App) -> f32 {
         let page = self.page;
         self.read(cx, |h| {
-            let side = if h.settings.side_open {
-                crate::theme::size::SIDE
-            } else {
-                crate::theme::size::SIDE_SHUT
-            };
+            let side = h.side_room();
             let panel = if h.panel.open && h.panel_on(page).is_some() {
                 h.settings.panel_width
             } else {

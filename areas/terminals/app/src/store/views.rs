@@ -62,6 +62,7 @@ impl Workspace {
             windows,
             count: t.count,
             layout: t.layout.clone(),
+            focus: 0,
         };
         self.views.retain(|v| v.key != key);
         self.views.push(View {

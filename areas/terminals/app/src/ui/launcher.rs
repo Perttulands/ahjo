@@ -17,7 +17,9 @@ use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::pane;
 use ahjo_core::NodeId;
 use ahjo_terminals_contract::{Launch, commands::SessionListLaunchFlags};
-use gpui::{Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, ScrollHandle, WeakEntity, Window, div, prelude::*, px,
+};
 
 /// The launcher in the Send drawer, after the windows': its session is
 /// pasted into rather than put in a window.
@@ -137,6 +139,16 @@ impl Launcher {
             fields_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
         }
+    }
+
+    /// Whether one of its fields, or the launcher itself, has the keyboard,
+    /// drawn or not: a launcher whose window closed can still hold it.
+    pub fn holds_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        let folder = self.folder.read(cx).field.clone();
+        self.focus.is_focused(window)
+            || [&folder, &self.flags, &self.name, &self.search, &self.draft]
+                .iter()
+                .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {

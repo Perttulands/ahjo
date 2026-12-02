@@ -2100,7 +2100,13 @@ impl Render for Terminals {
             .get(w)
             .filter(|_| self.settings.workspace.shown(w).is_none())
             .cloned();
-        let nowhere = window.focused(cx).is_none();
+        // A launcher not on screen (its window closed, or no longer empty)
+        // holding the keyboard would swallow every key: it counts as none.
+        let stray =
+            self.launchers.iter().enumerate().any(|(j, l)| {
+                !(j == w && launcher.is_some()) && l.read(cx).holds_keyboard(window, cx)
+            });
+        let nowhere = stray || window.focused(cx).is_none();
         if self.shown && !self.host.has_open(cx) {
             match launcher {
                 Some(l) if nowhere || self.term_focus.is_focused(window) => {

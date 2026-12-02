@@ -622,6 +622,25 @@ impl Hub {
         cx.notify();
     }
 
+    /// The side panel's width as dragged; `keep` writes it for the next run.
+    pub fn set_side_width(&mut self, width: f32, keep: bool, cx: &mut Context<Self>) {
+        self.settings.side_width = crate::settings::side_width(width);
+        if keep {
+            self.save(cx);
+        }
+        cx.notify();
+    }
+
+    /// The width the side panel takes from the window: as dragged while
+    /// open, the narrow edge while put away.
+    pub fn side_room(&self) -> f32 {
+        if self.settings.side_open {
+            self.settings.side_width
+        } else {
+            crate::theme::size::SIDE_SHUT
+        }
+    }
+
     /// The page the window shows.
     pub fn shown(&self) -> Option<&'static str> {
         self.shown

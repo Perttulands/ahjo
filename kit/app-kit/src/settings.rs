@@ -37,6 +37,8 @@ pub struct Settings {
     /// The side panel (the sessions, on every page) is open; put
     /// away it is a narrow edge.
     pub side_open: bool,
+    /// The side panel's width while open, as last dragged.
+    pub side_width: f32,
     /// The edge of the window the panel stands at: `right` or `left`.
     pub panel_edge: String,
     /// The panel's width, as last dragged.
@@ -100,6 +102,7 @@ impl Default for Settings {
             theme: crate::theme::Direction::default().key().into(),
             size: crate::zoom::app::DEFAULT,
             side_open: true,
+            side_width: crate::theme::size::SIDE,
             panel_edge: "right".into(),
             panel_width: crate::theme::size::PANEL,
             nodes: Default::default(),
@@ -115,6 +118,15 @@ pub fn panel_width(width: f32) -> f32 {
         return size::PANEL;
     }
     width.clamp(size::PANEL_MIN, size::PANEL_MAX)
+}
+
+/// A side panel width as kept: between the least and the most it takes.
+pub fn side_width(width: f32) -> f32 {
+    use crate::theme::size;
+    if !width.is_finite() {
+        return size::SIDE;
+    }
+    width.clamp(size::SIDE_MIN, size::SIDE_MAX)
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -151,6 +163,7 @@ impl Settings {
         if settings.panel_width == OLD_PANEL {
             settings.panel_width = crate::theme::size::PANEL;
         }
+        settings.side_width = side_width(settings.side_width);
         Some(settings)
     }
 

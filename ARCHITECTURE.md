@@ -400,7 +400,8 @@ the real list.
   is on every page.
   - Each page may lend the column one side section (`Host::lend_side`).
   - The user can shrink the column to a narrow edge and open it again
-    (`Host::set_side_open`). The app keeps this in `app.json`.
+    (`Host::set_side_open`), and drag its inner edge to size it. The app
+    keeps both in `app.json`.
   - Sessions lends its rail, on every page. On the Sessions page, the column is
     the rail the page always had. On other pages, the column makes the page
     narrower. At its foot the rail shows each harness's quota, read with the
@@ -451,9 +452,9 @@ the real list.
   app keeps the panel's width, dragged at its inner edge, in `app.json`. It does
   not keep whether the panel is open.
 
-  Every edge the user drags to size something (the panel, Issues' list) is
-  `kit::grip`. A grip has one hit width. The window catches the release, not a
-  cover laid over it. A double click puts back the first width. The panel's
+  Every edge the user drags to size something (the side column, the panel,
+  Issues' list) is `kit::grip`. A grip has one hit width. The window catches
+  the release, not a cover laid over it. A double click puts back the first width. The panel's
   column (head, Back, ×, grip, slide) is `panel::EdgeColumn`. Desk's list of
   asks uses it too.
 

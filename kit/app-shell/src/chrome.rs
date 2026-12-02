@@ -355,7 +355,12 @@ impl Shell {
     /// height; put away, a narrow edge that brings it back. A page whose
     /// area is off lends nothing here, and a section lent for the other
     /// pages gives way on its own.
-    fn render_side(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_side(
+        &self,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let off = hub.areas_off();
         let sections: Vec<gpui::AnyView> = self
@@ -402,7 +407,33 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        let mut column = column.w(px(size::SIDE));
+        let width = hub.settings.side_width;
+        // A window too narrow for the width kept still leaves the page its
+        // least; the kept width stays for a wider window.
+        let room = window.viewport_size().width / px(1.);
+        let most = size::SIDE_MAX
+            .min(room - size::PANEL_PAGE_MIN)
+            .max(size::SIDE_MIN);
+        let width = width.min(most);
+        let hub = self.hub.clone();
+        let grip = kit::grip(
+            t,
+            "side-grip",
+            kit::GripEdge::Right,
+            width,
+            (size::SIDE_MIN, most),
+            window,
+            cx,
+            move |width, phase, _, cx| {
+                let (width, keep) = match phase {
+                    kit::Phase::Moving => (width, false),
+                    kit::Phase::Kept => (width, true),
+                    kit::Phase::Reset => (size::SIDE, true),
+                };
+                hub.update(cx, |h, cx| h.set_side_width(width, keep, cx));
+            },
+        );
+        let mut column = column.w(px(width)).relative().child(grip);
         // Each section starts from what it holds: room left over is shared,
         // and when both overflow the longer keeps the larger share, never
         // less than a few rows.
@@ -453,11 +484,7 @@ impl Shell {
         let top = top?;
         let share = share?;
         let room = window.viewport_size().width / px(1.);
-        let side = if hub.settings.side_open {
-            size::SIDE
-        } else {
-            size::SIDE_SHUT
-        };
+        let side = hub.side_room();
         let most = size::PANEL_MAX.min(room - side - size::PANEL_PAGE_MIN);
         // A window too narrow for the width kept still leaves the page its
         // least: the panel gives way, the kept width stays for a wider window.
@@ -498,7 +525,7 @@ impl Render for Shell {
         self.view_changed(cx);
         self.veils.note(self.shown, &t);
         let page = self.render_page(window, cx);
-        let side = self.render_side(&t, cx);
+        let side = self.render_side(&t, window, cx);
         let left = self.render_panel(Edge::Left, &t, window, cx);
         let right = self.render_panel(Edge::Right, &t, window, cx);
         let frame = self.hub.read(cx).frame.clone();

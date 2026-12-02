@@ -64,6 +64,9 @@ pub mod size {
     /// edge it leaves when put away.
     pub const SIDE: f32 = 260.;
     pub const SIDE_SHUT: f32 = 36.;
+    /// The least and most the side panel is dragged to.
+    pub const SIDE_MIN: f32 = 180.;
+    pub const SIDE_MAX: f32 = 640.;
     /// A page's panel (Files, which reads a file in it as well as its
     /// folders): as it first opens, and the least and most it is dragged to.
     pub const PANEL: f32 = 480.;
