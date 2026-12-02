@@ -418,7 +418,11 @@ the real list.
   - Each page may lend the column one side section (`Host::lend_side`).
   - The user can shrink the column to a narrow edge and open it again
     (`Host::set_side_open`), and drag its inner edge to size it. The app
-    keeps both in `app.json`.
+    keeps both in `app.json`. A press on the narrow edge opens it, and a
+    section draws its narrow form there (`Host::side_open` says which): the
+    Sessions rail shows each session as a square of its name's first
+    letters, with what it asks or reported at its corner, a click on it
+    acting as on its row and leaving the column shut.
   - Sessions lends its rail, on every page. On the Sessions page, the column is
     the rail the page always had. On other pages, the column makes the page
     narrower. At its foot the rail shows each harness's quota, read with the
@@ -453,17 +457,16 @@ the real list.
   open in the panel on the Files page, which already shows the same thing. A
   relay's card stands in the panel only on Relays.
 
-  Four things put the panel away: its ×, Escape while the panel has the
-  keyboard, Ctrl+B, and the content's own chord. Each works only when the
-  content allows it (`PanelView::may_close`). For example, content with
-  unsaved edits asks first. Ctrl+B brings the panel back.
+  Three things put the panel away: its ×, Escape while the panel has the
+  keyboard, and the content's own chord. Each works only when the content
+  allows it (`PanelView::may_close`). For example, content with unsaved edits
+  asks first. The content's own chord brings it back.
 
   The panel never holds on to the keyboard. A click outside the panel takes
   the keyboard away and leaves the panel open. When the panel closes while it
-  has the keyboard, the keyboard goes to the page. The shell gets Ctrl+B only
-  when whatever has the keyboard does not take it. A terminal always takes
-  Ctrl+B, for tmux's prefix, a harness's background key and readline. So from
-  a terminal, the user uses each content's own chord.
+  has the keyboard, the keyboard goes to the page. Ctrl+B is no key of the
+  Swarm app's: terminals need it, for tmux's prefix, a harness's background
+  key and readline.
 
   While a page's content shows in the panel, that page's channels stay on. The
   app keeps the panel's width, dragged at its inner edge, in `app.json`. It does
@@ -612,7 +615,7 @@ means `widgets::pane`.
 | --- | --- | --- |
 | Popup | anything small opened over the page, beside what was clicked: `Host::popup(Popup::beside(spot, view))`, with its `Outside`, `focus` and `may_close` | `popup`, `Host::popup` |
 | Form in a popup | a small form whose fields scroll and whose actions stay in view. A page draws it with `popup::drawn` | `popup::form` |
-| Menu | a list of acts, with keys, rules, submenus and refused rows (`MenuRow`) | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
+| Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row on hover or Right, Left or Escape stepping back out (`MenuRow`) | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
 | Confirm | a dangerous act asked about before it runs: one armed row beside the button | `Host::confirm` |
 | Layer | a surface across the page or window (Overview, Peek). Set `keeps_escape` when Escape belongs to its content. Its shape says how it stands: it covers its room and draws its own head (`Shape::Cover`, the default); or it is a card the shell draws at the top or middle of the room (`Layer::card`, `middle`, `closes_outside`); or it is an edit in place, such as a rename (`Layer::in_place`). `takes_drops` accepts files dropped anywhere in its room. A card that grows with its content asks `frame::card_tallest` how tall it may grow | `Host::layer`, `frame::Layer`, `frame::Shape` |
 | Close control | the small × that every surface that opens shows, with the tip "Close" (ADR 0002). The shell draws it on popups, on layers, on the panel and on the status line. On a layer it sits at a card's top right, or at the top right of a covering layer's room. An edit in place has none. What opens in place in a page (Brain's reading sheet, a find bar, Desk's pen) puts it at its own head, wired to close itself. A toast fades and takes no action, so it has none. A × that removes something without closing a surface is `kit::cross`, with its own tip | `kit::close`, `kit::cross` |

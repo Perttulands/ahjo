@@ -403,8 +403,7 @@ impl Page for FilesPage {
             })
             .alt("o", Some(false))
             .everywhere(),
-            // VS Code's Explorer key; Ctrl+B too, where a terminal does
-            // not have the keyboard.
+            // VS Code's Explorer key.
             ahjo_app_kit::chords::Chord::new("e", "Files panel", move |window, cx| {
                 let _ = me.update(cx, |page, cx| page.toggle_panel(false, window, cx));
             })

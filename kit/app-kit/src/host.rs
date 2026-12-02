@@ -622,7 +622,7 @@ impl Host {
         self.update(cx, |h, cx| h.remove_panel(&name, cx));
     }
 
-    /// Puts the panel away, keeping what it shows for Ctrl+B to bring back.
+    /// Puts the panel away, keeping what it shows to be brought back.
     pub fn put_panel_away(&self, cx: &mut App) {
         self.update(cx, |h, cx| h.set_panel_open(false, cx));
     }

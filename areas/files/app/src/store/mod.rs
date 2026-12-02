@@ -81,7 +81,7 @@ impl Side {
         match self {
             Side::Folders => "Recent changes and the folders",
             Side::Changes => "What changed, by who works there",
-            Side::Hidden => "The files alone; Ctrl+B shows the side",
+            Side::Hidden => "The files alone",
         }
     }
     pub fn word(self) -> &'static str {

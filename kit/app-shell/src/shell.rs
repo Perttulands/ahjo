@@ -241,40 +241,14 @@ impl Shell {
     }
 
     /// A zoom key no surface with a zoom of its own took sizes the app.
-    pub(crate) fn zoom_key(
-        &mut self,
-        e: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn zoom_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(z) = ahjo_app_kit::zoom::from_key(&e.keystroke) {
             cx.stop_propagation();
             self.hub.update(cx, |h, cx| h.zoom_app(z, 1, cx));
-        } else if panel_key(&e.keystroke) && self.toggle_panel(window, cx) {
-            cx.stop_propagation();
         }
     }
 
-    /// Ctrl+B: puts the panel away, or brings back what it showed, with
-    /// the keyboard in it; whether there was anything to bring.
-    pub(crate) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let shown = self.shown_page().unwrap_or_default();
-        let hub = self.hub.read(cx);
-        let Some(top) = hub.panel_on(shown).cloned() else {
-            return false;
-        };
-        if hub.panel.open {
-            self.put_panel_away(window, cx);
-        } else {
-            self.hub.update(cx, |h, cx| h.set_panel_open(true, cx));
-            if let Some(focus) = top.focus(cx) {
-                window.focus(&focus, cx);
-            }
-        }
-        true
-    }
-
-    /// The panel's Close, Escape in it and Ctrl+B: it goes once what it
+    /// The panel's Close and Escape in it: it goes once what it
     /// shows lets it (unsaved edits are asked about first).
     pub(crate) fn put_panel_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(top) = self.hub.read(cx).panel.top().cloned() else {
@@ -704,15 +678,6 @@ impl gpui::Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
-}
-
-/// Ctrl+B, VS Code's key for its side bar: the panels open or go. It
-/// reaches the app only when what has the keyboard leaves it, so a
-/// terminal always gets its own Ctrl+B (tmux's prefix, Claude Code's
-/// "run in the background", the shell's back-a-letter).
-pub(crate) fn panel_key(k: &gpui::Keystroke) -> bool {
-    let m = &k.modifiers;
-    k.key == "b" && m.control && !m.alt && !m.shift && !m.platform && !m.function
 }
 
 #[cfg(test)]

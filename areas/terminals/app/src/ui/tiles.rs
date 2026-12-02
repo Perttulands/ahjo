@@ -58,6 +58,39 @@ fn window_art(t: &Theme) -> Option<gpui::Img> {
 
 /// What a window shows while a drop on it would land: the part of it the
 /// session or window would take, and what releasing does.
+/// A tag's card: the one on screen is a card of the terminal's own
+/// ground, joined to it over the head's rule; the others are words.
+fn tag_card(t: &Theme, active: bool, focused: bool) -> gpui::Div {
+    div()
+        .flex_shrink(1.)
+        .min_w(px(0.))
+        .max_w(px(size::TAG_MAX))
+        .h(px(28.))
+        .pl(px(8.))
+        .pr(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded_t(px(size::RADIUS))
+        .border_1()
+        .border_b_0()
+        .border_color(if active {
+            t.divider
+        } else {
+            gpui::transparent_black()
+        })
+        .when(active, |d| d.bg(t.term_bg))
+        .font_weight(if active && focused {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(if active { t.text } else { t.text2 })
+        .hover(|d| d.text_color(t.text))
+}
+
+/// What a window shows while a drop on it would land: the part of it the
+/// session or window would take, and what releasing does.
 fn drop_note(t: &Theme, landing: &Landing) -> gpui::Div {
     let (edge, text) = match landing {
         Landing::Into(_) => (None, "Release to add here"),
@@ -296,7 +329,12 @@ impl Terminals {
             .absolute()
             .size_0(),
         );
-        let layout = self.settings.workspace.tab().layout.clone();
+        // A maximized window fills the tab; the others wait behind it.
+        self.settings.workspace.settle_maximized();
+        let layout = match self.settings.workspace.maximized() {
+            Some(w) => Split::Window(w),
+            None => self.settings.workspace.tab().layout.clone(),
+        };
         let laid = self.render_split(&layout, &mut vec![], &mut tiles, &t, cx);
         grid.child(laid)
     }
@@ -536,21 +574,8 @@ impl Terminals {
         let ws = &mut self.settings.workspace;
         match l {
             Landing::Into(i) => {
-                // The window the session leaves empty closes.
-                let emptied = d.from.filter(|j| {
-                    ws.windows()
-                        .get(*j)
-                        .is_some_and(|w| w.sessions.len() == 1 && w.sessions[0].key == d.key)
-                });
+                // The window the session leaves stays, empty: its × closes it.
                 self.attach(d.key.clone(), i, window, cx);
-                if let Some(j) = emptied
-                    && self.settings.workspace.close_window(j)
-                {
-                    self.settings.workspace.focus = if i > j { i - 1 } else { i };
-                    self.histories.clear();
-                    self.sync(cx);
-                    self.save(cx);
-                }
             }
             Landing::Split(i, e) => {
                 if ws.split(i, e) {
@@ -821,14 +846,11 @@ impl Terminals {
         let grids = self.launch_grids.clone();
         let tiles = self.tile_bounds.clone();
         let font = self.font_of(i);
-        // An empty window has no head yet; the session launched in it will.
-        let tagged = !self.settings.workspace.windows()[i].sessions.is_empty();
-        let head_to_come = if tagged { 0. } else { size::TILE_HEAD };
         let measure = canvas(
             |_, _, _| (),
             move |b, _, window, _| {
                 let pad = px(2. * size::TERM_PAD);
-                let inner = gpui::size(b.size.width - pad, b.size.height - pad - px(head_to_come));
+                let inner = gpui::size(b.size.width - pad, b.size.height - pad);
                 grids.borrow_mut()[i] = Some(paint::grid_for(inner, paint::metrics(window, font)));
                 tiles.borrow_mut()[i] = Some(b);
             },
@@ -864,11 +886,7 @@ impl Terminals {
             .child(measure)
             .child(body)
             .children(landing.map(|l| drop_note(&t, &l)));
-        // An empty window has no tags, so no strip for them.
-        frame
-            .when(tagged, |f| f.child(head))
-            .child(body)
-            .into_any_element()
+        frame.child(head).child(body).into_any_element()
     }
 
     fn bound_pane_screen(&self, i: usize) -> Option<SharedScreen> {
@@ -897,8 +915,10 @@ impl Terminals {
     }
 
     /// A window's head: its device's passport, a tag for each session bound
-    /// to it, and Send and the menu for the one on screen. A right click
-    /// anywhere on it opens that session's menu.
+    /// to it (and one for a new session being started), + to start one,
+    /// then Send for the session on screen and × to close the window. A
+    /// double click maximizes the window; a right click opens the menu of
+    /// the session on screen, or the window's.
     fn tile_head(
         &mut self,
         i: usize,
@@ -906,9 +926,11 @@ impl Terminals {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let w = self.settings.workspace.windows()[i].clone();
+        let ws = &self.settings.workspace;
+        let w = ws.windows()[i].clone();
+        let closable = ws.windows().len() > 1;
         let mut tags = div()
-            .flex_1()
+            .flex_shrink(1.)
             .min_w_0()
             .h_full()
             .flex()
@@ -916,51 +938,77 @@ impl Terminals {
             .gap(px(2.))
             .overflow_hidden();
         for (n, b) in w.sessions.iter().enumerate() {
-            tags = tags.child(self.tag(i, n, b, n == w.active, focused, t, cx));
+            let active = n == w.active && !w.new_session;
+            tags = tags.child(self.tag(i, n, b, active, focused, t, cx));
         }
-        let mut head = self
-            .head_frame(t)
+        if w.new_session {
+            tags = tags.child(self.new_session_tag(i, focused, t, cx));
+        }
+        let add = kit::button(t, ("new-session", i), "+", Kind::Quiet)
+            .debug_selector(move || format!("window-new-session-{i}"))
+            .tooltip(kit::tip("New session in this window"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |s, _, window, cx| s.act(Act::NewSession(i), window, cx)));
+        let shown = w.shown().cloned();
+        let live = shown
+            .as_ref()
+            .is_some_and(|b| matches!(self.fleet.tile(Some(b)), TileState::Live { .. }));
+        let mut ends = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .pb(px(3.));
+        if let Some(b) = shown.as_ref().filter(|_| live) {
+            let send_key = b.key.clone();
+            ends = ends.child(
+                kit::button(t, ("send", i), "Send", Kind::Quiet)
+                    .debug_selector(move || format!("window-send-{i}"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |s, _, window, cx| {
+                        s.open_send(send_key.clone(), window, cx);
+                    })),
+            );
+        }
+        if closable {
+            ends = ends.child(
+                kit::cross(t, format!("window-close-{i}"))
+                    .debug_selector(move || format!("window-close-{i}"))
+                    .tooltip(kit::tip("Close window"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(
+                        cx.listener(move |s, _, window, cx| s.act(Act::CloseWindow(i), window, cx)),
+                    ),
+            );
+        }
+        let key = shown.map(|b| b.key);
+        self.head_frame(t)
             .id(("head", i))
+            .debug_selector(move || format!("window-head-{i}"))
             .children(self.passport_here(i, t))
-            .child(tags);
-        let Some(shown) = w.shown().cloned() else {
-            return head.into_any_element();
-        };
-        if let TileState::Live { .. } = self.fleet.tile(Some(&shown)) {
-            let send_key = shown.key.clone();
-            let menu_key = shown.key.clone();
-            head =
-                head.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .pb(px(3.))
-                        .child(
-                            kit::button(t, ("send", i), "Send", Kind::Quiet)
-                                .debug_selector(move || format!("window-send-{i}"))
-                                .on_click(cx.listener(move |s, _, window, cx| {
-                                    s.open_send(send_key.clone(), window, cx);
-                                })),
-                        )
-                        .child(kit::button(t, ("menu", i), "…", Kind::Quiet).on_click(
-                            cx.listener(move |s, e: &gpui::ClickEvent, window, cx| {
-                                let items = s.session_menu(i, &menu_key);
-                                s.menu(items, e.position(), window, cx);
-                            }),
-                        )),
-                );
-        }
-        let key = shown.key;
-        head.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                let items = s.session_menu(i, &key);
-                s.menu(items, e.position, window, cx);
-            }),
-        )
-        .into_any_element()
+            .child(tags)
+            .child(div().flex_none().pb(px(3.)).child(add))
+            .child(div().flex_1())
+            .child(ends)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
+                    if e.click_count == 2 && closable {
+                        s.act(Act::Maximize(i), window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
+                    let items = match &key {
+                        Some(key) => s.session_menu(i, key),
+                        None => super::views::layout_rows(&s.settings.workspace, i),
+                    };
+                    s.menu(items, e.position, window, cx);
+                }),
+            )
+            .into_any_element()
     }
 
     /// One session's tag: pressed it goes on screen, dragged it moves to
@@ -1004,36 +1052,9 @@ impl Terminals {
         let id = i * 100 + n;
         let (k_show, k_menu, k_remove) = (key.clone(), key.clone(), key.clone());
         let name = key.name.clone();
-        div()
+        tag_card(t, active, focused)
             .id(("tag", id))
-            .flex_shrink(1.)
-            .min_w(px(0.))
-            .max_w(px(size::TAG_MAX))
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(2.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .rounded_t(px(size::RADIUS))
             .cursor_pointer()
-            // The one on screen is a card of the terminal's own ground,
-            // joined to it over the head's rule; the others are words.
-            .border_1()
-            .border_b_0()
-            .border_color(if active {
-                t.divider
-            } else {
-                gpui::transparent_black()
-            })
-            .when(active, |d| d.bg(t.term_bg))
-            .font_weight(if active && focused {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::NORMAL
-            })
-            .text_color(if active { t.text } else { t.text2 })
-            .hover(|d| d.text_color(t.text))
             .when_some(session.as_ref().and_then(|s| s.user.clone()), |d, u| {
                 d.child(kit::user_square(t, &u))
             })
@@ -1142,6 +1163,28 @@ impl Terminals {
                 cx.new(|_| DragPreview::named(name.clone()))
             })
             .into_any_element()
+    }
+
+    /// The tag of a new session being started in window `i`: on screen,
+    /// its launcher below; × gives the window back its session.
+    fn new_session_tag(
+        &self,
+        i: usize,
+        focused: bool,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        tag_card(t, true, focused)
+            .debug_selector(move || format!("new-session-tag-{i}"))
+            .child(div().flex_none().whitespace_nowrap().child("New session"))
+            .child(
+                kit::cross(t, format!("new-session-drop-{i}"))
+                    .size(px(20.))
+                    .tooltip(kit::tip("Back to the session"))
+                    .on_click(cx.listener(move |s, _, window, cx| {
+                        s.act(Act::DropNewSession(i), window, cx)
+                    })),
+            )
     }
 
     fn head_frame(&self, t: &Theme) -> gpui::Div {
@@ -2009,7 +2052,7 @@ impl Terminals {
             return;
         }
         // A window with no session (its launcher) has no program to type
-        // into: its keys go on, so Ctrl+B there reaches the app.
+        // into: its keys go on to the app.
         if e.prefer_character_input || self.focused_pane(cx).is_none() {
             return;
         }

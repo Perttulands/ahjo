@@ -390,20 +390,35 @@ impl Shell {
             .border_r_1()
             .border_color(t.divider);
         if !hub.settings.side_open {
-            let hub = self.hub.clone();
+            // Put away, the column is a narrow edge: a press anywhere on it
+            // opens it, and each section draws its narrow form in it
+            // (`Host::side_open` says which to draw).
+            let edge = self.hub.clone();
             return Some(
                 column
+                    .id("side-shut")
                     .w(px(size::SIDE_SHUT))
                     .items_center()
                     .pt(px(8.))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        edge.update(cx, |h, cx| h.set_side_open(true, cx));
+                    })
                     .child(
+                        // The edge's press opens it; the button says so.
                         kit::button(t, "side-open", "›", kit::Kind::Quiet)
                             .debug_selector(|| "side-open".into())
-                            .tooltip(kit::tip("Show sessions  Alt+A"))
-                            .on_click(move |_, _, cx| {
-                                hub.update(cx, |h, cx| h.set_side_open(true, cx));
-                            }),
+                            .tooltip(kit::tip("Show sessions  Alt+A")),
                     )
+                    .children(sections.into_iter().map(|view| {
+                        div()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(view)
+                    }))
                     .into_any_element(),
             );
         }
@@ -510,7 +525,7 @@ impl Shell {
             close: Rc::new(move |window, cx| {
                 let _ = close.update(cx, |s, cx| s.put_panel_away(window, cx));
             }),
-            close_keys: "Esc, Ctrl+B",
+            close_keys: "Esc",
             sized: Rc::new(move |width, keep, _, cx| {
                 hub.update(cx, |h, cx| h.set_panel_width(width, keep, cx));
             }),

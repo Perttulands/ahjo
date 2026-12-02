@@ -25,7 +25,8 @@ use ahjo_terminals_contract::SessionList;
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::Server;
 use gpui::{
-    Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, Window, div, prelude::*, px,
+    Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, Window, div, point,
+    prelude::*, px,
 };
 
 const AREAS: &[Listing] = &[ahjo_terminals::LISTING];
@@ -773,8 +774,8 @@ fn every_way_into_the_panel_squeezes_the_windows_and_gives_them_back(cx: &mut Te
     click(cx, "panel-back".into());
     opened(cx, "files-list", "Files back from Send");
     assert!(cx.debug_bounds("send-drawer").is_none());
-    cx.simulate_keystrokes("ctrl-b");
-    closed(cx, "Ctrl+B in Files");
+    cx.simulate_keystrokes("alt-e");
+    closed(cx, "Alt+E in Files");
 
     // A picture the session printed, clicked: it shows in Files.
     let command = format!("printf '\\033[2J\\033[Hmade {}\\n'", picture.display());
@@ -3933,11 +3934,11 @@ fn send_makes_room_beside_a_lone_window(cx: &mut TestAppContext) {
 }
 
 /// The Files panel stands at the right of the windows, which give it room.
-/// A focused terminal keeps Ctrl+B (tmux's prefix, an agent's background
-/// key), so it stays; Alt+E puts it away and the window widens, and Ctrl+B
-/// where nothing takes it brings it back.
+/// Ctrl+B is never the app's: a focused terminal keeps it (tmux's prefix,
+/// an agent's background key), so the panel stays, and so does it where
+/// nothing takes the key; Alt+E puts it away and the window widens.
 #[gpui::test]
-fn the_files_panel_goes_and_comes_with_its_keys_and_a_terminal_keeps_ctrl_b(
+fn the_files_panel_goes_and_comes_with_its_keys_and_ctrl_b_is_never_the_apps(
     cx: &mut TestAppContext,
 ) {
     let Some(running) = start("terminals-files-panel") else {
@@ -3981,15 +3982,17 @@ fn the_files_panel_goes_and_comes_with_its_keys_and_a_terminal_keeps_ctrl_b(
     until(cx, "the panel gone and the window wider", |cx| {
         cx.debug_bounds("panel-right").is_none() && body(cx).is_some_and(|b| b.size.width > beside)
     });
-    // Where nothing takes it, Ctrl+B is the app's.
+    // Where nothing takes it, Ctrl+B is still not the app's.
     cx.update(|window, cx| {
         let focus = gpui::Focusable::focus_handle(shell.read(cx), cx);
         window.focus(&focus, cx);
     });
     cx.simulate_keystrokes("ctrl-b");
-    until(cx, "the panel back", |cx| {
-        cx.debug_bounds("panel-right").is_some()
-    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("panel-right").is_none(),
+        "Ctrl+B left it put away"
+    );
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
@@ -4961,4 +4964,89 @@ fn wheel_reaches_codex_started_before_attachment(cx: &mut TestAppContext) {
 #[gpui::test]
 fn wheel_reaches_codex_started_after_attachment(cx: &mut TestAppContext) {
     wheel_codex(cx, false);
+}
+
+/// A window's head: + starts a new session in it under a tag of its own,
+/// which Escape takes back; its menu's Split opens beside its row and
+/// splits; a double-click on the head fills the tab with the window and
+/// another gives the room back; × closes it.
+#[gpui::test]
+fn a_window_head_starts_splits_maximizes_and_closes(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-window-head") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "window-head", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let windows = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| p.settings.workspace.windows().len())
+    };
+
+    click(cx, "window-new-session-0".into());
+    until(cx, "the new session's tag and launcher", |cx| {
+        cx.debug_bounds("new-session-tag-0").is_some() && cx.debug_bounds("launch-0").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    until(cx, "alpha back", |cx| {
+        cx.debug_bounds("new-session-tag-0").is_none() && !shown(cx).trim().is_empty()
+    });
+
+    // Split › Right, from the head's menu: the sub-menu beside its row.
+    let head = cx.debug_bounds("window-head-0").expect("the head");
+    let at = head.right_center() - point(px(200.), px(0.));
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    until(cx, "the window's menu", |cx| {
+        cx.debug_bounds("menu-label-Split").is_some()
+    });
+    let split = cx.debug_bounds("menu-label-Split").unwrap();
+    cx.simulate_mouse_move(split.center(), None, Modifiers::none());
+    until(cx, "Split's sub-menu", |cx| {
+        cx.debug_bounds("menu-label-Right").is_some()
+    });
+    let right = cx.debug_bounds("menu-label-Right").unwrap();
+    assert!(right.left() >= split.right(), "beside its row, not over it");
+    assert!(
+        cx.debug_bounds("menu-label-Split").is_some(),
+        "its menu stays"
+    );
+    cx.simulate_click(right.center(), Modifiers::none());
+    until(cx, "two windows", |cx| {
+        windows(cx) == 2 && cx.debug_bounds("window-1").is_some()
+    });
+
+    // A double-click on alpha's head fills the tab; another gives it back.
+    let double = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("window-head-0").unwrap().right_center() - point(px(120.), px(0.));
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+            });
+        }
+    };
+    double(cx);
+    until(cx, "alpha filling the tab", |cx| {
+        cx.debug_bounds("window-1").is_none()
+    });
+    double(cx);
+    until(cx, "both windows again", |cx| {
+        cx.debug_bounds("window-1").is_some()
+    });
+
+    click(cx, "window-close-1".into());
+    until(cx, "one window", |cx| windows(cx) == 1);
+    assert!(
+        cx.debug_bounds("window-close-0").is_none(),
+        "a tab keeps one window"
+    );
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }

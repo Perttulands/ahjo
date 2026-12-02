@@ -505,7 +505,7 @@ impl FilesPage {
         self.host.menu(rows, at, cx);
     }
 
-    /// Ctrl+B: the side hidden, or shown again as it was.
+    /// The side hidden, or shown again as it was.
     pub fn toggle_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = if self.side == Side::Hidden {
             self.side_before
@@ -637,9 +637,6 @@ impl FilesPage {
             "t" if ctrl && shift && !alt => self.reopen_closed(window, cx),
             "left" | "right" if alt && !ctrl && !shift => self.travel(k.key == "left", window, cx),
             "up" if alt && !ctrl && !shift => self.up(window, cx),
-            "b" if ctrl && !alt && !shift && self.split_of.is_none() && !self.is_panel => {
-                self.toggle_side(window, cx)
-            }
             "e" if ctrl && shift && !alt && self.split_of.is_none() && !self.is_panel => {
                 self.focus_folders(window, cx)
             }

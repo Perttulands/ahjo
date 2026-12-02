@@ -911,12 +911,26 @@ impl Render for Launcher {
         let now = harness.clone();
         kit::panel(&t)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(move |l, e: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |l, e: &gpui::KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let plain_alt = k.modifiers.alt && !k.modifiers.control && !k.modifiers.shift;
                 if plain_alt && (k.key == "down" || k.key == "up") {
                     l.step_harness(k.key == "down", &now, &ids, cx);
                     cx.stop_propagation();
+                } else if k.key == "escape" && k.modifiers.number_of_modifiers() == 0 {
+                    // A new session's launcher: Escape takes it back, and
+                    // the session the window showed shows again.
+                    let dropped = l.shell.update(cx, |s, cx| {
+                        let new = s.settings.workspace.tab().windows.get(i);
+                        let new = new.is_some_and(|w| w.new_session);
+                        if new {
+                            s.act(super::page::Act::DropNewSession(i), window, cx);
+                        }
+                        new
+                    });
+                    if dropped.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
                 }
             }))
             .w(px(size::LAUNCHER))

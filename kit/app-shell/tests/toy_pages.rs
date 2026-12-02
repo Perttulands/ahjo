@@ -1089,15 +1089,11 @@ fn the_panel_shows_one_content_beside_the_page_and_never_keeps_the_keys(cx: &mut
     settled(cx, false);
     assert!(cx.update(|window, cx| alpha().read(cx).focus.is_focused(window)));
 
-    // Ctrl+B brings back what it showed, the keyboard in it, and puts it
-    // away again.
-    cx.simulate_keystrokes("ctrl-b");
-    settled(cx, true);
-    assert!(cx.debug_bounds("note-1").is_some());
-    assert!(focused(cx, &first));
+    // Ctrl+B is the terminals' (tmux's prefix, an agent's background key):
+    // the shell takes no part in it. The content's own key brings it back.
     cx.simulate_keystrokes("ctrl-b");
     settled(cx, false);
-    cx.simulate_keystrokes("ctrl-b");
+    cx.update(|_, cx| alpha_host.show_panel(Panel::new("first", first.clone()), cx));
     settled(cx, true);
 
     // A click on the page takes the keyboard and leaves the panel open;

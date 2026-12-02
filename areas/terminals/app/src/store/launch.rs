@@ -160,10 +160,13 @@ pub enum FolderList {
     },
 }
 
-/// A path the node can list: `/…` or a drive (`C:\…`, `C:/…`).
+/// A path the node can list: `/…`, a drive (`C:\…`, `C:/…`) or under
+/// the home folder (`~/…`), which the node reads as its user's.
 fn absolute(value: &str) -> bool {
     let b = value.as_bytes();
     value.starts_with('/')
+        || value.starts_with("~/")
+        || value.starts_with("~\\")
         || (b.len() >= 3
             && b[0].is_ascii_alphabetic()
             && b[1] == b':'
@@ -742,7 +745,15 @@ mod tests {
         );
         let s = inside(r"C:\Users\me\", "sr", &["src".to_string()]);
         assert_eq!(s[0].complete, r"C:\Users\me\src\");
-        assert_eq!(folder_list("~/work", true), FolderList::Matching);
+        assert_eq!(
+            folder_list("~/wo", true),
+            FolderList::Inside {
+                dir: "~/".into(),
+                segment: "wo".into()
+            },
+            "the node lists under its home"
+        );
+        assert_eq!(folder_list("~", true), FolderList::Matching);
     }
 
     #[test]

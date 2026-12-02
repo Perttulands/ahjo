@@ -338,32 +338,6 @@ impl Split {
     }
 }
 
-impl Split {
-    /// The window beside window `w` on `side`, as a desktop-shaped room
-    /// lays them out: the nearest one that shares some of `w`'s edge,
-    /// most of it first.
-    pub fn neighbor(&self, w: usize, side: Side) -> Option<usize> {
-        let mut rects = vec![];
-        self.rects(0., 0., 16., 9., &mut rects);
-        let [x, y, rw, rh] = rects.iter().find(|r| r.0 == w)?.1;
-        let eps = 1e-3;
-        rects
-            .iter()
-            .filter(|(o, _)| *o != w)
-            .filter_map(|(o, [ox, oy, ow, oh])| {
-                let (gap, overlap) = match side {
-                    Side::Left => (x - (ox + ow), (y + rh).min(oy + oh) - y.max(*oy)),
-                    Side::Right => (ox - (x + rw), (y + rh).min(oy + oh) - y.max(*oy)),
-                    Side::Top => (y - (oy + oh), (x + rw).min(ox + ow) - x.max(*ox)),
-                    Side::Bottom => (oy - (y + rh), (x + rw).min(ox + ow) - x.max(*ox)),
-                };
-                (gap > -eps && overlap > eps).then_some((gap, -overlap, *o))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
-            .map(|(_, _, o)| o)
-    }
-}
-
 /// Moves the divider after part `k` of a group by `by`, a fraction of the
 /// room the two parts either side of it have together, leaving each at
 /// least `least` of that room.
@@ -477,19 +451,6 @@ mod tests {
         assert_eq!(s, [1500, 500]);
         drag(&mut s, 0, 0.9, 0.1);
         assert_eq!(s, [1800, 200]);
-    }
-
-    #[test]
-    fn a_neighbor_is_the_window_across_the_nearest_edge() {
-        // 0 | 1 over 2
-        let mut t = Split::even(2);
-        t.insert(1, Side::Bottom, 2);
-        assert_eq!(t.neighbor(0, Side::Right), Some(1), "most of its edge");
-        assert_eq!(t.neighbor(2, Side::Left), Some(0));
-        assert_eq!(t.neighbor(1, Side::Bottom), Some(2));
-        assert_eq!(t.neighbor(2, Side::Top), Some(1));
-        assert_eq!(t.neighbor(0, Side::Left), None);
-        assert_eq!(t.neighbor(0, Side::Top), None);
     }
 
     #[test]

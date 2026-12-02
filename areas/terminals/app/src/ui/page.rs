@@ -61,8 +61,12 @@ pub enum Act {
     Split(usize, Side),
     /// Closes a window of the shown tab; its sessions run on.
     CloseWindow(usize),
-    /// Two windows of the shown tab trade places, with what they hold.
-    Swap(usize, usize),
+    /// Starts a new session in a window: its launcher under a tag of its own.
+    NewSession(usize),
+    /// The new session a window was starting is not wanted.
+    DropNewSession(usize),
+    /// A window fills the shown tab, or gives the others their room back.
+    Maximize(usize),
     /// Puts the session's folder on the clipboard.
     CopyPath(Key),
     /// Takes ended sessions' tags out of every window.
@@ -112,7 +116,7 @@ pub struct MenuItem {
     pub refused: bool,
     /// A line under the label: what the row does, or why it is refused.
     pub hint: Option<String>,
-    /// The rows it opens in its place.
+    /// The rows it opens beside itself.
     pub sub: Vec<MenuItem>,
 }
 
@@ -1375,9 +1379,31 @@ impl Terminals {
                     self.histories.clear();
                 }
             }
-            Act::Swap(a, b) => {
-                if self.settings.workspace.swap(a, b) {
-                    self.histories.clear();
+            Act::NewSession(w) => {
+                if let Some(Some(p)) = self.window_panes().get(w) {
+                    self.fleet.release(&p.node, p.pane);
+                }
+                let ws = &mut self.settings.workspace;
+                if ws.start_session(w) {
+                    // The launcher starts where the window's sessions run.
+                    let near = ws.windows()[w].sessions.first().map(|b| b.key.node.clone());
+                    self.histories.remove(&w);
+                    self.launchers[w].clone().update(cx, |l, cx| {
+                        if let Some(node) = &near {
+                            l.point_at(node, cx);
+                        }
+                        l.focus_first(window, cx);
+                    });
+                }
+            }
+            Act::DropNewSession(w) => {
+                if ws.drop_new_session(w) {
+                    window.focus(&self.term_focus, cx);
+                }
+            }
+            Act::Maximize(w) => {
+                if ws.toggle_maximized(w) {
+                    window.focus(&self.term_focus, cx);
                 }
             }
             Act::ClearEnded(keys) => {

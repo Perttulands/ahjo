@@ -549,7 +549,7 @@ impl FilesPage {
         bar.child(div().flex_1()).child(
             pane::act(t, "files-side-hide", "\u{2190}")
                 .debug_selector(|| "files-side-hide".into())
-                .tooltip(kit::tip("Hide the side (Ctrl+B)"))
+                .tooltip(kit::tip("Hide the side"))
                 .on_click(cx.listener(|p, _, w, cx| p.toggle_side(w, cx))),
         )
     }
@@ -565,7 +565,7 @@ impl FilesPage {
                 .child(
                     pane::act(t, "files-side-show", "\u{2630}")
                         .debug_selector(|| "files-side-show".into())
-                        .tooltip(kit::tip("Show the side (Ctrl+B)"))
+                        .tooltip(kit::tip("Show the side"))
                         .on_click(cx.listener(|p, _, w, cx| p.toggle_side(w, cx))),
                 )
                 .into_any_element()

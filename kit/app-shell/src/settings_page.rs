@@ -50,7 +50,7 @@ const APP: &[Setting] = &[
     Setting::toggle("show_keys", "Show shortcut keys", false)
         .note("Each shortcut's keys show at the foot of the window for a moment."),
     Setting::choice("panel_edge", "Panel", "right", &[("right", "Right"), ("left", "Left")])
-        .note("The edge of the window the panel stands at: what opens beside the page (a file, an item, Send). Ctrl+B shows and hides it."),
+        .note("The edge of the window the panel stands at: what opens beside the page (a file, an item, Send). Each content's own key shows and hides it."),
 ];
 
 /// Whose a setting is: the shell's, or a page's.

@@ -49,7 +49,11 @@ impl Render for Rail {
                     .size_full()
                     .capture_any_mouse_down(cx.listener(|s, _, _, _| s.acted = true))
                     .capture_key_down(cx.listener(|s, _, _, _| s.acted = true))
-                    .child(p.render_rail(window, cx))
+                    .child(if p.host.side_open(cx) {
+                        p.render_rail(window, cx)
+                    } else {
+                        p.render_narrow_rail(cx)
+                    })
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -115,20 +119,7 @@ impl Terminals {
                 .child(pane::meta(&t, "Alt+H", None))
                 .on_click(cx.listener(move |s, _, window, cx| s.search_inside(&words, window, cx)))
         });
-        let fleet = &self.fleet;
-        let devices =
-            devices::devices(
-                &self.nodes,
-                &self.settings.kept,
-                fleet.here_id(),
-                |n| match fleet.get(n) {
-                    Some(c) => (
-                        c.state == LinkState::Open,
-                        c.known.then_some(&c.sessions[..]),
-                    ),
-                    None => (false, None),
-                },
-            );
+        let devices = self.rail_devices();
         let mut list = pane::scroll("rail-list")
             .flex_1()
             .track_scroll(&self.rail_scroll)
@@ -210,6 +201,110 @@ impl Terminals {
             .child(list)
             .children(self.quota_foot(&t, cx))
             .into_any_element()
+    }
+
+    /// The devices the rail lists, each with its nodes and their sessions.
+    fn rail_devices(&self) -> Vec<devices::DeviceRows> {
+        let fleet = &self.fleet;
+        devices::devices(
+            &self.nodes,
+            &self.settings.kept,
+            fleet.here_id(),
+            |n| match fleet.get(n) {
+                Some(c) => (
+                    c.state == LinkState::Open,
+                    c.known.then_some(&c.sessions[..]),
+                ),
+                None => (false, None),
+            },
+        )
+    }
+
+    /// Whether the session is on screen in the focused window.
+    fn in_focused(&self, key: &Key) -> bool {
+        let ws = &self.settings.workspace;
+        ws.bound(key)
+            .is_some_and(|(tab, w)| tab == ws.active && w == ws.focus)
+    }
+
+    /// What a session's row is marked with: what it asks, which outranks
+    /// what it last reported (a question on its screen, else the
+    /// needs-input report's), or else that report.
+    fn row_marks(&self, s: &Session) -> (Option<String>, Option<AgentEvent>) {
+        let mark = self.marked(s).cloned();
+        let asks = sessions::waiting(s).map(str::to_owned).or_else(|| {
+            mark.as_ref()
+                .filter(|e| e.kind == EventKind::NeedsInput)
+                .map(|e| e.summary.clone())
+        });
+        let mark = mark.filter(|_| asks.is_none());
+        (asks, mark)
+    }
+
+    /// The rail put away, in the column's narrow edge: each session as a
+    /// square of its name's first letters, in the rail's order, with what
+    /// it asks or last reported at its corner; a click acts as on its row.
+    pub fn render_narrow_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = theme(cx).clone();
+        let mut list = pane::scroll("rail-narrow")
+            .debug_selector(|| "rail-narrow".into())
+            .flex_1()
+            .py(px(4.));
+        for d in self.rail_devices() {
+            for n in d.nodes.iter().filter(|_| d.live) {
+                for s in &n.sessions {
+                    let key = Key::of(s);
+                    let in_focused = self.in_focused(&key);
+                    let corner = match self.row_marks(s) {
+                        (Some(_), _) => Some(ask_mark(&t, &key)),
+                        (None, Some(e)) => Some(event_dot(&t, &key, &e)),
+                        (None, None) => None,
+                    };
+                    let initials: String = s
+                        .name
+                        .chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .take(2)
+                        .collect();
+                    let (name, k) = (s.name.clone(), key.clone());
+                    list = list.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("narrow-{}", key.text())))
+                            .debug_selector({
+                                let selector = format!("narrow-{}", key.text());
+                                move || selector
+                            })
+                            .relative()
+                            .mx_auto()
+                            .my(px(2.))
+                            .size(px(size::NARROW_ROW))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(size::RADIUS))
+                            .cursor_pointer()
+                            .text_size(px(size::SMALL))
+                            .text_color(if in_focused { t.text } else { t.text2 })
+                            .when(in_focused, |d| {
+                                d.bg(t.raised).font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .hover(|d| d.bg(t.accent_soft()))
+                            .child(initials.to_uppercase())
+                            .children(
+                                corner
+                                    .map(|c| div().absolute().top(px(-2.)).right(px(-2.)).child(c)),
+                            )
+                            .tooltip(kit::tip(name))
+                            // The column opens only from its own edge.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |sh, e: &gpui::ClickEvent, window, cx| {
+                                sh.rail_click(&k, Gesture::of(&e.modifiers()), None, window, cx)
+                            })),
+                    );
+                }
+            }
+        }
+        list.into_any_element()
     }
 
     /// A device: its plate, and "waiting" while none of it answers.
@@ -305,19 +400,9 @@ impl Terminals {
     fn row(&self, t: &Theme, s: &Session, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let key = Key::of(s);
         let shown = self.settings.workspace.bound(&key);
-        let in_focused = shown.is_some_and(|(tab, w)| {
-            tab == self.settings.workspace.active && w == self.settings.workspace.focus
-        });
+        let in_focused = self.in_focused(&key);
         let picked = self.pick.has(&key.text());
-        let mark = self.marked(s).cloned();
-        // What it asks outranks what it last reported: a question on its
-        // screen, else the needs-input report's.
-        let asks = sessions::waiting(s).map(str::to_owned).or_else(|| {
-            mark.as_ref()
-                .filter(|e| e.kind == EventKind::NeedsInput)
-                .map(|e| e.summary.clone())
-        });
-        let mark = mark.filter(|_| asks.is_none());
+        let (asks, mark) = self.row_marks(s);
         let activity = if live {
             sessions::activity(s, super::page::now_ms())
         } else {
@@ -524,7 +609,7 @@ impl Terminals {
         let mut items = vec![
             MenuItem::new("Peek", Act::Peek(key.clone())),
             MenuItem::new(sees, Act::Sees(key.clone())),
-            MenuItem::new("Send…", Act::Send(key.clone())).chord("Alt+S"),
+            MenuItem::new("Send…", Act::Send(key.clone())),
             MenuItem::new("Rename…", Act::Rename(key.clone(), NameAt::Rail)),
             self.copy_row(key),
             MenuItem::new("Copy folder path", Act::CopyPath(key.clone())),

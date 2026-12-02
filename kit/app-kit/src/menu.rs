@@ -17,7 +17,7 @@ pub struct MenuRow {
     pub refused: bool,
     /// A line under the label: what the row does, or why it is refused.
     pub hint: Option<String>,
-    /// The rows it opens in its place.
+    /// The rows it opens beside itself.
     pub sub: Vec<MenuRow>,
 }
 
@@ -27,7 +27,7 @@ impl MenuRow {
         row.run = Some(Rc::new(run));
         row
     }
-    /// A row that opens `rows` in the menu's place; `state` reads beside it.
+    /// A row that opens `rows` beside itself; `state` reads beside it.
     pub fn sub(label: impl Into<String>, state: Option<String>, rows: Vec<MenuRow>) -> Self {
         let mut row = Self::note(label);
         row.chord = Some(match state {
@@ -86,8 +86,9 @@ impl MenuRow {
     }
 }
 
-/// An open menu's rows, the danger row armed and the keyboard's row; a
-/// popup ([`crate::popup::Popup::menu`]) says where it stands.
+/// An open menu's rows, the danger row armed, the keyboard's row and the
+/// sub-menu standing beside one of its rows; a popup
+/// ([`crate::popup::Popup::menu`]) says where it stands.
 #[derive(Clone)]
 pub struct Menu {
     pub rows: Vec<MenuRow>,
@@ -95,13 +96,15 @@ pub struct Menu {
     /// The row the keyboard is on: Up and Down move it, Enter or Right
     /// picks it. None until a key moves it, or from a key that opened it.
     pub cursor: Option<usize>,
+    /// The row whose sub-rows stand beside it, as a menu of their own.
+    pub open: Option<(usize, Box<Menu>)>,
 }
 
 /// What a click on row `index` of a menu comes to.
 pub enum Pick {
     /// Nothing: a note, a rule or a refused row.
     Nothing,
-    /// The menu now shows the row's sub-rows, or its danger row is armed.
+    /// The row's sub-menu now stands beside it, or its danger row is armed.
     Stays,
     /// The menu closes and the row runs.
     Run(Run),
@@ -113,7 +116,69 @@ impl Menu {
             rows,
             armed: None,
             cursor: None,
+            open: None,
         }
+    }
+
+    /// The menu the keyboard is in: this one, or the sub-menu a key went
+    /// into (one with a keyboard row), as deep as it goes.
+    pub fn keyboard_menu(&mut self) -> &mut Menu {
+        let path = self.keyboard_path();
+        self.at(&path)
+            .expect("the keyboard's path runs through open sub-menus")
+    }
+
+    /// The path to the menu the keyboard is in ([`Menu::keyboard_menu`]).
+    pub fn keyboard_path(&self) -> Vec<usize> {
+        match &self.open {
+            Some((at, child)) if child.cursor.is_some() => {
+                let mut path = vec![*at];
+                path.extend(child.keyboard_path());
+                path
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The menu at `path`: each step a row whose sub-menu stands open.
+    pub fn at(&mut self, path: &[usize]) -> Option<&mut Menu> {
+        match path.split_first() {
+            None => Some(self),
+            Some((row, rest)) => match &mut self.open {
+                Some((at, child)) if at == row => child.at(rest),
+                _ => None,
+            },
+        }
+    }
+
+    /// The pointer rests on row `index`: its sub-menu opens beside it, and
+    /// any other row's closes. The keyboard stays where it was.
+    pub fn hover(&mut self, index: usize) {
+        if self.open.as_ref().is_some_and(|(at, _)| *at == index) {
+            return;
+        }
+        self.open = self
+            .rows
+            .get(index)
+            .filter(|row| !row.inert() && !row.sub.is_empty())
+            .map(|row| (index, Box::new(Menu::new(row.sub.clone()))));
+    }
+
+    /// Left, or Escape, in a sub-menu the keyboard went into: it closes and
+    /// the keyboard is back on its row. False when the keyboard is in the
+    /// top menu.
+    pub fn back(&mut self) -> bool {
+        let Some((_, child)) = &mut self.open else {
+            return false;
+        };
+        if child.cursor.is_none() {
+            return false;
+        }
+        if child.back() {
+            return true;
+        }
+        self.open = None;
+        true
     }
 
     /// Opened from a key: its first row it can pick is the keyboard's, so
@@ -158,12 +223,14 @@ impl Menu {
             return Pick::Nothing;
         }
         if !row.sub.is_empty() {
-            self.rows = row.sub;
             self.armed = None;
+            let mut child = Menu::new(row.sub);
             // Opened from the keyboard, the keyboard goes on in it.
-            if self.cursor.take().is_some() {
-                self.step(1);
+            if self.cursor.is_some() {
+                self.cursor = Some(index);
+                child.step(1);
             }
+            self.open = Some((index, Box::new(child)));
             return Pick::Stays;
         }
         if row.danger && self.armed != Some(index) {
@@ -182,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_danger_row_runs_on_the_second_click_and_a_sub_row_opens_in_place() {
+    fn a_danger_row_runs_on_the_second_click_and_a_sub_row_opens_beside_it() {
         let mut m = Menu::new(vec![
             MenuRow::note("Says"),
             MenuRow::new("Kill", |_, _| {}).danger(),
@@ -199,8 +266,12 @@ mod tests {
         assert_eq!(m.armed, Some(1));
         assert!(matches!(m.pick(1), Pick::Run(_)));
         assert!(matches!(m.pick(2), Pick::Stays));
-        assert_eq!(m.rows.len(), 1);
-        assert!(matches!(m.pick(0), Pick::Run(_)));
+        assert_eq!(m.rows.len(), 4, "the menu stays as it was");
+        assert!(matches!(m.at(&[2]).unwrap().pick(0), Pick::Run(_)));
+        assert!(
+            m.at(&[1]).is_none(),
+            "only the row picked has its menu open"
+        );
         assert!(MenuRow::rule().is_rule() && !MenuRow::note("x").is_rule());
     }
 
@@ -226,9 +297,37 @@ mod tests {
         m.step(-1);
         assert_eq!(m.cursor, Some(4));
         assert!(matches!(m.pick(4), Pick::Stays));
-        assert_eq!(m.cursor, Some(1), "on the sub-menu's first row");
+        assert_eq!(m.cursor, Some(4), "the row stays the keyboard's");
+        assert_eq!(
+            m.keyboard_menu().cursor,
+            Some(1),
+            "on the sub-menu's first row"
+        );
+        assert!(m.back(), "Left closes the sub-menu");
+        assert!(m.open.is_none() && m.cursor == Some(4));
+        assert!(!m.back(), "the top menu has nothing to go back from");
         m.cursor = None;
         m.step(-1);
-        assert_eq!(m.cursor, Some(1), "Up from none takes the last");
+        assert_eq!(m.cursor, Some(4), "Up from none takes the last");
+    }
+
+    #[test]
+    fn the_pointer_opens_a_sub_menu_beside_its_row_and_leaves_the_keyboard() {
+        let mut m = Menu::new(vec![
+            MenuRow::new("Close", |_, _| {}),
+            MenuRow::sub("Split", None, vec![MenuRow::new("Right", |_, _| {})]),
+            MenuRow::sub("Off", None, vec![]),
+        ]);
+        m.hover(1);
+        assert_eq!(m.open.as_ref().map(|(at, _)| *at), Some(1));
+        assert!(
+            m.keyboard_menu().cursor.is_none(),
+            "the keyboard is not in it"
+        );
+        assert!(!m.back(), "nothing the keyboard went into to close");
+        m.hover(0);
+        assert!(m.open.is_none(), "another row closes it");
+        m.hover(2);
+        assert!(m.open.is_none(), "a row with no sub-rows opens nothing");
     }
 }

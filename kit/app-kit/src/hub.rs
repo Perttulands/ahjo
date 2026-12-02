@@ -579,8 +579,7 @@ impl Hub {
         self.lent_panel(before, after, cx);
     }
 
-    /// Opens or puts away the panel, its content kept for Ctrl+B to bring
-    /// back.
+    /// Opens or puts away the panel, its content kept to be brought back.
     pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.panel.open == open || (open && self.panel.top().is_none()) {
             return;

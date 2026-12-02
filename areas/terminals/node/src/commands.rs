@@ -3,6 +3,7 @@
 //! text or keys, launch or copy, rename, kill, mark a report seen, and turn
 //! tmux's mouse mode on or off.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
@@ -63,7 +64,7 @@ fn failed(error: anyhow::Error) -> Error {
 pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
     vec![
         session_list_launch_flags(ctx),
-        session_list_folders(),
+        session_list_folders(ctx),
         project_list(ctx),
         session_list_windows(ctx),
         command(ctx, Effect::Reads, list_sessions),
@@ -95,36 +96,44 @@ fn session_list_launch_flags(ctx: &Arc<Ctx>) -> Command {
     })
 }
 
-fn session_list_folders() -> Command {
-    Command::for_request(Effect::Reads, |args: SessionListFolders| async move {
-        let path = std::path::PathBuf::from(args.path);
-        if !path.is_absolute() {
-            return Err(Error::new(COMMAND_FAILED, "An absolute folder is required"));
-        }
-        let result = async {
-            let mut entries = tokio::fs::read_dir(&path).await?;
-            let mut names = Vec::new();
-            while let Some(entry) = entries.next_entry().await? {
-                if tokio::fs::metadata(entry.path())
-                    .await
-                    .is_ok_and(|m| m.is_dir())
-                {
-                    names.push(entry.file_name().to_string_lossy().into_owned());
-                }
-            }
-            names.sort();
-            Ok::<_, std::io::Error>(names)
-        }
-        .await;
-        result
-            .map(|folders| SessionFoldersListed { folders })
-            .map_err(|error| {
-                Error::new(
-                    COMMAND_FAILED,
-                    format!("Cannot list {}: {error}", path.display()),
-                )
-            })
+fn session_list_folders(ctx: &Arc<Ctx>) -> Command {
+    let home = ctx.hub.home().map(ToOwned::to_owned);
+    Command::for_request(Effect::Reads, move |args: SessionListFolders| {
+        let home = home.clone();
+        async move { list_folders(&args.path, home.as_deref()).await }
     })
+}
+
+/// The folders in `path`, absolute or under `~`, sorted by name.
+async fn list_folders(path: &str, home: Option<&Path>) -> Result<SessionFoldersListed, Error> {
+    let path = match path.trim() {
+        "" => return Err(Error::new(COMMAND_FAILED, "A folder is required")),
+        p => crate::launch::resolve_folder(p, home, false)
+            .map_err(|e| Error::new(COMMAND_FAILED, format!("{e:#}")))?,
+    };
+    let result = async {
+        let mut entries = tokio::fs::read_dir(&path).await?;
+        let mut names = Vec::new();
+        while let Some(entry) = entries.next_entry().await? {
+            if tokio::fs::metadata(entry.path())
+                .await
+                .is_ok_and(|m| m.is_dir())
+            {
+                names.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        names.sort();
+        Ok::<_, std::io::Error>(names)
+    }
+    .await;
+    result
+        .map(|folders| SessionFoldersListed { folders })
+        .map_err(|error| {
+            Error::new(
+                COMMAND_FAILED,
+                format!("Cannot list {}: {error}", path.display()),
+            )
+        })
 }
 
 fn project_list(ctx: &Arc<Ctx>) -> Command {
@@ -550,6 +559,21 @@ mod tests {
         assert_eq!(key_bytes("Up"), b"\x1b[A");
         assert_eq!(key_bytes("y"), b"y");
         assert_eq!(key_bytes("C-cat"), b"C-cat");
+    }
+
+    #[tokio::test]
+    async fn folders_list_under_home_as_under_a_path() {
+        let home = std::env::temp_dir().join(format!("ahjo-list-folders-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("work/b")).unwrap();
+        std::fs::create_dir_all(home.join("work/a")).unwrap();
+        std::fs::write(home.join("work/file"), "").unwrap();
+        let listed = list_folders("~/work/", Some(&home)).await.unwrap();
+        assert_eq!(listed.folders, ["a", "b"], "folders only, by name");
+        let path = home.join("work").display().to_string();
+        assert_eq!(list_folders(&path, None).await.unwrap().folders, ["a", "b"]);
+        assert!(list_folders("work", Some(&home)).await.is_err());
+        assert!(list_folders("~/work", None).await.is_err(), "no home");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

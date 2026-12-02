@@ -288,7 +288,7 @@ fn check_flags(flags: &str) -> Result<()> {
 
 /// `~` and `~/…` under `home`; absolute paths as they are. Checked to be a
 /// folder only if `check`: another user's folders may be closed to us.
-fn resolve_folder(folder: &str, home: Option<&Path>, check: bool) -> Result<PathBuf> {
+pub(crate) fn resolve_folder(folder: &str, home: Option<&Path>, check: bool) -> Result<PathBuf> {
     let folder = folder.trim();
     let path = if folder.is_empty() || folder == "~" {
         home.context("no home folder to start in")?.to_owned()

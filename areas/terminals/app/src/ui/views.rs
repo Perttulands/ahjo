@@ -1,7 +1,7 @@
 //! Views on the number keys and the layout's own menus: keeping and
 //! recalling an arrangement (Alt+Shift+1 to 9, as an RTS keeps control
 //! groups), the views on the tab bar, and what a window's menu offers for
-//! the layout: split, move, close.
+//! the window: a new session, split, maximize, close.
 
 use super::page::{Act, MenuItem, Terminals};
 use crate::store::layout::Side;
@@ -17,41 +17,34 @@ pub fn view_chord(key: u8) -> String {
     format!("Alt+Shift+{key}")
 }
 
-/// The rows of a window's menu that act on the layout: split it, move it
-/// across an edge, close it.
+/// The rows of a window's menu that act on the window: a new session in
+/// it, a split beside it, filling the tab with it, closing it.
 pub fn layout_rows(ws: &Workspace, i: usize) -> Vec<MenuItem> {
     let n = ws.windows().len();
-    let full = n >= MAX_WINDOWS;
-    let sides = [
-        ("Right", Side::Right),
-        ("Below", Side::Bottom),
-        ("Left", Side::Left),
-        ("Above", Side::Top),
-    ];
-    let split = if full {
+    let mut rows = vec![MenuItem::new("New session here", Act::NewSession(i))];
+    rows.push(if n >= MAX_WINDOWS {
         MenuItem::note("Split").refused("Eight windows is the most a tab holds.")
     } else {
-        let sides = sides
-            .iter()
-            .map(|(label, side)| MenuItem::new(*label, Act::Split(i, *side)))
-            .collect();
+        let sides = [
+            ("Right", Side::Right),
+            ("Below", Side::Bottom),
+            ("Left", Side::Left),
+            ("Above", Side::Top),
+        ]
+        .into_iter()
+        .map(|(label, side)| MenuItem::new(label, Act::Split(i, side)))
+        .collect();
         MenuItem::sub("Split", None, sides)
-    };
-    let mut rows = vec![split];
-    let moves: Vec<MenuItem> = [
-        ("Left", Side::Left),
-        ("Right", Side::Right),
-        ("Up", Side::Top),
-        ("Down", Side::Bottom),
-    ]
-    .into_iter()
-    .filter_map(|(label, side)| {
-        let to = ws.tab().layout.neighbor(i, side)?;
-        Some(MenuItem::new(label, Act::Swap(i, to)))
-    })
-    .collect();
-    if !moves.is_empty() {
-        rows.push(MenuItem::sub("Move", None, moves).hint("Trades places with the window there"));
+    });
+    if n > 1 {
+        let filling = ws.maximized() == Some(i);
+        rows.push(
+            MenuItem::new(
+                if filling { "Restore" } else { "Maximize" },
+                Act::Maximize(i),
+            )
+            .hint("Double-click its head"),
+        );
     }
     let close = MenuItem::new("Close window", Act::CloseWindow(i));
     let held = ws.windows().get(i).is_some_and(|w| !w.is_empty());

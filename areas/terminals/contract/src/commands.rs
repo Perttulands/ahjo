@@ -511,7 +511,7 @@ pub struct SessionListLaunchFlags {
     pub harness: String,
 }
 
-/// List child folders of an absolute directory.
+/// List child folders of an absolute directory or one under `~/`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionListFolders {

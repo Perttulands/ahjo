@@ -39,6 +39,8 @@ pub mod size {
     pub const ASK_MARK: f32 = 12.;
     /// A rail row's menu button, at the row's end.
     pub const ROW_MENU: f32 = 20.;
+    /// A session's square in the side column put away.
+    pub const NARROW_ROW: f32 = 26.;
     pub const TILE_HEAD: f32 = 34.;
     pub const TILE_GAP: f32 = 6.;
     /// How far either side of the gap between two windows still counts as

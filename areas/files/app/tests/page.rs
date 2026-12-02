@@ -2986,7 +2986,7 @@ fn the_side_switches_views_and_hides(cx: &mut TestAppContext) {
         cx.debug_bounds("file-view-README.md").is_some()
     });
 
-    cx.simulate_keystrokes("ctrl-b");
+    click(cx, "files-side-hide");
     until(cx, "the files alone", |cx| {
         cx.debug_bounds("files-list").is_none() && cx.debug_bounds("files-side-show").is_some()
     });

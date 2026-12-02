@@ -63,6 +63,7 @@ impl Workspace {
             count: t.count,
             layout: t.layout.clone(),
             focus: 0,
+            maximized: None,
         };
         self.views.retain(|v| v.key != key);
         self.views.push(View {
@@ -75,14 +76,12 @@ impl Workspace {
     }
 
     /// Lays the active tab out as view `key` keeps it: its windows, their
-    /// tags and sizes; the tab keeps its name. Its sessions leave any other
-    /// window. Returns its name.
+    /// tags and sizes; the tab keeps its name, and other tabs what they
+    /// hold. Returns its name.
     pub fn recall_view(&mut self, key: u8) -> Option<String> {
         let v = self.view(key)?.clone();
-        for b in v.tab.windows.iter().flat_map(|w| &w.sessions) {
-            self.unbind_everywhere(&b.key);
-        }
         let t = self.tab_mut();
+        t.maximized = None;
         t.windows = v.tab.windows;
         t.count = v.tab.count;
         t.layout = v.tab.layout;
@@ -205,7 +204,11 @@ mod tests {
             Some("Ops"),
             "the tab keeps its name"
         );
-        assert!(ws.tabs[1].windows[0].is_empty(), "a left the other tab");
+        assert_eq!(
+            ws.tabs[1].windows[0].shown().unwrap().key,
+            key("a"),
+            "the other tab keeps a"
+        );
         assert_eq!(ws.bound(&key("c")), None, "not in the view");
         assert_eq!(ws.recall_view(4), None);
     }

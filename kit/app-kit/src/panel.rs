@@ -3,8 +3,8 @@
 //! time, at the window's edge. The shell owns it: it makes room for it, so
 //! the page beside squeezes and nothing is covered; it draws its one
 //! header (Back where it applies, the content's head, close control) and its edge,
-//! dragged to size it and kept. Close, Escape with the keyboard in it,
-//! Ctrl+B and the content's own key put it away; a click outside it takes
+//! dragged to size it and kept. Close, Escape with the keyboard in it
+//! and the content's own key put it away; a click outside it takes
 //! the keyboard away and leaves it open. What opened over another goes
 //! back to it with Back, or when its page closes it.
 
@@ -39,7 +39,7 @@ pub trait PanelView: Render {
     /// Back, when [`PanelView::can_go_back`].
     fn go_back(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
-    /// The panel is to be put away (its Close, Escape, Ctrl+B): false
+    /// The panel is to be put away (its Close, Escape, its key): false
     /// keeps it, as unsaved edits do while the content asks about them.
     fn may_close(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
         true
@@ -434,7 +434,7 @@ mod tests {
         // Its page closing it brings back what it opened over.
         assert!(stack.remove("files/files"));
         assert!(stack.shows("sessions/send"));
-        // Put away, the top stays for Ctrl+B to bring back.
+        // Put away, the top stays to be brought back.
         stack.open = false;
         assert!(!stack.shows("sessions/send") && !stack.lends("sessions"));
         assert!(!stack.remove("files/files"), "not there, not the top");

@@ -3,14 +3,15 @@
 //! (`layout::Split`), each window holding the sessions the user bound
 //! to it as tags, one of them on screen. A binding is intent, not a cache
 //! of live sessions: it stays until the user removes it, whatever
-//! happens to the session. A session is bound in one window at a time;
-//! binding it elsewhere moves it.
+//! happens to the session. A session is bound in one window of a tab at
+//! a time, binding it elsewhere in the tab moves it; other tabs may hold
+//! it too, as only one tab is on screen and a session has one size.
 //!
 //! Every tab keeps eight windows and every workspace six tabs; the counts
 //! say how many are shown, and the shown windows are the layout's leaves.
 //! Fewer windows hide the rest with their bindings and names, and more
 //! bring them back: a layout shrinks, it never forgets, except a window
-//! the user closes. The app owns all of this; losing it loses a
+//! or a tab the user closes. The app owns all of this; losing it loses a
 //! layout, never work.
 
 use super::layout::{Side, Split};
@@ -42,6 +43,10 @@ pub struct Window {
     /// Settings size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<u8>,
+    /// A new session is being started here: the launcher is on screen,
+    /// under a tag of its own, until it launches or another tag is shown.
+    #[serde(skip)]
+    pub new_session: bool,
 }
 
 /// A window as stored: today's, or one binding or none, as an app before
@@ -77,13 +82,17 @@ impl From<StoredWindow> for Window {
             sessions,
             active,
             font,
+            new_session: false,
         }
     }
 }
 
 impl Window {
-    /// The binding on screen.
+    /// The binding on screen: none while a new session is being started.
     pub fn shown(&self) -> Option<&Binding> {
+        if self.new_session {
+            return None;
+        }
         self.sessions.get(self.active)
     }
 
@@ -125,6 +134,10 @@ pub struct Tab {
     /// back types where the user was, not into the first window.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub focus: usize,
+    /// The window that fills the tab for now, the others kept behind it;
+    /// any change to the layout puts them back.
+    #[serde(skip)]
+    pub maximized: Option<usize>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -179,6 +192,7 @@ impl From<StoredTab> for Tab {
             count,
             layout,
             focus: s.focus,
+            maximized: None,
         };
         mend(&mut t);
         t
@@ -204,6 +218,7 @@ impl Tab {
             count: 1,
             layout: Split::Window(0),
             focus: 0,
+            maximized: None,
         }
     }
 
@@ -227,6 +242,7 @@ impl Tab {
         self.windows.insert(self.count - 1, gone);
         self.layout.renumber(&|x| if x > w { x - 1 } else { x });
         self.count -= 1;
+        self.maximized = None;
         true
     }
 
@@ -240,6 +256,7 @@ impl Tab {
             return false;
         }
         self.count += 1;
+        self.maximized = None;
         true
     }
 
@@ -353,18 +370,19 @@ impl Workspace {
         }
     }
 
-    /// Shows one more tab: the next hidden one, with what it held.
+    /// Shows one more tab, empty: a closed tab is gone with what it held.
     pub fn add_tab(&mut self) -> bool {
         if self.count >= MAX_TABS {
             return false;
         }
+        self.tabs[self.count] = Tab::new();
         self.count += 1;
         self.leave_tab(self.count - 1);
         true
     }
 
-    /// Hides a tab, with its name and bindings, behind the shown ones; the
-    /// last one stays.
+    /// Closes a tab, with its name and bindings (their sessions run on);
+    /// the last one stays.
     pub fn close_tab(&mut self, index: usize) -> bool {
         if self.count <= 1 || index >= self.count {
             return false;
@@ -469,23 +487,8 @@ impl Workspace {
         if w >= n || to >= n || !self.tab_mut().layout.place(w, to, side) {
             return false;
         }
+        self.tab_mut().maximized = None;
         self.focus = w;
-        true
-    }
-
-    /// Windows `a` and `b` of the active tab trade places with what they
-    /// hold; focus follows the focused one's sessions.
-    pub fn swap(&mut self, a: usize, b: usize) -> bool {
-        let n = self.windows().len();
-        if a == b || a >= n || b >= n {
-            return false;
-        }
-        self.tab_mut().windows.swap(a, b);
-        if self.focus == a {
-            self.focus = b;
-        } else if self.focus == b {
-            self.focus = a;
-        }
         true
     }
 
@@ -504,6 +507,7 @@ impl Workspace {
             Arrange::Column => line(super::layout::Axis::Column, n),
             Arrange::Grid => Split::even(n),
         };
+        t.maximized = None;
         self.focus = order.iter().position(|w| *w == self.focus).unwrap_or(0);
     }
 
@@ -553,15 +557,21 @@ impl Workspace {
     }
 
     /// Binds a session to window `window` of tab `tab` as its tag on
-    /// screen, moving it from any other window it was bound to.
+    /// screen, moving it from any other window of that tab; other tabs
+    /// keep it.
     pub fn bind_in(&mut self, tab: usize, window: usize, key: Key, pane: Option<u32>) {
         if tab >= MAX_TABS || window >= MAX_WINDOWS {
             return;
         }
-        self.unbind_everywhere(&key);
+        for w in &mut self.tabs[tab].windows {
+            if let Some(at) = w.holds(&key) {
+                w.drop_tag(at);
+            }
+        }
         let w = &mut self.tabs[tab].windows[window];
         w.sessions.push(Binding { key, pane });
         w.active = w.sessions.len() - 1;
+        w.new_session = false;
         if tab == self.active {
             self.focus = window;
         }
@@ -592,17 +602,74 @@ impl Workspace {
         }
     }
 
-    /// Puts a bound session on screen in its window.
+    /// Puts a bound session on screen in its window, in place of a new
+    /// session being started there.
     pub fn show_tag(&mut self, window: usize, key: &Key) -> bool {
         match self.tab_mut().windows.get_mut(window) {
             Some(w) => match w.holds(key) {
-                Some(at) if at != w.active => {
+                Some(at) if at != w.active || w.new_session => {
                     w.active = at;
+                    w.new_session = false;
                     true
                 }
                 _ => false,
             },
             None => false,
+        }
+    }
+
+    /// Starts a new session in window `w` of the active tab: its launcher
+    /// goes on screen under a tag of its own, and the window is focused. A
+    /// window with no session shows its launcher already, with no tag.
+    pub fn start_session(&mut self, w: usize) -> bool {
+        if w >= self.windows().len() {
+            return false;
+        }
+        let win = &mut self.tab_mut().windows[w];
+        win.new_session = !win.sessions.is_empty();
+        self.focus = w;
+        true
+    }
+
+    /// The new session window `w` was starting is not wanted: the tag that
+    /// was on screen comes back. False if none was being started.
+    pub fn drop_new_session(&mut self, w: usize) -> bool {
+        match self.tab_mut().windows.get_mut(w) {
+            Some(win) if win.new_session => {
+                win.new_session = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Window `w` fills the active tab, or, filling it already, gives the
+    /// others their room back.
+    pub fn toggle_maximized(&mut self, w: usize) -> bool {
+        if w >= self.windows().len() {
+            return false;
+        }
+        let filling = self.maximized() == Some(w);
+        self.tab_mut().maximized = (!filling).then_some(w);
+        self.focus = w;
+        true
+    }
+
+    /// The window filling the active tab now, if one is. It fills it only
+    /// while it has the keyboard: the keys going to another window (a
+    /// step, a session shown elsewhere) give the others their room back,
+    /// so no one types into a window out of sight.
+    pub fn maximized(&self) -> Option<usize> {
+        self.tab()
+            .maximized
+            .filter(|w| *w < self.windows().len() && *w == self.focus)
+    }
+
+    /// Forgets a maximized window that no longer fills the tab, so the
+    /// keyboard coming back to it does not fill the tab again.
+    pub fn settle_maximized(&mut self) {
+        if self.maximized().is_none() {
+            self.tab_mut().maximized = None;
         }
     }
 
@@ -652,14 +719,17 @@ impl Workspace {
         w.iter().position(Window::is_empty)
     }
 
-    /// Where a session is bound in a window on screen: tab and window.
+    /// Where a session is bound in a window on screen, the tab shown
+    /// first: tab and window.
     pub fn bound(&self, key: &Key) -> Option<(usize, usize)> {
-        self.shown_tabs().iter().enumerate().find_map(|(t, tab)| {
-            tab.shown()
+        let in_tab = |t: usize| {
+            self.tabs[t]
+                .shown()
                 .iter()
                 .position(|w| w.holds(key).is_some())
                 .map(|w| (t, w))
-        })
+        };
+        in_tab(self.active).or_else(|| (0..self.count).find_map(in_tab))
     }
 
     /// The binding each shown window of each shown tab has on screen, for
@@ -941,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn binding_a_session_elsewhere_moves_it() {
+    fn binding_a_session_elsewhere_in_its_tab_moves_it() {
         let mut ws = Workspace::default();
         ws.add_window();
         ws.bind(0, key("a"), None);
@@ -952,10 +1022,6 @@ mod tests {
         assert_eq!(ws.shown(0).unwrap().key, key("b"));
         assert_eq!(tags(&ws.windows()[1]), ["a"]);
         assert_eq!(ws.focus, 1);
-        ws.add_tab();
-        ws.bind(0, key("a"), None);
-        assert!(ws.tabs[0].windows[1].is_empty(), "across tabs too");
-        assert_eq!(ws.bound(&key("a")), Some((1, 0)));
     }
 
     #[test]
@@ -976,6 +1042,75 @@ mod tests {
         ws.set_windows(0, 99);
         assert_eq!(ws.windows().len(), MAX_WINDOWS);
         assert!(ws.tab().layout.holds_exactly(MAX_WINDOWS));
+    }
+
+    #[test]
+    fn a_session_may_stand_in_a_window_of_each_tab_but_once_in_a_tab() {
+        let mut ws = Workspace::default();
+        ws.add_window();
+        ws.bind(0, key("a"), None);
+        ws.add_tab();
+        ws.bind(0, key("a"), None);
+        assert_eq!(ws.tabs[0].windows[0].shown().unwrap().key, key("a"));
+        assert_eq!(ws.bound(&key("a")), Some((1, 0)), "the tab shown first");
+        ws.show_tab(0);
+        ws.bind(1, key("a"), None);
+        assert!(ws.windows()[0].is_empty(), "moved within its tab");
+        assert_eq!(ws.tabs[1].windows[0].shown().unwrap().key, key("a"));
+    }
+
+    #[test]
+    fn a_new_session_holds_the_window_until_it_launches_or_another_tag_shows() {
+        let mut ws = Workspace::default();
+        ws.add_window();
+        assert!(ws.start_session(1));
+        assert!(
+            !ws.windows()[1].new_session,
+            "an empty window has its launcher"
+        );
+        ws.bind(1, key("a"), None);
+        assert!(ws.start_session(1));
+        assert_eq!(ws.focus, 1);
+        assert_eq!(ws.shown(1), None, "the launcher is on screen");
+        assert!(
+            ws.show_tag(1, &key("a")),
+            "a click on its tag shows it again"
+        );
+        assert_eq!(ws.shown(1).unwrap().key, key("a"));
+        ws.start_session(1);
+        assert!(ws.drop_new_session(1));
+        assert_eq!(ws.shown(1).unwrap().key, key("a"));
+        assert!(!ws.drop_new_session(1));
+        ws.start_session(1);
+        ws.bind(1, key("b"), None);
+        assert_eq!(ws.shown(1).unwrap().key, key("b"), "launched there");
+        assert_eq!(ws.windows()[1].sessions.len(), 2);
+    }
+
+    #[test]
+    fn a_maximized_window_gives_the_room_back_on_any_layout_change() {
+        let mut ws = Workspace::default();
+        ws.add_window();
+        ws.add_window();
+        assert!(ws.toggle_maximized(2));
+        assert_eq!((ws.maximized(), ws.focus), (Some(2), 2));
+        assert!(ws.toggle_maximized(2));
+        assert_eq!(ws.maximized(), None);
+        ws.toggle_maximized(1);
+        ws.split(0, Side::Right);
+        assert_eq!(ws.maximized(), None, "a split");
+        ws.toggle_maximized(1);
+        ws.close_window(0);
+        assert_eq!(ws.maximized(), None, "a close");
+        ws.toggle_maximized(1);
+        ws.arrange(Arrange::Grid);
+        assert_eq!(ws.maximized(), None, "an arrangement");
+        ws.toggle_maximized(1);
+        ws.focus_step(1);
+        assert_eq!(ws.maximized(), None, "the keyboard went to another window");
+        ws.settle_maximized();
+        ws.focus = 1;
+        assert_eq!(ws.maximized(), None, "and it stays given back");
     }
 
     /// Coming back to a tab types where the user was: switching to tab 2
@@ -1005,7 +1140,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_tab_is_hidden_with_its_name_and_bindings() {
+    fn a_closed_tab_is_gone_and_a_new_one_starts_empty() {
         let mut ws = Workspace::default();
         while ws.add_tab() {}
         assert_eq!(ws.shown_tabs().len(), MAX_TABS);
@@ -1019,8 +1154,8 @@ mod tests {
         assert_eq!(ws.bound(&key("a")), None);
         assert!(ws.add_tab());
         assert_eq!(ws.active, 5);
-        assert_eq!(ws.tab().name.as_deref(), Some("ops"));
-        assert_eq!(ws.shown(0).unwrap().key, key("a"));
+        assert_eq!(ws.tab().name, None, "not the tab closed");
+        assert!(ws.windows().iter().all(Window::is_empty));
         while ws.close_tab(0) {}
         assert_eq!(ws.shown_tabs().len(), 1);
         assert_eq!(ws.active, 0);

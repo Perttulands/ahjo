@@ -16,7 +16,7 @@ use crate::widgets::{kit, pane};
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Entity,
     EventEmitter, ExternalPaths, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Task, Window, canvas, deferred, div, ease_out_quint, prelude::*, px,
+    Point, Task, Window, anchored, canvas, deferred, div, ease_out_quint, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -592,53 +592,81 @@ pub fn ask_close(frame: &Entity<AppFrame>, id: PopupId, window: &mut Window, cx:
     }
 }
 
-/// The keys of a menu on top: Up and Down move its keyboard row, Enter,
-/// Space or Right picks it. True if the key was the menu's.
+/// The menu on top of the stack, if a menu is.
+fn top_menu(f: &mut AppFrame) -> Option<&mut Menu> {
+    match f.stack.top_mut() {
+        Some(Surface::Popup(Popup {
+            content: Content::Menu(m),
+            ..
+        })) => Some(m),
+        _ => None,
+    }
+}
+
+/// The keys of a menu on top, in the menu the keyboard is in: Up and Down
+/// move its keyboard row, Enter, Space or Right picks it, and Left or
+/// Escape closes a sub-menu the keyboard went into. True if the key was
+/// the menu's.
 pub fn menu_key(frame: &Entity<AppFrame>, k: &KeyLike, window: &mut Window, cx: &mut App) -> bool {
     if k.alt || k.ctrl || k.shift || k.platform {
         return false;
     }
-    let cursor = match frame.read(cx).stack.top() {
-        Some(Surface::Popup(Popup {
-            content: Content::Menu(m),
-            ..
-        })) => m.cursor,
-        _ => return false,
-    };
-    let by = match k.key.as_str() {
-        "down" => 1,
-        "up" => -1,
-        "enter" | "space" | "right" => {
-            let Some(i) = cursor else {
-                return false;
-            };
-            menu_pick(frame, i, window, cx);
-            return true;
+    let key = k.key.as_str();
+    let what = frame.update(cx, |f, cx| {
+        let Some(m) = top_menu(f) else {
+            return MenuKey::Not;
+        };
+        let what = match key {
+            "down" | "up" => {
+                m.keyboard_menu().step(if key == "down" { 1 } else { -1 });
+                MenuKey::Done
+            }
+            "left" | "escape" if m.back() => MenuKey::Done,
+            "enter" | "space" | "right" => {
+                let path = m.keyboard_path();
+                match m.at(&path).and_then(|k| k.cursor) {
+                    Some(row) => MenuKey::Pick(path, row),
+                    None => MenuKey::Not,
+                }
+            }
+            _ => MenuKey::Not,
+        };
+        if matches!(what, MenuKey::Done) {
+            cx.notify();
         }
-        _ => return false,
-    };
-    frame.update(cx, |f, cx| {
-        if let Some(Surface::Popup(Popup {
-            content: Content::Menu(m),
-            ..
-        })) = f.stack.top_mut()
-        {
-            m.step(by);
-        }
-        cx.notify();
+        what
     });
-    true
+    match what {
+        MenuKey::Not => false,
+        MenuKey::Done => true,
+        MenuKey::Pick(path, row) => {
+            menu_pick(frame, &path, row, window, cx);
+            true
+        }
+    }
 }
 
-/// A click on row `i` of the menu on top, or Enter on its keyboard row.
-pub fn menu_pick(frame: &Entity<AppFrame>, i: usize, window: &mut Window, cx: &mut App) {
+/// What a key comes to in an open menu.
+enum MenuKey {
+    Not,
+    Done,
+    /// Row `.1` of the menu at path `.0` is picked.
+    Pick(Vec<usize>, usize),
+}
+
+/// A click on row `i` of the menu at `path` in the menu on top (the
+/// top menu itself for none), or Enter on its keyboard row.
+pub fn menu_pick(
+    frame: &Entity<AppFrame>,
+    path: &[usize],
+    i: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let pick = frame.update(cx, |f, cx| {
-        let pick = match f.stack.top_mut() {
-            Some(Surface::Popup(Popup {
-                content: Content::Menu(m),
-                ..
-            })) => m.pick(i),
-            _ => Pick::Nothing,
+        let pick = match top_menu(f).and_then(|m| m.at(path)) {
+            Some(m) => m.pick(i),
+            None => Pick::Nothing,
         };
         match pick {
             Pick::Run(_) => f.close_menu(cx),
@@ -948,7 +976,7 @@ fn render_popup(
 ) -> AnyElement {
     let id = popup.id();
     let content = match &popup.content {
-        Content::Menu(menu) => render_menu(frame, depth, menu, cx),
+        Content::Menu(menu) => render_menu(frame, depth, menu, &[], cx),
         Content::View(view) => view.clone().into_any_element(),
     };
     let viewport = window.viewport_size();
@@ -1019,8 +1047,15 @@ const CLOSE_INSET: f32 = 2.;
 /// along the room's top, where its head is.
 const COVER_CLOSE_INSET: f32 = (size::TAB_BAR - size::CLOSE) / 2.;
 
-/// A menu's rows.
-fn render_menu(frame: &Entity<AppFrame>, depth: usize, menu: &Menu, cx: &mut App) -> AnyElement {
+/// A menu's rows, the one at `path` in the menu on top; an open
+/// sub-menu stands beside its row, in a frame of its own, over the page.
+fn render_menu(
+    frame: &Entity<AppFrame>,
+    depth: usize,
+    menu: &Menu,
+    path: &[usize],
+    cx: &mut App,
+) -> AnyElement {
     let t = theme(cx).clone();
     let mut list = div().min_w(px(size::MENU)).py(px(4.)).flex().flex_col();
     for (i, row) in menu.rows.iter().enumerate() {
@@ -1029,7 +1064,16 @@ fn render_menu(frame: &Entity<AppFrame>, depth: usize, menu: &Menu, cx: &mut App
             continue;
         }
         let armed = menu.armed == Some(i);
-        let keyed = menu.cursor == Some(i);
+        let beside = menu
+            .open
+            .as_ref()
+            .filter(|(at, _)| *at == i)
+            .map(|(_, child)| {
+                let mut at = path.to_vec();
+                at.push(i);
+                sub_menu(frame, depth, child, &at, cx)
+            });
+        let keyed = menu.cursor == Some(i) || beside.is_some();
         let label = if armed {
             format!("{}? Click again", row.label)
         } else {
@@ -1062,11 +1106,17 @@ fn render_menu(frame: &Entity<AppFrame>, depth: usize, menu: &Menu, cx: &mut App
                     .clone()
                     .map(|c| div().text_size(px(size::SMALL)).text_color(t.dim).child(c)),
             );
-        let frame = frame.clone();
+        let (hovered, picked) = (frame.clone(), frame.clone());
+        let (hover_path, pick_path) = (path.to_vec(), path.to_vec());
+        // The row's place: the menu's depth on the stack, the rows that
+        // opened its sub-menus, then its own.
+        let at: String = path.iter().map(|p| format!("{p}-")).collect();
+        let selector = format!("menu-row-{at}{i}");
         list = list.child(
             div()
-                .id(("menu", depth * 100 + i))
-                .debug_selector(|| format!("menu-row-{i}"))
+                .id(gpui::SharedString::from(format!("menu-{depth}-{at}{i}")))
+                .debug_selector(move || selector)
+                .relative()
                 .px(px(12.))
                 .flex()
                 .flex_col()
@@ -1086,10 +1136,55 @@ fn render_menu(frame: &Entity<AppFrame>, depth: usize, menu: &Menu, cx: &mut App
                         .text_color(t.dim)
                         .child(h)
                 }))
-                .on_click(move |_, window, cx| menu_pick(&frame, i, window, cx)),
+                .on_hover(move |on, _, cx| {
+                    if *on {
+                        hovered.update(cx, |f, cx| {
+                            if let Some(m) = top_menu(f).and_then(|m| m.at(&hover_path)) {
+                                m.hover(i);
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .on_click(move |_, window, cx| menu_pick(&picked, &pick_path, i, window, cx))
+                .children(beside),
         );
     }
     list.into_any_element()
+}
+
+/// A sub-menu, beside the right edge of its row and kept in the window:
+/// drawn after the menu it opens from, which clips its own rows.
+fn sub_menu(
+    frame: &Entity<AppFrame>,
+    depth: usize,
+    menu: &Menu,
+    path: &[usize],
+    cx: &mut App,
+) -> AnyElement {
+    let t = theme(cx).clone();
+    let rows = render_menu(frame, depth, menu, path, cx);
+    div()
+        .absolute()
+        .top(px(-4.))
+        .right_0()
+        .child(
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(size::POPUP_EDGE))
+                    .child(
+                        kit::panel(&t)
+                            .id(ElementId::Name(format!("sub-menu-{path:?}").into()))
+                            .debug_selector(|| "sub-menu".into())
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .child(rows),
+                    ),
+            )
+            .with_priority(STACK + depth + path.len()),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]
