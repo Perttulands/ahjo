@@ -135,6 +135,7 @@ pub use seats::{
     stage_pointer,
 };
 pub use store::Store;
+pub use stored_upgrade::NotUpgraded;
 pub use turn_worktrees::{PublishedTurn, TurnWorkspace, TurnWorktrees};
 pub use validate::validate;
 pub use workspaces::{Workspaces, Worktree};

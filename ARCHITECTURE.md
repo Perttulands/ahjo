@@ -789,9 +789,18 @@ signals only the node, and a tmux server the node started keeps running.
   3. puts the new build in its place;
   4. restarts the unit.
 
-  If the new node is not healthy in time, upgrade puts back the build it set
-  aside, restarts it, and fails with `upgrade_failed`. Once the new node is
-  healthy, upgrade deletes the old build.
+  If the new node is not healthy in time, upgrade stops it, puts back the
+  build it set aside, with each stored relay, layout and comments file the
+  new node upgraded as the old build wrote it, starts it, and fails with
+  `upgrade_failed`. Once the new node is healthy, upgrade deletes the old
+  build.
+
+  The relays area brings every stored relay, layout and comments file (live,
+  archived and kept in `history`) to the current schema once as the node
+  starts. It keeps each old file beside it (`<file>.bak`) until a later
+  start finds the file current, so a failed upgrade has them to put back. A
+  file that will not upgrade stays as it was and is a failure among the
+  node's events (`ahjo host show --full`, the Host page).
 - **Uninstall** stops and disables the unit. It removes the unit and the
   binaries its `ExecStart` names. Sessions, and the node's config and state,
   stay.

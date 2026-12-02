@@ -5,7 +5,7 @@ use ahjo_relay_model::{Comments, Relay, RelayArchive};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-fn check_archive_id(id: &str) -> Result<(), Error> {
+pub(crate) fn check_archive_id(id: &str) -> Result<(), Error> {
     let suffix = id.strip_prefix("archive_").unwrap_or("");
     if suffix.is_empty()
         || suffix.len() > 64

@@ -673,13 +673,22 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
     if windows_apps.is_some() {
         apps::remove(&apps_dir, &version);
     }
-    // Put the previous build back and start it again.
-    let mut put_back = Ok(());
+    // Put the previous build back and start it again, with the stored
+    // relay files the new one upgraded as that build wrote them: it does
+    // not read a newer schema. The new one is stopped first, so it does
+    // not upgrade them again.
+    let mut put_back = systemctl(&["stop", &service]).map(drop);
     for to in &kept {
         put_back = put_back.and_then(|()| place(&previous(to), to));
     }
+    let mut files_back = 0;
+    put_back = put_back.and_then(|()| {
+        let dir = Identity::config_dir().map_err(|e| Error::new("no_home", format!("{e:#}")))?;
+        files_back = ahjo_relays::put_back_upgrades(&dir)?;
+        Ok(())
+    });
     let back = match put_back {
-        Ok(()) => match systemctl(&["restart", &service]) {
+        Ok(()) => match systemctl(&["start", &service]) {
             Ok(_) => {
                 healthy(
                     &unit.listen,
@@ -699,9 +708,13 @@ async fn upgrade(flags: &Flags) -> Result<Value, Error> {
         Ok(answered) => Error::new(
             "upgrade_failed",
             format!(
-                "the new build {version} failed: {why}. Put {old} back at {}; it serves again \
+                "the new build {version} failed: {why}. Put {old} back at {}{}; it serves again \
                  on {}{}. See journalctl --user -u {service}",
                 binary.display(),
+                match files_back {
+                    0 => String::new(),
+                    n => format!(", with the {n} stored relay files the new build had upgraded"),
+                },
                 unit.listen,
                 if answered == Answered::VersionAlone {
                     " (taken on its version alone: that build does not say its process)"

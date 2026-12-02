@@ -276,6 +276,41 @@ pub(crate) fn remove_backup(path: &Path) -> io::Result<()> {
     std::fs::remove_file(marker)
 }
 
+/// Puts the copy an upgrade kept of `path` back in its place and drops it,
+/// so the build before the upgrade reads the file as it wrote it. False
+/// when no upgrade kept one.
+pub(crate) fn put_back(path: &Path) -> io::Result<bool> {
+    let lock = file_lock(path);
+    let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    let backup = backup_path(path)?;
+    let marker = marker_path(&backup);
+    let expected = match std::fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.file_type().is_file() => std::fs::read_to_string(&marker)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "migration marker is not a regular file",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let old = std::fs::read(&backup)?;
+    if digest(&old) != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} no longer matches its migration marker",
+                backup.display()
+            ),
+        ));
+    }
+    prepare(path, &old)?.publish()?;
+    std::fs::remove_file(&backup)?;
+    std::fs::remove_file(marker)?;
+    Ok(true)
+}
+
 fn cleanup_backup(path: &Path) {
     if let Err(error) = remove_backup(path) {
         // Publication succeeded. A backup cleanup error must not report

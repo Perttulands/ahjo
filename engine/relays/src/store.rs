@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::Error;
 use crate::SavedAgentStore;
 use crate::links::{list_names, read_definition};
+use crate::stored_upgrade::NotUpgraded;
 
 const RELAY_SUFFIX: &str = ".relay.toml";
 
@@ -37,16 +38,31 @@ impl Store {
     }
 
     /// Moves the relay folder and agents an older Ahjo left in the node's
-    /// folder into place, before an area reads them (`state_upgrade`), then
-    /// brings every stored relay, layout and comments file to the current
-    /// schema (`stored_upgrade`).
-    pub fn upgrade_in(node_dir: &Path) -> Result<(), Error> {
+    /// folder into place, before an area reads them (`state_upgrade`), and
+    /// brings the agents to their current shape. Every area that reads
+    /// agents calls it as it starts.
+    pub fn upgrade_agents_in(node_dir: &Path) -> Result<(), Error> {
         crate::state_upgrade::upgrade(node_dir)?;
-        let store = Store::new(Self::root_in(node_dir));
+        Store::new(Self::root_in(node_dir)).saved_agents().upgrade()
+    }
+
+    /// [`Store::upgrade_agents_in`], then brings every stored relay,
+    /// layout and comments file to the current schema (`stored_upgrade`),
+    /// once per start: the relays area calls it. Answers the files that
+    /// would not upgrade.
+    pub fn upgrade_in(node_dir: &Path) -> Result<Vec<NotUpgraded>, Error> {
         // A relay's upgrade reads its seats' agents in their own shape.
-        store.saved_agents().upgrade()?;
-        crate::stored_upgrade::upgrade(store.root());
-        Ok(())
+        Self::upgrade_agents_in(node_dir)?;
+        Ok(crate::stored_upgrade::upgrade(&Store::new(Self::root_in(
+            node_dir,
+        ))))
+    }
+
+    /// Puts back the old copy of every stored file the last start
+    /// upgraded, for the build before it, which `ahjo upgrade` returns to
+    /// when the new one fails. Answers the files put back.
+    pub fn put_back_upgrades_in(node_dir: &Path) -> Result<Vec<PathBuf>, Error> {
+        crate::stored_upgrade::put_back(&Self::root_in(node_dir))
     }
 
     pub fn root(&self) -> &Path {

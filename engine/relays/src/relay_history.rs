@@ -39,6 +39,28 @@ pub(crate) fn files(root: &Path, slug: &str) -> Result<Vec<PathBuf>, Error> {
     Ok(files.into_iter().map(|(_, p)| p).collect())
 }
 
+/// Every kept revision of every relay, as the node's start upgrades them.
+pub(crate) fn every_file(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    let entries = match std::fs::read_dir(dir(root)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(crate::error::io(e)),
+    };
+    Ok(entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".toml")?.rsplit_once('.'))
+                .is_some_and(|(slug, digits)| {
+                    crate::store::check_slug(slug).is_ok()
+                        && !digits.is_empty()
+                        && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+        .collect())
+}
+
 /// Keep `raw`, a relay document about to be saved, under its revision.
 /// Called before the relay itself is written, so a failure stops the save.
 pub(crate) fn record(root: &Path, slug: &str, raw: &str) -> Result<(), Error> {

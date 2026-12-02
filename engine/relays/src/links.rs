@@ -59,7 +59,7 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
 /// When the relay a `comments/<slug>.comments.toml` belongs to was first
 /// saved: its first kept revision, or the relay itself while it is at its
 /// first. Read as plain TOML, in whichever schema it was kept.
-fn relay_created(comments: &Path) -> Option<String> {
+pub(crate) fn relay_created(comments: &Path) -> Option<String> {
     let slug = comments
         .file_name()?
         .to_str()?
@@ -88,7 +88,7 @@ fn relay_created(comments: &Path) -> Option<String> {
     }
 }
 
-fn read_raw(path: &Path) -> Result<String, Error> {
+pub(crate) fn read_raw(path: &Path) -> Result<String, Error> {
     let shown = path.display();
     let link = match std::fs::symlink_metadata(path) {
         Err(err) if err.kind() == ErrorKind::NotFound => {

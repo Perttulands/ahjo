@@ -3,6 +3,13 @@ mod channel;
 mod commands;
 mod created_card;
 pub use commands::DOCUMENT_FILE_ARGUMENTS;
+
+/// Puts back the old copy of every stored relay, layout and comments file
+/// the last start of this build upgraded, for the build `ahjo upgrade`
+/// returns to when this one fails its health check. Answers how many.
+pub fn put_back_upgrades(node_dir: &std::path::Path) -> Result<usize, ahjo_core::Error> {
+    Store::put_back_upgrades_in(node_dir).map(|back| back.len())
+}
 mod handover;
 mod notify;
 mod run_commands;
@@ -78,7 +85,12 @@ pub fn build_with_executor(
         .notify_command
         .filter(|path| !path.as_os_str().is_empty())
         .map(|path| setup.config.path(&path));
-    Store::upgrade_in(&setup.dir)?;
+    // A file that did not upgrade is said where the host's health is read
+    // (host show --full and the Host page list the node's events).
+    for stuck in Store::upgrade_in(&setup.dir)? {
+        eprintln!("ahjo: {stuck}");
+        setup.events.record("relays", true, stuck.to_string());
+    }
     let root = Store::root_in(&setup.dir);
     let node = setup.node.id.to_string();
     let environment = format!("{}/{}", setup.node.device, setup.node.environment.name());

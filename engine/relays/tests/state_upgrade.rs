@@ -534,12 +534,14 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
         assert_eq!(done.author, "agent:claude-7");
         assert_eq!(done.edited_at.as_deref(), Some("2026-11-20T09:31:00Z"));
         assert!(done.resolves);
-        // Read back as current, the old copy is not kept.
-        assert!(!root.join("comments/old.comments.toml.bak").exists());
+        // The old copy is kept until a later start, for a rollback.
+        let copy = root.join("comments/old.comments.toml.bak");
+        assert!(copy.exists());
 
-        // Done once: a second start leaves it be.
+        // Done once: a second start leaves it be, and drops the copy.
         Store::upgrade_in(&node).unwrap();
         assert_eq!(store.comments_edit("old").unwrap().comments, comments);
+        assert!(!copy.exists());
         std::fs::remove_dir_all(node).unwrap();
     }
 }

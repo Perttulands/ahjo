@@ -653,39 +653,67 @@ rounds = 3
 }
 
 #[test]
-fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_once_verified() {
+fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_a_start_later() {
     let (root, store) = fixture();
     let node = root.parent().unwrap();
-    // One upgraded on an earlier read, its old copy kept for a save that
-    // never came.
+    // Two upgraded on an earlier read, their old copies kept for a save
+    // that never came.
     store.layout_edit("old").unwrap();
-    let layout = root.join("layout/old.layout.toml");
-    assert!(backup(&layout).exists());
+    let earlier = [
+        root.join("layout/old.layout.toml"),
+        root.join("relays/old.relay.toml"),
+    ];
+    assert!(earlier.iter().all(|path| backup(path).exists()));
+    // An archived relay and its layout, and a kept revision, in the old shape.
+    let archived = [
+        (root.join("relays/gone.relay.toml.deleted-archive_1"), RELAY),
+        (
+            root.join("layout/gone.layout.toml.deleted-archive_1"),
+            LAYOUT,
+        ),
+        (root.join("history/old.000002.toml"), RELAY),
+    ];
+    std::fs::create_dir_all(root.join("history")).unwrap();
+    for (path, text) in &archived {
+        std::fs::write(path, text).unwrap();
+    }
     // A copy Ahjo did not make, and a file that does not read.
     let mine = root.join("relays/mine.relay.toml.bak");
     std::fs::write(&mine, "kept").unwrap();
     let broken = root.join("relays/broken.relay.toml");
     std::fs::write(&broken, "schema = 1\nid = [").unwrap();
 
-    Store::upgrade_in(node).unwrap();
+    let stuck = Store::upgrade_in(node).unwrap();
+    let stuck: Vec<_> = stuck.iter().map(|s| s.path.clone()).collect();
+    assert_eq!(stuck, std::slice::from_ref(&broken));
 
-    for (path, schema) in [
-        (
-            root.join("relays/old.relay.toml"),
-            ahjo_relay_model::RELAY_SCHEMA,
-        ),
-        (layout.clone(), ahjo_relay_model::LAYOUT_SCHEMA),
-        (
-            root.join("comments/old.comments.toml"),
-            ahjo_relay_model::COMMENTS_SCHEMA,
-        ),
-    ] {
-        let text = std::fs::read_to_string(&path).unwrap();
+    let upgraded_now = [
+        (root.join("comments/old.comments.toml"), NOTES),
+        archived[0].clone(),
+        archived[1].clone(),
+        archived[2].clone(),
+    ];
+    let current = |path: &Path| {
+        let text = std::fs::read_to_string(path).unwrap();
         let stored: toml::Table = text.parse().unwrap();
+        let schema = match path.to_str().unwrap() {
+            p if p.contains(".layout.toml") => ahjo_relay_model::LAYOUT_SCHEMA,
+            p if p.contains(".comments.toml") => ahjo_relay_model::COMMENTS_SCHEMA,
+            _ => ahjo_relay_model::RELAY_SCHEMA,
+        };
         assert_eq!(stored["schema"].as_integer(), Some(schema), "{text}");
         assert!(!text.contains("missionId"), "{text}");
-        assert!(!backup(&path).exists(), "{}", path.display());
-        let mut marker = backup(&path).into_os_string();
+    };
+    // Upgraded at this start: the old copy stays for a rollback.
+    for (path, old) in &upgraded_now {
+        current(path);
+        assert_eq!(&std::fs::read_to_string(backup(path)).unwrap(), old);
+    }
+    // Upgraded before it: this start drops the copies.
+    for path in &earlier {
+        current(path);
+        assert!(!backup(path).exists());
+        let mut marker = backup(path).into_os_string();
         marker.push(".ahjo-migration");
         assert!(!Path::new(&marker).exists());
     }
@@ -694,9 +722,28 @@ fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_once_v
         std::fs::read_to_string(&broken).unwrap(),
         "schema = 1\nid = ["
     );
-    // Once is enough: a second start finds nothing to do.
-    let before = std::fs::read_to_string(&layout).unwrap();
-    Store::upgrade_in(node).unwrap();
-    assert_eq!(std::fs::read_to_string(&layout).unwrap(), before);
+
+    // A failed upgrade puts back what the build before it wrote.
+    let back = Store::put_back_upgrades_in(node).unwrap();
+    assert_eq!(back.len(), upgraded_now.len());
+    for (path, old) in &upgraded_now {
+        assert_eq!(&std::fs::read_to_string(path).unwrap(), old);
+        assert!(!backup(path).exists());
+    }
+    earlier.iter().for_each(|path| current(path));
+
+    // Started again, it upgrades them again, and a start after that finds
+    // them current and drops the copies, changing nothing else.
+    assert_eq!(Store::upgrade_in(node).unwrap().len(), 1);
+    let upgraded: Vec<_> = (upgraded_now.iter())
+        .map(|(path, _)| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert!(upgraded_now.iter().all(|(path, _)| backup(path).exists()));
+    assert_eq!(Store::upgrade_in(node).unwrap().len(), 1);
+    for ((path, _), before) in upgraded_now.iter().zip(&upgraded) {
+        assert_eq!(&std::fs::read_to_string(path).unwrap(), before);
+        assert!(!backup(path).exists(), "{}", path.display());
+    }
+    assert!(Store::put_back_upgrades_in(node).unwrap().is_empty());
     std::fs::remove_dir_all(node).unwrap();
 }
