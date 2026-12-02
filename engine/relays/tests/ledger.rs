@@ -182,6 +182,11 @@ fn a_ledger_says_its_schema_and_one_a_later_build_wrote_is_refused() {
     let written = std::fs::read_to_string(&path).unwrap();
     let events = ledger.read().unwrap();
     assert_eq!(events[0].schema, ahjo_relay_engine::LEDGER_SCHEMA);
+    // Only the first event says the schema.
+    let mut stamped = event("card_started");
+    stamped.schema = 1;
+    assert!(ledger.append(stamped).is_err());
+    assert_eq!(ledger.read().unwrap().len(), 1);
     let newer = written.replacen(
         &format!("\"schema\":{}", ahjo_relay_engine::LEDGER_SCHEMA),
         &format!("\"schema\":{}", ahjo_relay_engine::LEDGER_SCHEMA + 1),

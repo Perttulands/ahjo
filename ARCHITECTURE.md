@@ -102,6 +102,11 @@ The words and what they mean are in `GLOSSARY.md`.
 - A stored file's schema number changes when a field is renamed or a field's
   meaning changes, with an upgrade that moves older files on. An added
   optional field leaves the number as it is.
+- A run ledger says its schema on its first event; the node upgrades an
+  older ledger once and refuses a newer one. A build from before ledgers had
+  a schema (ahjo-biq.38.10) reads past the number, so rolling back to one can
+  append the old `response` field to a schema 2 ledger, which is not walked
+  again. That rollback case is accepted.
 
 These code names stand for screen words:
 

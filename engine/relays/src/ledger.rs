@@ -208,17 +208,19 @@ impl Ledger {
     }
 }
 
-pub fn validate(events: &[RunEvent], run_id: &str) -> Result<(), crate::Error> {
-    if let Some(schema) = events
-        .first()
-        .map(|first| first.schema)
-        .filter(|schema| *schema > LEDGER_SCHEMA)
-    {
+/// Whether this build reads a ledger of `schema`: not one a later build wrote.
+pub(crate) fn readable(schema: u64) -> Result<(), crate::Error> {
+    if schema > LEDGER_SCHEMA {
         return Err(crate::Error::new(
             "unsupported_schema",
             format!("run ledger schema {schema} is newer than this build reads ({LEDGER_SCHEMA})"),
         ));
     }
+    Ok(())
+}
+
+pub fn validate(events: &[RunEvent], run_id: &str) -> Result<(), crate::Error> {
+    readable(events.first().map_or(0, |first| first.schema))?;
     (|| -> io::Result<()> {
         if events
             .first()
@@ -228,9 +230,6 @@ pub fn validate(events: &[RunEvent], run_id: &str) -> Result<(), crate::Error> {
         }
         for (i, event) in events.iter().enumerate() {
             validate_event(event, run_id, i as u64 + 1)?;
-            if i > 0 && event.schema != 0 {
-                return Err(invalid("only a ledger's first event carries its schema"));
-            }
         }
         Ok(())
     })()
@@ -247,6 +246,10 @@ fn validate_event(event: &RunEvent, run_id: &str, seq: u64) -> io::Result<()> {
         return Err(invalid(
             "event identity, sequence, timestamp, type and actor are required",
         ));
+    }
+    // An appended event cannot say the ledger is another schema.
+    if seq > 1 && event.schema != 0 {
+        return Err(invalid("only a ledger's first event carries its schema"));
     }
     Ok(())
 }

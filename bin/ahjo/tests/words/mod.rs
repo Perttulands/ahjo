@@ -237,6 +237,8 @@ const RULES: &[Rule] = &[
     },
     Rule {
         word: "agent",
+        // Never looked for: the glossary defines a saved agent as "an agent
+        // setup kept for reuse", so no phrase marks the avoided sense.
         look: Look::Only(&[]),
         why: "only reading tells whether an agent or its kept setup is meant; the setup's old name, profile, is checked on its own",
     },

@@ -159,19 +159,21 @@ struct Example {
     whole: bool,
 }
 
-/// Why `example` is not a command line `ahjo` takes, if it is not. A
-/// placeholder (`<id>`, `$X`, `…`) stands for a value of its flag's type.
+/// Why `example` is not a command line `ahjo` takes, if it is not; else
+/// whether it was checked against a command at all (not a placeholder or a
+/// span that names none). A placeholder (`<id>`, `$X`, `…`) stands for a
+/// value of its flag's type.
 #[cfg(unix)]
-fn check(example: &Example, commands: &Commands) -> Result<(), String> {
+fn check(example: &Example, commands: &Commands) -> Result<bool, String> {
     let words = example
         .words
         .strip_prefix(&["ahjo".to_owned()][..])
         .unwrap_or(&example.words);
     let Some(first) = words.first() else {
-        return Ok(());
+        return Ok(false);
     };
     if placeholder(first) {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(flags) = commands.own.get(first) {
         for word in &words[1..] {
@@ -183,7 +185,7 @@ fn check(example: &Example, commands: &Commands) -> Result<(), String> {
                 return Err(format!("ahjo {first} takes no {flag}"));
             }
         }
-        return Ok(());
+        return Ok(true);
     }
     if !commands.tools.iter().any(|t| {
         t["name"]
@@ -194,14 +196,14 @@ fn check(example: &Example, commands: &Commands) -> Result<(), String> {
     }) {
         return match example.words[0] == "ahjo" {
             true => Err(format!("no noun or verb {first}")),
-            false => Ok(()),
+            false => Ok(false),
         };
     }
     let Some(verb) = words.get(1) else {
-        return Ok(());
+        return Ok(false);
     };
     if placeholder(verb) {
-        return Ok(());
+        return Ok(false);
     }
     // The tool the verb names, for its flags' types.
     let tool = commands
@@ -291,17 +293,19 @@ fn check(example: &Example, commands: &Commands) -> Result<(), String> {
                     }
                 }
             }
-            Ok(())
+            Ok(true)
         }
         Err(error) => {
+            // The reason, without the usage the CLI adds below it.
             let error = format!("{error:#}");
+            let error = error.lines().next().unwrap_or("").to_owned();
             // A name leaves out its arguments, and a fragment of a
             // sentence may name a flag without its value.
             let fragment = example.words[0] != "ahjo";
             let unfinished = error.starts_with("missing <") && (bare_name || fragment)
                 || error.ends_with("needs a value") && fragment;
             match unfinished {
-                true => Ok(()),
+                true => Ok(true),
                 false => Err(error),
             }
         }
@@ -339,9 +343,31 @@ Prose with `ahjo session\nlsit` wrapped, `ahjo session list -x`, `ahjo session s
     let written = examples(wrong);
     let caught: Vec<String> = written
         .iter()
-        .filter_map(|e| check(e, &commands).err())
+        .map(|e| check(e, &commands).err().unwrap_or_default())
         .collect();
-    assert_eq!(caught.len(), 13, "{written:?}\n{caught:#?}");
+    let lsit = "no command session lsit (did you mean ahjo session list?)";
+    let expected = [
+        lsit,
+        lsit,
+        lsit,
+        lsit,
+        "unknown flag --bogus",
+        lsit,
+        lsit,
+        lsit,
+        "ahjo takes no short flag -x",
+        "missing <session>",
+        "--wait is a whole number",
+        "--until is one of",
+        "ahjo help takes no --bogus",
+    ];
+    assert_eq!(caught.len(), expected.len(), "{written:?}\n{caught:#?}");
+    for (why, expected) in caught.iter().zip(expected) {
+        assert!(
+            why.starts_with(expected),
+            "expected {expected:?}, got {why:?}"
+        );
+    }
     for right in [
         "ahjo session list --json",
         "ahjo session show <session> --wait 60",
@@ -351,7 +377,7 @@ Prose with `ahjo session\nlsit` wrapped, `ahjo session list -x`, `ahjo session s
             words: shell_commands(right).remove(0),
             whole: true,
         };
-        assert_eq!(check(&example, &commands), Ok(()), "{right}");
+        assert_eq!(check(&example, &commands), Ok(true), "{right}");
     }
 
     let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo");
@@ -364,13 +390,17 @@ Prose with `ahjo session\nlsit` wrapped, `ahjo session list -x`, `ahjo session s
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         for example in examples(&std::fs::read_to_string(&file).unwrap()) {
-            checked += 1;
-            if let Err(why) = check(&example, &commands) {
-                found.push(format!("{name}: `{}`: {why}", example.words.join(" ")));
+            match check(&example, &commands) {
+                Ok(true) => checked += 1,
+                Ok(false) => {}
+                Err(why) => found.push(format!("{name}: `{}`: {why}", example.words.join(" "))),
             }
         }
     }
-    assert!(checked > 50, "only {checked} examples read");
+    assert!(
+        checked > 50,
+        "only {checked} examples checked against a command"
+    );
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 

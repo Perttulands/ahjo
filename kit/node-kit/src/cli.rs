@@ -88,12 +88,11 @@ pub async fn run_with_files(
     let mut again = false;
     let (reached, tool, line, verb) = loop {
         let reached = reach(node.clone()).await?;
-        let (Some(tool), Some(verb)) = (find(noun, verb, &reached, out).await?, verb) else {
+        let (Some(_), Some(verb)) = (find(noun, verb, &reached, out).await?, verb) else {
             return Ok(0);
         };
-        let line = read(&tool["inputSchema"], rest).map_err(|error| {
-            usage_error(format!("{error:#}\nusage: {}", usage(noun, verb, &tool)))
-        })?;
+        let (tool, line) = command_line(noun, verb, rest, &reached.tools, reached.named.as_deref())
+            .map(|(tool, line)| (tool.clone(), line))?;
         let named = line.node.clone().or_else(|| lead.clone());
         if named == node {
             break (reached, tool, line, verb);
@@ -295,20 +294,54 @@ async fn find(
         writeln!(out, "{}", verbs(noun, &ours))?;
         return Ok(None);
     };
+    Ok(Some(lookup(noun, verb, tools, named.as_deref())?.clone()))
+}
+
+/// The tool `ahjo <noun> <verb>` names among `tools`; a verb the noun does
+/// not have is a usage error that says what it may have been meant as.
+fn lookup<'a>(
+    noun: &str,
+    verb: &str,
+    tools: &'a [Value],
+    named: Option<&str>,
+) -> Result<&'a Value> {
     let tool_name = tool_name(noun, verb);
-    let Some(tool) = ours.iter().find(|t| name(t) == tool_name) else {
-        let names: Vec<String> = ours.iter().map(|t| verb_of(noun, t)).collect();
-        let nearest = match nearest(verb, names.iter().map(String::as_str)) {
-            Some(near) => format!(" (did you mean ahjo {noun} {near}?)"),
-            None => String::new(),
-        };
-        return Err(usage_error(aimed(
-            &format!("no command {noun} {verb}{nearest}; ahjo {noun} lists its verbs"),
-            named.as_deref(),
-            tools,
-        )));
+    if let Some(tool) = tools.iter().find(|t| name(t) == tool_name) {
+        return Ok(tool);
+    }
+    let names: Vec<String> = tools
+        .iter()
+        .filter(|t| {
+            name(t)
+                .strip_prefix(noun)
+                .is_some_and(|v| v.starts_with('_'))
+        })
+        .map(|t| verb_of(noun, t))
+        .collect();
+    let nearest = match nearest(verb, names.iter().map(String::as_str)) {
+        Some(near) => format!(" (did you mean ahjo {noun} {near}?)"),
+        None => String::new(),
     };
-    Ok(Some((*tool).clone()))
+    Err(usage_error(aimed(
+        &format!("no command {noun} {verb}{nearest}; ahjo {noun} lists its verbs"),
+        named,
+        tools,
+    )))
+}
+
+/// The tool `ahjo <noun> <verb>` names and the words after the verb read
+/// against its schema: what `run` sends, and what `reading` checks.
+fn command_line<'a>(
+    noun: &str,
+    verb: &str,
+    rest: &[String],
+    tools: &'a [Value],
+    named: Option<&str>,
+) -> Result<(&'a Value, Line)> {
+    let tool = lookup(noun, verb, tools, named)?;
+    let line = read(&tool["inputSchema"], rest)
+        .map_err(|error| usage_error(format!("{error:#}\nusage: {}", usage(noun, verb, tool))))?;
+    Ok((tool, line))
 }
 
 /// The tool `ahjo <noun> <verb>` calls.
@@ -325,13 +358,8 @@ pub fn reading(noun: &str, args: &[String], tools: &[Value]) -> Result<(String, 
     let Some(verb) = args.first().filter(|v| !v.starts_with('-')) else {
         bail!("ahjo {noun} names no verb");
     };
-    let tool_name = tool_name(noun, verb);
-    let tool = tools
-        .iter()
-        .find(|t| name(t) == tool_name)
-        .with_context(|| format!("no command {noun} {verb}"))?;
-    let line = read(&tool["inputSchema"], &args[1..])?;
-    Ok((tool_name, line.arguments))
+    let (tool, line) = command_line(noun, verb, &args[1..], tools, None)?;
+    Ok((name(tool).to_owned(), line.arguments))
 }
 
 /// The commands, one line each, for `ahjo help --all`.

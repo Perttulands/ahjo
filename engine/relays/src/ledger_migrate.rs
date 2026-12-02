@@ -199,53 +199,48 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         .map_err(|e| invalid(&e.to_string()))?
         .and_then(|first| first.get("schema").and_then(Value::as_u64))
         .unwrap_or(1);
-    if schema > LEDGER_SCHEMA {
-        return Err(invalid(&format!(
-            "run ledger schema {schema} is newer than this build reads ({LEDGER_SCHEMA})"
-        )));
-    }
+    crate::ledger::readable(schema).map_err(crate::error::to_io)?;
     if schema == LEDGER_SCHEMA {
         return Ok(None);
     }
-    let mut changed = false;
     let mut out = String::with_capacity(text.len());
     for (i, line) in text.lines().enumerate() {
         let mut event: Map<String, Value> =
             serde_json::from_str(line).map_err(|e| invalid(&e.to_string()))?;
         if i == 0 {
-            // Said once it changes anything, so a ledger already in today's
-            // shape is not rewritten for its number alone.
+            // Said even when nothing else changes, so the ledger is not
+            // walked again on every open.
             event.insert("schema".into(), Value::from(LEDGER_SCHEMA));
         }
         let legacy_wire = event.contains_key("runId");
-        changed |= rename(&mut event)?;
+        rename(&mut event)?;
         let started = event.get("type").and_then(Value::as_str) == Some("run_started");
         if let Some(Value::Object(data)) = event.get_mut("data") {
             if started {
-                changed |= rename(data)?;
+                rename(data)?;
             }
-            changed |= migrate_session(data);
+            migrate_session(data);
             if let Some(Value::Array(dispatches)) = data.get_mut("openDispatches") {
                 for dispatch in dispatches.iter_mut().filter_map(Value::as_object_mut) {
-                    changed |= migrate_session(dispatch);
+                    migrate_session(dispatch);
                 }
             }
         }
         let mut event = Value::Object(event);
         if legacy_wire {
-            changed |= rename_json_keys(&mut event)?;
+            rename_json_keys(&mut event)?;
         }
-        changed |= rename_step_event(&mut event)?;
-        changed |= rename_seat_event(&mut event, "type")?;
-        changed |= rename_card_event(&mut event, "type")?;
-        changed |= rename_relay_words(&mut event, "type")?;
-        changed |= rename_codes(&mut event);
-        changed |= rename_fields(&mut event)?;
-        changed |= rename_user_words(&mut event);
+        rename_step_event(&mut event)?;
+        rename_seat_event(&mut event, "type")?;
+        rename_card_event(&mut event, "type")?;
+        rename_relay_words(&mut event, "type")?;
+        rename_codes(&mut event);
+        rename_fields(&mut event)?;
+        rename_user_words(&mut event);
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
     }
-    Ok(changed.then_some(out))
+    Ok(Some(out))
 }
 
 /// Rewrite the recorded graph identities while keeping user-authored text,
@@ -951,7 +946,13 @@ mod tests {
             let line = serde_json::json!({"type":"run_started", "issue":issue,
                 "data":{"issue":issue, "inputs":{"work":"keep", "issue":"keep"}}})
             .to_string();
-            assert!(upgrade_ledger(&line).unwrap().is_none());
+            // Only the schema is said: the issue and the maps stay.
+            let upgraded = upgrade_ledger(&line).unwrap().unwrap();
+            let mut event: Value = serde_json::from_str(&upgraded).unwrap();
+            assert_eq!(event["schema"], LEDGER_SCHEMA);
+            event.as_object_mut().unwrap().remove("schema");
+            assert_eq!(event, serde_json::from_str::<Value>(&line).unwrap());
+            assert!(upgrade_ledger(&upgraded).unwrap().is_none());
         }
         let line = r#"{"type":"run_started","work":"o/r#1","data":{"work":"o/r#1","inputs":{"work":"keep"}}}"#;
         let migrated = upgrade_ledger(line).unwrap().unwrap();
