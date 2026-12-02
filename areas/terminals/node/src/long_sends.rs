@@ -7,11 +7,14 @@
 //! line naming that file, its size and its lines is pasted instead, worded
 //! for the agent reading it.
 //!
-//! Nothing removes these files yet. A sweep of the folders older than a
-//! week, at the node's start, would go in [`LongSends::new`].
+//! Each long send written sweeps away those written more than
+//! `keep_sends_days` ago (7 unless `[terminals]` says otherwise), so the
+//! folder holds about a week's: no timer, and nothing at all while nothing
+//! long is sent. A sweep that fails is logged and the send goes on.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ahjo_node_kit::drops::Drops;
 use anyhow::{Context, Result};
@@ -24,15 +27,23 @@ pub struct LongSends {
     /// Text longer than this many bytes goes as a file, unless the sender
     /// says otherwise.
     above: usize,
+    /// Files written longer ago than this go at the next long send.
+    keep: Duration,
 }
+
+/// How many days a long send's file is kept unless `[terminals]
+/// keep_sends_days` says otherwise.
+pub const KEEP_SENDS_DAYS: u32 = 7;
 
 impl LongSends {
     /// Long sends written under `dir`, for the service user and `users`,
-    /// above `above_kib` KiB unless a sender says otherwise.
-    pub fn new(dir: PathBuf, users: Vec<String>, above_kib: u32) -> LongSends {
+    /// above `above_kib` KiB unless a sender says otherwise, each kept
+    /// `keep_days` days.
+    pub fn new(dir: PathBuf, users: Vec<String>, above_kib: u32, keep_days: u32) -> LongSends {
         LongSends {
             drops: Arc::new(Drops::new(dir, users)),
             above: kib(above_kib),
+            keep: Duration::from_secs(u64::from(keep_days.max(1)) * 24 * 60 * 60),
         }
     }
 
@@ -46,10 +57,18 @@ impl LongSends {
         }
         let (bytes, lines) = (text.len(), text.lines().count());
         let (drops, user) = (self.drops.clone(), user.to_owned());
-        let path = tokio::task::spawn_blocking(move || drops.write(FILE, &user, text.as_bytes()))
-            .await
-            .context("writing a long send")?
-            .context("writing a long send to a file")?;
+        let keep = self.keep;
+        let path = tokio::task::spawn_blocking(move || {
+            let path = drops.write(FILE, &user, text.as_bytes());
+            // The send it rides on goes on whatever became of the sweep.
+            if let Err(e) = drops.sweep(keep) {
+                eprintln!("ahjo: old long sends were not removed: {e:#}");
+            }
+            path
+        })
+        .await
+        .context("writing a long send")?
+        .context("writing a long send to a file")?;
         Ok(pointer(&path, bytes, lines))
     }
 }
@@ -69,4 +88,48 @@ fn pointer(path: &std::path::Path, bytes: usize, lines: usize) -> String {
         if lines == 1 { "line" } else { "lines" },
         path.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long send sweeps away the long sends written over the kept days
+    /// ago, from the folder itself, and leaves the newer ones, the one it
+    /// wrote and anything that is no long send.
+    #[tokio::test]
+    async fn a_long_send_sweeps_away_those_older_than_kept() {
+        let dir = std::env::temp_dir().join(format!("ahjo-long-sends-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let day = 24 * 60 * 60;
+        let ago = |secs: i64| {
+            let at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(secs);
+            let folder = dir.join(format!("{}-0123abcd", at.strftime("%Y%m%dT%H%M%SZ")));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(FILE), "an old send").unwrap();
+            folder
+        };
+        let old = ago(8 * day);
+        let recent = ago(6 * day);
+        let other = dir.join("notes");
+        std::fs::create_dir_all(&other).unwrap();
+        let sends = LongSends::new(dir.clone(), vec![], 1, KEEP_SENDS_DAYS);
+        let short = sends.pasted("short".into(), "", None).await.unwrap();
+        assert_eq!(short, "short");
+        assert!(
+            old.exists(),
+            "a short send writes nothing and sweeps nothing"
+        );
+        let line = sends.pasted("x".repeat(2048), "", None).await.unwrap();
+        assert!(!old.exists(), "eight days old: removed");
+        assert!(recent.exists(), "six days old: kept");
+        assert!(other.exists(), "no long send's folder: kept");
+        let written = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path().join(FILE))
+            .find(|p| line.contains(&*p.to_string_lossy()))
+            .expect("the line names the file just written");
+        assert_eq!(std::fs::read_to_string(written).unwrap(), "x".repeat(2048));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

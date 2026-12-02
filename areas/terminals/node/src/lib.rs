@@ -13,6 +13,7 @@
 //! holder = "scratch"             # Windows: a scratch holder by this name
 //! bd = "/usr/local/bin/bd"       # what reads the projects' stores; bd on the path
 //! send_file_above_kib = 16       # longer text goes into a pane as a file
+//! keep_sends_days = 7            # such files older than this go at the next
 //! ```
 
 #[cfg(all(test, unix))]
@@ -80,6 +81,9 @@ struct Section {
     /// `sends` folder and its path pasted instead ([`long_sends`]); 16 if
     /// absent. The app's Send passes its own.
     send_file_above_kib: Option<u32>,
+    /// A long send's file older than this many days is removed when the
+    /// next one is written; 7 if absent.
+    keep_sends_days: Option<u32>,
 }
 
 struct Terminals {
@@ -110,6 +114,9 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
     if section.send_file_above_kib == Some(0) {
         bail!("{NAME}.send_file_above_kib: at least 1");
     }
+    if section.keep_sends_days == Some(0) {
+        bail!("{NAME}.keep_sends_days: at least 1");
+    }
     for name in section.users.keys() {
         launch::check_user(name).with_context(|| format!("{NAME}.users"))?;
     }
@@ -137,6 +144,7 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
         setup.dir.join("sends"),
         hub.users(),
         (section.send_file_above_kib).unwrap_or(ahjo_terminals_contract::SEND_FILE_ABOVE_KIB),
+        (section.keep_sends_days).unwrap_or(long_sends::KEEP_SENDS_DAYS),
     );
     let hub = Arc::new(
         hub.with_hooks(hooks)

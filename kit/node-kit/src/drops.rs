@@ -56,6 +56,47 @@ impl Drops {
         }
         written
     }
+
+    /// Removes the drops written more than `age` ago, by the time their
+    /// folder is named for; anything else in the folder is left alone.
+    /// Answers how many went.
+    pub fn sweep(&self, age: std::time::Duration) -> Result<usize> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir.display())),
+        };
+        let before = jiff::Timestamp::now() - jiff::SignedDuration::try_from(age)?;
+        let mut removed = 0;
+        for entry in entries {
+            let entry = entry.with_context(|| format!("reading {}", self.dir.display()))?;
+            let name = entry.file_name();
+            let Some(written) = name.to_str().and_then(written_at) else {
+                continue;
+            };
+            if written < before && entry.file_type()?.is_dir() {
+                let path = entry.path();
+                std::fs::remove_dir_all(&path)
+                    .with_context(|| format!("removing {}", path.display()))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// When the drop named `name` ([`drop_id`]) was written; `None` for a name
+/// that is no drop's.
+fn written_at(name: &str) -> Option<jiff::Timestamp> {
+    let (time, id) = name.split_once('-')?;
+    if id.is_empty() {
+        return None;
+    }
+    jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", time)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .ok()
+        .map(|z| z.timestamp())
 }
 
 /// The drops folder: made if missing, a real folder, and on Unix
@@ -130,6 +171,19 @@ fn clean_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_is_dated_by_its_name() {
+        let written = written_at(&drop_id()).expect("a drop's name");
+        assert!((jiff::Timestamp::now() - written).get_seconds() < 5);
+        assert_eq!(
+            written_at("20200102T030405Z-ab").map(|t| t.to_string()),
+            Some("2020-01-02T03:04:05Z".into())
+        );
+        assert_eq!(written_at("notes"), None);
+        assert_eq!(written_at("20200102T030405Z-"), None);
+        assert_eq!(written_at("2020-ab"), None);
+    }
 
     #[test]
     fn a_name_keeps_only_its_own_safe_part() {

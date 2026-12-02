@@ -103,7 +103,10 @@ relays. Fleet is planned as an area after the first release.
   size and its lines. Send passes the user's threshold from Settings with
   each send; everything else uses `[terminals] send_file_above_kib` (16).
   A paste is never cut, and an agent's prompt never takes a pasted wall of
-  text it may truncate or mangle. Nothing removes these files yet.
+  text it may truncate or mangle. Each long send written removes those
+  written more than `[terminals] keep_sends_days` (7) ago: no timer, as
+  nothing needs them gone sooner, and a sweep that fails is logged without
+  failing the send.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.
 
