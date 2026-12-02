@@ -18,8 +18,14 @@ There are two: Ahjo Brain and Ahjo Desk.
 **Ahjo Brain** (`ahjo-brain`) shows the company brain as a night sky, with a
 search, a reader and an editor.
 
+The brain is a project of its own (`/srv/context-citadel`, the repository keeps
+its old name): it owns the knowledge, its rules, and the one service that
+writes it. Ahjo Brain and the brain area are its clients. They read the brain's
+files and send every change to the brain service, and keep no knowledge rules
+of their own (AH39).
+
 - Brain reads the brain's files directly.
-- Brain writes a page only through Context Citadel's write route. That route
+- Brain writes a page only through the brain service's write route. That route
   is the brain's one writer: it runs `brain check` and then commits.
 - When another writer has changed a page in the meantime, Brain does not write
   over it without asking.
@@ -82,13 +88,13 @@ relays. Fleet is planned as an area after the first release.
   Alt+L opens in the window's one panel, beside the terminals. A page without a
   tab provides it. The brain is read at length and edited in Ahjo Brain. The
   brain area's node side serves the `ahjo brain` commands and the panel.
-  Its writes and removals go through Citadel too (`write`, and `delete`, a
-  route no MCP tool has), naming the checkout the node reads; Citadel
-  refuses a node whose checkout is not its own. Citadel's rules are the only
+  Its writes and removals go through the brain service too (`write`, and `delete`, a
+  route no MCP tool has), naming the checkout the node reads; the service
+  refuses a node whose checkout is not its own. The service's rules are the only
   ones for a change: it checks the base the editor read, refuses a removal
   while a page links to it, and refuses a page outside its collections, as
   the Brain app already lives with; the node passes its reason on. Without a
-  Citadel the node only reads.
+  brain service (`[brain].citadel`) the node only reads.
 - **Terminals.** The terminals area launches sessions and carries agent events.
   Every delivery into a pane (Send, `session send`, `session reply`, a
   launch's brief, and what other areas deliver through `Sessions`) passes
