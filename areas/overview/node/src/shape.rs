@@ -1,0 +1,367 @@
+//! The overview worked out from what the owning areas answered: which lines
+//! need attention, what each part holds, bounded, newest or soonest first.
+
+use ahjo_issue_contract::commands::IssuesListed;
+use ahjo_overview_contract::{
+    IssuesOverview, Lines, OverviewLine, OverviewShown, ProjectCounts, RunsOverview,
+    ScheduledOverview, SessionsOverview,
+};
+use ahjo_relays_contract::RunSummary;
+use ahjo_relays_contract::run_commands::RunsListed;
+use ahjo_scheduled_contract::commands::{ListedPrompt, ScheduledListed};
+use ahjo_terminals_contract::commands::{
+    ReportKind, SessionHarness, SessionState, SessionSummary, SessionsListed,
+};
+use jiff::{SignedDuration, Timestamp};
+
+/// The most lines each list shows; the rest are counted in `left_out`.
+const ATTENTION: usize = 10;
+const AGENTS_WORKING: usize = 6;
+const RUNS: usize = 4;
+const SCHEDULED: usize = 6;
+const IN_PROGRESS: usize = 8;
+const PROJECTS: usize = 20;
+/// The longest name or why a line carries, in characters.
+const TEXT: usize = 80;
+/// How long an ended run stays in the overview without since.
+const RECENT: SignedDuration = SignedDuration::from_hours(24);
+
+/// What each owning area answered; none for a part that is unavailable.
+#[derive(Default)]
+pub struct Read {
+    pub sessions: Option<SessionsListed>,
+    pub runs: Option<RunsListed>,
+    pub scheduled: Option<ScheduledListed>,
+    pub issues: Option<IssuesListed>,
+}
+
+/// One line before it is bounded: whether it needs attention, and what
+/// orders it.
+struct Found {
+    line: OverviewLine,
+    at: Option<Timestamp>,
+}
+
+/// The overview of `read` at `now`, with only the lines changed after
+/// `since` when it is given. Its node and unavailable parts are the
+/// caller's to fill.
+pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewShown {
+    let changed = |at: Option<Timestamp>| match (since, at) {
+        (Some(since), Some(at)) => at > since,
+        _ => true,
+    };
+    let mut attention = Vec::new();
+
+    let mut sessions = SessionsOverview::default();
+    if let Some(listed) = read.sessions {
+        let mut working = Vec::new();
+        for session in &listed.sessions {
+            sessions.total += 1;
+            match session.state {
+                SessionState::Working => sessions.working += 1,
+                SessionState::NeedsInput => sessions.needs_input += 1,
+                SessionState::Idle => sessions.idle += 1,
+            }
+            if let Some(found) = session_attention(session) {
+                attention.push(found);
+            }
+            if matches!(session.state, SessionState::Working)
+                && !matches!(session.harness, SessionHarness::None)
+            {
+                let at = session.last_output.and_then(seconds);
+                working.push(Found {
+                    line: session_line(session, String::new(), at),
+                    at,
+                });
+            }
+        }
+        working.retain(|found| changed(found.at));
+        working.sort_by(|a, b| a.line.name.cmp(&b.line.name));
+        sessions.agents_working = bounded(working, AGENTS_WORKING);
+    }
+
+    let mut runs = RunsOverview::default();
+    if let Some(listed) = read.runs {
+        let (mut running, mut waiting, mut ended) = (Vec::new(), Vec::new(), Vec::new());
+        for run in &listed.runs {
+            let at = run.updated_at.parse::<Timestamp>().ok();
+            let found = |why: String| Found {
+                line: run_line(run, why, at),
+                at,
+            };
+            match run.status.as_str() {
+                "running" => running.push(found(String::new())),
+                "waiting_user" => {
+                    attention.push(found("waiting for the user at a gate".into()));
+                    waiting.push(found("waiting for the user at a gate".into()));
+                }
+                "blocked" => {
+                    let why = match run.block_code.as_str() {
+                        "" => "blocked".to_owned(),
+                        code => format!("blocked: {code}"),
+                    };
+                    attention.push(found(why.clone()));
+                    waiting.push(found(why));
+                }
+                status => {
+                    let recent =
+                        at.is_some_and(|at| since.is_some() || now.duration_since(at) < RECENT);
+                    if run.r#final && recent {
+                        if status == "failed" {
+                            attention.push(found("failed".into()));
+                        }
+                        ended.push(found(status.to_owned()));
+                    }
+                }
+            }
+        }
+        for list in [&mut running, &mut waiting, &mut ended] {
+            list.retain(|found| changed(found.at));
+            newest_first(list);
+        }
+        runs.running = bounded(running, RUNS);
+        runs.waiting = bounded(waiting, RUNS);
+        runs.ended = bounded(ended, RUNS);
+    }
+
+    let mut scheduled = ScheduledOverview::default();
+    if let Some(listed) = read.scheduled {
+        let mut active = Vec::new();
+        for prompt in &listed.scheduled_prompts {
+            let ListedPrompt::Full(prompt) = prompt else {
+                continue;
+            };
+            let at = Some(
+                prompt
+                    .last_send
+                    .map_or(prompt.updated_at, |sent| sent.max(prompt.updated_at)),
+            );
+            let line = |why: String| OverviewLine {
+                reference: prompt.id.clone(),
+                name: cut(&prompt.name),
+                why: cut(&why),
+                at: at.map(rfc3339),
+                next: format!("ahjo scheduled show {}", shell_word(&prompt.id)),
+            };
+            if !prompt.held.is_empty() {
+                // A hold is a standing state with no time of its own.
+                attention.push(Found {
+                    line: OverviewLine {
+                        at: None,
+                        ..line(format!("held: {}", prompt.held))
+                    },
+                    at: None,
+                });
+            } else if matches!(
+                prompt.last_status.as_str(),
+                ahjo_scheduled_contract::ERROR | ahjo_scheduled_contract::PARTIAL
+            ) {
+                attention.push(Found {
+                    line: line(format!("last send: {}", prompt.last_status)),
+                    at,
+                });
+            }
+            if prompt.paused || !prompt.enabled {
+                scheduled.paused += 1;
+            } else if let Some(next) = prompt.next_send {
+                active.push((
+                    next,
+                    Found {
+                        line: line(format!("sends {next}")),
+                        at,
+                    },
+                ));
+            }
+        }
+        active.retain(|(_, found)| changed(found.at));
+        active.sort_by_key(|(next, _)| *next);
+        scheduled.active = bounded(
+            active.into_iter().map(|(_, found)| found).collect(),
+            SCHEDULED,
+        );
+    }
+
+    let mut issues = IssuesOverview::default();
+    if let Some(listed) = read.issues {
+        let mut projects = Vec::new();
+        let mut in_progress = Vec::new();
+        for project in &listed.projects {
+            let mut counts = ProjectCounts {
+                project: project.project.clone(),
+                error: project.error.as_deref().map(cut),
+                ..ProjectCounts::default()
+            };
+            for item in &project.items {
+                counts.open += 1;
+                if item.status == "in_progress" {
+                    counts.in_progress += 1;
+                    in_progress.push((
+                        item.priority.unwrap_or(u8::MAX),
+                        OverviewLine {
+                            reference: item.id.clone(),
+                            name: cut(&item.title),
+                            why: String::new(),
+                            at: None,
+                            next: format!("ahjo issue show {}", shell_word(&item.id)),
+                        },
+                    ));
+                }
+                if item.status == "blocked" || !item.blocked_by.is_empty() {
+                    counts.blocked += 1;
+                }
+            }
+            if counts.open > 0 || counts.error.is_some() {
+                projects.push(counts);
+            }
+        }
+        projects.sort_by(|a, b| {
+            (b.error.is_some(), b.in_progress, b.open).cmp(&(
+                a.error.is_some(),
+                a.in_progress,
+                a.open,
+            ))
+        });
+        issues.projects_left_out = projects.len().saturating_sub(PROJECTS);
+        projects.truncate(PROJECTS);
+        issues.projects = projects;
+        in_progress.sort_by(|a, b| (a.0, &a.1.reference).cmp(&(b.0, &b.1.reference)));
+        issues.in_progress = bounded(
+            in_progress
+                .into_iter()
+                .map(|(_, line)| Found { line, at: None })
+                .collect(),
+            IN_PROGRESS,
+        );
+    }
+
+    attention.retain(|found| changed(found.at));
+    // Standing states first, then the newest.
+    attention.sort_by(|a, b| match (a.at, b.at) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(a), Some(b)) => b.cmp(&a),
+    });
+    OverviewShown {
+        node: String::new(),
+        at: now.to_string(),
+        attention: bounded(attention, ATTENTION),
+        sessions,
+        runs,
+        scheduled,
+        issues,
+        unavailable: Vec::new(),
+    }
+}
+
+/// Why a session needs attention: its agent asks something, or reported
+/// something nobody has seen.
+fn session_attention(session: &SessionSummary) -> Option<Found> {
+    let report = session.report.as_ref().filter(|report| !report.seen);
+    // A question on screen dates from the screen's last change.
+    let at = report
+        .and_then(|report| milliseconds(report.report.at))
+        .or_else(|| session.last_output.and_then(seconds));
+    let why = if matches!(session.state, SessionState::NeedsInput) {
+        let question = session
+            .panes
+            .iter()
+            .find_map(|pane| pane.waiting.as_deref());
+        match (question, report) {
+            (Some(question), _) => format!("needs input: {question}"),
+            (None, Some(report)) => format!("needs input: {}", report.report.summary),
+            (None, None) => "needs input".to_owned(),
+        }
+    } else {
+        let report = report?;
+        let kind = match report.report.kind {
+            ReportKind::Finished => "finished",
+            ReportKind::NeedsInput => "needs input",
+        };
+        format!("{kind}, not seen: {}", report.report.summary)
+    };
+    Some(Found {
+        line: session_line(session, why, at),
+        at,
+    })
+}
+
+fn session_line(session: &SessionSummary, why: String, at: Option<Timestamp>) -> OverviewLine {
+    OverviewLine {
+        reference: session.id.clone(),
+        name: cut(&session.name),
+        why: cut(&why),
+        at: at.map(rfc3339),
+        next: format!("ahjo session show {}", shell_word(&session.id)),
+    }
+}
+
+fn run_line(run: &RunSummary, why: String, at: Option<Timestamp>) -> OverviewLine {
+    let why = match (why.is_empty(), run.issue.is_empty()) {
+        (_, true) => why,
+        (true, false) => format!("for {}", run.issue),
+        (false, false) => format!("{why}, for {}", run.issue),
+    };
+    OverviewLine {
+        reference: run.run_id.clone(),
+        name: cut(&format!("{} #{}", run.relay_slug, run.number)),
+        why: cut(&why),
+        at: at.map(rfc3339),
+        next: format!("ahjo run show {}", shell_word(&run.run_id)),
+    }
+}
+
+fn newest_first(found: &mut [Found]) {
+    found.sort_by_key(|found| std::cmp::Reverse(found.at));
+}
+
+fn bounded(found: Vec<Found>, most: usize) -> Lines {
+    let left_out = found.len().saturating_sub(most);
+    Lines {
+        lines: found
+            .into_iter()
+            .take(most)
+            .map(|found| found.line)
+            .collect(),
+        left_out,
+    }
+}
+
+/// `at` to the second, as RFC 3339.
+fn rfc3339(at: Timestamp) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+fn seconds(at: u64) -> Option<Timestamp> {
+    Timestamp::from_second(i64::try_from(at).ok()?).ok()
+}
+
+fn milliseconds(at: u64) -> Option<Timestamp> {
+    Timestamp::from_millisecond(i64::try_from(at).ok()?).ok()
+}
+
+/// `text` on one line, cut to [`TEXT`] characters.
+fn cut(text: &str) -> String {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(TEXT) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
+/// `word` as a shell reads it back: as it is when it is plain, else in
+/// single quotes.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,#".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests;

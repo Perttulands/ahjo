@@ -409,6 +409,126 @@ async fn areas_read_what_others_provide_in_any_order() {
     assert!(error.contains("Built::then"), "{error}");
 }
 
+/// Show how bright the lamp is.
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct LampShow {}
+
+/// Show what the panel reads from the lamp.
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct PanelShow {
+    /// Ask the dark area, which is turned off, instead.
+    dark: Option<bool>,
+}
+
+/// Show the dark area.
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct DarkShow {}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct LampShown {
+    level: u64,
+}
+
+ahjo_core::typed_commands! {
+    LampShow => "lamp_show", LampShown;
+    PanelShow => "panel_show", LampShown;
+    DarkShow => "dark_show", LampShown;
+}
+
+struct Bulb;
+
+impl Area for Bulb {
+    fn commands(&self) -> Vec<Command> {
+        vec![Command::for_request::<LampShow, _, _>(
+            Effect::Reads,
+            |_| async { Ok(LampShown { level: 3 }) },
+        )]
+    }
+}
+
+/// A panel that answers with what it runs of the lamp's, through the node's
+/// commands.
+struct Panel {
+    commands: ahjo_node_kit::Commands,
+}
+
+impl Area for Panel {
+    fn commands(&self) -> Vec<Command> {
+        let commands = self.commands.clone();
+        vec![Command::for_request::<PanelShow, _, _>(
+            Effect::Reads,
+            move |request| {
+                let commands = commands.clone();
+                async move {
+                    if request.dark == Some(true) {
+                        return commands.call("panel", &DarkShow {}).await;
+                    }
+                    let lamp = commands.call("panel", &LampShow {}).await?;
+                    Ok(LampShown {
+                        level: lamp.level + 1,
+                    })
+                }
+            },
+        )]
+    }
+}
+
+fn lamp(_: &Setup) -> anyhow::Result<Built> {
+    Built::now(Bulb)
+}
+
+fn panel(setup: &Setup) -> anyhow::Result<Built> {
+    Built::now(Panel {
+        commands: setup.commands.clone(),
+    })
+}
+
+/// An area runs another's command by its contract type, through the node's
+/// one API, in either order of the list; a command of an area turned off
+/// is `area_off`, and a call while areas are being built is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_area_runs_another_areas_command_by_its_type() {
+    const LAMP: Listing = listed("lamp", &[], &["lamp_show"], &lamp);
+    const PANEL: Listing = listed("panel", &[], &["panel_show"], &panel);
+    const DARK: Listing = listed("dark", &[], &["dark_show"], &lamp);
+    for areas in [[PANEL, LAMP, DARK], [DARK, LAMP, PANEL]] {
+        let node = start(&areas, "[dark]\nenabled = false\n").await.unwrap();
+        let url = format!("http://{}/", node.address);
+        let client = NodeClient::new(Some(&url)).unwrap();
+        let (shown, _) = client
+            .request(Method::POST, "/api/call/panel_show", Some(json!({})), None)
+            .await
+            .unwrap();
+        assert_eq!(shown, json!({ "level": 4 }));
+        let refused = client
+            .request(
+                Method::POST,
+                "/api/call/panel_show",
+                Some(json!({ "dark": true })),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("the area dark is turned off on this node"),
+            "{refused:#}"
+        );
+        node.stop().await.unwrap();
+    }
+
+    fn calling_early(setup: &Setup) -> anyhow::Result<Built> {
+        let commands = setup.commands.clone();
+        let early = futures_util::FutureExt::now_or_never(commands.call("panel", &LampShow {}))
+            .expect("a refusal at once");
+        assert_eq!(early.err().map(|e| e.code), Some("commands_early".into()));
+        Built::now(Bulb)
+    }
+    let node = start(&[listed("lamp", &[], &["lamp_show"], &calling_early)], "")
+        .await
+        .unwrap();
+    node.stop().await.unwrap();
+}
+
 const UPGRADE: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
     Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
 

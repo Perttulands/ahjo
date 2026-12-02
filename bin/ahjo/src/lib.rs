@@ -17,6 +17,7 @@ pub const AREAS: &[Listing] = &[
     ahjo_brain::LISTING,
     ahjo_files::LISTING,
     ahjo_relays::LISTING,
+    ahjo_overview::LISTING,
 ];
 
 /// The tool sets the node serves besides its areas' servers, each at

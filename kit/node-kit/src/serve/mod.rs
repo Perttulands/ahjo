@@ -40,7 +40,7 @@ pub use trust::Trust;
 use crate::config::Config;
 use crate::events::{self, Log};
 use crate::identity::Identity;
-use crate::mcp::{self, Group, Mcp};
+use crate::mcp::{self, Commands, Group, Mcp};
 use crate::own::{self, Own};
 use crate::view::Views;
 use crate::{Area, Built, Listing, Provided, Setup, address, listing};
@@ -163,6 +163,7 @@ pub async fn start_with_config_commit(
         address,
         events: events.clone(),
         provided: Provided::default(),
+        commands: Commands::default(),
     };
     // Each area is built and fills what it provides, then those that read
     // what others provide finish: the list's order does not matter.
@@ -207,6 +208,22 @@ pub async fn start_with_config_commit(
         false,
         format!("Ahjo {} started on {here}", crate::VERSION),
     );
+    let mcp = Arc::new(Mcp::new(node.id.clone(), groups, off.clone(), sets));
+    // Areas run one another's commands through the same calls, filled now
+    // that every command is known.
+    setup.commands.fill(
+        mcp.clone(),
+        areas
+            .iter()
+            .filter(|listed| off.contains(&listed.name))
+            .flat_map(|listed| {
+                listed
+                    .commands
+                    .iter()
+                    .map(|&command| (command, listed.name))
+            })
+            .collect(),
+    );
     let shared = Arc::new(Shared {
         node: node.clone(),
         off,
@@ -227,7 +244,7 @@ pub async fn start_with_config_commit(
         .route("/api/version", get(version))
         .with_state(shared.clone())
         .merge(apps::routes(apps_dir, section.desk.clone()))
-        .merge(Mcp::new(node.id.clone(), groups, shared.off.clone(), sets).routes());
+        .merge(mcp.routes());
     for (_, area) in &shared.areas {
         app = app.merge(area.routes());
     }

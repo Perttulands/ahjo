@@ -26,6 +26,10 @@ pub struct Setup {
     /// What areas offer one another: filled while areas are built, read
     /// once every area is ([`crate::Built::then`]).
     pub provided: Provided,
+    /// Every command on this node, for an area that runs another area's
+    /// command through the one API ([`crate::mcp::Commands::call`]): filled
+    /// once every area is built, so it is called from a handler.
+    pub commands: crate::mcp::Commands,
 }
 
 /// What areas provide one another, one value per interface: an area fills

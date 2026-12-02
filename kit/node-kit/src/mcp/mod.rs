@@ -6,6 +6,7 @@
 //! no permissions here: a caller reaches what the node's user does.
 
 mod call_log;
+mod calls;
 mod http;
 mod rpc;
 mod sets;
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{Command, Effect};
 
+pub use calls::Commands;
 pub use http::PATH;
 pub use sets::{SET_TOOLS, ToolSet, check};
 pub use stdio::stdio;
@@ -124,8 +126,8 @@ impl Mcp {
         }
     }
 
-    pub(crate) fn routes(self) -> Router {
-        http::routes(std::sync::Arc::new(self))
+    pub(crate) fn routes(self: std::sync::Arc<Self>) -> Router {
+        http::routes(self)
     }
 
     /// Every group, as `/mcp` serves them.

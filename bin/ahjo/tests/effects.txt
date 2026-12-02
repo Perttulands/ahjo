@@ -118,6 +118,7 @@ run_resume writes
 run_abort destroys
 run_land writes
 run_delete destroys
+overview_show reads
 config_show reads
 view_show reads
 view_open sets

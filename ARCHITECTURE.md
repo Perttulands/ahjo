@@ -81,8 +81,8 @@ and `ahjo-app-desk`. The prefix is needed because `ahjo-brain` is already the
 name of the brain area's node crate. The app's binary has the name the user
 runs.
 
-The areas are terminals, files, issue, brain, host, scheduled, harness and
-relays. Fleet is planned as an area after the first release.
+The areas are terminals, files, issue, brain, host, scheduled, harness,
+relays and overview. Fleet is planned as an area after the first release.
 
 - **Brain in Swarm.** The brain area appears in Swarm only as the Brain that
   Alt+L opens in the window's one panel, beside the terminals. A page without a
@@ -107,6 +107,11 @@ relays. Fleet is planned as an area after the first release.
   written more than `[terminals] keep_sends_days` (7) ago: no timer, as
   nothing needs them gone sooner, and a sweep that fails is logged without
   failing the send.
+- **Overview.** The overview area has one command, `overview_show`, and no
+  page: what needs attention across sessions, relay runs, scheduled prompts
+  and issues, worked out when asked from those areas' list commands, run
+  through the one API (One API). It keeps nothing, and names a part whose
+  area is off, fails or does not answer in 5 s as unavailable.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.
 
@@ -202,7 +207,7 @@ area's name, frame kinds, command names and build function. So the node knows
 these without building the area.
 
 The build function takes the node's `Setup`: its identity, folder, address,
-config and event log. It returns an `Area`, which holds HTTP routes, commands,
+config, event log, what areas provide one another and the node's commands. It returns an `Area`, which holds HTTP routes, commands,
 a channel for each `/ws` client, and a stop.
 
 `node-kit` refuses these listings before it builds any area:
@@ -261,6 +266,10 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     one side fails the build on the other. The node registers the handler
     with `Command::for_request`, the only way an area names a command, and
     the area's `Listing` names its commands by each type's `NAME`.
+  - An area runs another area's command with `Setup::commands`
+    (`Commands::call`), given the request type the other area's contract
+    declares: the same handler, `node` check and call log (naming the
+    calling area) as `/api/call`, never the other area's state.
   - An area serves its own HTTP routes only for what a command cannot carry:
     bytes (Files' file contents and drops) and hooks an outside program posts
     to (Terminals' `/api/agent/event`). A page that needs something new from

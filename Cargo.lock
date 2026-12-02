@@ -133,6 +133,7 @@ dependencies = [
  "ahjo-host",
  "ahjo-issue",
  "ahjo-node-kit",
+ "ahjo-overview",
  "ahjo-relays",
  "ahjo-scheduled",
  "ahjo-terminals",
@@ -576,6 +577,39 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "ahjo-overview"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "ahjo-issue",
+ "ahjo-issue-contract",
+ "ahjo-node-kit",
+ "ahjo-overview-contract",
+ "ahjo-relay-engine",
+ "ahjo-relays",
+ "ahjo-relays-contract",
+ "ahjo-scheduled",
+ "ahjo-scheduled-contract",
+ "ahjo-terminals",
+ "ahjo-terminals-contract",
+ "ahjo-testkit",
+ "anyhow",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ahjo-overview-contract"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
