@@ -60,13 +60,39 @@ fn listed(c: &Coordinator, id: &str, error: &io::Error) -> String {
     match kept {
         Err(error) => format!(" (keeping the list of changed paths failed: {error})"),
         Ok(()) if paths.len() <= crate::folder_snapshot::NAMED_PATHS => String::new(),
-        Ok(()) => format!(" (`ahjo run show {id} --changed-paths` lists all of them)"),
+        Ok(()) => format!(" (`ahjo run show {id} --changed` lists all of them)"),
     }
 }
 
 /// Where the paths a run folder last changed at are kept.
 fn changed_list(c: &Coordinator, id: &str) -> PathBuf {
     run_dir(c, id).join("changed_paths")
+}
+
+/// Moves each blocked run's changed paths from where a build of
+/// 2026-11-30 kept them (`changed`) to where they are kept now, once, as
+/// the node starts.
+pub(crate) fn upgrade(root: &Path) -> io::Result<()> {
+    let runs = match fs::read_dir(root.join("folder-attempts")) {
+        Ok(runs) => runs,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for run in runs {
+        let run = run?.path();
+        let old = run.join("changed");
+        if !old.is_file() {
+            continue;
+        }
+        let new = run.join("changed_paths");
+        if new.exists() {
+            // Written since by this build: the older list is stale.
+            fs::remove_file(&old)?;
+        } else {
+            fs::rename(&old, &new)?;
+        }
+    }
+    Ok(())
 }
 
 /// Forgets the paths a run folder changed at, as the run goes on.
@@ -78,14 +104,23 @@ pub(crate) fn forget_changes(c: &Coordinator, id: &str) -> io::Result<()> {
 }
 
 impl Coordinator {
-    /// Every path the run folder changed at under the attempt that blocked
-    /// run `id`, relative to the folder; empty when none did.
-    pub fn changed_paths(&self, id: &str) -> io::Result<Vec<String>> {
-        match fs::read_to_string(changed_list(self, id)) {
-            Ok(list) => Ok(list.lines().map(str::to_owned).collect()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error),
-        }
+    /// How many paths the run folder changed at under the attempt that
+    /// blocked run `id`, and the first ten of them, relative to the folder
+    /// (as its block reason names them), or `every` one; none when none did.
+    pub fn changed_paths(&self, id: &str, every: bool) -> io::Result<(usize, Vec<String>)> {
+        let list = match fs::read_to_string(changed_list(self, id)) {
+            Ok(list) => list,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((0, Vec::new())),
+            Err(error) => return Err(error),
+        };
+        let paths: Vec<String> = list.lines().map(str::to_owned).collect();
+        let count = paths.len();
+        let shown = if every {
+            count
+        } else {
+            crate::folder_snapshot::NAMED_PATHS
+        };
+        Ok((count, paths.into_iter().take(shown).collect()))
     }
 }
 

@@ -79,9 +79,6 @@ pub fn commands(m: &Relays) -> Vec<Command> {
     ]
 }
 
-/// How many changed paths `run show` lists without `--changed-paths`.
-const CHANGED_SHOWN: usize = 10;
-
 fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
     let id = required(&args.run, "run")?;
     let run = m.coordinator.run(id).map_err(|error| {
@@ -111,20 +108,18 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
     let next = next(&asks);
     let gates = m.coordinator.gates(id)?;
     let state = state(&run);
-    let mut changed_paths = if run.status == "blocked" {
-        m.coordinator.changed_paths(id).map_err(|error| {
-            Error::new(
-                "changed_paths_unreadable",
-                format!("reading the paths run {id}'s folder changed at: {error}"),
-            )
-        })?
+    let (changed_count, changed_paths) = if run.status == "blocked" {
+        m.coordinator
+            .changed_paths(id, args.changed)
+            .map_err(|error| {
+                Error::new(
+                    "changed_paths_unreadable",
+                    format!("reading the paths run {id}'s folder changed at: {error}"),
+                )
+            })?
     } else {
-        Vec::new()
+        (0, Vec::new())
     };
-    let changed_count = changed_paths.len();
-    if !args.changed_paths {
-        changed_paths.truncate(CHANGED_SHOWN);
-    }
     let events = args.events.then(|| {
         let relay = m.coordinator.frozen_relay(id).ok();
         run.events

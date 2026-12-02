@@ -177,6 +177,7 @@ impl Coordinator {
             })?;
             std::fs::create_dir_all(root.join("runs"))?;
             let unmigrated = crate::ledger_migrate::migrate(&root.join("runs"))?;
+            crate::run_folder::upgrade(root)?;
             let (subscribers, _) = tokio::sync::broadcast::channel(128);
             let coordinator = Self {
                 inner: Arc::new(Inner {

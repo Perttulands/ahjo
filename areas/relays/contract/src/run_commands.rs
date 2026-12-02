@@ -35,7 +35,7 @@ pub struct RunShow {
     pub step: Option<String>,
     /// Every path the run folder changed at, not only the first ten.
     #[serde(default)]
-    pub changed_paths: bool,
+    pub changed: bool,
 }
 
 /// Wait for a run to need its driver, end, or change.
@@ -154,7 +154,7 @@ pub struct RunShown {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub changed_count: usize,
     /// The first ten of them, relative to the folder; every one with
-    /// `--changed-paths`.
+    /// `--changed`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_paths: Vec<String>,
     pub outputs: Vec<RunOutput>,

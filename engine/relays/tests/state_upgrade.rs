@@ -545,3 +545,25 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
         std::fs::remove_dir_all(node).unwrap();
     }
 }
+
+/// A blocked folder run's changed paths, kept under their older name, are
+/// read under the new one once the node starts again.
+#[test]
+fn a_blocked_runs_changed_paths_keep_their_list_across_the_rename() {
+    let root = std::env::temp_dir().join(format!(
+        "ahjo-changed-rename-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let run = root.join("folder-attempts/run_old");
+    std::fs::create_dir_all(&run).unwrap();
+    let paths: String = (0..12).map(|n| format!("file-{n:02}.txt\n")).collect();
+    std::fs::write(run.join("changed"), &paths).unwrap();
+    let c = Coordinator::open(&root, RunSettings::default(), Box::new(LabExecutor)).unwrap();
+    assert!(!run.join("changed").exists());
+    let (count, named) = c.changed_paths("run_old", false).unwrap();
+    assert_eq!((count, named.len()), (12, 10));
+    assert_eq!(c.changed_paths("run_old", true).unwrap().1.len(), 12);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&root);
+}
