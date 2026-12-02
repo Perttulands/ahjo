@@ -76,6 +76,21 @@ pub struct ViewSend {
     pub text: String,
 }
 
+impl crate::command::TypedCommand for ViewShow {
+    const NAME: &'static str = "view_show";
+    type Output = ViewsShown;
+}
+
+impl crate::command::TypedCommand for ViewOpen {
+    const NAME: &'static str = "view_open";
+    type Output = View;
+}
+
+impl crate::command::TypedCommand for ViewSend {
+    const NAME: &'static str = "view_send";
+    type Output = View;
+}
+
 /// The page an app shows, reported over its socket and returned by view commands.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct View {

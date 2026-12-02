@@ -209,7 +209,9 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - An app calls a command with `Host::call`, given the request type the
     area's contract declares with `TypedCommand`. The command's name, its
     request and its response come from that one type, so a field changed on
-    one side fails the build on the other.
+    one side fails the build on the other. The node registers the handler
+    with `Command::for_request`, and the area's `Listing` names its commands
+    by each type's `NAME`.
   - An area serves its own HTTP routes only for what a command cannot carry:
     bytes (Files' file contents and drops) and hooks an outside program posts
     to (Terminals' `/api/agent/event`). A page that needs something new from

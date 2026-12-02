@@ -7,14 +7,19 @@ use std::sync::Arc;
 use crate::{Command, Effect};
 use ahjo_core::{
     Error, NodeId, TypedCommand,
-    commands::{ConfigShow, ConfigShown},
+    commands::{ConfigShow, ConfigShown, ViewOpen, ViewSend, ViewShow},
 };
 
 use crate::config::Config;
 use crate::view::{self, Views};
 
 /// The names of the node's own commands.
-pub const COMMANDS: &[&str] = &["config_show", "view_show", "view_open", "view_send"];
+pub const COMMANDS: &[&str] = &[
+    ConfigShow::NAME,
+    ViewShow::NAME,
+    ViewOpen::NAME,
+    ViewSend::NAME,
+];
 
 /// What the node's own commands read.
 pub(crate) struct Own {
@@ -34,8 +39,7 @@ impl Own {
 
 pub(crate) fn commands(own: &Arc<Own>) -> Vec<Command> {
     let shown = own.clone();
-    let mut commands = vec![Command::typed(
-        ConfigShow::NAME,
+    let mut commands = vec![Command::for_request(
         Effect::Reads,
         move |args: ConfigShow| {
             let answer = shown.config(args.section.as_deref());

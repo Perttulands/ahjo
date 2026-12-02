@@ -207,16 +207,16 @@ pub(crate) fn commands(views: &Arc<Views>, node: NodeId) -> Vec<Command> {
     let opening = views.clone();
     let sending = views.clone();
     vec![
-        Command::typed("view_show", Effect::Reads, move |_: ViewShow| {
+        Command::for_request(Effect::Reads, move |_: ViewShow| {
             let answer = shown.show();
             async move { Ok(answer) }
         }),
-        Command::typed("view_open", Effect::Sets, move |args: ViewOpen| {
+        Command::for_request(Effect::Sets, move |args: ViewOpen| {
             let views = opening.clone();
             let command = open_command(args, &node);
             async move { views.open(command?).await }
         }),
-        Command::typed("view_send", Effect::Writes, move |args: ViewSend| {
+        Command::for_request(Effect::Writes, move |args: ViewSend| {
             let views = sending.clone();
             async move {
                 if args.text.trim().is_empty() {

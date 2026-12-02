@@ -2,6 +2,7 @@
 pub mod brain;
 mod commands;
 
+use ahjo_core::TypedCommand;
 use ahjo_node_kit::{Area, Built, Command, Listing, Setup};
 use anyhow::Result;
 use serde::Deserialize;
@@ -11,16 +12,16 @@ pub const LISTING: Listing = Listing {
     name: "brain",
     kinds: &[],
     commands: &[
-        "brain_search",
-        "brain_read",
-        "brain_write",
-        "brain_delete",
-        "brain_list_collections",
-        "brain_list_changes",
-        "brain_list_files",
-        "brain_read_texts",
-        "brain_list_collection",
-        "brain_send",
+        ahjo_brain_contract::commands::BrainSearch::NAME,
+        ahjo_brain_contract::commands::BrainRead::NAME,
+        ahjo_brain_contract::commands::BrainWrite::NAME,
+        ahjo_brain_contract::commands::BrainDelete::NAME,
+        ahjo_brain_contract::commands::BrainListCollections::NAME,
+        ahjo_brain_contract::commands::BrainListChanges::NAME,
+        ahjo_brain_contract::commands::BrainListFiles::NAME,
+        ahjo_brain_contract::commands::BrainReadTexts::NAME,
+        ahjo_brain_contract::commands::BrainListCollection::NAME,
+        ahjo_brain_contract::commands::BrainSend::NAME,
     ],
     build: &build,
 };

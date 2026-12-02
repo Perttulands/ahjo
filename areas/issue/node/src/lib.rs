@@ -12,7 +12,7 @@
 //! ```
 mod issues;
 
-use ahjo_core::{Error, NodeId};
+use ahjo_core::{Error, NodeId, TypedCommand};
 use ahjo_issue_contract::commands::*;
 use ahjo_issue_contract::{List, Resolver, Resolving};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
@@ -27,12 +27,12 @@ pub const LISTING: Listing = Listing {
     name: "issue",
     kinds: ahjo_issue_contract::KINDS,
     commands: &[
-        "issue_list",
-        "issue_search",
-        "issue_show",
-        "issue_create",
-        "issue_read_snapshot",
-        "issue_search_snapshot",
+        ListIssues::NAME,
+        SearchIssues::NAME,
+        ShowIssue::NAME,
+        CreateIssue::NAME,
+        ReadSnapshot::NAME,
+        SearchSnapshot::NAME,
     ],
     build: &build,
 };
@@ -116,7 +116,7 @@ struct WorkArea {
 impl Area for WorkArea {
     fn commands(&self) -> Vec<Command> {
         let (work, node) = (self.work.clone(), self.node.to_string());
-        let list = Command::typed("issue_list", Effect::Reads, move |args: ListIssues| {
+        let list = Command::for_request(Effect::Reads, move |args: ListIssues| {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let only = match &args.project {
@@ -148,7 +148,7 @@ impl Area for WorkArea {
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
-        let search = Command::typed("issue_search", Effect::Reads, move |args: SearchIssues| {
+        let search = Command::for_request(Effect::Reads, move |args: SearchIssues| {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let terms = ahjo_issue_contract::text::terms(&args.query);
@@ -178,7 +178,7 @@ impl Area for WorkArea {
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
-        let show = Command::typed("issue_show", Effect::Reads, move |args: ShowIssue| {
+        let show = Command::for_request(Effect::Reads, move |args: ShowIssue| {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let reference = work.resolve(&args.reference).await.map_err(failed)?;
@@ -200,7 +200,7 @@ impl Area for WorkArea {
             }
         });
         let work = self.work.clone();
-        let create = Command::typed("issue_create", Effect::Writes, move |args: CreateIssue| {
+        let create = Command::for_request(Effect::Writes, move |args: CreateIssue| {
             let work = work.clone();
             async move {
                 let request = ahjo_issue_contract::Create {

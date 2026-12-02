@@ -548,3 +548,51 @@ impl ahjo_core::TypedCommand for SessionListWindows {
     const NAME: &'static str = "session_list_windows";
     type Output = SessionWindowsListed;
 }
+impl ahjo_core::TypedCommand for SessionList {
+    const NAME: &'static str = "session_list";
+    type Output = SessionsListed;
+}
+impl ahjo_core::TypedCommand for SessionLaunch {
+    const NAME: &'static str = "session_launch";
+    type Output = SessionLaunched;
+}
+impl ahjo_core::TypedCommand for SessionCopy {
+    const NAME: &'static str = "session_copy";
+    type Output = SessionLaunched;
+}
+impl ahjo_core::TypedCommand for SessionSearch {
+    const NAME: &'static str = "session_search";
+    type Output = SessionsSearched;
+}
+impl ahjo_core::TypedCommand for SessionSendKeys {
+    const NAME: &'static str = "session_send_keys";
+    type Output = SessionSent;
+}
+impl ahjo_core::TypedCommand for SessionEdit {
+    const NAME: &'static str = "session_edit";
+    type Output = SessionRenamed;
+}
+impl ahjo_core::TypedCommand for SessionDelete {
+    const NAME: &'static str = "session_delete";
+    type Output = SessionKilled;
+}
+impl ahjo_core::TypedCommand for SessionEditMouse {
+    const NAME: &'static str = "session_edit_mouse";
+    type Output = MouseSet;
+}
+impl ahjo_core::TypedCommand for SessionMarkSeen {
+    const NAME: &'static str = "session_mark_seen";
+    type Output = SessionSeenResult;
+}
+impl ahjo_core::TypedCommand for SessionShow {
+    const NAME: &'static str = "session_show";
+    type Output = SessionShown;
+}
+impl ahjo_core::TypedCommand for SessionReply {
+    const NAME: &'static str = "session_reply";
+    type Output = SessionReplied;
+}
+impl ahjo_core::TypedCommand for ProjectSearch {
+    const NAME: &'static str = "project_search";
+    type Output = ProjectsFound;
+}

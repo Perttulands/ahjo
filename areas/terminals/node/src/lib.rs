@@ -32,9 +32,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ahjo_core::TypedCommand;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use ahjo_term::backend::tmux::Socket;
 use ahjo_term::{Engine, Sessions};
+use ahjo_terminals_contract::commands::*;
 use anyhow::{Context, Result, bail};
 use axum::Router;
 use serde::Deserialize;
@@ -54,24 +56,24 @@ pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: ahjo_terminals_contract::KINDS,
     commands: &[
-        "session_list_launch_flags",
-        "session_list_folders",
-        "project_list",
-        "session_list_windows",
-        "session_list",
-        "session_read",
-        "session_send",
-        "session_launch",
-        "session_copy",
-        "session_search",
-        "session_send_keys",
-        "session_edit",
-        "session_delete",
-        "session_edit_mouse",
-        "session_mark_seen",
-        "session_show",
-        "session_reply",
-        "project_search",
+        SessionListLaunchFlags::NAME,
+        SessionListFolders::NAME,
+        ListProjects::NAME,
+        SessionListWindows::NAME,
+        SessionList::NAME,
+        SessionRead::NAME,
+        SessionSend::NAME,
+        SessionLaunch::NAME,
+        SessionCopy::NAME,
+        SessionSearch::NAME,
+        SessionSendKeys::NAME,
+        SessionEdit::NAME,
+        SessionDelete::NAME,
+        SessionEditMouse::NAME,
+        SessionMarkSeen::NAME,
+        SessionShow::NAME,
+        SessionReply::NAME,
+        ProjectSearch::NAME,
     ],
     build: &build,
 };

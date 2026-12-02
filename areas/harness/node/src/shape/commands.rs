@@ -1,7 +1,7 @@
 //! Typed commands for reading and editing harness configuration.
 
 use super::{Roots, edit};
-use ahjo_core::Error;
+use ahjo_core::{Error, TypedCommand};
 use ahjo_harness_contract::FAILED;
 use ahjo_harness_contract::commands::{
     AtNode, CreateHook, DeleteHook, EditHook, EditSetting, HookEdited, ReadFile, ShowShape,
@@ -13,7 +13,7 @@ use ahjo_harness_contract::shape::{
 use ahjo_node_kit::{Command, Effect};
 use axum::http::StatusCode;
 use schemars::JsonSchema;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -38,16 +38,12 @@ fn failure_status(error: &Error) -> Option<StatusCode> {
 pub fn commands(roots: Option<Arc<Roots>>, node: String) -> Vec<Command> {
     let cx = CommandContext { roots, node };
     vec![
-        cx.command("harness_show_shape", Effect::Reads, |r, a: ShowShape| {
+        cx.command(Effect::Reads, |r, a: ShowShape| {
             super::read(r, &a.dir, a.harness.as_deref().unwrap_or("claude"))
         }),
-        cx.command("harness_read", Effect::Reads, |r, a: ReadFile| {
-            edit::read_text(r, &a.path)
-        }),
-        cx.command("harness_write", Effect::Destroys, |r, a: Write| {
-            edit::write_text(r, &a)
-        }),
-        cx.command("harness_create_hook", Effect::Writes, |r, a: CreateHook| {
+        cx.command(Effect::Reads, |r, a: ReadFile| edit::read_text(r, &a.path)),
+        cx.command(Effect::Destroys, |r, a: Write| edit::write_text(r, &a)),
+        cx.command(Effect::Writes, |r, a: CreateHook| {
             change_hook(
                 r,
                 a.harness,
@@ -62,7 +58,7 @@ pub fn commands(roots: Option<Arc<Roots>>, node: String) -> Vec<Command> {
                 },
             )
         }),
-        cx.command("harness_edit_hook", Effect::Sets, |r, a: EditHook| {
+        cx.command(Effect::Sets, |r, a: EditHook| {
             change_hook(
                 r,
                 a.harness,
@@ -84,27 +80,23 @@ pub fn commands(roots: Option<Arc<Roots>>, node: String) -> Vec<Command> {
                 },
             )
         }),
-        cx.command(
-            "harness_delete_hook",
-            Effect::Destroys,
-            |r, a: DeleteHook| {
-                change_hook(
-                    r,
-                    a.harness,
-                    a.file,
-                    HookChange::Remove {
-                        at: HookAt {
-                            event: a.event,
-                            group: a.group,
-                            index: a.index,
-                            parked: a.parked.unwrap_or_default(),
-                        },
-                        was: a.was,
+        cx.command(Effect::Destroys, |r, a: DeleteHook| {
+            change_hook(
+                r,
+                a.harness,
+                a.file,
+                HookChange::Remove {
+                    at: HookAt {
+                        event: a.event,
+                        group: a.group,
+                        index: a.index,
+                        parked: a.parked.unwrap_or_default(),
                     },
-                )
-            },
-        ),
-        cx.command("harness_switch_hook", Effect::Sets, |r, a: SwitchHook| {
+                    was: a.was,
+                },
+            )
+        }),
+        cx.command(Effect::Sets, |r, a: SwitchHook| {
             change_hook(
                 r,
                 a.harness,
@@ -121,7 +113,7 @@ pub fn commands(roots: Option<Arc<Roots>>, node: String) -> Vec<Command> {
                 },
             )
         }),
-        cx.command("harness_edit_setting", Effect::Sets, |r, a: EditSetting| {
+        cx.command(Effect::Sets, |r, a: EditSetting| {
             let value = if a.unset.unwrap_or_default() {
                 Value::Null
             } else {
@@ -170,18 +162,15 @@ struct CommandContext {
 }
 
 impl CommandContext {
-    fn command<I, O>(
-        &self,
-        name: &'static str,
-        effect: Effect,
-        work: fn(&Roots, I) -> Result<O, Error>,
-    ) -> Command
+    /// The command `C` names: `work` on the node's roots, its answer
+    /// stamped with the node.
+    fn command<C, O>(&self, effect: Effect, work: fn(&Roots, C) -> Result<O, Error>) -> Command
     where
-        I: DeserializeOwned + JsonSchema + Send + 'static,
+        C: TypedCommand<Output = AtNode<O>> + JsonSchema + Send + 'static,
         O: Serialize + JsonSchema + Send + 'static,
     {
         let (roots, node) = (self.roots.clone(), self.node.clone());
-        Command::typed(name, effect, move |input| {
+        Command::for_request(effect, move |input| {
             let (roots, node) = (roots.clone(), node.clone());
             async move {
                 let roots =

@@ -184,6 +184,18 @@ pub struct SettingEdited {
     pub key: String,
 }
 
+impl ahjo_core::TypedCommand for Show {
+    const NAME: &'static str = "harness_show";
+    type Output = AtNode<crate::Report>;
+}
+impl ahjo_core::TypedCommand for Sync {
+    const NAME: &'static str = "harness_sync";
+    type Output = SyncStarted;
+}
+impl ahjo_core::TypedCommand for Link {
+    const NAME: &'static str = "harness_link";
+    type Output = LinksMade;
+}
 impl ahjo_core::TypedCommand for ShowShape {
     const NAME: &'static str = "harness_show_shape";
     type Output = AtNode<crate::shape::Shape>;

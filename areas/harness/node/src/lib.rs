@@ -12,9 +12,11 @@ mod skills;
 mod sync;
 mod tools;
 
-use ahjo_core::Error;
-use ahjo_harness_contract::commands::{AtNode, Link, Linked, LinksMade, Show, Sync, SyncStarted};
+use ahjo_core::{Error, TypedCommand};
+use ahjo_harness_contract::agents::*;
+use ahjo_harness_contract::commands::*;
 use ahjo_harness_contract::quota::ShowQuota;
+use ahjo_harness_contract::shape::Write;
 use ahjo_harness_contract::{FAILED, FETCH_FAILED, LINK, LINKED, REPORT, SYNC, SYNCED, WATCH};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use ahjo_term::Sessions;
@@ -36,24 +38,24 @@ pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: &[0x80..=0x8f],
     commands: &[
-        "harness_show",
-        "harness_sync",
-        "harness_link",
-        "harness_show_quota",
-        "harness_show_shape",
-        "harness_read",
-        "harness_write",
-        "harness_create_hook",
-        "harness_edit_hook",
-        "harness_delete_hook",
-        "harness_switch_hook",
-        "harness_edit_setting",
-        "agent_list",
-        "agent_show",
-        "agent_create",
-        "agent_edit",
-        "agent_record",
-        "agent_delete",
+        Show::NAME,
+        Sync::NAME,
+        Link::NAME,
+        ShowQuota::NAME,
+        ShowShape::NAME,
+        ReadFile::NAME,
+        Write::NAME,
+        CreateHook::NAME,
+        EditHook::NAME,
+        DeleteHook::NAME,
+        SwitchHook::NAME,
+        EditSetting::NAME,
+        ListSavedAgents::NAME,
+        ShowSavedAgent::NAME,
+        CreateSavedAgent::NAME,
+        EditSavedAgent::NAME,
+        RecordSavedAgent::NAME,
+        DeleteSavedAgent::NAME,
     ],
     build: &build,
 };
@@ -210,7 +212,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let show = Command::typed("harness_show", Effect::Reads, move |_: Show| {
+        let show = Command::for_request(Effect::Reads, move |_: Show| {
             let (home, node, sync_state) = (home.clone(), node.clone(), sync_state.clone());
             async move {
                 let home =
@@ -228,7 +230,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let sync = Command::typed("harness_sync", Effect::Writes, move |args: Sync| {
+        let sync = Command::for_request(Effect::Writes, move |args: Sync| {
             let (home, sessions, node, sync_state) = (
                 home.clone(),
                 sessions.clone(),
@@ -255,7 +257,7 @@ impl Area for HarnessArea {
             self.node.clone(),
             self.sync_state.clone(),
         );
-        let link = Command::typed("harness_link", Effect::Writes, move |args: Link| {
+        let link = Command::for_request(Effect::Writes, move |args: Link| {
             let (home, node, sync_state) = (home.clone(), node.clone(), sync_state.clone());
             async move {
                 let home =
@@ -265,7 +267,7 @@ impl Area for HarnessArea {
             }
         });
         let (home, harnesses) = (self.home.clone(), self.quota.clone());
-        let quota = Command::typed("harness_show_quota", Effect::Reads, move |_: ShowQuota| {
+        let quota = Command::for_request(Effect::Reads, move |_: ShowQuota| {
             let (home, harnesses) = (home.clone(), harnesses.clone());
             async move {
                 let home =

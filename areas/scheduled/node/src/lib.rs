@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ahjo_core::TypedCommand;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use ahjo_term::Sessions;
 use anyhow::{Context, Result};
@@ -53,15 +54,15 @@ pub const LISTING: Listing = Listing {
     name: NAME,
     kinds: ahjo_scheduled_contract::KINDS,
     commands: &[
-        "scheduled_list",
-        "scheduled_show",
-        "scheduled_create",
-        "scheduled_edit",
-        "scheduled_copy",
-        "scheduled_pause",
-        "scheduled_resume",
-        "scheduled_send",
-        "scheduled_delete",
+        ahjo_scheduled_contract::commands::ScheduledList::NAME,
+        ahjo_scheduled_contract::commands::ScheduledShow::NAME,
+        ahjo_scheduled_contract::commands::ScheduledCreate::NAME,
+        ahjo_scheduled_contract::commands::ScheduledEdit::NAME,
+        ahjo_scheduled_contract::commands::ScheduledCopy::NAME,
+        ahjo_scheduled_contract::commands::ScheduledPause::NAME,
+        ahjo_scheduled_contract::commands::ScheduledResume::NAME,
+        ahjo_scheduled_contract::commands::ScheduledSend::NAME,
+        ahjo_scheduled_contract::commands::ScheduledDelete::NAME,
     ],
     build: &build,
 };

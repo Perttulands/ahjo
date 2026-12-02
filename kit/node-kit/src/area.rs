@@ -150,6 +150,8 @@ pub struct Command {
 impl Command {
     /// Derives the tool schemas from its request and response types. The
     /// request is an object, with its first doc line naming what it does.
+    /// An area's command is [`Command::for_request`], tied to its
+    /// contract's type; a name given here is for the kit's own tools.
     pub fn typed<Input, Output, F, Fut>(name: &'static str, effect: Effect, handler: F) -> Self
     where
         Input: DeserializeOwned + JsonSchema,

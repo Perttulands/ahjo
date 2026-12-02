@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use ahjo_core::{Error, NodeId};
+use ahjo_core::{Error, NodeId, TypedCommand};
 use ahjo_node_kit::{Command, Effect};
 use ahjo_terminals_contract::{
     COMMAND_FAILED, MAX_SEND, NOT_SUBMITTED, PANE_INPUT_BLOCKED, commands::*,
@@ -14,7 +14,6 @@ use ahjo_terminals_contract::{
 use anyhow::{Context, Result, bail};
 use futures_util::{StreamExt, stream};
 use schemars::JsonSchema;
-use serde::{Serialize, de::DeserializeOwned};
 
 use crate::launch::Launch;
 use crate::launcher::Launcher;
@@ -33,19 +32,15 @@ pub(crate) struct Ctx {
     pub timings: crate::Timings,
 }
 
-fn command<Input, Output, Fut>(
-    ctx: &Arc<Ctx>,
-    name: &'static str,
-    effect: Effect,
-    call: fn(Arc<Ctx>, Input) -> Fut,
-) -> Command
+/// The command `C` names, run by `call` once the hub is ready.
+fn command<C, Fut>(ctx: &Arc<Ctx>, effect: Effect, call: fn(Arc<Ctx>, C) -> Fut) -> Command
 where
-    Input: DeserializeOwned + JsonSchema + Send + 'static,
-    Output: Serialize + JsonSchema,
-    Fut: Future<Output = Result<Output>> + Send + 'static,
+    C: TypedCommand + JsonSchema + Send + 'static,
+    C::Output: JsonSchema,
+    Fut: Future<Output = Result<C::Output>> + Send + 'static,
 {
     let ctx = ctx.clone();
-    Command::typed(name, effect, move |args| {
+    Command::for_request(effect, move |args| {
         let ctx = ctx.clone();
         async move {
             ctx.hub.ready().await.map_err(failed)?;
@@ -71,78 +66,70 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
         session_list_folders(),
         project_list(ctx),
         session_list_windows(ctx),
-        command(ctx, "session_list", Effect::Reads, list_sessions),
-        command(ctx, "session_read", Effect::Reads, read),
-        command(ctx, "session_send", Effect::Writes, send_text),
-        command(ctx, "session_launch", Effect::Writes, agent::launch),
-        command(ctx, "session_copy", Effect::Writes, copy),
-        command(ctx, "session_search", Effect::Reads, search),
-        command(ctx, "session_send_keys", Effect::Writes, keys),
-        command(ctx, "session_edit", Effect::Sets, rename),
-        command(ctx, "session_delete", Effect::Destroys, kill),
-        command(ctx, "session_edit_mouse", Effect::Sets, mouse),
-        command(ctx, "session_mark_seen", Effect::Sets, seen),
-        command(ctx, "session_show", Effect::Reads, agent::show),
-        command(ctx, "session_reply", Effect::Writes, agent::reply),
-        command(ctx, "project_search", Effect::Reads, agent::find_project),
+        command(ctx, Effect::Reads, list_sessions),
+        command(ctx, Effect::Reads, read),
+        command(ctx, Effect::Writes, send_text),
+        command(ctx, Effect::Writes, agent::launch),
+        command(ctx, Effect::Writes, copy),
+        command(ctx, Effect::Reads, search),
+        command(ctx, Effect::Writes, keys),
+        command(ctx, Effect::Sets, rename),
+        command(ctx, Effect::Destroys, kill),
+        command(ctx, Effect::Sets, mouse),
+        command(ctx, Effect::Sets, seen),
+        command(ctx, Effect::Reads, agent::show),
+        command(ctx, Effect::Writes, agent::reply),
+        command(ctx, Effect::Reads, agent::find_project),
     ]
 }
 
 fn session_list_launch_flags(ctx: &Arc<Ctx>) -> Command {
     let catalogue = ctx.flags.clone();
-    Command::typed(
-        "session_list_launch_flags",
-        Effect::Reads,
-        move |args: SessionListLaunchFlags| {
-            let catalogue = catalogue.clone();
-            async move {
-                crate::flags::get_flags(&catalogue, &args.harness)
-                    .await
-                    .map(|flags| SessionLaunchFlagsListed { flags })
-            }
-        },
-    )
+    Command::for_request(Effect::Reads, move |args: SessionListLaunchFlags| {
+        let catalogue = catalogue.clone();
+        async move {
+            crate::flags::get_flags(&catalogue, &args.harness)
+                .await
+                .map(|flags| SessionLaunchFlagsListed { flags })
+        }
+    })
 }
 
 fn session_list_folders() -> Command {
-    Command::typed(
-        "session_list_folders",
-        Effect::Reads,
-        |args: SessionListFolders| async move {
-            let path = std::path::PathBuf::from(args.path);
-            if !path.is_absolute() {
-                return Err(Error::new(COMMAND_FAILED, "An absolute folder is required"));
-            }
-            let result = async {
-                let mut entries = tokio::fs::read_dir(&path).await?;
-                let mut names = Vec::new();
-                while let Some(entry) = entries.next_entry().await? {
-                    if tokio::fs::metadata(entry.path())
-                        .await
-                        .is_ok_and(|m| m.is_dir())
-                    {
-                        names.push(entry.file_name().to_string_lossy().into_owned());
-                    }
+    Command::for_request(Effect::Reads, |args: SessionListFolders| async move {
+        let path = std::path::PathBuf::from(args.path);
+        if !path.is_absolute() {
+            return Err(Error::new(COMMAND_FAILED, "An absolute folder is required"));
+        }
+        let result = async {
+            let mut entries = tokio::fs::read_dir(&path).await?;
+            let mut names = Vec::new();
+            while let Some(entry) = entries.next_entry().await? {
+                if tokio::fs::metadata(entry.path())
+                    .await
+                    .is_ok_and(|m| m.is_dir())
+                {
+                    names.push(entry.file_name().to_string_lossy().into_owned());
                 }
-                names.sort();
-                Ok::<_, std::io::Error>(names)
             }
-            .await;
-            result
-                .map(|folders| SessionFoldersListed { folders })
-                .map_err(|error| {
-                    Error::new(
-                        COMMAND_FAILED,
-                        format!("Cannot list {}: {error}", path.display()),
-                    )
-                })
-        },
-    )
+            names.sort();
+            Ok::<_, std::io::Error>(names)
+        }
+        .await;
+        result
+            .map(|folders| SessionFoldersListed { folders })
+            .map_err(|error| {
+                Error::new(
+                    COMMAND_FAILED,
+                    format!("Cannot list {}: {error}", path.display()),
+                )
+            })
+    })
 }
 
 fn project_list(ctx: &Arc<Ctx>) -> Command {
     let projects = ctx.projects.clone();
-    Command::typed("project_list", Effect::Reads, move |args: ListProjects| {
+    Command::for_request(Effect::Reads, move |args: ListProjects| {
         let projects = projects.clone();
         async move {
             let projects = projects.list().await;
@@ -159,33 +146,29 @@ fn project_list(ctx: &Arc<Ctx>) -> Command {
 
 fn session_list_windows(ctx: &Arc<Ctx>) -> Command {
     let ctx = ctx.clone();
-    Command::typed(
-        "session_list_windows",
-        Effect::Reads,
-        move |args: SessionListWindows| {
-            let ctx = ctx.clone();
-            async move {
-                let session = find(&ctx, &args.session)
-                    .map_err(|error| Error::new(COMMAND_FAILED, format!("{error:#}")))?;
-                ctx.hub
-                    .windows(&session.id)
-                    .await
-                    .map(|windows| {
-                        let windows = windows
-                            .into_iter()
-                            .map(|w| TerminalWindow {
-                                index: w.index,
-                                name: w.name,
-                                pane: w.pane,
-                                cwd: w.cwd,
-                            })
-                            .collect::<Vec<_>>();
-                        SessionWindowsListed { windows }
-                    })
-                    .map_err(|error| Error::new(COMMAND_FAILED, format!("{error:#}")))
-            }
-        },
-    )
+    Command::for_request(Effect::Reads, move |args: SessionListWindows| {
+        let ctx = ctx.clone();
+        async move {
+            let session = find(&ctx, &args.session)
+                .map_err(|error| Error::new(COMMAND_FAILED, format!("{error:#}")))?;
+            ctx.hub
+                .windows(&session.id)
+                .await
+                .map(|windows| {
+                    let windows = windows
+                        .into_iter()
+                        .map(|w| TerminalWindow {
+                            index: w.index,
+                            name: w.name,
+                            pane: w.pane,
+                            cwd: w.cwd,
+                        })
+                        .collect::<Vec<_>>();
+                    SessionWindowsListed { windows }
+                })
+                .map_err(|error| Error::new(COMMAND_FAILED, format!("{error:#}")))
+        }
+    })
 }
 
 async fn copy(ctx: Arc<Ctx>, args: SessionCopy) -> Result<SessionLaunched> {
