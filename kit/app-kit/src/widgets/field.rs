@@ -134,6 +134,9 @@ pub struct TextField {
     /// A text area at most this many lines high: past it, the text scrolls
     /// inside the field, which keeps the caret in view as it moves.
     max_lines: Option<usize>,
+    /// A text area as high as the room its column leaves it, at least
+    /// `min_lines`: past it, the text scrolls inside, as past `max_lines`.
+    fill: bool,
     /// How far a capped text area is scrolled up, how high its text is,
     /// and the caret and length it was last kept in view for.
     scroll_y: Pixels,
@@ -180,6 +183,7 @@ impl TextField {
             bounds: None,
             scroll: px(0.),
             max_lines: None,
+            fill: false,
             scroll_y: px(0.),
             drawn: (0, 0, px(0.)),
             content_h: px(0.),
@@ -230,6 +234,20 @@ impl TextField {
     pub fn max_lines(mut self, lines: usize) -> Self {
         self.max_lines = Some(lines.max(1));
         self
+    }
+
+    /// A text area that takes the room its column leaves it (it grows in
+    /// a flex column), at least `min_lines` high, its text scrolling inside
+    /// once it is taller: a message composed beside the work.
+    pub fn fill(mut self) -> Self {
+        self.multiline = true;
+        self.fill = true;
+        self
+    }
+
+    /// Its text scrolls inside it, past a cap or the room it fills.
+    fn scrolls_inside(&self) -> bool {
+        self.max_lines.is_some() || self.fill
     }
 
     /// Changes the cap on a field already made, as the window's height
@@ -546,6 +564,13 @@ impl TextField {
         self.select_to(at, cx);
     }
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
+    }
+
+    /// Pastes the clipboard at the caret, as Ctrl+V in the field does: its
+    /// text, or, in a field that takes attachments, its files or picture as
+    /// an [`AttachmentEvent`]. For a paste made elsewhere that belongs here.
+    pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
@@ -1034,11 +1059,16 @@ impl Element for TextElement {
                 .map(|(_, l)| l.size(lh).height.max(lh))
                 .fold(px(0.), |a, b| a + b);
             let h = h.max(lh * f.min_lines as f32);
-            style.size.height = match f.max_lines {
-                Some(n) => h.min(lh * n as f32),
-                None => h,
+            if f.fill {
+                style.flex_grow = 1.;
+                style.min_size.height = (lh * f.min_lines as f32).into();
+            } else {
+                style.size.height = match f.max_lines {
+                    Some(n) => h.min(lh * n as f32),
+                    None => h,
+                }
+                .into();
             }
-            .into();
         } else {
             style.size.height = lh.into();
         }
@@ -1078,7 +1108,7 @@ impl Element for TextElement {
             f.content_h = content_h;
             let room = (content_h - bounds.size.height).max(px(0.));
             let now = (f.cursor(), f.text.len());
-            if f.max_lines.is_some() && now != f.followed {
+            if f.scrolls_inside() && now != f.followed {
                 f.followed = now;
                 let mut y = px(0.);
                 for (start, line) in &lines {
@@ -1269,10 +1299,11 @@ impl Render for TextField {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .when(self.max_lines.is_some(), |d| {
+            .when(self.scrolls_inside(), |d| {
                 d.on_scroll(cx.listener(Self::wheel))
             })
             .w_full()
+            .when(self.fill, |d| d.flex_1().flex().flex_col())
             .when(!self.bare, |d| {
                 d.px(px(8.))
                     .py(px(if self.multiline { 6. } else { 3. }))

@@ -22,9 +22,11 @@ use crate::frame::Status;
 use crate::host::Host;
 use crate::theme::{Theme, art, size, theme, ty};
 use gpui::{
-    AnyElement, App, Axis, Bounds, Div, ElementId, FontWeight, Hsla, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, UniformList, UniformListDecoration, UniformListScrollHandle, Window,
-    canvas, div, fill, img, point, prelude::*, px, relative, uniform_list,
+    AnyElement, App, Axis, Bounds, CursorStyle, DispatchPhase, Div, ElementId, Entity, FontWeight,
+    HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, SharedString, Stateful, UniformList, UniformListDecoration,
+    UniformListScrollHandle, Window, canvas, div, fill, img, point, prelude::*, px, relative,
+    uniform_list,
 };
 
 use std::ops::Range;
@@ -33,10 +35,11 @@ use std::ops::Range;
 /// in a column (a row would stretch them to its height, so what runs past
 /// it would never be measured or reached), gives way in a parent column
 /// (`min_h_0`), and shows where it is and that it scrolls: a thin thumb at
-/// its right edge, over its rows, sized to the share shown. Nothing shows
-/// while it fits. Size it as its place needs (`flex_1`, `size_full`, a
-/// `max_h`); it keeps its own place in the list unless the page holds it
-/// with [`Scroll::track_scroll`].
+/// its right edge, over its rows, sized to the share shown. The thumb is
+/// dragged, and a press in the track beside it pages toward the press.
+/// Nothing shows while it fits. Size it as its place needs (`flex_1`,
+/// `size_full`, a `max_h`); it keeps its own place in the list unless the
+/// page holds it with [`Scroll::track_scroll`].
 pub fn scroll(id: impl Into<ElementId>) -> Scroll {
     Scroll::new(id.into(), Axis::Vertical)
         .flex()
@@ -53,12 +56,16 @@ pub fn long_list<R: IntoElement>(
     handle: &UniformListScrollHandle,
     rows: impl 'static + Fn(Range<usize>, &mut Window, &mut App) -> Vec<R>,
 ) -> UniformList {
+    let id = id.into();
+    let thumb = ListThumb(handle.0.borrow().base_handle.clone(), id.clone());
     uniform_list(id, count, rows)
         .track_scroll(handle)
-        .with_decoration(ListThumb(handle.0.borrow().base_handle.clone()))
+        .with_decoration(thumb)
 }
 
-struct ListThumb(ScrollHandle);
+/// A long list's thumb: its scroll, and the list's id, which keeps the
+/// thumb's grip from one frame to the next.
+struct ListThumb(ScrollHandle, ElementId);
 
 impl UniformListDecoration for ListThumb {
     fn compute(
@@ -68,10 +75,11 @@ impl UniformListDecoration for ListThumb {
         _: Point<Pixels>,
         _: Pixels,
         _: usize,
-        _: &mut Window,
-        _: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
-        scrollbar(self.0.clone(), &[Axis::Vertical]).into_any_element()
+        let held = held(self.1.clone(), window, cx);
+        scrollbar(self.0.clone(), &[Axis::Vertical], held).into_any_element()
     }
 }
 
@@ -155,29 +163,126 @@ impl RenderOnce for Scroll {
         let handle = match self.handle {
             Some(handle) => handle,
             None => window
-                .use_keyed_state(self.id, cx, |_, _| ScrollHandle::new())
+                .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
                 .read(cx)
                 .clone(),
         };
+        let held = held(self.id, window, cx);
         // Last, so it is drawn over the rows; it paints where the area
         // is, wherever its own place among the rows scrolled to.
         self.div
             .track_scroll(&handle)
-            .child(scrollbar(handle, self.axes))
+            .child(scrollbar(handle, self.axes, held))
     }
 }
 
-fn scrollbar(handle: ScrollHandle, axes: &'static [Axis]) -> impl IntoElement {
+/// A thumb being dragged: along which edge, and how far into the thumb
+/// the press was.
+#[derive(Clone, Copy)]
+struct Held {
+    axis: Axis,
+    grab: Pixels,
+}
+
+/// The area's grip on its thumb, kept from one frame to the next.
+fn held(area: ElementId, window: &mut Window, cx: &mut App) -> Entity<Option<Held>> {
+    let key = ElementId::NamedChild(std::sync::Arc::new(area), "thumb".into());
+    window.use_keyed_state(key, cx, |_, _| None)
+}
+
+fn scrollbar(
+    handle: ScrollHandle,
+    axes: &'static [Axis],
+    held: Entity<Option<Held>>,
+) -> impl IntoElement {
+    let tracks = handle.clone();
     canvas(
-        |_, _, _| (),
-        move |_, _, window, cx| {
-            let colour = crate::theme::alpha(theme(cx).dim, 0.55);
-            for axis in axes {
-                let found = thumb(*axis, handle.bounds(), handle.max_offset(), handle.offset());
-                if let Some(thumb) = found {
-                    window.paint_quad(fill(thumb, colour).corner_radii(px(SCROLLBAR_W / 2.)));
-                }
+        // The strip along each edge that scrolls: a press there is the
+        // thumb's, not the rows' beneath it.
+        move |_, window, _| {
+            (axes.iter())
+                .filter_map(|axis| {
+                    let track = track(*axis, tracks.bounds(), tracks.max_offset())?;
+                    Some((*axis, window.insert_hitbox(track, HitboxBehavior::Normal)))
+                })
+                .collect::<Vec<_>>()
+        },
+        move |_, tracks, window, cx| {
+            let dim = theme(cx).dim;
+            let grabbed = *held.read(cx);
+            for (axis, hitbox) in tracks {
+                let view = handle.bounds();
+                let Some(thumb) = thumb(axis, view, handle.max_offset(), handle.offset()) else {
+                    continue;
+                };
+                let lit = hitbox.is_hovered(window) || grabbed.is_some_and(|h| h.axis == axis);
+                let colour = crate::theme::alpha(dim, if lit { 0.9 } else { 0.55 });
+                window.paint_quad(fill(thumb, colour).corner_radii(px(SCROLLBAR_W / 2.)));
+                window.set_cursor_style(CursorStyle::Arrow, &hitbox);
+                let (handle, held) = (handle.clone(), held.clone());
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble
+                        || e.button != MouseButton::Left
+                        || !hitbox.is_hovered(window)
+                    {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let at = along(axis, e.position);
+                    let (start, end) =
+                        (along(axis, thumb.origin), along(axis, thumb.bottom_right()));
+                    if (start..end).contains(&at) {
+                        held.update(cx, |h, _| {
+                            *h = Some(Held {
+                                axis,
+                                grab: at - start,
+                            })
+                        });
+                    } else {
+                        // A page toward the press, as a desktop's track does.
+                        let page = extent(axis, view.size);
+                        let by = if at < start { page } else { -page };
+                        scroll_to(&handle, axis, along(axis, handle.offset()) + by);
+                    }
+                    window.refresh();
+                });
             }
+            // While held, the drag and its release are the window's, so the
+            // pointer may leave the thin strip.
+            let Some(grip) = grabbed else {
+                return;
+            };
+            let (moving, release) = (held.clone(), held);
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                if e.pressed_button != Some(MouseButton::Left) {
+                    moving.update(cx, |h, _| *h = None);
+                    window.refresh();
+                    return;
+                }
+                let (view, most) = (handle.bounds(), handle.max_offset());
+                let Some(thumb) = thumb(grip.axis, view, most, handle.offset()) else {
+                    return;
+                };
+                let room = extent(grip.axis, view.size) - extent(grip.axis, thumb.size);
+                if room <= px(0.) {
+                    return;
+                }
+                let start =
+                    along(grip.axis, e.position) - along(grip.axis, view.origin) - grip.grab;
+                let share = (start / room).clamp(0., 1.);
+                scroll_to(&handle, grip.axis, -along(grip.axis, most) * share);
+                cx.stop_propagation();
+                window.refresh();
+            });
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && e.button == MouseButton::Left {
+                    release.update(cx, |h, _| *h = None);
+                    window.refresh();
+                }
+            });
         },
     )
     // No room of its own where the rows start, so it adds nothing to what
@@ -187,8 +292,58 @@ fn scrollbar(handle: ScrollHandle, axes: &'static [Axis]) -> impl IntoElement {
     .size_0()
 }
 
+/// A point's part along `axis`.
+fn along(axis: Axis, p: Point<Pixels>) -> Pixels {
+    match axis {
+        Axis::Vertical => p.y,
+        Axis::Horizontal => p.x,
+    }
+}
+
+/// A size's length along `axis`.
+fn extent(axis: Axis, size: gpui::Size<Pixels>) -> Pixels {
+    match axis {
+        Axis::Vertical => size.height,
+        Axis::Horizontal => size.width,
+    }
+}
+
+/// Scrolls along `axis` to `offset` (negative going down or right), within
+/// what the area scrolls, leaving the other axis where it is.
+fn scroll_to(handle: &ScrollHandle, axis: Axis, offset: Pixels) {
+    let most = along(axis, handle.max_offset());
+    let offset = offset.clamp(-most, px(0.));
+    let mut now = handle.offset();
+    match axis {
+        Axis::Vertical => now.y = offset,
+        Axis::Horizontal => now.x = offset,
+    }
+    handle.set_offset(now);
+}
+
 const SCROLLBAR_W: f32 = 4.;
 const SCROLLBAR_LEAST: f32 = 24.;
+/// How wide the strip a press takes for the thumb is, at the area's edge.
+const SCROLLBAR_HIT: f32 = 8.;
+
+/// The strip along `axis` that a press takes for the thumb, while the area
+/// scrolls `most` further along it.
+fn track(axis: Axis, view: Bounds<Pixels>, most: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    if along(axis, most) <= px(0.5) {
+        return None;
+    }
+    let hit = px(SCROLLBAR_HIT);
+    Some(match axis {
+        Axis::Vertical => Bounds::new(
+            point(view.right() - hit, view.top()),
+            gpui::size(hit, view.size.height),
+        ),
+        Axis::Horizontal => Bounds::new(
+            point(view.left(), view.bottom() - hit),
+            gpui::size(view.size.width, hit),
+        ),
+    })
+}
 
 /// The thumb of what is shown in `view` along `axis`, which scrolls `most`
 /// further, now scrolled by `offset` (negative going down or right).
@@ -924,6 +1079,77 @@ mod tests {
             (across.right(), across.size.width),
             (px(200.), px(100.)),
             "a strip's thumb runs along its bottom"
+        );
+    }
+
+    /// A column of 2000 px in a 400 px scroll area, its scroll held by the
+    /// test, with a row beneath that counts the presses it gets.
+    struct Column {
+        handle: ScrollHandle,
+        row_presses: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let presses = self.row_presses.clone();
+            div().size_full().child(
+                scroll("column")
+                    .track_scroll(&self.handle)
+                    .w(px(200.))
+                    .h(px(400.))
+                    .child(
+                        div()
+                            .id("row")
+                            .flex_none()
+                            .w_full()
+                            .h(px(2000.))
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                presses.set(presses.get() + 1)
+                            }),
+                    ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_thumb_drags_and_the_track_pages(cx: &mut gpui::TestAppContext) {
+        use gpui::Modifiers;
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let handle = ScrollHandle::new();
+        let presses = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Column {
+            handle: handle.clone(),
+            row_presses: presses.clone(),
+        });
+        cx.run_until_parked();
+        let y = |handle: &ScrollHandle| f32::from(handle.offset().y);
+        assert_eq!(handle.max_offset().y, px(1600.));
+        // The thumb is 80 px of the 400 at the top, 4 px from the edge.
+        let edge = px(197.);
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(point(edge, px(10.)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(edge, px(170.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        // 160 px of the thumb's 320 px of travel: half of what scrolls.
+        assert_eq!(y(&handle), -800.);
+        cx.simulate_mouse_move(point(px(20.), px(900.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(y(&handle), -1600., "held past the end, it stops there");
+        cx.simulate_mouse_up(point(px(20.), px(900.)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(edge, px(10.)), None, none);
+        cx.run_until_parked();
+        assert_eq!(y(&handle), -1600., "let go, it stays");
+        // Above the thumb, now at the bottom, the track pages up once.
+        cx.simulate_mouse_down(point(edge, px(10.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(point(edge, px(10.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(y(&handle), -1200.);
+        assert_eq!(presses.get(), 0, "the rows never got the thumb's presses");
+        cx.simulate_mouse_down(point(px(20.), px(10.)), MouseButton::Left, none);
+        assert_eq!(
+            presses.get(),
+            1,
+            "away from the edge, the press is the row's"
         );
     }
 

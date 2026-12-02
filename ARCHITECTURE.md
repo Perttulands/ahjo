@@ -545,8 +545,9 @@ the real list.
   the page or node refuses the name, editing continues (`resume`), with the
   reason shown beside it.
 - **Scroll areas.** Use `pane::scroll` for a column, `scroll_x` for a strip and
-  `scroll_both` for a picture or a board. Each draws its own thumb. Each keeps
-  its scroll position, unless the page holds its handle. For long lists of
+  `scroll_both` for a picture or a board. Each draws its own thumb, which is
+  dragged, and a press in the track beside it pages toward the press. Each
+  keeps its scroll position, unless the page holds its handle. For long lists of
   rows of equal height, use `pane::long_list`. It renders only the rows in view
   and draws the same thumb. `bin/ahjo/tests/layout.rs` refuses a scroll area
   built outside `pane.rs`. The reason: a hand-built scroll area once stretched
@@ -620,15 +621,15 @@ means `widgets::pane`.
 | Edge column | a column at the window's edge in an app without the shell, such as Desk's asks: head, ×, grip, slide | `panel::EdgeColumn` |
 | Side section | a page's part of the shell's left column, shown on the pages its `SideOn` names | `Host::lend_side` |
 | Grip | an edge dragged to size what it edges. A double click puts the first width back | `kit::grip` |
-| Scroll area | content that scrolls down, across, or both (a picture, a board) | `pane::scroll`, `pane::scroll_x`, `pane::scroll_both` |
+| Scroll area | content that scrolls down, across, or both (a picture, a board); its thumb drags and a press in its track pages | `pane::scroll`, `pane::scroll_x`, `pane::scroll_both` |
 | List cursor | the keyboard cursor of a list: arrows, Page Up and Down (`cursor::page_rows` of the height of the list drawn, or `cursor::page_in` of its scroll where rows are taller than a row), Home and End, stopping at the ends. The Desk's asks take them only while the keyboard is off the reply field, and an ask stepped to puts it back there (Ctrl+PgUp and Ctrl+PgDn step one ask from anywhere). A menu or an editor's completion keeps the menu's, which wraps | `widgets::cursor::step`, `cursor::Step`, `cursor::page_rows`, `cursor::page_in` |
 | Long list | a scrolling list of rows of equal height, rendered as they come into view | `pane::long_list` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
-| Text field | any typed text, one line or a wrapping note, with undo | `widgets::field::TextField` (`widgets::undo`) |
+| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it | `widgets::field::TextField` (`widgets::undo`) |
 | Code | a file's text: line numbers, syntax colours, find, and edits when asked | `widgets::code::Code` |
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |
-| Finder | picking one or several things from a list by typing, keyboard first | `widgets::finder::Finder` |
+| Finder | picking one or several things from a list by typing, keyboard first; once rows are marked, Enter leaves instead of taking another | `widgets::finder::Finder` |
 | Notices | the status line and the toast (`Host::report`, `Host::toast`). They are drawn over the page, or in the flow where an app gives them a place | `frame::notices`, `frame::notices_in` |
 | Settings file | an app's JSON settings: read, written, a broken file set aside, an outside edit picked up | `settings_file::SettingsFile`, `KeepsSettings` |
 | Page settings | a setting shown on Swarm's Settings page | `Page::SETTINGS`, `declared::Setting` |

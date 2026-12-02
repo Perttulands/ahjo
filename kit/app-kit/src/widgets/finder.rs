@@ -3,8 +3,9 @@
 //! Typing narrows the list as it is typed, forgivingly ([`fuzzy`]), and
 //! marks the letters that found each row; chips above it narrow by kind.
 //! Up and Down move the lit row, Enter takes it, Tab marks it and moves on
-//! where several can be taken at once, as fzf does; a click takes a row, a
-//! click on its box marks it. The owner keeps what is taken and marked and
+//! where several can be taken at once, as fzf does; once the user has
+//! marked rows, Enter is done marking and takes no more. A click takes a
+//! row, a click on its box marks it. The owner keeps what is taken and marked and
 //! hears it as [`FinderEvent`]s; the finder keeps the words, the chip and
 //! the lit row.
 
@@ -80,6 +81,9 @@ pub struct Finder {
     /// A row is lit only once the user typed or moved: Enter on an
     /// untouched list takes nothing.
     moved: bool,
+    /// The user marked rows since the finder was cleared: while any is
+    /// chosen, Enter leaves instead of taking the lit row too.
+    marking: bool,
     /// How many rows stand before the list scrolls.
     rows: usize,
     scroll: ScrollHandle,
@@ -105,6 +109,7 @@ impl Finder {
             several: false,
             cursor: 0,
             moved: false,
+            marking: false,
             rows: 8,
             scroll: ScrollHandle::new(),
             name,
@@ -153,6 +158,7 @@ impl Finder {
         self.chip = None;
         self.cursor = self.top();
         self.moved = false;
+        self.marking = false;
         cx.notify();
     }
 
@@ -219,11 +225,13 @@ impl Finder {
             }
             FieldEvent::Up | FieldEvent::Down => self.moved = true,
             FieldEvent::Submit => match self.lit() {
+                Some(_) if self.marking && !self.chosen.is_empty() => cx.emit(FinderEvent::Leave),
                 Some(id) => cx.emit(FinderEvent::Take(id)),
                 None => cx.emit(FinderEvent::Leave),
             },
             FieldEvent::Tab => match self.lit().filter(|id| Some(id) != first.as_ref()) {
                 Some(id) if self.several => {
+                    self.marking = true;
                     cx.emit(FinderEvent::Mark(id));
                     self.cursor = (self.cursor + 1).min(n.saturating_sub(1));
                 }
@@ -255,8 +263,9 @@ impl Finder {
         let id = c.id.clone();
         let take = cx.listener(move |_, _, _, cx| cx.emit(FinderEvent::Take(id.clone())));
         let id = c.id.clone();
-        let mark = cx.listener(move |_, _, _, cx: &mut Context<Self>| {
+        let mark = cx.listener(move |f: &mut Self, _, _, cx: &mut Context<Self>| {
             cx.stop_propagation();
+            f.marking = true;
             cx.emit(FinderEvent::Mark(id.clone()));
         });
         div()
@@ -482,7 +491,8 @@ impl Render for Finder {
                 let s = format!("{}-mark-all", self.name);
                 move || s.clone()
             })
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_click(cx.listener(move |f, _, _, cx| {
+                f.marking = true;
                 cx.emit(FinderEvent::MarkAll(all.clone()));
             }))
         });
@@ -567,5 +577,53 @@ mod tests {
         // Found by its program, which the detail says: the detail marked.
         let at = vec![none.clone(), vec![0, 1], none.clone(), none];
         assert_eq!(row_end(&c, &at), vec![("claude", &[0, 1][..])]);
+    }
+
+    /// Enter takes the lit row, even beside one already chosen (the session
+    /// Send was aimed at); once the user has marked rows, it is done
+    /// marking and takes no more.
+    #[gpui::test]
+    fn enter_after_marking_leaves_instead_of_taking(cx: &mut gpui::TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let (f, cx) = cx.add_window_view(|_, cx| Finder::new("t", "", cx).several());
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let into = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&f, move |_, ev: &FinderEvent, _| {
+                into.borrow_mut().push(ev.clone())
+            })
+            .detach()
+        });
+        let row = |id: &str| Choice {
+            id: id.to_string().into(),
+            label: id.into(),
+            ..Default::default()
+        };
+        let offer = |f: &mut Finder, chosen: &[&str]| {
+            let chosen = chosen.iter().map(|c| c.to_string().into()).collect();
+            f.offer(None, vec![row("a"), row("b"), row("c")], vec![], chosen);
+        };
+        let last = |heard: &Rc<RefCell<Vec<FinderEvent>>>| heard.borrow().last().cloned();
+        f.update(cx, |f, cx| {
+            offer(f, &["c"]);
+            f.field(&FieldEvent::Down, cx);
+            f.field(&FieldEvent::Submit, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(last(&heard), Some(FinderEvent::Take("a".into())));
+        f.update(cx, |f, cx| {
+            f.clear(cx);
+            offer(f, &["c"]);
+            f.field(&FieldEvent::Down, cx);
+            f.field(&FieldEvent::Tab, cx);
+            offer(f, &["a", "c"]);
+            f.field(&FieldEvent::Submit, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            heard.borrow()[1..],
+            [FinderEvent::Mark("a".into()), FinderEvent::Leave]
+        );
     }
 }
