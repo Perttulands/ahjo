@@ -18,6 +18,7 @@ mod words;
 
 use ahjo_app_kit::ask::{Answers, Ask};
 use ahjo_app_kit::text::fuzzy;
+use ahjo_app_kit::widgets::cursor::{self, Step};
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::widgets::select::Selectable;
 use ahjo_app_kit::{Host, Mounted, Page, mount};
@@ -1078,21 +1079,12 @@ impl Issue {
         self.select(row, cx);
     }
 
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let listed = self.listed();
-        if listed.is_empty() {
-            return;
-        }
-        let n = listed.len() as isize;
+    fn step(&mut self, step: Step, cx: &mut Context<Self>) {
         // The row shown is where the walk starts, chosen or not.
-        let at = match self
-            .shown_row()
-            .and_then(|r| listed.iter().position(|&x| x == r))
-        {
-            Some(c) => (c as isize + by).clamp(0, n - 1),
-            None => 0,
+        let Some(to) = cursor::step(&self.listed(), self.shown_row().as_ref(), step) else {
+            return;
         };
-        self.select(listed[at as usize], cx);
+        self.select(to, cx);
         self.reveal = true;
     }
 
@@ -1185,11 +1177,11 @@ impl Issue {
         }
         let handled = match k.key.as_str() {
             "up" | "k" => {
-                self.step(-1, cx);
+                self.step(Step::By(-1), cx);
                 true
             }
             "down" | "j" => {
-                self.step(1, cx);
+                self.step(Step::By(1), cx);
                 true
             }
             "escape" if !self.query.is_empty() => {

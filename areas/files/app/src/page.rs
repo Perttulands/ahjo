@@ -4,6 +4,7 @@ use crate::{
     open::{self, Draft, Opened, Show},
     store::{self, Side, find::Find, paths, tree::Tree},
 };
+use ahjo_app_kit::widgets::cursor;
 use ahjo_app_kit::{
     Answers, Ask, Host, Page,
     frame::Status,
@@ -612,8 +613,8 @@ impl FilesPage {
                 FieldEvent::Submit => {
                     page.activate(window, cx);
                 }
-                FieldEvent::Down => page.step(1, cx),
-                FieldEvent::Up => page.step(-1, cx),
+                FieldEvent::Down => page.step(cursor::Step::By(1), cx),
+                FieldEvent::Up => page.step(cursor::Step::By(-1), cx),
                 _ => {}
             }
             cx.notify();
@@ -1195,7 +1196,7 @@ impl FilesPage {
                         // Folders kept or asked open inside it show now: read them.
                         p.read_unread(cx);
                         if step_due && p.pick == Some(Pick::Node(path.clone())) {
-                            p.step(1, cx);
+                            p.step(cursor::Step::By(1), cx);
                         }
                         // Listings landing above the pick move it: follow it
                         // until every folder asked for has answered.
@@ -1413,22 +1414,10 @@ impl FilesPage {
             .filter_map(|line| line.pick())
             .collect()
     }
-    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let picks = self.picks();
-        if picks.is_empty() {
-            return;
+    pub fn step(&mut self, step: cursor::Step, cx: &mut Context<Self>) {
+        if let Some(next) = cursor::step(&self.picks(), self.pick.as_ref(), step) {
+            self.set_pick(next, cx);
         }
-        let at = self
-            .pick
-            .as_ref()
-            .and_then(|p| picks.iter().position(|q| q == p));
-        let last = picks.len() - 1;
-        let next = match (at, by) {
-            (_, isize::MAX) | (None, isize::MIN..0) => last,
-            (_, isize::MIN) | (None, _) => 0,
-            (Some(i), by) => (i as isize).saturating_add(by).clamp(0, last as isize) as usize,
-        };
-        self.set_pick(picks[next].clone(), cx);
     }
     pub fn set_pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         self.pick_at_top = false;
@@ -2209,19 +2198,20 @@ impl FilesPage {
             return;
         }
         match key.key.as_str() {
-            "up" => self.step(-1, cx),
+            "up" => self.step(cursor::Step::By(-1), cx),
             // Down on a folder just opened whose contents are still on
             // their way goes into it once they come.
             "down" => match self.tree.selection().filter(|r| r.reading) {
                 Some(r) if self.pick == Some(Pick::Node(r.path.clone())) => {
                     self.step_due = Some(r.path)
                 }
-                _ => self.step(1, cx),
+                _ => self.step(cursor::Step::By(1), cx),
             },
-            "pageup" => self.step(-(self.list_page() as isize), cx),
-            "pagedown" => self.step(self.list_page() as isize, cx),
-            "home" => self.step(isize::MIN, cx),
-            "end" => self.step(isize::MAX, cx),
+            key @ ("pageup" | "pagedown" | "home" | "end") => {
+                if let Some(step) = cursor::Step::of_key(key, self.list_page()) {
+                    self.step(step, cx);
+                }
+            }
             "left" if matches!(self.pick, Some(Pick::Node(_))) => {
                 self.tree.left();
                 let path = self.tree.selected.clone().unwrap_or_default();

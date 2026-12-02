@@ -9,9 +9,10 @@
 //! Refresh, and after an action until it settles; nothing reads on a timer.
 
 use crate::host_store::Hosts;
-use crate::services_store::{self, Change, Ended, Group, Service, Services, Step};
+use crate::services_store::{self, Change, Ended, Group, Service, Services};
 use ahjo_app_kit::{
     Ask, Host, Page, ask::Answers, frame::Status, hub::now_ms, link::client::LinkState,
+    widgets::cursor,
 };
 use ahjo_core::{Error, NodeId, TypedCommand};
 use ahjo_host_contract::commands::{
@@ -304,17 +305,10 @@ impl HostPage {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        let step = match event.keystroke.key.as_str() {
-            "down" => Some(Step::Down),
-            "up" => Some(Step::Up),
-            "home" => Some(Step::Home),
-            "end" => Some(Step::End),
-            _ => None,
-        };
-        if let Some(step) = step {
+        if let Some(step) = cursor::Step::of_key(&event.keystroke.key, 1) {
             let order = self.order(cx);
             let at = self.chosen(cx);
-            if let Some(to) = services_store::step(&order, at.as_ref(), step) {
+            if let Some(to) = cursor::step(&order, at.as_ref(), step) {
                 self.reveal = true;
                 self.choose(to, cx);
             }

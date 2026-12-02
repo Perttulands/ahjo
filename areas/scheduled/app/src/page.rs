@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use ahjo_app_kit::hub::now_ms;
 use ahjo_app_kit::link::client::LinkState;
+use ahjo_app_kit::widgets::cursor;
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
@@ -421,12 +422,9 @@ impl ScheduledPage {
             let order = self.order(cx);
             let at = self
                 .shown_prompt()
-                .and_then(|(n, t)| order.iter().position(|(on, id)| on == n && *id == t.id));
-            let to = match key {
-                "down" => at.map_or(0, |i| i + 1),
-                "up" => at.map_or(0, |i| i.saturating_sub(1)),
-                "home" => 0,
-                "end" => order.len().saturating_sub(1),
+                .and_then(|(n, t)| order.iter().find(|(on, id)| on == n && *id == t.id))
+                .cloned();
+            let step = match key {
                 "enter" => {
                     if self.edit_shown(window, cx) {
                         cx.stop_propagation();
@@ -438,11 +436,15 @@ impl ScheduledPage {
                     cx.stop_propagation();
                     return;
                 }
-                _ => return,
+                key => match cursor::Step::of_key(key, 1) {
+                    Some(step) => step,
+                    None => return,
+                },
             };
-            let Some(to) = order.get(to.min(order.len().saturating_sub(1))) else {
+            let Some(to) = cursor::step(&order, at.as_ref(), step) else {
                 return;
             };
+            let to = &to;
             if self.state.selected.as_ref() != Some(to) {
                 self.state.notice = None;
                 self.state.error = None;

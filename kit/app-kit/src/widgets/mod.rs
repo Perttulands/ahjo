@@ -1,5 +1,6 @@
 pub mod boundary;
 pub mod code;
+pub mod cursor;
 pub mod field;
 pub mod finder;
 pub mod inline_edit;

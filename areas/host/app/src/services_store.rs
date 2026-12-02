@@ -133,15 +133,6 @@ pub fn word(state: &str) -> &str {
     }
 }
 
-/// A key that moves the chosen row, as CHROTE's list does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Step {
-    Down,
-    Up,
-    Home,
-    End,
-}
-
 /// The list's groups, in its order: what needs the user, what runs,
 /// what is stopped (on purpose: a stop that failed is in Failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -171,24 +162,6 @@ impl Group {
             Group::Missing => "Not installed",
         }
     }
-}
-
-/// Where a key moves the chosen row in `order` (every row, in the page's
-/// order). With none chosen, Down and Up choose the first; an empty page
-/// moves nothing.
-pub fn step<T: Clone + PartialEq>(order: &[T], at: Option<&T>, step: Step) -> Option<T> {
-    if order.is_empty() {
-        return None;
-    }
-    let at = at.and_then(|s| order.iter().position(|o| o == s));
-    let last = order.len() - 1;
-    let to = match (step, at) {
-        (Step::Home, _) | (Step::Up | Step::Down, None) => 0,
-        (Step::End, _) => last,
-        (Step::Down, Some(i)) => (i + 1).min(last),
-        (Step::Up, Some(i)) => i.saturating_sub(1),
-    };
-    Some(order[to].clone())
 }
 
 impl Services {
@@ -530,30 +503,6 @@ mod tests {
                 ..Service::default()
             },
         }
-    }
-
-    #[test]
-    fn keys_move_the_chosen_row_and_stay_at_the_ends() {
-        let order = ["machine", "a", "b"];
-        assert_eq!(
-            step(&order, None, Step::Up),
-            Some("machine"),
-            "none chosen: the first"
-        );
-        assert_eq!(step(&order, Some(&"a"), Step::Down), Some("b"));
-        assert_eq!(
-            step(&order, Some(&"b"), Step::Down),
-            Some("b"),
-            "stays on the last"
-        );
-        assert_eq!(step(&order, Some(&"b"), Step::Home), Some("machine"));
-        assert_eq!(step(&order, Some(&"machine"), Step::Up), Some("machine"));
-        assert_eq!(step(&order, None, Step::End), Some("b"));
-        assert_eq!(
-            step::<&str>(&[], Some(&"a"), Step::Home),
-            None,
-            "an empty page moves nothing"
-        );
     }
 
     #[test]
