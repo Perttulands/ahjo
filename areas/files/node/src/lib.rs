@@ -3,7 +3,6 @@ mod access;
 pub mod bridge;
 pub mod diff;
 pub mod disk;
-pub mod drops;
 pub mod error;
 pub mod find;
 mod identity;
@@ -197,7 +196,7 @@ struct Section {
 
 struct FilesArea {
     files: Arc<Files>,
-    drops: Arc<drops::Drops>,
+    drops: Arc<ahjo_node_kit::drops::Drops>,
 }
 
 pub fn build(setup: &Setup) -> anyhow::Result<Built> {
@@ -219,7 +218,7 @@ pub fn build(setup: &Setup) -> anyhow::Result<Built> {
             .unwrap_or_default();
         Ok(Arc::new(FilesArea {
             files: Arc::new(files),
-            drops: Arc::new(drops::Drops::new(dir, users)),
+            drops: Arc::new(ahjo_node_kit::drops::Drops::new(dir, users)),
         }) as Arc<dyn Area>)
     })
 }

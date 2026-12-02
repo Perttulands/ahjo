@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use crate::agent_events::hooks::Hooks;
 use crate::agent_events::{Event, Events, Kind};
 use crate::launch::{self, Config, Launch};
+use crate::long_sends::LongSends;
 use ahjo_term::backend::Backend;
 use ahjo_term::control::PaneId;
 use ahjo_term::engine::{Delivering, Engine, PaneStream, PaneUpdate, Sent, SessionInfo, Thumbnail};
@@ -66,6 +67,9 @@ pub struct Hub {
     hooks: Result<Hooks, String>,
     /// The folder `~` names for the node's own user.
     home: Option<std::path::PathBuf>,
+    /// Where text too long to paste goes; a hub built without (a test's)
+    /// pastes all of it.
+    long_sends: Option<LongSends>,
 }
 
 /// How a mouse change went: on how many servers, and why not on the rest.
@@ -108,6 +112,7 @@ impl Hub {
             events: Events::default(),
             hooks: Err("this node was started without completion hooks".into()),
             home: None,
+            long_sends: None,
         })
     }
 
@@ -120,6 +125,12 @@ impl Hub {
     /// The folder `~` names for the node's own user.
     pub fn with_home(mut self, home: Option<std::path::PathBuf>) -> Hub {
         self.home = home;
+        self
+    }
+
+    /// Text longer than its threshold goes into a pane as a file.
+    pub fn with_long_sends(mut self, long_sends: LongSends) -> Hub {
+        self.long_sends = Some(long_sends);
         self
     }
 
@@ -471,9 +482,10 @@ impl Hub {
         server.engine.send_input(pane, data).await
     }
 
+    /// Pastes `text` into the pane, then presses Enter if asked; text
+    /// longer than the node's threshold goes as a file ([`LongSends`]).
     pub async fn deliver(&self, pane: PaneId, text: String, enter: bool) -> Result<Delivering> {
-        let (server, pane) = self.pane(pane).context("unknown pane")?;
-        server.engine.deliver(pane, text, enter).await
+        self.deliver_as(pane, text, enter, false, None).await
     }
 
     /// As [`Hub::deliver`], waiting first until the pane is ready for a
@@ -484,11 +496,37 @@ impl Hub {
         text: String,
         enter: bool,
     ) -> Result<Delivering> {
+        self.deliver_as(pane, text, enter, true, None).await
+    }
+
+    /// Every delivery: with `ready`, once the pane is ready for a paste;
+    /// text longer than `above` bytes (the node's threshold when `None`)
+    /// goes as a file. The file is written before the paste is queued, so
+    /// the paste keeps its place among the keys that follow it.
+    pub async fn deliver_as(
+        &self,
+        pane: PaneId,
+        text: String,
+        enter: bool,
+        ready: bool,
+        above: Option<usize>,
+    ) -> Result<Delivering> {
         let (server, pane) = self.pane(pane).context("unknown pane")?;
-        server
-            .engine
-            .deliver_when_ready(pane, text, enter, ahjo_term::engine::READY_WAIT)
-            .await
+        let text = match &self.long_sends {
+            Some(long) => {
+                let user = server.user.as_deref().unwrap_or("");
+                long.pasted(text, user, above).await?
+            }
+            None => text,
+        };
+        match ready {
+            true => {
+                (server.engine)
+                    .deliver_when_ready(pane, text, enter, ahjo_term::engine::READY_WAIT)
+                    .await
+            }
+            false => server.engine.deliver(pane, text, enter).await,
+        }
     }
 
     pub async fn claim(&self, pane: PaneId, holder: u64, cols: u16, rows: u16) -> Result<()> {

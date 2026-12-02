@@ -511,19 +511,21 @@ impl Remote {
     }
 
     /// Sends text as one paste, Enter after if asked; with `ready`, once the
-    /// just-launched pane is ready for it (#242). `None` if it is too long or
-    /// there is no connection.
+    /// just-launched pane is ready for it (#242). Text longer than `above`
+    /// bytes reaches the pane as a file the node writes, its path pasted.
+    /// Refused if it is too long or there is no connection.
     pub fn paste_to(
         &mut self,
         pane: u32,
         text: &str,
         enter: bool,
         ready: bool,
+        above: u32,
     ) -> Result<u32, String> {
         if text.len() > MAX_SEND {
             return Err(format!(
-                "At most {} KiB can be sent at once.",
-                MAX_SEND / 1024
+                "At most {} MiB can be sent at once.",
+                MAX_SEND >> 20
             ));
         }
         if !self.open() {
@@ -535,6 +537,7 @@ impl Remote {
             id,
             enter,
             ready,
+            above: Some(above),
             text: text.to_string(),
         });
         Ok(id)

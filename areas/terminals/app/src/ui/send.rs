@@ -14,7 +14,10 @@
 //! (paste and submit), Shift+Enter breaks the line, Ctrl+Enter or Paste
 //! only pastes. Files dropped on the panel (from the computer, or from
 //! Files) or attached land on each target's node and their paths follow
-//! the message; a file already on that node goes as its own path. "New
+//! the message; a file already on that node goes as its own path. A send
+//! longer than Settings' "Send as a file above" reaches the session as a
+//! file its node writes, with a line naming it pasted (the terminals
+//! area). "New
 //! agent…" launches one and pastes the message into it without
 //! submitting, once the node finds it ready for a paste.
 //!
@@ -455,7 +458,8 @@ impl Terminals {
         }
         // A launched agent may still be starting: the node waits until it
         // is ready for the paste (#242).
-        match self.fleet.paste_to(&k.node, pane, &text, enter, launched) {
+        let above = self.settings.send_file_above();
+        match (self.fleet).paste_to(&k.node, pane, &text, enter, launched, above) {
             Ok(id) => {
                 self.answered(&k, cx);
                 self.send.sending.push((id, k, launched, enter));

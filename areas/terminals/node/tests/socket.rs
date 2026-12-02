@@ -620,6 +620,70 @@ async fn a_client_launches_and_deletes_a_session() {
     drop(ws);
     node.stop().await;
 }
+/// The app's Send carries its own threshold: text longer than it reaches
+/// the pane as a file, though the node's own threshold (16 KiB) is higher,
+/// and a send without one keeps the node's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_frame_carries_its_own_threshold() {
+    use ahjo_testkit::tmux::{capture, eventually};
+    let Some(tmux) = Tmux::start() else { return };
+    tmux.new_session("alpha", 100, 30);
+    let pane: u32 = tmux
+        .run(&["display-message", "-p", "-t", "alpha", "#{pane_id}"])
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .unwrap();
+    let node = node(&tmux, "").await;
+    let (mut ws, _) = tokio_tungstenite::connect_async(node.ws()).await.unwrap();
+    until(&mut ws, "alpha's pane listed", |f| {
+        f[0] == protocol::SESSIONS && std::str::from_utf8(&f[1..]).unwrap().contains("alpha")
+    })
+    .await;
+    let send = |id, above, text: &str| {
+        Message::Binary(
+            protocol::encode_up(&Up::Send {
+                pane,
+                id,
+                enter: false,
+                ready: false,
+                above,
+                text: text.into(),
+            })
+            .into(),
+        )
+    };
+    let delivered =
+        |id: u32| move |f: &[u8]| f[0] == protocol::DELIVERED && f[5..9] == id.to_le_bytes();
+    let text = "y".repeat(2048);
+    ws.send(send(1, Some(1024), &text)).await.unwrap();
+    let answer = until(&mut ws, "the first send delivered", delivered(1)).await;
+    assert_eq!(answer[9], protocol::Outcome::Delivered as u8);
+    let sends = node.dir().join("sends");
+    let folders: Vec<_> = std::fs::read_dir(&sends).unwrap().collect();
+    assert_eq!(folders.len(), 1);
+    let file = folders[0].as_ref().unwrap().path().join("message.txt");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    eventually("the line naming the file", || {
+        let screen = capture(&tmux, "alpha").replace('\n', "");
+        screen.contains(&file.display().to_string()).then_some(())
+    })
+    .await;
+    assert!(!capture(&tmux, "alpha").contains("yyyy"));
+
+    tmux.run(&["send-keys", "-t", "alpha", "C-u"]);
+    ws.send(send(2, None, &text)).await.unwrap();
+    until(&mut ws, "the second send delivered", delivered(2)).await;
+    eventually("the text pasted itself", || {
+        let screen = capture(&tmux, "alpha").replace('\n', "");
+        screen.contains(&text).then_some(())
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(&sends).unwrap().count(), 1);
+    drop(ws);
+    node.stop().await;
+}
+
 /// Issue #22 over the socket: matches stream and then the end, and the
 /// history behind a match comes back read-only.
 #[tokio::test(flavor = "multi_thread")]

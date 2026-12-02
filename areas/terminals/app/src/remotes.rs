@@ -225,9 +225,10 @@ impl Remotes {
         text: &str,
         enter: bool,
         ready: bool,
+        above: u32,
     ) -> Result<u32, String> {
         match self.get_mut(node) {
-            Some(c) => c.paste_to(pane, text, enter, ready),
+            Some(c) => c.paste_to(pane, text, enter, ready, above),
             None => Err("That device is away.".into()),
         }
     }

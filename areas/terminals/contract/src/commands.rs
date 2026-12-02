@@ -31,7 +31,7 @@ pub struct SessionRead {
 pub struct SessionSend {
     /// A session id or name.
     pub session: String,
-    /// The text to paste in one go.
+    /// The text to paste in one go. Text longer than the node's threshold (16 KiB unless configured) goes as a file, and a line naming it is pasted.
     pub text: String,
     /// A pane id. Defaults to the session's active pane.
     pub pane: Option<u32>,

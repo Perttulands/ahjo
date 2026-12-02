@@ -1,10 +1,11 @@
-//! Drops: files attached to a Send land on the node of the session they are
-//! sent to, so the agent there can read them by path (CHROTE's
-//! `tmux_drops.go`, S27). Each file gets a folder of its own under the drops
-//! folder, named by a random id; the folder stays private to the service user
-//! until the file is whole, and then, for a session on another Unix user's
-//! tmux server, that user alone is granted read (`setfacl`). The answer is
-//! the path the Send puts in its message. See docs/protocol.md, Drops.
+//! Drops: files handed to a session land on its node, so the agent there
+//! can read them by path (CHROTE's `tmux_drops.go`, S27). Files attaches
+//! what a Send attaches (its `drops` folder); Terminals writes a send too
+//! long to paste (its `sends` folder). Each file gets a folder of its own
+//! under the drops folder, named by the time and a random id, so they sort
+//! by time; the folder stays private to the service user until the file is
+//! whole, and then, for a session on another Unix user's tmux server, that
+//! user alone is granted read (`setfacl`). The answer is the file's path.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -103,7 +104,7 @@ fn grant(drop: &Path, user: &str) -> Result<()> {
 /// A sortable, unguessable folder name: the time, then 128 random bits.
 fn drop_id() -> String {
     let now = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
-    format!("{now}-{}", ahjo_node_kit::identity::new_id())
+    format!("{now}-{}", crate::identity::new_id())
 }
 
 /// The file's own name, kept to letters, digits, `.`, `_` and `-`, as CHROTE

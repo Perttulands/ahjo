@@ -119,15 +119,13 @@ impl Terminal {
                 id,
                 enter,
                 ready,
+                above,
                 text,
             } => {
                 // Queued here, in order with input; tmux's answer is
                 // awaited in a task so it holds up nothing else.
-                let queued = if ready {
-                    hub.deliver_when_ready(pane, text, enter).await
-                } else {
-                    hub.deliver(pane, text, enter).await
-                };
+                let above = above.map(|bytes| bytes as usize);
+                let queued = hub.deliver_as(pane, text, enter, ready, above).await;
                 let outbox = outbox.clone();
                 tokio::spawn(async move {
                     let delivered = match queued {

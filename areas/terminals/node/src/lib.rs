@@ -12,6 +12,7 @@
 //! launch = "launch.conf"         # the launcher's file
 //! holder = "scratch"             # Windows: a scratch holder by this name
 //! bd = "/usr/local/bin/bd"       # what reads the projects' stores; bd on the path
+//! send_file_above_kib = 16       # longer text goes into a pane as a file
 //! ```
 
 #[cfg(all(test, unix))]
@@ -25,6 +26,7 @@ mod frames;
 mod hub;
 mod launch;
 mod launcher;
+mod long_sends;
 mod projects;
 mod sessions;
 
@@ -74,6 +76,10 @@ struct Section {
     /// The program that reads the projects' Beads stores; `bd` on the path
     /// if absent.
     bd: Option<String>,
+    /// Text longer than this many KiB is written to a file in the node's
+    /// `sends` folder and its path pasted instead ([`long_sends`]); 16 if
+    /// absent. The app's Send passes its own.
+    send_file_above_kib: Option<u32>,
 }
 
 struct Terminals {
@@ -101,6 +107,9 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
     if section.socket.is_some() && section.socket_name.is_some() {
         bail!("{NAME}: give socket or socket_name, not both");
     }
+    if section.send_file_above_kib == Some(0) {
+        bail!("{NAME}.send_file_above_kib: at least 1");
+    }
     for name in section.users.keys() {
         launch::check_user(name).with_context(|| format!("{NAME}.users"))?;
     }
@@ -124,7 +133,16 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
     if let Err(error) = &hooks {
         eprintln!("ahjo: launches run without completion hooks: {error}");
     }
-    let hub = Arc::new(hub.with_hooks(hooks).with_home(setup.home.clone()));
+    let long_sends = long_sends::LongSends::new(
+        setup.dir.join("sends"),
+        hub.users(),
+        (section.send_file_above_kib).unwrap_or(long_sends::DEFAULT_ABOVE_KIB),
+    );
+    let hub = Arc::new(
+        hub.with_hooks(hooks)
+            .with_home(setup.home.clone())
+            .with_long_sends(long_sends),
+    );
     setup
         .provided
         .provide::<dyn Sessions>(Arc::new(sessions::Provided {

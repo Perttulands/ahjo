@@ -8,6 +8,7 @@ mod area;
 pub mod cli;
 mod client;
 pub mod config;
+pub mod drops;
 pub mod events;
 pub mod hook;
 pub mod identity;

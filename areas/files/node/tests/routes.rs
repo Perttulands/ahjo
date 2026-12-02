@@ -35,7 +35,7 @@ impl Drop for Scratch {
 fn app(root: &Path) -> Router {
     ahjo_files::routes(
         std::sync::Arc::new(Files::new(NODE.to_owned(), &[root.to_path_buf()], None).unwrap()),
-        std::sync::Arc::new(ahjo_files::drops::Drops::new(root.join("drops"), vec![])),
+        std::sync::Arc::new(ahjo_node_kit::drops::Drops::new(root.join("drops"), vec![])),
     )
 }
 

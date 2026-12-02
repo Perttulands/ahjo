@@ -38,6 +38,9 @@ pub struct Settings {
     pub event_tone: bool,
     /// A report posts a desktop notification while the window is not active.
     pub event_desktop: bool,
+    /// Send's text longer than this many KiB reaches the session as a file
+    /// its node writes, its path pasted instead.
+    pub send_file_above_kib: f32,
     #[serde(deserialize_with = "mended")]
     pub workspace: Workspace,
     /// The sessions each node listed last, by node, so an away device keeps
@@ -71,7 +74,17 @@ pub const DECLARED: &[Setting] = &[
     Setting::toggle("event_tone", "Play a tone", false),
     Setting::toggle("event_desktop", "Desktop notifications", true)
         .note("While the window is not active."),
+    Setting::number(
+        "send_file_above_kib",
+        "Send as a file above (KiB)",
+        SEND_FILE_ABOVE_KIB as f64,
+        (1., (ahjo_terminals_contract::MAX_SEND >> 10) as f64, 1.),
+    )
+    .note("Longer text is written to a file on the session's node and its path is pasted instead."),
 ];
+
+/// Send's threshold unless Settings say otherwise, as the node's own.
+const SEND_FILE_ABOVE_KIB: f32 = 16.;
 
 /// A session as remembered: enough to list it while its device is away.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -109,6 +122,7 @@ impl Default for Settings {
             event_toast: true,
             event_tone: false,
             event_desktop: true,
+            send_file_above_kib: SEND_FILE_ABOVE_KIB,
             workspace: Workspace::default(),
             kept: Default::default(),
             restarts: Default::default(),
@@ -147,6 +161,12 @@ impl Settings {
         self.event_toast = fresh.event_toast;
         self.event_tone = fresh.event_tone;
         self.event_desktop = fresh.event_desktop;
+        self.send_file_above_kib = fresh.send_file_above_kib;
+    }
+
+    /// Send's threshold in bytes: text longer goes as a file.
+    pub fn send_file_above(&self) -> u32 {
+        (self.send_file_above_kib.round() as u32) << 10
     }
 
     /// A terminal's text size: its own, else the Settings size.
@@ -172,6 +192,8 @@ impl Settings {
     /// Brings what was read within bounds.
     pub fn mend(mut self) -> Self {
         self.font_size = self.font_size.clamp(size::TERM_MIN, size::TERM_MAX);
+        let most = (ahjo_terminals_contract::MAX_SEND >> 10) as f32;
+        self.send_file_above_kib = self.send_file_above_kib.clamp(1., most);
         self
     }
 }

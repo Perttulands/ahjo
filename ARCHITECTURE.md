@@ -90,6 +90,14 @@ relays. Fleet is planned as an area after the first release.
   the Brain app already lives with; the node passes its reason on. Without a
   Citadel the node only reads.
 - **Terminals.** The terminals area launches sessions and carries agent events.
+  Every delivery into a pane (Send, `session send`, `session reply`, a
+  launch's brief, and what other areas deliver through `Sessions`) passes
+  through the hub, which writes text longer than a threshold to a file of
+  its own in the node's `sends` folder and pastes one line naming it, its
+  size and its lines. Send passes the user's threshold from Settings with
+  each send; everything else uses `[terminals] send_file_above_kib` (16).
+  A paste is never cut, and an agent's prompt never takes a pasted wall of
+  text it may truncate or mangle. Nothing removes these files yet.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.
 

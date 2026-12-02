@@ -23,6 +23,11 @@ struct Node {
 
 impl Node {
     async fn start(name: &str) -> Option<Node> {
+        Node::start_with(name, "").await
+    }
+
+    /// [`Node::start`] with more of `[terminals]`.
+    async fn start_with(name: &str, terminals: &str) -> Option<Node> {
         let tmux = Server::start_in(name)?;
         tmux.new_session("alpha", 100, 30);
         let (folder, other) = (tmux.dir().join("folder"), tmux.dir().join("other"));
@@ -35,7 +40,7 @@ impl Node {
         let launch = tmux.dir().join("launch.conf");
         std::fs::write(&launch, format!("folder {}\n", folder.display())).unwrap();
         let config = format!(
-            "[terminals]\nsocket = {:?}\nlaunch = {:?}\n",
+            "[terminals]\nsocket = {:?}\nlaunch = {:?}\n{terminals}",
             tmux.socket_path(),
             launch
         );
@@ -397,6 +402,59 @@ async fn sends_text_into_a_session() {
     })
     .await;
     assert!(!capture(&node.tmux, "alpha").contains("unsent-line: not found"));
+    node.stop().await;
+}
+
+/// Text longer than the node's threshold reaches the pane as one line naming
+/// a file in the node's `sends` folder, which holds the text whole; text at
+/// the threshold is pasted itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_longer_than_the_threshold_goes_as_a_file() {
+    let Some(node) = Node::start_with("send-file", "send_file_above_kib = 1\n").await else {
+        return;
+    };
+    let long: String = (0..60)
+        .map(|i| format!("line {i} of a long brief\n"))
+        .collect();
+    assert!(long.len() > 1024);
+    node.call(
+        "session_send",
+        json!({ "session": "alpha", "text": long, "enter": false }),
+    )
+    .await
+    .unwrap();
+    let sends = node.node.dir().join("sends");
+    let line = eventually("the line naming the file", || {
+        let screen = capture(&node.tmux, "alpha").replace('\n', "");
+        screen.contains("message.txt").then_some(screen)
+    })
+    .await;
+    assert!(
+        !line.contains("line 3 of"),
+        "the text itself is not pasted: {line}"
+    );
+    assert!(line.contains("60 lines"), "{line}");
+    let written: Vec<_> = std::fs::read_dir(&sends).unwrap().collect();
+    assert_eq!(written.len(), 1, "one folder per send");
+    let file = written[0].as_ref().unwrap().path().join("message.txt");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), long);
+    // The pane wraps the line; its path is there whole once joined.
+    assert!(line.contains(&file.display().to_string()), "{line}");
+
+    node.tmux.run(&["send-keys", "-t", "alpha", "C-u"]);
+    let short = "x".repeat(1024);
+    node.call(
+        "session_send",
+        json!({ "session": "alpha", "text": short, "enter": false }),
+    )
+    .await
+    .unwrap();
+    eventually("the text at the threshold pasted", || {
+        let screen = capture(&node.tmux, "alpha").replace('\n', "");
+        screen.contains(&short).then_some(())
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(&sends).unwrap().count(), 1);
     node.stop().await;
 }
 

@@ -94,8 +94,16 @@ pub const SEARCHED: u8 = 0x27;
 pub const HISTORY: u8 = 0x28;
 pub const CLAIM_REFUSED: u8 = 0x29;
 
-/// The most text one send frame may deliver.
-pub const MAX_SEND: usize = 64 * 1024;
+/// The most text one send may deliver, by frame, command or MCP. Text
+/// longer than the send's threshold (Settings, or the node's
+/// `send_file_above_kib`) reaches the pane as a file the node writes.
+pub const MAX_SEND: usize = 4 << 20;
+
+/// A send frame's flags: press Enter after the paste; wait until the pane
+/// is ready; a threshold follows.
+const SEND_ENTER: u8 = 1;
+const SEND_READY: u8 = 2;
+const SEND_ABOVE: u8 = 4;
 
 /// A frame from the client.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,12 +116,15 @@ pub enum Up {
     Release(PaneId),
     /// Deliver text into the pane's prompt as a paste, then press Enter if
     /// asked. `id` comes back in the delivered frame. `ready`: the pane was
-    /// just launched, so wait until it is ready for a paste (#242).
+    /// just launched, so wait until it is ready for a paste (#242). Text
+    /// longer than `above` bytes (the node's threshold when `None`) goes as
+    /// a file, its path pasted instead.
     Send {
         pane: PaneId,
         id: u32,
         enter: bool,
         ready: bool,
+        above: Option<u32>,
         text: String,
     },
     /// Start (true) or stop the overview's thumbnails. No pane.
@@ -179,15 +190,26 @@ pub fn decode_up(frame: &[u8]) -> Result<Up, Error> {
             if body.len() < 5 {
                 bail!("send frame needs an id and flags");
             }
-            let text = &body[5..];
+            let flags = body[4];
+            // A frame from an app before thresholds has no flag for one:
+            // its text starts at once and the node's threshold holds.
+            let (above, text) = match flags & SEND_ABOVE != 0 {
+                true if body.len() < 9 => bail!("send frame needs its threshold"),
+                true => (
+                    Some(u32::from_le_bytes(body[5..9].try_into().unwrap())),
+                    &body[9..],
+                ),
+                false => (None, &body[5..]),
+            };
             if text.len() > MAX_SEND {
                 bail!("send frame carries more than {MAX_SEND} bytes");
             }
             Up::Send {
                 pane,
                 id: u32::from_le_bytes(body[..4].try_into().unwrap()),
-                enter: body[4] & 1 != 0,
-                ready: body[4] & 2 != 0,
+                enter: flags & SEND_ENTER != 0,
+                ready: flags & SEND_READY != 0,
+                above,
                 text: String::from_utf8(text.to_vec())
                     .map_err(|_| bad("send text is not UTF-8"))?,
             }
@@ -212,10 +234,20 @@ pub fn encode_up(up: &Up) -> Vec<u8> {
             id,
             enter,
             ready,
+            above,
             text,
         } => {
-            let flags = u8::from(*enter) | u8::from(*ready) << 1;
-            body_bytes = [&id.to_le_bytes()[..], &[flags], text.as_bytes()].concat();
+            let flags = if *enter { SEND_ENTER } else { 0 }
+                | if *ready { SEND_READY } else { 0 }
+                | if above.is_some() { SEND_ABOVE } else { 0 };
+            let above = above.map(u32::to_le_bytes);
+            body_bytes = [
+                &id.to_le_bytes()[..],
+                &[flags],
+                above.as_ref().map_or(&[][..], |a| &a[..]),
+                text.as_bytes(),
+            ]
+            .concat();
             (SEND, *pane, &body_bytes)
         }
         Up::Overview(on) => return vec![OVERVIEW, u8::from(*on)],
@@ -380,6 +412,7 @@ mod tests {
                 id: 9,
                 enter: true,
                 ready: false,
+                above: None,
                 text: "two\nlines é".into(),
             },
             Up::Send {
@@ -387,6 +420,7 @@ mod tests {
                 id: 10,
                 enter: false,
                 ready: true,
+                above: Some(16 * 1024),
                 text: "into a new agent".into(),
             },
             Up::Overview(true),
@@ -404,22 +438,27 @@ mod tests {
     /// The app's encoders, carried as bytes: what a client puts on the wire.
     #[test]
     fn encodes_send() {
-        let send = |id, enter, ready| {
+        let send = |id, enter, ready, above| {
             encode_up(&Up::Send {
                 pane: 3,
                 id,
                 enter,
                 ready,
+                above,
                 text: "go".into(),
             })
         };
-        let f = send(11, true, false);
+        let f = send(11, true, false, None);
         assert_eq!(f[0], SEND);
         assert_eq!(&f[1..5], &3u32.to_le_bytes());
         assert_eq!(&f[5..9], &11u32.to_le_bytes());
         assert_eq!(f[9], 1);
         assert_eq!(&f[10..], b"go");
-        assert_eq!(send(12, false, true)[9], 2);
+        assert_eq!(send(12, false, true, None)[9], 2);
+        let f = send(13, true, false, Some(2048));
+        assert_eq!(f[9], 1 | 4);
+        assert_eq!(&f[10..14], &2048u32.to_le_bytes());
+        assert_eq!(&f[14..], b"go");
     }
 
     #[test]
@@ -430,6 +469,7 @@ mod tests {
         assert!(decode_up(&[CLAIM, 1, 0, 0, 0, 80, 0]).is_err());
         assert!(decode_up(&[SEND, 1, 0, 0, 0, 9, 0, 0, 0]).is_err());
         assert!(decode_up(&[SEND, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0xff]).is_err());
+        assert!(decode_up(&[SEND, 1, 0, 0, 0, 9, 0, 0, 0, 4, 0, 8]).is_err());
         assert!(decode_up(&[OVERVIEW]).is_err());
         assert!(decode_up(&[OVERVIEW, 1, 0]).is_err());
         // A session's launch, kill, rename, seen and mouse are commands:

@@ -19,8 +19,8 @@ use axum::{Json, Router};
 
 use super::Files;
 use super::disk;
-use super::drops::Drops;
 use super::error::FilesError;
+use ahjo_node_kit::drops::{self, Drops};
 
 /// The most one read or save carries.
 pub const MAX_BYTES: u64 = 64 << 20;
@@ -338,7 +338,7 @@ impl IntoResponse for FilesError {
 fn drop_routes(drops: Arc<Drops>) -> Router {
     Router::new()
         .route(ahjo_files_contract::DROPS_PATH, post(drop_file))
-        .layer(DefaultBodyLimit::max(super::drops::MAX_BYTES))
+        .layer(DefaultBodyLimit::max(drops::MAX_BYTES))
         .with_state(drops)
 }
 
