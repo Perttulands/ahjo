@@ -77,14 +77,11 @@ pub const DECLARED: &[Setting] = &[
     Setting::number(
         "send_file_above_kib",
         "Send as a file above (KiB)",
-        SEND_FILE_ABOVE_KIB as f64,
+        ahjo_terminals_contract::SEND_FILE_ABOVE_KIB as f64,
         (1., (ahjo_terminals_contract::MAX_SEND >> 10) as f64, 1.),
     )
     .note("Longer text is written to a file on the session's node and its path is pasted instead."),
 ];
-
-/// Send's threshold unless Settings say otherwise, as the node's own.
-const SEND_FILE_ABOVE_KIB: f32 = 16.;
 
 /// A session as remembered: enough to list it while its device is away.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -122,7 +119,7 @@ impl Default for Settings {
             event_toast: true,
             event_tone: false,
             event_desktop: true,
-            send_file_above_kib: SEND_FILE_ABOVE_KIB,
+            send_file_above_kib: ahjo_terminals_contract::SEND_FILE_ABOVE_KIB as f32,
             workspace: Workspace::default(),
             kept: Default::default(),
             restarts: Default::default(),

@@ -99,6 +99,11 @@ pub const CLAIM_REFUSED: u8 = 0x29;
 /// `send_file_above_kib`) reaches the pane as a file the node writes.
 pub const MAX_SEND: usize = 4 << 20;
 
+/// The threshold, in KiB, above which a send goes as a file when nothing
+/// sets one: `[terminals] send_file_above_kib` and the app's Settings start
+/// here.
+pub const SEND_FILE_ABOVE_KIB: u32 = 16;
+
 /// A send frame's flags: press Enter after the paste; wait until the pane
 /// is ready; a threshold follows.
 const SEND_ENTER: u8 = 1;
@@ -191,8 +196,8 @@ pub fn decode_up(frame: &[u8]) -> Result<Up, Error> {
                 bail!("send frame needs an id and flags");
             }
             let flags = body[4];
-            // A frame from an app before thresholds has no flag for one:
-            // its text starts at once and the node's threshold holds.
+            // A frame with no threshold of its own: its text starts at once
+            // and the node's threshold holds.
             let (above, text) = match flags & SEND_ABOVE != 0 {
                 true if body.len() < 9 => bail!("send frame needs its threshold"),
                 true => (

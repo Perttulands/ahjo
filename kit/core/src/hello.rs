@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::frame::HELLO;
 
 /// The protocol version. Bump it with any change to the `/ws` frames.
-pub const PROTOCOL: u32 = 18;
+pub const PROTOCOL: u32 = 19;
 
 /// A hello as a node sent it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -136,7 +136,7 @@ pub fn build_timed(setup: &Setup, timings: Timings) -> Result<Built> {
     let long_sends = long_sends::LongSends::new(
         setup.dir.join("sends"),
         hub.users(),
-        (section.send_file_above_kib).unwrap_or(long_sends::DEFAULT_ABOVE_KIB),
+        (section.send_file_above_kib).unwrap_or(ahjo_terminals_contract::SEND_FILE_ABOVE_KIB),
     );
     let hub = Arc::new(
         hub.with_hooks(hooks)

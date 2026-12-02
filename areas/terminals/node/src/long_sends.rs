@@ -16,10 +16,6 @@ use std::sync::Arc;
 use ahjo_node_kit::drops::Drops;
 use anyhow::{Context, Result};
 
-/// The threshold when nothing sets one: `[terminals] send_file_above_kib`,
-/// and the app's Settings, start here.
-pub const DEFAULT_ABOVE_KIB: u32 = 16;
-
 /// The file each long send is written to, in its folder.
 const FILE: &str = "message.txt";
 
