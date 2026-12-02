@@ -1,8 +1,9 @@
 //! Brain: the context corpus. Search goes through Context Citadel; pages are
 //! read from the corpus checkout, with the links they make, the pages that
-//! link to them and their history in git. The user's own edits are
-//! written back, each a commit. Either half may be left unconfigured, and
-//! then says so.
+//! link to them and their history in git. The user's own edits and
+//! removals are written by Citadel, the brain's one writer, each a commit
+//! that `brain check` passed. Either half may be left unconfigured, and
+//! then says so; without Citadel the corpus is only read.
 //!
 //! Commands expose search, page reads and writes, and remote corpus copies.
 
@@ -33,9 +34,9 @@ const CHANGES_LIMIT: usize = 200;
 pub struct Brain {
     corpus: Option<Arc<corpus::Corpus>>,
     citadel: Option<citadel::Citadel>,
-    author: history::Author,
-    /// One save at a time: each checks the page is clean before it writes.
-    saving: tokio::sync::Mutex<()>,
+    /// One write at a time, held until Citadel answers: each checks the
+    /// page's base before it writes.
+    saving: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What git could read, and why not the rest: a corpus git refused and one
@@ -55,16 +56,8 @@ impl Brain {
         Ok(Brain {
             corpus: corpus.map(corpus::Corpus::open).transpose()?.map(Arc::new),
             citadel: citadel.map(citadel::Citadel::new).transpose()?,
-            author: history::Author::default(),
-            saving: tokio::sync::Mutex::new(()),
+            saving: Arc::default(),
         })
-    }
-
-    /// Signs edits as `author`, `Name <email>`; without one, git's own
-    /// identity for the corpus signs them.
-    pub fn with_author(mut self, author: Option<&str>) -> Result<Brain> {
-        self.author = history::Author::parse(author)?;
-        Ok(self)
     }
 
     /// Searches through Citadel, as the Brain tab's search does.
@@ -96,8 +89,8 @@ impl Brain {
         Ok(page)
     }
 
-    /// Writes the page at `path` and commits it, signed as the user, with
-    /// `summary` as its message (`Edit <path>` when empty).
+    /// Has Citadel write the page at `path` and commit it, with `summary` as
+    /// its message (`Edit <path>` when empty).
     pub async fn save(
         &self,
         path: &str,
@@ -106,24 +99,31 @@ impl Brain {
         base: Option<&str>,
     ) -> Result<Commit, Refusal> {
         let corpus = self.corpus()?;
+        let citadel = self.writer()?;
         if text.len() as u64 > corpus::PAGE_LIMIT {
             let why = "A page is at most 1 MiB, which the reader reads";
             return Err(Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, why));
         }
         let owned = path.to_owned();
-        let file = blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
+        blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
         let message = match summary.trim() {
             "" => format!("Edit {path}"),
             given => given.to_owned(),
         };
-        let _one = self.saving.lock().await;
+        let one = self.saving.clone().lock_owned().await;
         unchanged_since(corpus.root(), path, base, "saving").await?;
-        history::save(corpus.root(), &file, path, text, &message, &self.author).await
+        let (root, path, text) = (corpus.root().to_owned(), path.to_owned(), text.to_owned());
+        finished(async move {
+            let _one = one;
+            citadel.write(&root, &path, &text, &message).await?;
+            latest(&root, &path).await.map(Option::unwrap_or_default)
+        })
+        .await
     }
 
-    /// Removes the page at `path` and commits the removal alone, signed as
-    /// the user, with `summary` as its message. Refused while another page
-    /// links to it, naming those pages: their links are fixed first.
+    /// Has Citadel remove the page at `path` and commit the removal alone,
+    /// with `summary` as its message. Refused while another page links to
+    /// it, naming those pages: their links are fixed first.
     pub async fn delete(
         &self,
         path: &str,
@@ -131,13 +131,14 @@ impl Brain {
         base: Option<&str>,
     ) -> Result<Commit, Refusal> {
         let corpus = self.corpus()?;
+        let citadel = self.writer()?;
         if summary.trim().is_empty() {
             let why = "Say why the page goes (superseded by, abandoned, merged into)";
             return Err(Refusal::new(StatusCode::BAD_REQUEST, why));
         }
         let owned = path.to_owned();
         blocking(corpus.clone(), move |c| c.existing(&owned)).await?;
-        let _one = self.saving.lock().await;
+        let one = self.saving.clone().lock_owned().await;
         unchanged_since(corpus.root(), path, base, "deleting").await?;
         let kept = history::git(
             corpus.root(),
@@ -162,7 +163,29 @@ impl Brain {
                 ),
             ));
         }
-        history::delete(corpus.root(), path, summary.trim(), &self.author).await
+        let (root, path, message) = (
+            corpus.root().to_owned(),
+            path.to_owned(),
+            summary.trim().to_owned(),
+        );
+        finished(async move {
+            let _one = one;
+            citadel.delete(&root, &path, &message).await?;
+            latest(&root, &path).await?.ok_or_else(|| {
+                let why = format!("git has no commit removing {path}");
+                Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why)
+            })
+        })
+        .await
+    }
+
+    /// The Citadel that writes the corpus.
+    fn writer(&self) -> Result<citadel::Citadel, Refusal> {
+        self.citadel.clone().ok_or_else(|| {
+            unconfigured(
+                "Brain writes go through Citadel, and none is configured ([brain].citadel)",
+            )
+        })
     }
 
     /// The corpus's collections with their page counts.
@@ -265,6 +288,24 @@ async fn blocking<T: Send + 'static>(
                 error.to_string(),
             ))
         })
+}
+
+/// Runs a write to its end even when the caller stops waiting, so the
+/// next write, waiting for the lock it holds, sees what it did.
+async fn finished<T: Send + 'static>(
+    write: impl std::future::Future<Output = Result<T, Refusal>> + Send + 'static,
+) -> Result<T, Refusal> {
+    tokio::spawn(write)
+        .await
+        .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+}
+
+/// The newest commit to the page at `path`, as git now reads it.
+async fn latest(root: &Path, path: &str) -> Result<Option<Commit>, Refusal> {
+    match history::page(root, path).await {
+        (_, Some(error)) => Err(Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error)),
+        (history, None) => Ok(history.into_iter().next()),
+    }
 }
 
 fn unconfigured(message: &str) -> Refusal {

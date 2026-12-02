@@ -31,14 +31,12 @@ pub const LISTING: Listing = Listing {
 struct Section {
     corpus: Option<PathBuf>,
     citadel: Option<String>,
-    author: Option<String>,
 }
 
 pub fn build(setup: &Setup) -> Result<Built> {
     let section: Section = setup.config.section("brain")?;
     let corpus = section.corpus.as_ref().map(|p| setup.config.path(p));
-    let brain = brain::Brain::new(corpus.as_deref(), section.citadel.as_deref())?
-        .with_author(section.author.as_deref())?;
+    let brain = brain::Brain::new(corpus.as_deref(), section.citadel.as_deref())?;
     let node = setup.node.id.to_string();
     Built::then(move |provided| {
         Ok(Arc::new(BrainArea {

@@ -82,6 +82,10 @@ relays. Fleet is planned as an area after the first release.
   Alt+L opens in the window's one panel, beside the terminals. A page without a
   tab provides it. The brain is read at length and edited in Ahjo Brain. The
   brain area's node side serves the `ahjo brain` commands and the panel.
+  Its writes and removals go through Citadel too (`write`, and `delete`, a
+  route no MCP tool has), naming the checkout the node reads; Citadel
+  refuses a node whose checkout is not its own. Without a Citadel the node
+  only reads.
 - **Terminals.** The terminals area launches sessions and carries agent events.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.

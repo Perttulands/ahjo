@@ -14,11 +14,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use axum::http::StatusCode;
-
 use tokio::process::Command;
-
-use super::refusal::Refusal;
 
 /// How many commits a page's history carries.
 pub const HISTORY_LIMIT: usize = 20;
@@ -111,152 +107,6 @@ pub async fn last_changes(root: &Path, folder: &str) -> (HashMap<String, Commit>
     (last, error)
 }
 
-/// How an edit is signed: `Name <email>`, or git's own identity for the
-/// corpus when none is configured.
-#[derive(Clone, Debug, Default)]
-pub struct Author(Option<(String, String)>);
-
-impl Author {
-    /// Reads `Name <email>`, the form git itself writes; a form git would
-    /// refuse is refused now rather than at the first save.
-    pub fn parse(author: Option<&str>) -> anyhow::Result<Author> {
-        let Some(author) = author.map(str::trim) else {
-            return Ok(Author(None));
-        };
-        let parsed = author
-            .strip_suffix('>')
-            .and_then(|rest| rest.rsplit_once('<'))
-            .map(|(name, email)| (name.trim(), email.trim()))
-            .filter(|(name, email)| {
-                !name.is_empty()
-                    && !email.is_empty()
-                    && !name.contains(['<', '>'])
-                    && !email.contains(['<', '>', ' '])
-            });
-        match parsed {
-            Some((name, email)) => Ok(Author(Some((name.into(), email.into())))),
-            None => anyhow::bail!("the brain author {author:?} must read \"Name <email>\""),
-        }
-    }
-}
-
-/// Writes `text` to the page at `path` (corpus-relative; `file` is where it
-/// is on disk) and commits it alone, as `author`, with `message`. A page
-/// with an uncommitted change already is refused rather than swallowed into
-/// the user's commit. A save that changes nothing commits nothing. A
-/// commit git refuses puts the page back as it was.
-pub async fn save(
-    root: &Path,
-    file: &Path,
-    path: &str,
-    text: &str,
-    message: &str,
-    author: &Author,
-) -> Result<Commit, Refusal> {
-    let failed = |error: String| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error);
-    let status = git(root, &["status", "--porcelain", "--", path])
-        .await
-        .map_err(failed)?;
-    if !status.trim().is_empty() {
-        return Err(Refusal::new(
-            StatusCode::CONFLICT,
-            format!(
-                "{path} already has an uncommitted change in the corpus; \
-                 commit or discard it before saving from here"
-            ),
-        ));
-    }
-    let before = tokio::fs::read(file)
-        .await
-        .map_err(|error| Refusal::new(StatusCode::FORBIDDEN, error.to_string()))?;
-    tokio::fs::write(file, text)
-        .await
-        .map_err(|error| Refusal::new(StatusCode::FORBIDDEN, error.to_string()))?;
-    let written = git(root, &["status", "--porcelain", "--", path])
-        .await
-        .map_err(failed)?;
-    if !written.trim().is_empty()
-        && let Err(error) = commit(root, path, message, author).await
-    {
-        // Clean before the write, so HEAD holds what was there.
-        let _ = tokio::fs::write(file, &before).await;
-        let _ = git(root, &["reset", "-q", "--", path]).await;
-        return Err(failed(error));
-    }
-    let (history, error) = page(root, path).await;
-    match (history.into_iter().next(), error) {
-        (_, Some(error)) => Err(failed(error)),
-        (commit, None) => Ok(commit.unwrap_or_default()),
-    }
-}
-
-/// Removes the page at `path` with `git rm` and commits that alone. A page
-/// with an uncommitted change, or one git does not hold, is refused and
-/// left as it is; a commit that fails puts the page back.
-pub async fn delete(
-    root: &Path,
-    path: &str,
-    message: &str,
-    author: &Author,
-) -> Result<Commit, Refusal> {
-    let failed = |error: String| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error);
-    let status = git(root, &["status", "--porcelain", "--", path])
-        .await
-        .map_err(failed)?;
-    if !status.trim().is_empty() {
-        return Err(Refusal::new(
-            StatusCode::CONFLICT,
-            format!(
-                "{path} has an uncommitted change in the corpus; \
-                 commit or discard it before deleting from here"
-            ),
-        ));
-    }
-    git(root, &["rm", "-q", "--", path]).await.map_err(failed)?;
-    if let Err(error) = commit_only(root, path, message, author).await {
-        let restored = match git(root, &["reset", "-q", "--", path]).await {
-            Ok(_) => git(root, &["checkout", "--", path]).await.map(drop),
-            Err(error) => Err(error),
-        };
-        return Err(failed(match restored {
-            Ok(()) => error,
-            Err(again) => format!("{error}; putting {path} back failed too: {again}"),
-        }));
-    }
-    let (history, error) = page(root, path).await;
-    match (history.into_iter().next(), error) {
-        (_, Some(error)) => Err(failed(error)),
-        (Some(commit), None) => Ok(commit),
-        (None, None) => Err(failed(format!("git has no commit removing {path}"))),
-    }
-}
-
-async fn commit(root: &Path, path: &str, message: &str, author: &Author) -> Result<(), String> {
-    git(root, &["add", "--", path]).await?;
-    commit_only(root, path, message, author).await
-}
-
-/// Commits what is staged at `path`, and nothing else.
-async fn commit_only(
-    root: &Path,
-    path: &str,
-    message: &str,
-    author: &Author,
-) -> Result<(), String> {
-    let mut args: Vec<String> = Vec::new();
-    if let Author(Some((name, email))) = author {
-        args.extend([
-            "-c".into(),
-            format!("user.name={name}"),
-            "-c".into(),
-            format!("user.email={email}"),
-        ]);
-    }
-    args.extend(["commit", "-q", "-m", message, "--", path].map(String::from));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    git(root, &args).await.map(drop)
-}
-
 /// The records of a `git log` run with `LOG_FORMAT`: with `--name-only`,
 /// each with the files it touched.
 fn parse_log(output: &str) -> Vec<Change> {
@@ -300,22 +150,5 @@ mod tests {
         assert_eq!(changes[1].commit.author, "Librarian");
         assert!(changes[1].files.is_empty());
         assert!(parse_log("").is_empty());
-    }
-
-    #[test]
-    fn reads_an_author_as_git_writes_one() {
-        let Author(Some((name, email))) =
-            Author::parse(Some(" Ada Lovelace <ada@example.org> ")).unwrap()
-        else {
-            panic!("no author");
-        };
-        assert_eq!(
-            (name.as_str(), email.as_str()),
-            ("Ada Lovelace", "ada@example.org")
-        );
-        assert!(Author::parse(None).unwrap().0.is_none());
-        for bad in ["Ada", "<ada@example.org>", "Ada <>", "Ada <a b>", "A<b <c>"] {
-            assert!(Author::parse(Some(bad)).is_err(), "{bad}");
-        }
     }
 }

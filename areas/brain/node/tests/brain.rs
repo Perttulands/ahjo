@@ -1,6 +1,7 @@
-//! The Brain's routes against a scratch corpus, with a stand-in for Context
-//! Citadel that answers its search contract (`POST /v1/library/search`). The
-//! browser test (`ui/e2e/brain.e2e.ts`) runs the real Citadel.
+//! The Brain's routes against a scratch corpus, with stand-ins for Context
+//! Citadel that answer its search contract (`POST /v1/library/search`) and
+//! its writes (`write`, `delete`). The browser test (`ui/e2e/brain.e2e.ts`)
+//! runs the real Citadel.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use ahjo_brain::brain::Brain;
 use axum::Json;
 use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -46,23 +48,12 @@ async fn serve(router: axum::Router) -> SocketAddr {
 }
 
 async fn serve_brain(corpus: Option<&Path>, citadel: Option<&str>) -> SocketAddr {
-    serve_brain_as(corpus, citadel, None).await
-}
-
-async fn serve_brain_as(
-    corpus: Option<&Path>,
-    citadel: Option<&str>,
-    author: Option<&str>,
-) -> SocketAddr {
     let mut config = String::from("[brain]\n");
     if let Some(path) = corpus {
         config.push_str(&format!("corpus = {:?}\n", path.to_str().unwrap()));
     }
     if let Some(url) = citadel {
         config.push_str(&format!("citadel = {url:?}\n"));
-    }
-    if let Some(author) = author {
-        config.push_str(&format!("author = {author:?}\n"));
     }
     let node = ahjo_testkit::node::Node::start(&[ahjo_brain::LISTING], &config)
         .await
@@ -242,7 +233,8 @@ async fn save_route_rejects_a_stale_page_revision() {
     git(&corpus.0, &["add", "."]);
     git(&corpus.0, &["commit", "-qm", "Initial"]);
     let base = git(&corpus.0, &["rev-parse", "HEAD"]);
-    let addr = serve_brain(Some(&corpus.0), None).await;
+    let writes = citadel_writes(&corpus.0, Asked::default()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let (status, _) = put(addr, "brain_write", json!({"path":"notes/a.md", "content":"# Changed\n", "summary":"Changed", "base":base.trim()})).await;
     assert_eq!(status, 200);
     let (status, body) = put(
@@ -344,6 +336,143 @@ async fn citadel(asked: Asked) -> SocketAddr {
     serve(router).await
 }
 
+/// A stand-in for Citadel's writes over the corpus at `root`, as Citadel
+/// makes them: each page written or removed is a commit of its own, as
+/// Citadel, its message followed by the caller's origin; refused when the
+/// caller reads another checkout (`X-Brain-Root`) or another writer's change
+/// to the page is uncommitted, and put back when git refuses the commit.
+/// Citadel's brain check is not stood in for. Each body is kept as asked,
+/// with its route and the root the caller named.
+async fn citadel_writes(root: &Path, asked: Asked) -> String {
+    #[derive(Clone)]
+    struct Writes {
+        root: PathBuf,
+        asked: Asked,
+    }
+    async fn answer(
+        w: Writes,
+        headers: HeaderMap,
+        body: Value,
+        route: &str,
+    ) -> (StatusCode, Json<Value>) {
+        let claimed = headers
+            .get("x-brain-root")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let mut kept = body.clone();
+        kept["route"] = json!(route);
+        kept["root"] = json!(claimed);
+        w.asked.lock().unwrap().push(kept);
+        let removing = route == "delete";
+        let (status, answer) =
+            tokio::task::spawn_blocking(move || apply(&w.root, claimed, &body, removing))
+                .await
+                .unwrap();
+        (status, Json(answer))
+    }
+    async fn write(
+        State(w): State<Writes>,
+        h: HeaderMap,
+        Json(b): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        answer(w, h, b, "write").await
+    }
+    async fn delete(
+        State(w): State<Writes>,
+        h: HeaderMap,
+        Json(b): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        answer(w, h, b, "delete").await
+    }
+    fn apply(
+        root: &Path,
+        claimed: Option<String>,
+        body: &Value,
+        removing: bool,
+    ) -> (StatusCode, Value) {
+        let refuse = |status: u16, error: String| {
+            (
+                StatusCode::from_u16(status).unwrap(),
+                json!({ "error": error }),
+            )
+        };
+        if let Some(claimed) = &claimed
+            && Path::new(claimed).canonicalize().ok() != root.canonicalize().ok()
+        {
+            return refuse(
+                409,
+                format!(
+                    "this Citadel writes the brain at {}, not at {claimed}",
+                    root.display()
+                ),
+            );
+        }
+        let run = |args: &[&str]| {
+            ahjo_testkit::git()
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let rel = body["path"].as_str().unwrap();
+        let message = format!("{} (local)", body["message"].as_str().unwrap());
+        if !run(&["status", "--porcelain", "--", rel]).stdout.is_empty() {
+            return refuse(
+                409,
+                format!("{rel} has an uncommitted change by another writer; try again shortly"),
+            );
+        }
+        let file = root.join(rel);
+        let before = std::fs::read_to_string(&file).ok();
+        if removing {
+            if run(&["ls-files", "--", rel]).stdout.is_empty() {
+                return refuse(404, format!("{rel} is not a page in the brain"));
+            }
+            run(&["rm", "-q", "--", rel]);
+        } else {
+            let content = body["content"].as_str().unwrap();
+            if before.as_deref() == Some(content) {
+                return (StatusCode::OK, json!({ "path": rel, "committed": false }));
+            }
+            std::fs::write(&file, content).unwrap();
+            run(&["add", "--", rel]);
+        }
+        let identity = [
+            "-c",
+            "user.name=Citadel",
+            "-c",
+            "user.email=citadel@example.org",
+        ];
+        let committed =
+            run(&[&identity[..], &["commit", "-q", "-m", &message, "--", rel]].concat());
+        if !committed.status.success() {
+            run(&["reset", "-q", "--", rel]);
+            match before {
+                Some(before) => std::fs::write(&file, before).unwrap(),
+                None => drop(std::fs::remove_file(&file)),
+            }
+            return refuse(422, String::from_utf8_lossy(&committed.stderr).into_owned());
+        }
+        let revision = String::from_utf8(run(&["rev-parse", "HEAD"]).stdout).unwrap();
+        (
+            StatusCode::OK,
+            json!({ "path": rel, "committed": true, "revision": revision.trim() }),
+        )
+    }
+    let router = axum::Router::new()
+        .route("/v1/library/write", post(write))
+        .route("/v1/library/delete", post(delete))
+        .with_state(Writes {
+            root: root.to_owned(),
+            asked,
+        });
+    format!("http://{}", serve(router).await)
+}
+
+/// The corpus root as the node names it to Citadel.
+fn named(root: &Path) -> Value {
+    json!(root.canonicalize().unwrap().to_str().unwrap())
+}
+
 #[tokio::test]
 async fn searches_through_citadel_keeping_its_ranking() {
     let asked = Asked::default();
@@ -380,6 +509,43 @@ async fn says_what_is_missing() {
             .as_str()
             .unwrap()
             .contains("[brain].citadel")
+    );
+    let (status, body) = get(unconfigured, "brain_read?path=a.md").await;
+    assert_eq!(status, 503);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("[brain].corpus")
+    );
+    // A corpus without a Citadel is read, never written: Citadel is the
+    // brain's one writer.
+    let corpus = Corpus::new("no-writer");
+    corpus.write("knowledge/a.md", "# A\n");
+    let reader = serve_brain(Some(&corpus.0), None).await;
+    let (status, body) = put(
+        reader,
+        "brain_write",
+        json!({ "path": "knowledge/a.md", "content": "# B\n" }),
+    )
+    .await;
+    assert_eq!(status, 503, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("[brain].citadel")
+    );
+    let (status, _) = put(
+        reader,
+        "brain_delete",
+        json!({ "path": "knowledge/a.md", "summary": "Gone" }),
+    )
+    .await;
+    assert_eq!(status, 503);
+    assert_eq!(
+        std::fs::read_to_string(corpus.0.join("knowledge/a.md")).unwrap(),
+        "# A\n"
     );
     let (status, body) = get(unconfigured, "brain_read?path=a.md").await;
     assert_eq!(status, 503);
@@ -428,20 +594,17 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// A page is removed as one commit of its own, signed as the user, only
-/// with a reason, from its base, while clean and while no page links to it.
+/// A page is removed through Citadel as one commit of its own, only with a
+/// reason, from its base, while clean and while no page links to it.
 #[tokio::test]
 async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     let corpus = shelved("delete");
     corpus.write("knowledge/tiles.md", "# Tiles\n\nSee [[seams]].\n");
     git(&corpus.0, &["add", "-A"]);
     git(&corpus.0, &["commit", "-q", "-m", "Link the seams"]);
-    let addr = serve_brain_as(
-        Some(&corpus.0),
-        None,
-        Some("Ada Lovelace <ada@example.org>"),
-    )
-    .await;
+    let asked = Asked::default();
+    let writes = citadel_writes(&corpus.0, asked.clone()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let delete = |path: &str, base: &str| json!({ "path": path, "summary": "Superseded by tiles", "base": base });
     let head = git(&corpus.0, &["rev-parse", "HEAD"]);
     let head = head.trim();
@@ -530,8 +693,14 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
 
     let (status, commit) = put(addr, "brain_delete", delete("knowledge/tiles.md", head)).await;
     assert_eq!(status, 200, "{commit}");
-    assert_eq!(commit["message"], "Superseded by tiles");
-    assert_eq!(commit["author"], "Ada Lovelace");
+    assert_eq!(commit["message"], "Superseded by tiles (local)");
+    assert_eq!(commit["author"], "Citadel");
+    assert_eq!(
+        asked.lock().unwrap().last().unwrap(),
+        &json!({ "route": "delete", "path": "knowledge/tiles.md",
+                 "message": "Superseded by tiles", "root": named(&corpus.0) }),
+        "only what passed the node's refusals reached Citadel"
+    );
     assert_eq!(
         commit["hash"],
         git(&corpus.0, &["rev-parse", "HEAD"]).trim()
@@ -543,7 +712,7 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
     );
     assert_eq!(
         log.trim(),
-        "Ada Lovelace <ada@example.org>|Superseded by tiles\n\nD\tknowledge/tiles.md"
+        "Citadel <citadel@example.org>|Superseded by tiles (local)\n\nD\tknowledge/tiles.md"
     );
     assert_eq!(
         git(&corpus.0, &["status", "--porcelain"]).trim(),
@@ -562,7 +731,7 @@ async fn a_delete_is_one_commit_and_refuses_a_linked_dirty_or_stale_page() {
         assert_eq!(status, expected, "{path}: {body}");
     }
 
-    // A commit git refuses puts the page back as it was.
+    // A removal Citadel refuses says why, and the page is as it was.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -679,15 +848,14 @@ async fn lists_collections_arrivals_and_a_pages_history() {
     assert!(page.get("history_error").is_none());
 }
 
+/// An edit is written through Citadel, the brain's one writer, as one
+/// commit, and read back from the corpus.
 #[tokio::test]
-async fn an_edit_is_one_commit_signed_as_the_user() {
+async fn an_edit_is_one_commit_through_citadel() {
     let corpus = shelved("save");
-    let addr = serve_brain_as(
-        Some(&corpus.0),
-        None,
-        Some("Ada Lovelace <ada@example.org>"),
-    )
-    .await;
+    let asked = Asked::default();
+    let writes = citadel_writes(&corpus.0, asked.clone()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     // Somebody else's change elsewhere stays theirs.
     corpus.write("self/pace.md", "# Pace\n\nFast now.\n");
 
@@ -696,15 +864,20 @@ async fn an_edit_is_one_commit_signed_as_the_user() {
         json!({ "path": "knowledge/upscaling.md", "content": text, "summary": "Say the overlap" });
     let (status, commit) = put(addr, "brain_write", save.clone()).await;
     assert_eq!(status, 200, "{commit}");
-    assert_eq!(commit["message"], "Say the overlap");
-    assert_eq!(commit["author"], "Ada Lovelace");
+    assert_eq!(commit["message"], "Say the overlap (local)");
+    assert_eq!(commit["author"], "Citadel");
+    assert_eq!(
+        asked.lock().unwrap()[0],
+        json!({ "route": "write", "path": "knowledge/upscaling.md", "content": text,
+                "message": "Say the overlap", "root": named(&corpus.0) })
+    );
     let log = git(
         &corpus.0,
         &["log", "-1", "--format=%an <%ae>|%s", "--name-only"],
     );
     assert_eq!(
         log.trim(),
-        "Ada Lovelace <ada@example.org>|Say the overlap\n\nknowledge/upscaling.md"
+        "Citadel <citadel@example.org>|Say the overlap (local)\n\nknowledge/upscaling.md"
     );
     let (_, page) = get(addr, "brain_read?path=knowledge/upscaling.md").await;
     assert_eq!(
@@ -712,7 +885,7 @@ async fn an_edit_is_one_commit_signed_as_the_user() {
         "# Tiled upscaling\n\nTiles overlap by 64 px.\n"
     );
     assert_eq!(page["history"][0]["hash"], commit["hash"]);
-    assert_eq!(page["author"], "Ada Lovelace");
+    assert_eq!(page["author"], "Citadel");
     assert_eq!(
         git(&corpus.0, &["status", "--porcelain"]).trim(),
         "M self/pace.md",
@@ -725,7 +898,22 @@ async fn an_edit_is_one_commit_signed_as_the_user() {
     // No summary: Edit and the path.
     let plain = json!({ "path": "knowledge/seams.md", "content": "# Seam blending\n\nFeather.\n" });
     let (_, commit) = put(addr, "brain_write", plain).await;
-    assert_eq!(commit["message"], "Edit knowledge/seams.md");
+    assert_eq!(commit["message"], "Edit knowledge/seams.md (local)");
+
+    // A Citadel writing another checkout is refused, and says so.
+    let elsewhere = shelved("save-elsewhere");
+    let other = citadel_writes(&elsewhere.0, Asked::default()).await;
+    let astray = serve_brain(Some(&corpus.0), Some(&other)).await;
+    let edit = json!({ "path": "knowledge/seams.md", "content": "# Seams\n" });
+    let (status, body) = put(astray, "brain_write", edit).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writes the brain at"),
+        "{body}"
+    );
 
     // A page already changed in the corpus is refused, and left as it is.
     let dirty = json!({ "path": "self/pace.md", "content": "# Pace\n" });
@@ -756,15 +944,14 @@ async fn an_edit_is_one_commit_signed_as_the_user() {
 #[tokio::test]
 async fn typed_save_accepts_a_page_at_the_size_limit_and_refuses_more() {
     let corpus = shelved("save-limit");
-    git(&corpus.0, &["config", "user.name", "Corpus Owner"]);
-    git(&corpus.0, &["config", "user.email", "owner@example.org"]);
-    let addr = serve_brain(Some(&corpus.0), None).await;
+    let writes = citadel_writes(&corpus.0, Asked::default()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let text = "x".repeat(1 << 20);
     let input = json!({"path":"self/pace.md", "text":text, "summary":"At the limit"});
     assert!(input.to_string().len() > 1 << 20);
     let (status, saved) = request(addr, "brain_write", input).await;
     assert_eq!(status, 200, "{saved}");
-    assert_eq!(saved["commit"]["message"], "At the limit");
+    assert_eq!(saved["commit"]["message"], "At the limit (local)");
     assert_eq!(
         std::fs::read_to_string(corpus.0.join("self/pace.md")).unwrap(),
         text
@@ -786,7 +973,7 @@ async fn typed_save_accepts_a_page_at_the_size_limit_and_refuses_more() {
 }
 
 #[tokio::test]
-async fn a_commit_git_refuses_puts_the_page_back() {
+async fn a_write_citadel_refuses_says_why_and_leaves_the_page() {
     let corpus = shelved("refused");
     // A hook that refuses every commit, set locally so no global hook path wins.
     let script = "#!/bin/sh\necho 'refused by the hook' >&2\nexit 1\n";
@@ -798,10 +985,8 @@ async fn a_commit_git_refuses_puts_the_page_back() {
     #[cfg(not(unix))]
     corpus.write("hooks/pre-commit", script);
     git(&corpus.0, &["config", "core.hooksPath", "hooks"]);
-    // No author is configured: the checkout's own identity signs.
-    git(&corpus.0, &["config", "user.name", "Corpus Owner"]);
-    git(&corpus.0, &["config", "user.email", "owner@example.org"]);
-    let addr = serve_brain(Some(&corpus.0), None).await;
+    let writes = citadel_writes(&corpus.0, Asked::default()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let before = std::fs::read_to_string(corpus.0.join("self/pace.md")).unwrap();
 
     let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
@@ -822,25 +1007,21 @@ async fn a_commit_git_refuses_puts_the_page_back() {
     git(&corpus.0, &["config", "--unset", "core.hooksPath"]);
     let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
     let (status, commit) = put(addr, "brain_write", save).await;
-    assert_eq!(
-        (status, commit["author"].as_str()),
-        (200, Some("Corpus Owner"))
-    );
+    assert_eq!((status, commit["author"].as_str()), (200, Some("Citadel")));
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn a_disconnected_editor_does_not_cancel_a_commit_halfway() {
     let corpus = shelved("disconnected");
-    git(&corpus.0, &["config", "user.name", "Corpus Owner"]);
-    git(&corpus.0, &["config", "user.email", "owner@example.org"]);
     std::fs::create_dir_all(corpus.0.join("hooks")).unwrap();
     ahjo_testkit::tmux::write_script(
         &corpus.0.join("hooks/pre-commit"),
         "#!/bin/sh\ntouch ready\nwhile [ ! -e release ]; do sleep 0.05; done\n",
     );
     git(&corpus.0, &["config", "core.hooksPath", "hooks"]);
-    let addr = serve_brain(Some(&corpus.0), None).await;
+    let writes = citadel_writes(&corpus.0, Asked::default()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let content = "# Pace\n\nSaved despite the disconnect.\n";
     let body = json!({"path":"self/pace.md", "content":content, "summary":"Keep pace"});
     let first = tokio::spawn(put(addr, "brain_write", body.clone()));
@@ -872,7 +1053,7 @@ async fn a_disconnected_editor_does_not_cancel_a_commit_halfway() {
             &["log", "-1", "--format=%s", "--", "self/pace.md"]
         )
         .trim(),
-        "Keep pace"
+        "Keep pace (local)"
     );
     assert!(git(&corpus.0, &["status", "--porcelain", "--", "self/pace.md"]).is_empty());
 }
@@ -899,7 +1080,7 @@ async fn a_corpus_git_will_not_read_says_why() {
         json!({ "path": "knowledge/a.md", "content": "# B\n" }),
     )
     .await;
-    assert_eq!(status, 500);
+    assert_eq!(status, 503);
     assert_eq!(
         std::fs::read_to_string(corpus.0.join("knowledge/a.md")).unwrap(),
         "# A\n"

@@ -43,21 +43,43 @@ impl Drop for Corpus {
 #[tokio::test]
 async fn node_serves_brain_routes_commands_and_coded_errors() {
     let corpus = Corpus::new();
-    let citadel = axum::Router::new().route(
-        "/v1/library/search",
-        post(|Json(query): Json<Value>| async move {
-            assert_eq!(query["query"], "first");
-            Json(json!({"results": [{"path":"notes/first.md", "title":"First"}]}))
-        }),
-    );
+    // Citadel writes the page and commits it, its message followed by the
+    // caller's origin.
+    let root = corpus.0.clone();
+    let citadel = axum::Router::new()
+        .route(
+            "/v1/library/search",
+            post(|Json(query): Json<Value>| async move {
+                assert_eq!(query["query"], "first");
+                Json(json!({"results": [{"path":"notes/first.md", "title":"First"}]}))
+            }),
+        )
+        .route(
+            "/v1/library/write",
+            post(move |Json(body): Json<Value>| {
+                let root = root.clone();
+                async move {
+                    let path = body["path"].as_str().unwrap();
+                    std::fs::write(root.join(path), body["content"].as_str().unwrap()).unwrap();
+                    let message = format!("{} (local)", body["message"].as_str().unwrap());
+                    for args in [
+                        vec!["add", path],
+                        vec!["commit", "-qm", &message, "--", path],
+                    ] {
+                        let git = ahjo_testkit::git().arg("-C").arg(&root).args(args).output();
+                        assert!(git.unwrap().status.success());
+                    }
+                    Json(json!({"committed": true}))
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, citadel).await.unwrap() });
     let config = format!(
-        "[brain]\ncorpus = {:?}\ncitadel = {:?}\nauthor = {:?}\n",
+        "[brain]\ncorpus = {:?}\ncitadel = {:?}\n",
         corpus.0.to_str().unwrap(),
         format!("http://{address}"),
-        "Test Author <author@example.org>"
     );
     let node = Node::start(&[ahjo_brain::LISTING], &config).await.unwrap();
     let client = NodeClient::new(Some(&format!("{}/", node.url()))).unwrap();
@@ -95,7 +117,7 @@ async fn node_serves_brain_routes_commands_and_coded_errors() {
     let save =
         json!({"path":"notes/first.md", "text":"# First\n\nUpdated.\n", "summary":"Update first"});
     let saved = call(&client, "brain_write", save).await;
-    assert_eq!(saved["commit"]["message"], "Update first");
+    assert_eq!(saved["commit"]["message"], "Update first (local)");
     assert!(
         call(&client, "brain_read", json!({"path":"notes/first.md"})).await["body"]
             .as_str()

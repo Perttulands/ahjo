@@ -55,9 +55,27 @@ async fn brain_commands_save_and_read_changes() {
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "Initial"]);
     let base = git(&root, &["rev-parse", "HEAD"]);
-    let router = axum::Router::new().route("/v1/library/search", axum::routing::post(|| async {
-        axum::Json(json!({"results":[{"path":"notes/page.md", "title":"First", "collection":"notes"}]}))
-    }));
+    // Citadel writes the page and commits it, its message followed by the
+    // caller's origin.
+    let corpus = root.clone();
+    let router = axum::Router::new()
+        .route("/v1/library/search", axum::routing::post(|| async {
+            axum::Json(json!({"results":[{"path":"notes/page.md", "title":"First", "collection":"notes"}]}))
+        }))
+        .route(
+            "/v1/library/write",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let root = corpus.clone();
+                async move {
+                    let path = body["path"].as_str().unwrap();
+                    std::fs::write(root.join(path), body["content"].as_str().unwrap()).unwrap();
+                    let message = format!("{} (local)", body["message"].as_str().unwrap());
+                    git(&root, &["add", path]);
+                    git(&root, &["commit", "-qm", &message, "--", path]);
+                    axum::Json(json!({"committed": true}))
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -184,7 +202,10 @@ async fn brain_commands_save_and_read_changes() {
         "# Updated\n"
     );
     assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]), "2");
-    assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "Shelve update");
+    assert_eq!(
+        git(&root, &["log", "-1", "--format=%s"]),
+        "Shelve update (local)"
+    );
     let (status, _) = run(
         &node,
         &[

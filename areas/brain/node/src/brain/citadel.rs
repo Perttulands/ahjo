@@ -1,9 +1,12 @@
 //! Context Citadel's ranked search (`POST /v1/library/search`), which owns the
-//! index, the ranking and which collections a search covers. Ahjo keeps no
-//! search of its own. Citadel trusts loopback callers that send no token, so
-//! Ahjo talks to a Citadel on its own machine over plain HTTP.
+//! index, the ranking and which collections a search covers, and its writes
+//! (`write`, `delete`): Citadel is the brain's one writer, running `brain
+//! check` before each commit. Ahjo keeps no search or commit of its own.
+//! Citadel trusts loopback callers that send no token, so Ahjo talks to a
+//! Citadel on its own machine over plain HTTP.
 
 use ahjo_brain_contract::Found;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -21,9 +24,14 @@ const RESULTS: usize = 50;
 /// How long one search may take, connecting included.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long one write may take: Citadel gives `brain check` and the commit
+/// two minutes.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(130);
+
 /// The most bytes read from one answer.
 const ANSWER_LIMIT: usize = 2 << 20;
 
+#[derive(Clone)]
 pub struct Citadel {
     /// `host:port`.
     authority: String,
@@ -63,7 +71,8 @@ impl Citadel {
     /// Asks Citadel for the pages matching `query`, best first.
     pub async fn search(&self, query: &str) -> Result<Vec<Found>, Refusal> {
         let failed = |why: String| Refusal::new(StatusCode::BAD_GATEWAY, why);
-        let (status, body) = tokio::time::timeout(TIMEOUT, self.post(query))
+        let body = serde_json::json!({ "query": query, "limit": RESULTS });
+        let (status, body) = tokio::time::timeout(TIMEOUT, self.post("search", &body, None))
             .await
             .map_err(|_| failed("Citadel did not answer in time".to_owned()))?
             .map_err(|error| failed(format!("Citadel did not answer: {error:#}")))?;
@@ -75,16 +84,85 @@ impl Citadel {
             .map_err(|_| failed("Citadel answered with something other than results".to_owned()))
     }
 
-    async fn post(&self, query: &str) -> Result<(StatusCode, Vec<u8>)> {
+    /// Writes `content` to the page at `path` in the checkout at `root` and
+    /// commits it, with `message`.
+    pub async fn write(
+        &self,
+        root: &Path,
+        path: &str,
+        content: &str,
+        message: &str,
+    ) -> Result<(), Refusal> {
+        let body = serde_json::json!({ "path": path, "content": content, "message": message });
+        self.change("write", root, &body).await
+    }
+
+    /// Removes the page at `path` from the checkout at `root` and commits
+    /// that, with `message`.
+    pub async fn delete(&self, root: &Path, path: &str, message: &str) -> Result<(), Refusal> {
+        let body = serde_json::json!({ "path": path, "message": message });
+        self.change("delete", root, &body).await
+    }
+
+    /// One write, naming the checkout this node reads (`X-Brain-Root`):
+    /// Citadel refuses it when it writes another one. Citadel's refusal
+    /// keeps its status and its words.
+    async fn change(
+        &self,
+        route: &str,
+        root: &Path,
+        body: &serde_json::Value,
+    ) -> Result<(), Refusal> {
+        let failed = |why: String| Refusal::new(StatusCode::BAD_GATEWAY, why);
+        let Some(root) = root.to_str() else {
+            return Err(failed(format!(
+                "the corpus path {} is not text Citadel reads",
+                root.display()
+            )));
+        };
+        let (status, answer) =
+            tokio::time::timeout(WRITE_TIMEOUT, self.post(route, body, Some(root)))
+                .await
+                .map_err(|_| failed("Citadel did not answer the write in time".to_owned()))?
+                .map_err(|error| failed(format!("Citadel did not answer: {error:#}")))?;
+        if status == StatusCode::OK {
+            return Ok(());
+        }
+        #[derive(Deserialize)]
+        struct Refused {
+            error: String,
+        }
+        let why = serde_json::from_slice::<Refused>(&answer)
+            .map(|r| r.error.trim().to_owned())
+            .unwrap_or_else(|_| format!("status {status}"));
+        let status = if status.is_client_error() {
+            status
+        } else {
+            StatusCode::BAD_GATEWAY
+        };
+        Err(Refusal::new(
+            status,
+            format!("Citadel refused the {route}: {why}"),
+        ))
+    }
+
+    async fn post(
+        &self,
+        route: &str,
+        body: &serde_json::Value,
+        root: Option<&str>,
+    ) -> Result<(StatusCode, Vec<u8>)> {
         let stream = TcpStream::connect(&self.authority).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
         tokio::spawn(connection);
-        let body = serde_json::json!({ "query": query, "limit": RESULTS }).to_string();
-        let request = Request::post(format!("{}/v1/library/search", self.prefix))
+        let mut request = Request::post(format!("{}/v1/library/{route}", self.prefix))
             .header(header::HOST, &self.authority)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Full::new(hyper::body::Bytes::from(body)))?;
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(root) = root {
+            request = request.header("x-brain-root", root);
+        }
+        let request = request.body(Full::new(hyper::body::Bytes::from(body.to_string())))?;
         let response = sender.send_request(request).await?;
         let status = response.status();
         let body = Limited::new(response.into_body(), ANSWER_LIMIT)
