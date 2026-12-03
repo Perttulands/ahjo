@@ -131,8 +131,14 @@ send or a timer's activation.
 
 **Panel**:
 The one column at the edge of the window. What a page opens next to itself
-stands there.
+stands there, and so does a plugin's page.
 _Avoid_: dock, drawer, side panel, edge panel, beside view, view beside, beside panel
+
+**Plugin**:
+An outside program the config names in `[plugins]` with the address of a
+page it serves. Swarm shows that page in the panel and tells it the session
+in focus; it never starts or watches the program (ADR 0007).
+_Avoid_: add-on
 
 **Side section**:
 A page's part of the left column, which is on every page. Sessions' list is

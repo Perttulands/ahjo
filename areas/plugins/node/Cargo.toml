@@ -1,0 +1,23 @@
+[package]
+name = "ahjo-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ahjo-core = { path = "../../../kit/core" }
+ahjo-node-kit = { path = "../../../kit/node-kit" }
+ahjo-plugins-contract = { path = "../contract" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+ahjo-testkit = { path = "../../../kit/testkit" }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.30"

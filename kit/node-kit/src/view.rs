@@ -236,6 +236,7 @@ fn open_command(args: ViewOpen, node: &NodeId) -> Result<Value, Error> {
         ("setting", args.setting),
         ("service", args.service),
         ("agent", args.agent),
+        ("plugin", args.plugin),
     ];
     let mut command = json!({ "do": "open", "page": args.page });
     let mut shown = Vec::new();

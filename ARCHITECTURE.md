@@ -90,7 +90,7 @@ name of the brain area's node crate. The app's binary has the name the user
 runs.
 
 The areas are terminals, files, issue, brain, host, scheduled, harness,
-relays and overview. Fleet is planned as an area after the first release.
+relays, overview and plugins. Fleet is planned as an area after the first release.
 
 - **Brain in Swarm.** The brain area appears in Swarm only as the Brain that
   Alt+L opens in the window's one panel, beside the terminals. A page without a
@@ -122,6 +122,16 @@ relays and overview. Fleet is planned as an area after the first release.
   and issues, worked out when asked from those areas' list commands, run
   through the one API (One API). It keeps nothing, and names a part whose
   area is off, fails or does not answer in 5 s as unavailable.
+- **Plugins.** The plugins area is Swarm's plugin point
+  ([ADR 0007](docs/adr/0007-a-plugin-is-a-page-in-the-panel.md)). Its node
+  side reads `[plugins]`, a table per plugin with the `page` it serves, and
+  serves `plugin_list` and `plugin_open`, which shows a plugin through view
+  control. Its app side is a page without a tab that owns Alt+U and shows the
+  plugin's page in the panel, in the kit's web view from the plugin's own
+  address as the app's computer reaches it (the browser on Linux), and tells the page the session in focus
+  (`SessionList::focused`) as `window.ahjo.session` and an `ahjo-session`
+  event. Ahjo never starts or watches a plugin's program, and the page gets
+  no way to call Ahjo.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.
 
@@ -366,11 +376,12 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     replies within 5 s, it returns `timeout`. Its full form is:
 
     ```
-    ahjo view open --page <id> [--path|item|run|relay|session|setting|service|agent <id>] [--step]
+    ahjo view open --page <id> [--path|item|run|relay|session|setting|service|agent|plugin <id>] [--step]
     ```
 
     The app shows the page and passes the thing to it as an `Ask::Reveal`, on
-    this node.
+    this node. A page without a tab is not shown; it takes only a thing it
+    reveals beside, in the panel (`--page plugins --plugin <name>`).
   - When the page is one Swarm no longer has, such as `brain`, the node itself
     refuses with `no_page`. The error says where the page went.
   - `ahjo view send --text <text>` lets another app use Swarm's Send. For
@@ -503,7 +514,7 @@ the real list.
 
   The panel shows: a file (Files, in one column: its list or the file opened
   from it), an item's card, Issues' work (Alt+B), the Brain (Alt+L), Send, the
-  output search, a diagram, and a relay's open card.
+  output search, a diagram, a relay's open card, and a plugin's page.
 
   A page shows content there with `Host::show_panel`. It passes a `PanelView`,
   which says what the head shows. The shell draws the panel's edge and its one

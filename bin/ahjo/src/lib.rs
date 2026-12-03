@@ -18,6 +18,7 @@ pub const AREAS: &[Listing] = &[
     ahjo_files::LISTING,
     ahjo_relays::LISTING,
     ahjo_overview::LISTING,
+    ahjo_plugins::LISTING,
 ];
 
 /// The tool sets the node serves besides its areas' servers, each at
@@ -139,6 +140,8 @@ pub const WORDS: Vocabulary = &[
     ("backlog", "issue"),
     ("epic", "issue"),
     ("work item", "issue"),
+    ("extension", "plugin"),
+    ("addon", "plugin"),
     ("terminal", "session"),
     ("tmux", "session"),
     ("pane", "session"),

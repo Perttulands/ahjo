@@ -1,0 +1,14 @@
+[package]
+name = "ahjo-plugins-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+schemars.workspace = true
+ahjo-core = { path = "../../../kit/core" }
+serde = { version = "1", features = ["derive"] }

@@ -51,7 +51,9 @@ through the `ahjo` command and can do everything you can.
 - **No permissions inside Swarm.** An agent has the access it already has on
   the machine. Swarm adds no permission checks of its own.
 - **Easy to change.** Each area stands on its own and plugs in at one place.
-  So a new idea becomes a request to an agent.
+  So a new idea becomes a request to an agent. Another project's program
+  joins as a plugin: the configuration names the page it serves, and Swarm
+  shows that page in the panel with the session in focus (ADR 0007).
 
 ## What "finished" means
 
@@ -116,7 +118,8 @@ The brain and the decision desk are separate apps, each with one purpose:
   as a picture, a video, a rendered page or a question. The user answers
   freely, in their own words and by marking what they see.
 
-Both apps look like Swarm, but you do not open them from Swarm.
+Both apps look like Swarm, and Swarm does not build them in. Like any local
+page the user names, either may be a plugin in Swarm's panel.
 
 Swarm has no Brain tab. Swarm's agents reach the brain through `ahjo brain`.
 In Swarm, Alt+L opens a Brain panel at the window's edge, beside the

@@ -45,6 +45,30 @@ impl Render for Files {
     }
 }
 
+/// Never shown: answers reveals of plugins beside, in the panel.
+struct Beside;
+
+impl Page for Beside {
+    const ID: &'static str = "beside";
+    const TITLE: &'static str = "Beside";
+    const TAB: bool = false;
+    const ANSWERS: &'static [Answers] = &[Answers::Reveal("plugin")];
+
+    fn answer(&mut self, ask: Ask, _: &'static str, _: &mut Window, _: &mut Context<Self>) {
+        REVEALED.with(|r| r.borrow_mut().push(ask));
+    }
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+fn beside(host: Host, window: &mut Window, cx: &mut gpui::App) -> Mounted {
+    mount(host, window, cx, |_, _, _| Beside)
+}
+
 fn other(host: Host, window: &mut Window, cx: &mut gpui::App) -> Mounted {
     mount(host, window, cx, |_, _, _| Other)
 }
@@ -93,7 +117,7 @@ fn an_agent_opens_a_page_and_a_path_on_it_in_the_app(cx: &mut TestAppContext) {
     let path = settings.clone();
     let dial = url.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
-        ahjo_app_shell::start(&[other, files], Some(dial), Some(path), window, cx)
+        ahjo_app_shell::start(&[other, files, beside], Some(dial), Some(path), window, cx)
     });
 
     // The app says what it shows once its link opens.
@@ -148,6 +172,29 @@ fn an_agent_opens_a_page_and_a_path_on_it_in_the_app(cx: &mut TestAppContext) {
             target: None
         }]
     );
+
+    // A page without a tab is not shown: it reveals its thing beside the
+    // page that shows, and takes nothing else.
+    REVEALED.with(|r| r.borrow_mut().clear());
+    let (code, opened) = ahjo(
+        &rt,
+        cx,
+        &url,
+        &["open", "--page", "beside", "--plugin", "totem"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(opened, json!({ "page": "files" }));
+    assert_eq!(shell.read_with(cx, |s, _| s.shown_page()), Some("files"));
+    let revealed = REVEALED.with(|r| r.borrow().clone());
+    assert!(
+        matches!(
+            revealed.as_slice(),
+            [Ask::Reveal { what, id, beside: true, .. }] if what == "plugin" && id == "totem"
+        ),
+        "{revealed:?}"
+    );
+    let (code, _) = ahjo(&rt, cx, &url, &["open", "--page", "beside"]);
+    assert_eq!(code, 1, "a page without a tab is never shown itself");
 
     rt.block_on(node.stop());
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));

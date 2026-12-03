@@ -187,6 +187,9 @@ impl Shell {
         Ok(self.view_snapshot())
     }
 
+    /// Shows the page `open` names and reveals its thing there. A page
+    /// without a tab is never shown: it takes only a thing it reveals
+    /// beside, in the panel, over the page that shows (ADR 0007).
     fn view_open(
         &mut self,
         open: Open,
@@ -196,7 +199,7 @@ impl Shell {
         let i = self
             .pages
             .iter()
-            .position(|p| p.meta.tab && p.meta.id == open.page)
+            .position(|p| p.meta.id == open.page && (p.meta.tab || open.reveal.is_some()))
             .ok_or_else(|| {
                 let pages: Vec<&str> = self
                     .pages
@@ -210,14 +213,21 @@ impl Shell {
                     pages.join(", ")
                 )
             })?;
-        if let Some(ask) = &open.reveal {
+        let tab = self.pages[i].meta.tab;
+        let mut reveal = open.reveal;
+        if !tab && let Some(Ask::Reveal { beside, .. }) = &mut reveal {
+            *beside = true;
+        }
+        if let Some(ask) = &reveal {
             let meta = &self.pages[i].meta;
             if !meta.answers.iter().any(|a| ask.answered_by(a)) {
                 return Err(format!("{} cannot {}", meta.id, ask.describe()));
             }
         }
-        self.show(i, window, cx);
-        if let Some(ask) = open.reveal {
+        if tab {
+            self.show(i, window, cx);
+        }
+        if let Some(ask) = reveal {
             self.pages[i].answer(ask, "", window, cx);
         }
         Ok(self.view_snapshot())

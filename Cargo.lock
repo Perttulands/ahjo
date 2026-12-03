@@ -137,6 +137,7 @@ dependencies = [
  "ahjo-issue-contract",
  "ahjo-node-kit",
  "ahjo-overview",
+ "ahjo-plugins",
  "ahjo-relays",
  "ahjo-relays-contract",
  "ahjo-scheduled",
@@ -613,6 +614,31 @@ dependencies = [
 
 [[package]]
 name = "ahjo-overview-contract"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "schemars",
+ "serde",
+]
+
+[[package]]
+name = "ahjo-plugins"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "ahjo-node-kit",
+ "ahjo-plugins-contract",
+ "ahjo-testkit",
+ "anyhow",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "ahjo-plugins-contract"
 version = "0.0.1"
 dependencies = [
  "ahjo-core",

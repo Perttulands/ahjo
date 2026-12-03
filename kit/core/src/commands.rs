@@ -38,7 +38,7 @@ pub struct AppView {
 }
 
 /// Open a page in Swarm and optionally reveal one thing on it.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewOpen {
     /// sessions, files, harness, agents, issue, relays, scheduled, host or settings.
@@ -59,6 +59,8 @@ pub struct ViewOpen {
     pub service: Option<String>,
     /// An agent ID on Agents, or a folder on Harness.
     pub agent: Option<String>,
+    /// A plugin to show in the panel, on page plugins (plugin list names them).
+    pub plugin: Option<String>,
     /// A run's step, or the harness for an agent.
     pub step: Option<String>,
 }
