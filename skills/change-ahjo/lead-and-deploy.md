@@ -167,15 +167,18 @@ nothing, for when the Windows build came later.
 
 The laptop installs once, in PowerShell, and then updates itself from each
 window's Update, which shows when the node runs another build. The install
-gives it `ahjo` on its `PATH` too, talking to this node:
+gives it `ahjo` on its `PATH` too, talking to this node. The node's tailnet
+name is the one in `[node] names` in `~/.config/ahjo/config.toml`; the
+line is:
 
 ```powershell
-irm http://landmass.tail1f2f3b.ts.net:7300/install.ps1 | iex
+irm http://<tailnet name>:7300/install.ps1 | iex
 ```
 
-`[node] desk` in `~/.config/ahjo/config.toml` is the desk the installed
-Desk opens on, as the laptop reaches it
-(`http://landmass.tail1f2f3b.ts.net:18782`). The user's own apps on
+`[node] desk` in the same file is the desk the installed Desk opens on, as
+the laptop reaches it. The machine's addresses live only in that config,
+never in this repository, which is public: a test fails on a real tailnet
+name in any file. The user's own apps on
 this machine are such an install; try a changed script with `AHJO_INSTALL_DIR`, `AHJO_CONFIG_DIR` and `AHJO_START_MENU`
 set to a scratch folder, against a node of your own.
 

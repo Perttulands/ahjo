@@ -584,3 +584,53 @@ fn every_interaction_is_the_kits() {
         found.join("\n  ")
     );
 }
+
+/// The repository is public, and a tailnet name says where the user's
+/// machines are: examples use the made-up tailnets below, and a machine's
+/// real addresses stay in its own config (`[node] names`, `[node] desk`).
+#[test]
+fn no_file_names_a_real_tailnet() {
+    const MADE_UP: &[&str] = &["tail", "tail1", "<tailnet>"];
+    fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy();
+            if path.is_dir() {
+                // Build output, Git and the local stores and harness files
+                // that never leave this machine.
+                if !["target", ".git", ".beads", ".claude", ".agents"].contains(&name.as_ref()) {
+                    files(&path, out);
+                }
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let root = fs::canonicalize(root()).unwrap();
+    let mut all = vec![];
+    files(&root, &mut all);
+    let mut found = vec![];
+    for file in all {
+        let text = String::from_utf8_lossy(&fs::read(&file).unwrap()).to_lowercase();
+        for (at, _) in text.match_indices(".ts.net") {
+            let before = &text[..at];
+            let tailnet = before
+                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "-<>".contains(c)))
+                .next()
+                .unwrap_or("");
+            // A bare `<machine>.ts.net` names no tailnet; only the label
+            // before `.ts.net` that follows another label does.
+            let has_host = before[..before.len() - tailnet.len()].ends_with('.');
+            if has_host && !MADE_UP.contains(&tailnet) {
+                let shown = file.strip_prefix(&root).unwrap().display().to_string();
+                found.push(format!("{shown}: {tailnet}.ts.net"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a real tailnet's name; use a made-up one ({MADE_UP:?}) or read it from the \
+         machine's config:\n{}",
+        found.join("\n")
+    );
+}

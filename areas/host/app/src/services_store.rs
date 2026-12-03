@@ -519,10 +519,10 @@ mod tests {
     #[test]
     fn an_address_reads_without_its_scheme_and_shortens_in_the_middle() {
         assert_eq!(address("http://127.0.0.1:8091/", 30), "127.0.0.1:8091");
-        let long = address("http://landmass.tail1f2f3b.ts.net:18774/", 24);
+        let long = address("http://machine.tail1.ts.net:18774/", 24);
         assert_eq!(long.chars().count(), 24);
         assert!(
-            long.starts_with("landmass.") && long.ends_with(":18774"),
+            long.starts_with("machine.") && long.ends_with(":18774"),
             "{long}"
         );
     }
