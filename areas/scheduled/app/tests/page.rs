@@ -139,8 +139,8 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         shell.read_with(cx, |s, _| s.shown_page()) == Some("scheduled")
     });
     // Both prompts send more often than every two hours: each is a band a
-    // day on the week, not a mark an hour. A node with no timers or runs
-    // to give says no error of them.
+    // day on the week, not a mark an hour. A node with no timers to give
+    // says no error of them.
     let band = leak(format!("band-{prompt}"));
     until(cx, "the CLI's prompt on the week", |cx| {
         cx.debug_bounds(band).is_some() && cx.debug_bounds("band-tsk_existing").is_some()

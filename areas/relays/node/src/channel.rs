@@ -187,7 +187,11 @@ mod tests {
             node: "test".into(),
         };
         let mut channel = Connection::new(relays);
+        // Refused, and Channel::receive drops the refusal without a log:
+        // an arm that took it again would answer Ok.
+        assert!(channel.receive(&[0xaa, 1]).is_err(), "no arm takes it");
         Channel::receive(&mut channel, vec![0xaa, 1]).await;
+        assert!(channel.runs.is_none() && channel.watching.is_none());
         let quiet = std::time::Duration::from_millis(100);
         assert!(
             tokio::time::timeout(quiet, Connection::next(&mut channel))
