@@ -266,7 +266,7 @@ impl RelaysPage {
                         page.comments = None;
                         page.editor = None;
                         page.history = undo::History::default();
-                        page.run = run::RunUi::new(cx);
+                        page.reset_run(cx);
                     }
                     Err(error) => {
                         page.state.error =

@@ -196,7 +196,7 @@ impl RelaysPage {
         let target = Some((node.clone(), slug.clone()));
         if self.state.selected != target || self.run.selected.is_some() || self.run.starting {
             if self.state.selected == target && self.run_unsaved(cx).is_none() {
-                self.run = run::RunUi::new(cx);
+                self.reset_run(cx);
                 cx.notify();
             } else {
                 self.open(node, slug, cx);

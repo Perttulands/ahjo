@@ -600,7 +600,7 @@ impl RelaysPage {
         if self.writing || self.editor.as_ref().is_some_and(|e| e.busy) {
             return;
         }
-        self.run = run::RunUi::new(cx);
+        self.reset_run(cx);
         if self.state.selected.as_ref() != Some(&(node.clone(), slug.clone())) {
             self.canvas = canvas::View::default();
             self.flow_focus = None;

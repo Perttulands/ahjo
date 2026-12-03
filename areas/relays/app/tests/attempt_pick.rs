@@ -5,7 +5,7 @@ use ahjo_core::NodeId;
 use ahjo_node_kit::{Built, Listing, NodeClient, Setup};
 use ahjo_testkit::app::{Served, Started, click, serve, until};
 use ahjo_testkit::{node::Node, sessions};
-use gpui::TestAppContext;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -31,14 +31,12 @@ fn start() -> Served<()> {
         Started::new(node, ())
     })
 }
-#[gpui::test]
-fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
-    let running = start();
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
-    let run_id = rt.block_on(async {
+/// Starts a run of the pick relay and rejects it twice, so its gate asks
+/// which of two attempts to keep.
+fn run_to_pick_gate(rt: &tokio::runtime::Runtime, client: &NodeClient) -> String {
+    rt.block_on(async {
         let started = common::call(
-            &client,
+            client,
             "relay_run",
             json!({"relay":"pick","input":"inp_start","expected_rev":1,"inputs":{"brief":"hello"}}),
         )
@@ -49,7 +47,7 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
         let mut last_seq = 0;
         let mut verdicts = 0;
         loop {
-            let run = common::call(&client, "run_show", json!({"run":id}))
+            let run = common::call(client, "run_show", json!({"run":id}))
                 .await
                 .unwrap();
             assert!(Instant::now() < deadline, "waiting for pick gate: {run}");
@@ -64,7 +62,7 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
                 let seq = gate["requested_seq"].as_u64().unwrap();
                 if seq != last_seq {
                     common::call(
-                        &client,
+                        client,
                         "run_reject",
                         json!({"run":id,"gate":"gate_review","seq":seq,"reason":"try again"}),
                     )
@@ -78,14 +76,20 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
         }
         assert_eq!(verdicts, 2);
         id
-    });
+    })
+}
+/// The app's window on the node, with only the Relays page.
+fn window<'a>(
+    cx: &'a mut TestAppContext,
+    url: String,
+    name: &str,
+) -> (Entity<ahjo_app_shell::Shell>, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
     let settings = std::env::temp_dir()
-        .join(format!("ahjo-attempt-pick-{}", std::process::id()))
+        .join(format!("ahjo-{name}-{}", std::process::id()))
         .join("app.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    let url = running.url.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
         ahjo_app_shell::start(
             &[ahjo_relays_app::build],
@@ -96,14 +100,23 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
         )
     });
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    (shell, cx)
+}
+/// What `ahjo view open relays --run <run>` asks of the page.
+fn reveal(
+    shell: &Entity<ahjo_app_shell::Shell>,
+    node: &str,
+    run: &str,
+    cx: &mut VisualTestContext,
+) {
     shell.update(cx, |shell, cx| {
         Host::new(shell.hub())
             .for_page("test", &[])
             .ask(
                 Ask::Reveal {
                     what: "run".into(),
-                    id: run_id.clone(),
-                    node: Some(NodeId(running.id.clone())),
+                    id: run.to_owned(),
+                    node: Some(NodeId(node.to_owned())),
                     part: None,
                     beside: false,
                 },
@@ -111,6 +124,10 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
             )
             .unwrap();
     });
+}
+/// Presses the gate's Compare on the run shown, and waits for the
+/// attempts' popup with both attempts.
+fn open_attempts(cx: &mut VisualTestContext) {
     // The gate input and frozen relay both arrive asynchronously and can
     // move the compare control. Wait for both before positioning the scroll.
     until(cx, "gate and relay loaded", |cx| {
@@ -154,6 +171,16 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
     until(cx, "both attempts", |cx| {
         cx.debug_bounds("attempt-card-1").is_some() && cx.debug_bounds("attempt-card-2").is_some()
     });
+}
+#[gpui::test]
+fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
+    let running = start();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
+    let run_id = run_to_pick_gate(&rt, &client);
+    let (shell, cx) = window(cx, running.url.clone(), "attempt-pick");
+    reveal(&shell, &running.id, &run_id, cx);
+    open_attempts(cx);
     click(cx, "attempt-pip-1");
     click(cx, "attempt-pick-reason");
     cx.simulate_input("The first reads better");
@@ -199,4 +226,36 @@ fn comparing_and_picking_attempt_records_the_reason(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+/// ahjo-uyc9: the attempts' popup belongs to the run it was opened from.
+/// Showing another run let the run's state go but left its popup on the
+/// stack, empty, taking every press until its close control was pressed.
+#[gpui::test]
+fn showing_another_run_closes_the_attempts_popup(cx: &mut TestAppContext) {
+    let running = start();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
+    let first = run_to_pick_gate(&rt, &client);
+    let second = run_to_pick_gate(&rt, &client);
+    let (shell, cx) = window(cx, running.url.clone(), "attempt-other-run");
+    reveal(&shell, &running.id, &first, cx);
+    open_attempts(cx);
+    let open = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.hub().read(cx).frame.read(cx).stack.iter().count()
+        })
+    };
+    assert_eq!(open(cx), 1, "the attempts' popup is on the stack");
+    reveal(&shell, &running.id, &second, cx);
+    until(cx, "the popup's content gone", |cx| {
+        cx.debug_bounds("attempts-window").is_none()
+    });
+    assert_eq!(open(cx), 0, "nothing is left on the stack to take presses");
+    // The other run is the one shown, and its own attempts open.
+    open_attempts(cx);
+    assert_eq!(open(cx), 1);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(open(cx), 0, "Escape closes the attempts' popup");
+    assert!(cx.debug_bounds("attempts-window").is_none());
 }

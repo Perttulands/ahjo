@@ -167,6 +167,15 @@ impl RelaysPage {
         }
         None
     }
+    /// The run shown is let go: its popups (the start form, Stop's
+    /// confirmation, the attempts) close with it, since each holds the
+    /// press and the keyboard until it does, and what it drew is gone.
+    pub(super) fn reset_run(&mut self, cx: &mut Context<Self>) {
+        self.end_stop(cx);
+        self.end_start(cx);
+        self.end_attempts(cx);
+        self.run = RunUi::new(cx);
+    }
     pub(super) fn reveal_run(&mut self, id: String, part: Option<String>, cx: &mut Context<Self>) {
         self.show_run(id, cx);
         self.run.reveal_step = part;
