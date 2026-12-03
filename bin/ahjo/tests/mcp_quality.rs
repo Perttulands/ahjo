@@ -152,6 +152,28 @@ async fn the_mcp_stays_cheap_to_carry_and_finds_what_agents_ask_for() {
     let address = node.address;
     let mut measured = json!({ "sets": {}, "discovery": {} });
 
+    // A description an agent reads is whole sentences, however its doc
+    // comment wraps.
+    let (_, every) = post(address, "/mcp", request("tools/list", json!({}))).await;
+    let cut: Vec<String> = every["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap(),
+                t["description"].as_str().unwrap(),
+            )
+        })
+        .filter(|(_, d)| !d.trim_end().ends_with(['.', ')', '?', '`', '"']))
+        .map(|(name, d)| format!("{name}: {d}"))
+        .collect();
+    assert!(
+        cut.is_empty(),
+        "descriptions cut mid-sentence:\n{}",
+        cut.join("\n")
+    );
+
     for set in ahjo::TOOL_SETS {
         let path = format!("/mcp/{}", set.name);
         let (_, listed) = post(address, &path, request("tools/list", json!({}))).await;

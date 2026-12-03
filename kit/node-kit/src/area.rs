@@ -178,11 +178,13 @@ impl Command {
             .for_serialize()
             .into_generator()
             .into_root_schema_for::<Output>();
+        // The doc's first paragraph, its wrapped lines joined: a first line
+        // alone cut issue_link's "read as" mid-sentence.
         let description = input["description"]
             .as_str()
-            .and_then(|doc| doc.lines().next())
-            .unwrap_or_default()
-            .to_owned();
+            .and_then(|doc| doc.split("\n\n").next())
+            .map(|paragraph| paragraph.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
         let fields: Vec<String> = input["properties"]
             .as_object()
             .into_iter()
