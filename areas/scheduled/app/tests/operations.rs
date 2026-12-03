@@ -392,10 +392,13 @@ fn nothing_is_read_or_gathered_while_the_window_is_back(cx: &mut TestAppContext)
     let (_shell, cx) = open(cx, &running.url, true);
     inspect_timer(cx);
     shows_next(cx, served(&fakes));
-    let before = calls(&fakes);
+    let (before, answered) = (calls(&fakes), read_answer_count());
     tick(cx);
-    until(cx, "the overdue timer read again", |_| {
-        calls(&fakes) == before + 1
+    // Answered, not only asked: a late answer would count towards the
+    // witness's below while Today's read of the timers is still on its way,
+    // and a node still reading is not read again on coming forward.
+    until(cx, "the overdue timer read again and answered", |_| {
+        calls(&fakes) == before + 1 && read_answer_count() > answered
     });
     shows_next(cx, served(&fakes));
 
