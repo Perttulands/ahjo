@@ -303,6 +303,9 @@ pub struct FileListImages {
 }
 
 /// Show a PNG, JPEG or WebP image from a folder as an image, with its size.
+/// The picture is also in the result's `image` as base64 `data` with its
+/// `mime_type`: a client that shows no image content can see it by opening
+/// that as a data URI.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileReadImage {
