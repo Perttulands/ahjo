@@ -193,6 +193,20 @@ mod tests {
     use crate::form::PromptForm;
 
     #[test]
+    fn a_late_answer_to_an_older_read_leaves_the_newer_one() {
+        // Last week's timers asked, then this week's; this week's answer
+        // comes first, last week's after it.
+        let mut r: Reading<Vec<&str>> = Reading::default();
+        let last_week = r.ask();
+        let this_week = r.ask();
+        assert!(r.latest(this_week));
+        r.done(Ok(vec!["this week"]));
+        assert!(!r.latest(last_week), "the older answer is dropped");
+        assert_eq!(r.value, Some(vec!["this week"]));
+        assert!(!r.reading);
+    }
+
+    #[test]
     fn a_changed_form_is_left_only_when_asked_twice() {
         let mut s = Scheduled::default();
         assert!(s.open(PromptForm::new("n", vec![]), 0));

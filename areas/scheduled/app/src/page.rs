@@ -115,6 +115,8 @@ pub struct ScheduledPage {
     pub(crate) calendar: Calendar,
     /// What the head had no room for, as last drawn.
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
+    /// Counts the moves asked, so only the latest one's answer is shown.
+    moves_asked: u64,
     /// The editor's popup while it is open, and the slot it was opened
     /// from, drawn held on the week.
     pub(crate) editor: Option<PopupId>,
@@ -267,6 +269,7 @@ impl ScheduledPage {
             chosen: None,
             calendar,
             head_fold: Default::default(),
+            moves_asked: 0,
             editor: None,
             held: None,
             inspector: None,
@@ -848,12 +851,17 @@ impl ScheduledPage {
     }
 
     /// Whether a prompt's send at `start` moves by dragging: it is coming,
-    /// and its schedule is a preset that has a time (not Every or Cron).
+    /// will go out (on, not paused, not held), and its schedule is a preset
+    /// that has a time (not Every or Cron).
     pub(crate) fn moves(&self, key: &OperationKey, start: Timestamp) -> bool {
         key.kind == Kind::Prompt
             && start > Timestamp::now()
             && self.state.prompt(&key.node, &key.id).is_some_and(|p| {
-                !p.paused && ScheduleForm::of(&p.schedule).moved(start, start).is_some()
+                // Only a send that will go out moves: a save clears a hold,
+                // so dragging a held send would release it.
+                p.live()
+                    && p.held.is_empty()
+                    && ScheduleForm::of(&p.schedule).moved(start, start).is_some()
             })
     }
 
@@ -892,10 +900,18 @@ impl ScheduledPage {
         };
         let when = describe(&form.schedule.schedule());
         let node = key.node.clone();
+        self.moves_asked += 1;
+        let asked = self.moves_asked;
         self.call(
             &node,
             edit,
             move |page: &mut Self, answer: Result<ScheduledPromptResult, String>, cx| {
+                // A move dropped again before this answer came is the one
+                // to show; the node's list says where the prompt now is.
+                if asked != page.moves_asked {
+                    page.read(&key.node, cx);
+                    return;
+                }
                 match answer {
                     Ok(saved) => {
                         let at = key.node.clone();

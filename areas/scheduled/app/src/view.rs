@@ -370,9 +370,18 @@ impl ScheduledPage {
             .map(|placed| {
                 let o = marked[placed.key];
                 let height = placed.height * hour * 24.;
-                let element = self.occurrence(t, ops, o, height, cx).into_any_element();
-                let moves = self.moves(&o.key, o.start).then(|| calendar::Moving {
-                    key: placed.key,
+                let movable = self.moves(&o.key, o.start);
+                // One that moves shows a hand; the rest the pointer, so a
+                // send that will not move says so before a drag.
+                let element = self
+                    .occurrence(t, ops, o, height, cx)
+                    .when(movable, |d| d.cursor_grab())
+                    .into_any_element();
+                // A dragged send is named by itself, not by its place in
+                // `marked`, which a list read during the drag reorders.
+                let send = (o.key.clone(), o.start);
+                let moves = movable.then(|| calendar::Moving {
+                    key: send.clone(),
                     name: ops.operation(&o.key).map_or_else(
                         || SharedString::from(o.key.id.clone()),
                         |op| SharedString::from(op.name.clone()),
@@ -380,7 +389,7 @@ impl ScheduledPage {
                     minutes: LEAST_MINUTES as u32,
                 });
                 Item {
-                    placed,
+                    placed: placed.with_key(send),
                     element,
                     moves,
                 }
@@ -429,17 +438,13 @@ impl ScheduledPage {
                     .collect()
             })
             .collect();
-        // A drop answers the item's index among those marked: the send it
-        // was, and where it goes.
-        let sends: Vec<(OperationKey, Timestamp)> =
-            marked.iter().map(|o| (o.key.clone(), o.start)).collect();
         let me = cx.entity().downgrade();
         let moved = me.clone();
-        let on_move: calendar::OnMove<usize> = std::rc::Rc::new(move |i, to, _, cx| {
-            if let Some((key, from)) = sends.get(*i).cloned() {
+        let on_move: calendar::OnMove<(OperationKey, Timestamp)> =
+            std::rc::Rc::new(move |(key, from), to, _, cx| {
+                let (key, from) = (key.clone(), *from);
                 let _ = moved.update(cx, |page, cx| page.move_send(key, from, to, cx));
-            }
-        });
+            });
         let on_slot: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, window, cx| {
             let _ = me.update(cx, |page, cx| page.new_at(slot, Spot(bounds), window, cx));
         });

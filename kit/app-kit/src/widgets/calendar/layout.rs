@@ -120,6 +120,23 @@ pub struct Placed<K> {
     pub continued_after: bool,
 }
 
+impl<K> Placed<K> {
+    /// The same placement under another key, for a page that placed by
+    /// index and names its things otherwise.
+    pub fn with_key<J>(self, key: J) -> Placed<J> {
+        Placed {
+            key,
+            day: self.day,
+            top: self.top,
+            height: self.height,
+            column: self.column,
+            columns: self.columns,
+            continued_before: self.continued_before,
+            continued_after: self.continued_after,
+        }
+    }
+}
+
 /// Places each `(key, start, end)` in every day of `days` it touches. A
 /// thing shorter than `least` is placed as if it lasted that long, so an
 /// instant stays visible and does not hide under its neighbour. Things that

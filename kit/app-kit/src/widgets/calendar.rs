@@ -130,7 +130,11 @@ impl Calendar {
         step: u32,
     ) -> Option<(Zoned, Bounds<Pixels>)> {
         let b = self.hours.get()?;
-        if !b.contains(&at) || days.count == 0 {
+        // The hours scroll under the heads: only what shows of them is a
+        // slot, so a drag over the heads lands nowhere and leaves no outline.
+        let shown = self.scroll.bounds();
+        let visible = shown.size.height <= px(0.) || shown.contains(&at);
+        if !b.contains(&at) || !visible || days.count == 0 {
             return None;
         }
         let column = f32::from(b.size.width) / days.count as f32;

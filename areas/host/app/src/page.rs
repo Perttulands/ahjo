@@ -173,7 +173,7 @@ impl HostPage {
             return;
         };
         let nodes = &self.services.nodes;
-        let mut asked = nodes
+        let asked = nodes
             .iter()
             .filter(|(n, _)| node.as_ref().is_none_or(|node| node == *n));
         if let Some((at, service)) = asked
@@ -186,13 +186,19 @@ impl HostPage {
         } else if node
             .as_ref()
             .map_or(!nodes.is_empty(), |n| nodes.contains_key(n))
-            && asked.all(|(_, s)| !s.reading)
+            && asked.clone().all(|(_, s)| !s.reading)
         {
             self.pending_reveal = None;
-            self.host.report(
-                Status::failure(format!("No service of Host's has {id}")),
-                cx,
-            );
+            // Absent only from a list that came back: a node whose list was
+            // refused may well have it.
+            let unread = asked
+                .filter(|(_, s)| s.list.is_none())
+                .find_map(|(_, s)| s.error.clone());
+            let message = match unread {
+                Some(error) => format!("Could not find {id}: the services were not read ({error})"),
+                None => format!("No service of Host's has {id}"),
+            };
+            self.host.report(Status::failure(message), cx);
         }
     }
 
