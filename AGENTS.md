@@ -39,6 +39,11 @@ red main is fixed forward by whoever broke it. Tell the other owners only when
 you change a `contract` or `kit/` interface they use. File a bead only for work
 you will not finish yourself.
 
+When the user corrects the work or states a preference in your session rather
+than on the desk, carry it to the brain page it corrects before the task ends
+(`brain-update`, "When Perttu corrects you in a session"); nothing else will.
+Lessons that would help work outside Ahjo go to the brain too.
+
 For anything on screen, run the app against a node of your own on a private
 display and look at the screenshot. A passing test does not show that a page
 is good.
