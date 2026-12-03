@@ -34,7 +34,7 @@ mod view;
 use ahjo_app_kit::{Mounted, mount};
 use gpui::App;
 
-pub use page::ScheduledPage;
+pub use page::{ScheduledPage, read_answer_count};
 
 /// The page's id in view control and settings, and the node area it needs.
 pub const NAME: &str = "scheduled";

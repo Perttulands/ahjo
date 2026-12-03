@@ -3,19 +3,24 @@
 //! The page shows the user's timer with the command it runs and a prompt
 //! that sends every minute as a band; the system's timers, which cannot be
 //! read, are said and leave the rest shown. A timer that has started is
-//! read again once, only while the window is active, and a node out of
-//! reach shows nothing as current. Linux and macOS only.
+//! read again once, after a short grace and only while the window is
+//! active, and a node out of reach shows nothing as current. Linux and
+//! macOS only.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ahjo_app_kit::link::client::LinkState;
+use ahjo_app_kit::link::socket::Event;
 use ahjo_app_shell::Shell;
 use ahjo_node_kit::Listing;
+use ahjo_scheduled_app::ops::gather_count;
+use ahjo_scheduled_app::read_answer_count;
 use ahjo_testkit::app::{Served, Started, click, serve, until};
 use ahjo_testkit::node::Node;
-use ahjo_testkit::sessions;
+use ahjo_testkit::sessions::{self, FakeSessions};
 use ahjo_testkit::tmux::{stubbed_path, write_script};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -28,13 +33,15 @@ const AREAS: &[Listing] = &[
 
 /// How often the page moves now while it is shown in the active window.
 const TICK: Duration = Duration::from_secs(30);
+/// How long after a timer's next start the page reads it again.
+const GRACE_MS: u64 = 10_000;
 
 /// The user's fake systemd answers from the files beside it; the system's
 /// refuses to list its timers. Each list of the user's timers is counted
-/// in `calls`; each answers `user.list`, or, while `overdue` is there, with
-/// a start two minutes gone that is later on each call (one listed in the
-/// same second as the last is still a new one), and waits while `hold` is
-/// there.
+/// in `calls` and waits while `hold` is there. It answers `user.list`, or,
+/// while `overdue` is there, with a next start two minutes gone that is
+/// later on each call (one listed in the same second as the last is still
+/// a new one), written to `served` in Unix ms.
 const SYSTEMCTL: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 if [ "$1" != --user ]; then echo 'Failed to connect to bus' >&2; exit 1; fi
@@ -46,8 +53,10 @@ list-timers)
   while [ -e "$here/hold" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done
   if [ -e "$here/overdue" ]; then
     now=$(date +%s)
+    next=$((now - 120 + $(wc -l < "$here/calls")))
+    echo "${next}000" > "$here/served"
     printf '[{"next":%s000000,"last":%s000000,"unit":"backup.timer","activates":"backup.service"}]' \
-      $((now - 120 + $(wc -l < "$here/calls"))) $((now - 86400))
+      $next $((now - 86400))
   else cat "$here/user.list"
   fi ;;
 show) cat "$here/user.show" ;;
@@ -83,16 +92,15 @@ fn listed(next: u64, last: u64) -> String {
     .to_string()
 }
 
-/// The user's backup timer: it ran a minute ago and runs again in a
-/// minute, so one of them is in this week whenever the test runs.
+/// The user's backup timer: it ran as the node started, so its run is in
+/// the week the test shows, and runs again in a minute.
 fn fake_systemd(dir: &Path) -> PathBuf {
     let fakes = dir.join("fakes");
     std::fs::create_dir_all(&fakes).unwrap();
-    let now = now_ms();
-    let (last, next) = (now - 60_000, now + 60_000);
+    let ran = now_ms() - 2000;
     let config = std::env::var("HOME").unwrap() + "/.config";
     let write = |name: &str, text: String| std::fs::write(fakes.join(name), text).unwrap();
-    write("user.list", listed(next, last));
+    write("user.list", listed(ran + 62_000, ran));
     write(
         "user.show",
         format!(
@@ -106,12 +114,12 @@ fn fake_systemd(dir: &Path) -> PathBuf {
         "user.journal",
         [
             entry(
-                last,
+                ran,
                 "7d4958e842da4a758f6c1cdc7b36dcc5",
                 json!({"JOB_TYPE": "start"}),
             ),
             entry(
-                last + 2000,
+                ran + 2000,
                 "39f53479d3a045ac8e11786248231fbf",
                 json!({"JOB_TYPE": "start", "JOB_RESULT": "done"}),
             ),
@@ -124,16 +132,24 @@ fn fake_systemd(dir: &Path) -> PathBuf {
     fakes
 }
 
-/// A node with a paused prompt every minute and the user's fake systemd,
-/// whose folder is the value.
-fn start() -> Served<PathBuf> {
+/// What the test reaches on the node: its fake systemd's folder and its
+/// sessions.
+struct Fixture {
+    fakes: PathBuf,
+    sessions: Arc<FakeSessions>,
+}
+
+/// A node with a paused prompt every minute and the user's fake systemd.
+fn start() -> Served<Fixture> {
     serve(move || async move {
         let prompts = ahjo_testkit::fresh_dir("operations-prompts");
-        // Paused, so it sends nowhere; it still shows when it would.
+        // Paused, so it sends nowhere; it still shows when it would. Its
+        // target's session is kept by id, so a full list looks the
+        // sessions up.
         std::fs::write(
             prompts.join("tsk_minutely.json"),
             r#"{"id":"tsk_minutely","name":"Every minute","prompt":"echo hi",
-                "targets":[{"sessionName":"alpha"}],
+                "targets":[{"sessionName":"alpha"}],"sessionIds":{"alpha":"$1"},
                 "schedule":{"type":"interval","everyMinutes":1,"timezone":"UTC"},
                 "enabled":true,"paused":true,"createdAt":"2026-06-27T14:00:00Z",
                 "updatedAt":"2026-06-27T14:00:00Z"}"#,
@@ -145,7 +161,8 @@ fn start() -> Served<PathBuf> {
         // SAFETY: set before the node runs any program; this test process
         // runs this test alone.
         unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
-        Started::new(node, fakes.clone()).then(move || {
+        let sessions = node.fake_sessions();
+        Started::new(node, Fixture { fakes, sessions }).then(move || {
             let _ = std::fs::remove_dir_all(prompts);
         })
     })
@@ -194,13 +211,17 @@ fn calls(fakes: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// Lets what was asked come back: the node answers on threads of its own.
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..10 {
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    cx.run_until_parked();
+/// The next start the overdue fake listed last, Unix ms.
+fn served(fakes: &Path) -> u64 {
+    std::fs::read_to_string(fakes.join("served"))
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// A selector made at run time, as `debug_bounds` takes them.
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
 }
 
 /// Now moves on by one tick of the page's clock.
@@ -217,6 +238,37 @@ fn timer_shown(cx: &mut VisualTestContext) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|s| cx.debug_bounds(s).is_some())
+}
+
+/// The user's timer, once on the week, shown in the inspector.
+fn inspect_timer(cx: &mut VisualTestContext) {
+    until(cx, "the user's timer on the week", |cx| {
+        timer_shown(cx).is_some()
+    });
+    let shown = timer_shown(cx).unwrap();
+    click(cx, shown);
+    until(cx, "the timer's command in the inspector", |cx| {
+        cx.debug_bounds("timer-command-0").is_some()
+    });
+}
+
+/// Waits until the page shows the reading whose next start is `next`
+/// (Unix ms): the answer has landed and been gathered.
+fn shows_next(cx: &mut VisualTestContext, next: u64) {
+    let selector = leak(format!("timer-next-{next}"));
+    until(cx, &format!("the reading with next {next} shown"), |cx| {
+        cx.debug_bounds(selector).is_some()
+    });
+}
+
+/// A read the test asks for itself (Today), and waits for both its
+/// answers: a read the page asked before it has been asked by then.
+fn witness(cx: &mut VisualTestContext) {
+    let answered = read_answer_count();
+    click(cx, "operations-today");
+    until(cx, "Today's reads answered", |_| {
+        read_answer_count() >= answered + 2
+    });
 }
 
 #[gpui::test]
@@ -238,40 +290,38 @@ fn operations_shows_timers_beside_prompts(cx: &mut TestAppContext) {
     );
 
     // The timer's inspector says what its service runs.
-    let shown = timer_shown(cx).unwrap();
-    click(cx, shown);
-    until(cx, "the timer's command in the inspector", |cx| {
-        cx.debug_bounds("timer-command-0").is_some()
-    });
+    inspect_timer(cx);
 }
 
-/// The timer's start two minutes ago was listed as coming; read again, it
-/// has run and the next is an hour on. The page reads it again on its own,
-/// once, and after that gathers its operations as now moves, not as it
-/// paints.
+/// The timer's start 20 s ago was listed as coming; read again, it has run
+/// a second ago and the next is an hour on. The page reads it again on its
+/// own, once, shows the new reading, and after that gathers its operations
+/// as now moves, not as it paints.
 #[gpui::test]
 fn a_timer_that_has_started_is_read_again_once_without_refresh(cx: &mut TestAppContext) {
     let running = start();
-    let fakes = running.value.clone();
+    let fakes = running.fakes.clone();
     let now = now_ms();
-    let list = fakes.join("user.list");
-    std::fs::write(&list, listed(now - 120_000, now - 86_400_000)).unwrap();
+    let passed = now - 2 * GRACE_MS;
+    std::fs::write(fakes.join("user.list"), listed(passed, now - 2000)).unwrap();
     let (_shell, cx) = open(cx, &running.url, true);
-    until(cx, "the user's timer on the week", |cx| {
-        timer_shown(cx).is_some()
-    });
-    settle(cx);
+    inspect_timer(cx);
+    shows_next(cx, passed);
     let read = calls(&fakes);
-    std::fs::write(&list, listed(now + 3_600_000, now - 60_000)).unwrap();
+    let (next, last) = (now + 3_600_000, now - 1000);
+    std::fs::write(fakes.join("user.list"), listed(next, last)).unwrap();
 
     tick(cx);
-    until(cx, "the started timer read again", |_| {
-        calls(&fakes) == read + 1
-    });
-    settle(cx);
+    shows_next(cx, next);
+    assert!(
+        cx.debug_bounds(leak(format!("timer-last-{last}")))
+            .is_some(),
+        "the run a second ago is shown"
+    );
+    assert_eq!(calls(&fakes), read + 1, "read again once");
 
     // Painting gathers nothing; now moving gathers once.
-    let gathered = ahjo_scheduled_app::ops::gathered();
+    let gathered = gather_count();
     for _ in 0..3 {
         cx.update(|window, cx| {
             window.refresh();
@@ -279,40 +329,46 @@ fn a_timer_that_has_started_is_read_again_once_without_refresh(cx: &mut TestAppC
         });
         cx.run_until_parked();
     }
-    assert_eq!(
-        ahjo_scheduled_app::ops::gathered(),
-        gathered,
-        "a paint gathers nothing"
-    );
+    assert_eq!(gather_count(), gathered, "a paint gathers nothing");
     tick(cx);
-    assert_eq!(
-        ahjo_scheduled_app::ops::gathered(),
-        gathered + 1,
-        "now moving gathers once"
-    );
+    assert_eq!(gather_count(), gathered + 1, "now moving gathers once");
 
     for _ in 0..3 {
         tick(cx);
-        settle(cx);
     }
-    assert_eq!(calls(&fakes), read + 1, "its next is coming: no more reads");
+    witness(cx);
+    assert_eq!(
+        calls(&fakes),
+        read + 2,
+        "its next is coming: only Today read"
+    );
 }
 
-/// A start systemd still lists as passed after the page read again for it
-/// is not read for on every tick after.
+/// A start that passed less than the grace ago is not read for yet; one
+/// further gone is read for once, and not again on later ticks while
+/// systemd still lists it as passed.
 #[gpui::test]
-fn a_start_still_listed_as_passed_is_read_for_once(cx: &mut TestAppContext) {
+fn a_passed_start_is_read_for_once_after_the_grace(cx: &mut TestAppContext) {
     let running = start();
-    let fakes = running.value.clone();
-    let now = now_ms();
-    std::fs::write(
-        fakes.join("user.list"),
-        listed(now - 120_000, now - 86_400_000),
-    )
-    .unwrap();
+    let fakes = running.fakes.clone();
     let (_shell, cx) = open(cx, &running.url, true);
-    until(cx, "the timers read", |_| calls(&fakes) >= 1);
-    settle(cx);
+    inspect_timer(cx);
+
+    // A second ago: within the grace, so a tick reads nothing.
+    let inside = now_ms() - 1000;
+    std::fs::write(fakes.join("user.list"), listed(inside, inside - 60_000)).unwrap();
+    click(cx, "operations-today");
+    shows_next(cx, inside);
+    let read = calls(&fakes);
+    tick(cx);
+    witness(cx);
+    assert_eq!(calls(&fakes), read + 1, "within the grace: only Today read");
+
+    // Twice the grace ago, and still listed so after it is read for.
+    let past = now_ms() - 2 * GRACE_MS;
+    std::fs::write(fakes.join("user.list"), listed(past, past - 60_000)).unwrap();
+    click(cx, "operations-today");
+    shows_next(cx, past);
     let read = calls(&fakes);
     tick(cx);
     until(cx, "the passed start read for", |_| {
@@ -320,9 +376,9 @@ fn a_start_still_listed_as_passed_is_read_for_once(cx: &mut TestAppContext) {
     });
     for _ in 0..4 {
         tick(cx);
-        settle(cx);
     }
-    assert_eq!(calls(&fakes), read + 1, "read for once, not on every tick");
+    witness(cx);
+    assert_eq!(calls(&fakes), read + 2, "read for once, then only Today");
 }
 
 /// A timer always overdue is read on every tick while the window is
@@ -331,84 +387,105 @@ fn a_start_still_listed_as_passed_is_read_for_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_read_or_gathered_while_the_window_is_back(cx: &mut TestAppContext) {
     let running = start();
-    let fakes = running.value.clone();
+    let fakes = running.fakes.clone();
     std::fs::write(fakes.join("overdue"), "").unwrap();
     let (_shell, cx) = open(cx, &running.url, true);
-    until(cx, "the timers read", |_| calls(&fakes) >= 1);
-    settle(cx);
+    inspect_timer(cx);
+    shows_next(cx, served(&fakes));
     let before = calls(&fakes);
     tick(cx);
     until(cx, "the overdue timer read again", |_| {
         calls(&fakes) == before + 1
     });
-    settle(cx);
+    shows_next(cx, served(&fakes));
 
     cx.deactivate_window();
     assert!(!cx.update(|window, _| window.is_window_active()));
-    let (read, gathered) = (calls(&fakes), ahjo_scheduled_app::ops::gathered());
+    let (read, gathered) = (calls(&fakes), gather_count());
     for _ in 0..4 {
         tick(cx);
-        settle(cx);
     }
-    assert_eq!(calls(&fakes), read, "no read while the window is back");
+    assert_eq!(gather_count(), gathered, "no tick while the window is back");
+    witness(cx);
     assert_eq!(
-        ahjo_scheduled_app::ops::gathered(),
-        gathered,
-        "no tick while the window is back"
+        calls(&fakes),
+        read + 1,
+        "no read while the window is back: only Today's"
     );
 
     cx.update(|window, _| window.activate_window());
     until(cx, "coming forward reads the overdue timer", |_| {
-        calls(&fakes) == read + 1
+        calls(&fakes) == read + 2
     });
 }
 
-/// The node goes out of reach while a read of its prompts and one of its
-/// timers are on their way: its prompts and timers leave the week, and
-/// the answers that come after do not put them back.
+/// The link to the node leaves Open while a read of its prompts and one of
+/// its timers are on their way (the node keeps answering requests): its
+/// prompts and timers leave the page at once, and the answers that land
+/// after do not put them back.
 #[gpui::test]
 fn a_node_out_of_reach_shows_neither_its_prompts_nor_its_timers(cx: &mut TestAppContext) {
     let running = start();
-    let fakes = running.value.clone();
+    let fakes = running.fakes.clone();
     let (shell, cx) = open(cx, &running.url, true);
-    until(cx, "the band and the timer", |cx| {
-        cx.debug_bounds("band-tsk_minutely").is_some() && timer_shown(cx).is_some()
+    until(cx, "the band", |cx| {
+        cx.debug_bounds("band-tsk_minutely").is_some()
     });
-    settle(cx);
     // The timer in the inspector, which stays open beside the week.
-    let shown = timer_shown(cx).unwrap();
-    click(cx, shown);
-    until(cx, "the timer's command in the inspector", |cx| {
-        cx.debug_bounds("timer-command-0").is_some()
-    });
+    inspect_timer(cx);
+    assert!(cx.debug_bounds("operations-count-Prompts-1").is_some());
+    assert!(cx.debug_bounds("operations-count-Timers-1").is_some());
 
-    // Today reads both again; the timers' read waits in systemctl.
+    // Today reads both again: the timers' read waits in systemctl, the
+    // prompts' as the node looks their sessions up.
     let read = calls(&fakes);
     std::fs::write(fakes.join("hold"), "").unwrap();
+    running.sessions.hold();
     click(cx, "operations-today");
-    until(cx, "the timers' read on its way", |_| {
-        calls(&fakes) == read + 1
+    until(cx, "both reads on their way", |_| {
+        calls(&fakes) == read + 1 && running.sessions.waiting() == 1
     });
-    let stopping = std::thread::spawn(move || drop(running));
-    until(cx, "the link to leave Open", |cx| {
-        shell.read_with(cx, |s, cx| {
-            s.hub().read(cx).fleet.here().state != LinkState::Open
+
+    // The link closes, as when its socket drops.
+    let answered = read_answer_count();
+    shell.update(cx, |s, cx| {
+        s.hub().update(cx, |hub, cx| {
+            let link = hub.fleet.here().link_id();
+            hub.handle(Event::Closed(link, "the test cut it".into()), cx)
         })
     });
-    // The node, stopping, may already have removed its folder.
-    let _ = std::fs::remove_file(fakes.join("hold"));
-    stopping.join().unwrap();
-    settle(cx);
+    cx.run_until_parked();
+    assert_ne!(
+        shell.read_with(cx, |s, cx| s.hub().read(cx).fleet.here().state),
+        LinkState::Open
+    );
+    until(cx, "the node's operations gone", |cx| {
+        cx.debug_bounds("operations-count-Prompts-0").is_some()
+            && cx.debug_bounds("operations-count-Timers-0").is_some()
+    });
+
+    // Both answers land after it.
+    std::fs::remove_file(fakes.join("hold")).unwrap();
+    running.sessions.release();
+    until(cx, "both late answers", |_| {
+        read_answer_count() >= answered + 2
+    });
+    cx.run_until_parked();
 
     assert!(
-        cx.debug_bounds("band-tsk_minutely").is_none(),
-        "the prompt left"
+        cx.debug_bounds("operations-count-Prompts-0").is_some(),
+        "the late prompts' answer is dropped"
     );
-    assert!(timer_shown(cx).is_none(), "the timer left");
+    assert!(
+        cx.debug_bounds("operations-count-Timers-0").is_some(),
+        "the late timers' answer is dropped"
+    );
     assert!(
         cx.debug_bounds("timer-command-0").is_none(),
         "the inspector no longer shows the timer as current"
     );
+    assert!(cx.debug_bounds("band-tsk_minutely").is_none());
+    assert!(timer_shown(cx).is_none());
     assert!(
         cx.debug_bounds("operations-problem").is_none(),
         "no answer that came late is shown"

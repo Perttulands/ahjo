@@ -354,6 +354,10 @@ impl ScheduledPage {
         let when = |ms: Option<u64>| {
             form::when(ms.and_then(|ms| Timestamp::from_millisecond(ms as i64).ok()))
         };
+        // As systemd gave them, Unix ms, for a test to tell one reading
+        // from another.
+        let word = |ms: Option<u64>| ms.map_or("none".to_string(), |ms| ms.to_string());
+        let (next, last) = (word(timer.next), word(timer.last));
         let manager = match timer.scope {
             HostTimerScope::User => "The user's systemd",
             HostTimerScope::System => "The system's systemd",
@@ -386,25 +390,33 @@ impl ScheduledPage {
             .child(pane::line(t, "Starts", service))
             .child(pane::line(t, "Run by", div().child(manager)))
             .child(pane::line(t, "Triggers", triggers))
-            .child(pane::line(t, "Next", div().child(when(timer.next))))
+            .child(pane::line(
+                t,
+                "Next",
+                div()
+                    .debug_selector(move || format!("timer-next-{next}"))
+                    .child(when(timer.next)),
+            ))
             .child(pane::line(
                 t,
                 "Last",
-                div().child(
-                    match timer
-                        .last
-                        .and_then(|ms| Timestamp::from_millisecond(ms as i64).ok())
-                    {
-                        Some(last) => {
-                            format!(
-                                "{} ({})",
-                                form::when(Some(last)),
-                                form::ago(last, Timestamp::now())
-                            )
-                        }
-                        None => "Not since the machine started".into(),
-                    },
-                ),
+                div()
+                    .debug_selector(move || format!("timer-last-{last}"))
+                    .child(
+                        match timer
+                            .last
+                            .and_then(|ms| Timestamp::from_millisecond(ms as i64).ok())
+                        {
+                            Some(last) => {
+                                format!(
+                                    "{} ({})",
+                                    form::when(Some(last)),
+                                    form::ago(last, Timestamp::now())
+                                )
+                            }
+                            None => "Not since the machine started".into(),
+                        },
+                    ),
             ));
         let mut times: Vec<AnyElement> = ops
             .occurrences

@@ -7,6 +7,7 @@
 //! runs seats needs the real thing.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ahjo_node_kit::{Area, BoxFuture, Built, Listing, Setup};
@@ -49,6 +50,10 @@ pub struct FakeSessions {
     state: Mutex<State>,
     changed: watch::Sender<u64>,
     renames: broadcast::Sender<(String, String)>,
+    /// Listings wait while this holds ([`FakeSessions::hold`]).
+    held: watch::Sender<bool>,
+    /// How many listings wait now.
+    waiting: AtomicUsize,
 }
 
 impl FakeSessions {
@@ -57,7 +62,26 @@ impl FakeSessions {
             state: Mutex::new(State::default()),
             changed: watch::channel(0).0,
             renames: broadcast::channel(16).0,
+            held: watch::channel(false).0,
+            waiting: AtomicUsize::new(0),
         }
+    }
+
+    /// Holds every listing of the sessions until [`FakeSessions::release`]:
+    /// whatever lists them to answer (a full list of scheduled prompts
+    /// checking its targets) stays on its way, as on a slow node.
+    pub fn hold(&self) {
+        self.held.send_replace(true);
+    }
+
+    /// Lets the held listings answer, with the sessions as they are then.
+    pub fn release(&self) {
+        self.held.send_replace(false);
+    }
+
+    /// How many listings wait for [`FakeSessions::release`] now.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
     }
 
     /// Adds a session on the node's own server; answers with its id.
@@ -155,8 +179,15 @@ impl Sessions for FakeSessions {
     }
 
     fn listed(&self) -> Reply<'_, Vec<SessionInfo>> {
-        let list = self.list();
-        Box::pin(async move { Ok(list) })
+        Box::pin(async move {
+            let mut held = self.held.subscribe();
+            if *held.borrow_and_update() {
+                self.waiting.fetch_add(1, Ordering::SeqCst);
+                let _ = held.wait_for(|held| !*held).await;
+                self.waiting.fetch_sub(1, Ordering::SeqCst);
+            }
+            Ok(self.list())
+        })
     }
 
     fn users(&self) -> Vec<String> {

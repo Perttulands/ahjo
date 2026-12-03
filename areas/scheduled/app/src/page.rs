@@ -46,6 +46,17 @@ pub const GRACE: Duration = Duration::from_secs(10);
 /// A press on the week means a slot of this many minutes.
 pub(crate) const STEP: u32 = 30;
 
+thread_local! {
+    static ANSWERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many answers to its reads of prompts and timers the page has had on
+/// this thread, taken or dropped as late: a test waits on it to know an
+/// answer has come.
+pub fn read_answer_count() -> u64 {
+    ANSWERS.with(|a| a.get())
+}
+
 /// The page's text fields.
 pub(crate) struct Fields {
     pub prompt: Entity<TextField>,
@@ -480,6 +491,7 @@ impl ScheduledPage {
                 until: Some(window.1),
             },
             move |page, answer, cx| {
+                ANSWERS.with(|a| a.set(a.get() + 1));
                 // Only the last read's answer is taken: one for a week no
                 // longer shown, or overtaken by a newer read, is dropped.
                 // So is one asked before the node went out of reach.
@@ -534,6 +546,7 @@ impl ScheduledPage {
             node,
             ScheduledList { full: Some(true) },
             move |page, answer, cx| {
+                ANSWERS.with(|a| a.set(a.get() + 1));
                 // One asked before the node went out of reach is dropped.
                 let Some(n) = page.state.nodes.get_mut(&at).filter(|n| n.latest(stamp)) else {
                     return;

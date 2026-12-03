@@ -219,6 +219,9 @@ impl ScheduledPage {
                             .child(kind_mark(t, kind, if on { t.text2 } else { t.dim }, on))
                             .child(
                                 div()
+                                    .debug_selector(move || {
+                                        format!("operations-count-{}-{n}", kind.plural())
+                                    })
                                     .text_color(if on { t.text } else { t.dim })
                                     .when(!on, |d| d.line_through())
                                     .child(format!("{} {n}", kind.plural())),

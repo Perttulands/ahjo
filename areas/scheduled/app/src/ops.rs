@@ -163,7 +163,7 @@ thread_local! {
 
 /// How many times [`Ops::gather`] has run on this thread: the page gathers
 /// when what it read or now changes, never as it paints, and a test counts.
-pub fn gathered() -> u64 {
+pub fn gather_count() -> u64 {
     GATHERED.with(|g| g.get())
 }
 
