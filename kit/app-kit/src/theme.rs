@@ -256,7 +256,7 @@ pub const FONT_FILES: [&[u8]; 16] = [
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
     /// Huginn's night flight: a cold moonlit sky over the fjords, aurora
-    /// in it; a clean grotesk over the mono.
+    /// in it; the mono throughout.
     #[default]
     Night,
     /// Muninn's saga: what is remembered, carved and engraved; hearth gold
@@ -667,16 +667,18 @@ impl Default for Theme {
     }
 }
 
-/// Night flight's type, which the well-known themes share.
+/// Night flight's type, which the well-known themes share: the mono for
+/// everything, a step smaller for prose, labels in its own even cells (a
+/// mono face needs no tracking).
 fn default_type() -> Type {
     Type {
-        display: "Space Grotesk",
+        display: FAMILY,
         display_weight: FontWeight::BOLD,
-        reading: "Inter",
+        reading: FAMILY,
         group: 11.,
-        read: 15.,
+        read: 14.,
         labels_upper: true,
-        tracking: 1.5,
+        tracking: 0.,
     }
 }
 
