@@ -646,10 +646,15 @@ fn get(listen: &str, path: &str) -> (u16, Vec<u8>) {
     (status, all[end + 4..].to_vec())
 }
 
-/// Three Windows apps as cargo leaves them, each carrying `version`.
+/// The Windows apps and ahjo.exe as cargo leaves them, each carrying `version`.
 fn windows_build(dir: &Path, version: &str) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
-    for name in ["ahjo-swarm.exe", "ahjo-brain.exe", "ahjo-desk.exe"] {
+    for name in [
+        "ahjo-swarm.exe",
+        "ahjo-brain.exe",
+        "ahjo-desk.exe",
+        "ahjo.exe",
+    ] {
         let bytes = format!("MZ {name} ... {version} ...");
         std::fs::write(dir.join(name), bytes).unwrap();
     }
@@ -712,7 +717,7 @@ async fn an_upgrade_puts_the_windows_apps_beside_the_node_which_hands_them_out()
     let manifest: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(manifest["version"], version);
     let files = manifest["files"].as_array().unwrap();
-    assert_eq!(files.len(), 3, "{manifest}");
+    assert_eq!(files.len(), 4, "{manifest}");
     for file in files {
         let name = file["name"].as_str().unwrap();
         let (status, bytes) = get(&listen, &format!("/apps/windows/{name}"));

@@ -144,7 +144,7 @@ C=$(git rev-parse HEAD)
 heavy run --memory 8 -- env PKG_CONFIG=/usr/bin/pkg-config cargo build --release -p ahjo -p ahjo-app-swarm
 git -C /mnt/c/Users/pertt/ahjo-build fetch origin
 git -C /mnt/c/Users/pertt/ahjo-build merge --ff-only $C
-(cd /mnt/c/Users/pertt/ahjo-build && heavy run --memory 8 -- /mnt/c/Users/pertt/.cargo/bin/cargo.exe build --release -p ahjo-app-swarm -p ahjo-app-brain -p ahjo-app-desk)
+(cd /mnt/c/Users/pertt/ahjo-build && heavy run --memory 8 -- /mnt/c/Users/pertt/.cargo/bin/cargo.exe build --release -p ahjo-app-swarm -p ahjo-app-brain -p ahjo-app-desk -p ahjo)
 target/release/ahjo upgrade --app target/release/ahjo-swarm --windows-apps /mnt/c/Users/pertt/ahjo-build/target/release
 ahjo version
 EOF
@@ -161,7 +161,8 @@ new node hands them out. Run from the installed build (`ahjo upgrade
 nothing, for when the Windows build came later.
 
 The laptop installs once, in PowerShell, and then updates itself from each
-window's Update, which shows when the node runs another build:
+window's Update, which shows when the node runs another build. The install
+gives it `ahjo` on its `PATH` too, talking to this node:
 
 ```powershell
 irm http://landmass.tail1f2f3b.ts.net:7300/install.ps1 | iex

@@ -60,4 +60,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p ahjo-holder --all-targets -- -D warnings
+      # ahjo.exe goes to other machines with the apps: the binary builds
+      # here. Its tests drive tmux and run on Linux.
+      - run: cargo clippy -p ahjo -- -D warnings
       - run: cargo test -p ahjo-holder

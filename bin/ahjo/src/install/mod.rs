@@ -67,8 +67,8 @@ build, it puts them beside that build and restarts nothing.
   --from      file: the ahjo to put in (default: the one running this)
   --app       file: an ahjo-swarm to put beside it
   --windows-apps
-              dir: holding ahjo-swarm.exe, ahjo-brain.exe and ahjo-desk.exe
-              built from this build's commit
+              dir: holding ahjo-swarm.exe, ahjo-brain.exe, ahjo-desk.exe and
+              ahjo.exe built from this build's commit
   --unit      name: the unit is <name>.service (default ahjo)
   --unit-dir  dir: where units live (default ~/.config/systemd/user)
   --timeout   seconds to wait for the node to answer (default 30)

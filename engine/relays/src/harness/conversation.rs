@@ -76,7 +76,7 @@ fn codex_user_thread(path: &Path) -> bool {
 }
 #[cfg(not(target_os = "linux"))]
 pub fn codex_threads(_root: &Path, _pid: u32) -> Result<BTreeSet<PathBuf>, crate::Error> {
-    (|| -> io::Result<BTreeSet<PathBuf>> { Ok(BTreeSet::new()) })().map_err(crate::error::io)
+    Ok(BTreeSet::new())
 }
 pub(super) fn replaced(
     h: Harness,

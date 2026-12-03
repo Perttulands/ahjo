@@ -35,22 +35,30 @@ use crate::run_worker::{append_live, event};
 use crate::{Coordinator, RunEvent, StepExecution, StepResult};
 use ahjo_relay_model::{CommandStop, Relay, RunInput, Step};
 use serde_json::{Map, Value, json};
-use std::io::{self, Read};
+use std::io;
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(unix)]
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// How much of stdout a command step's output keeps: its first and last
 /// halves.
+#[cfg(unix)]
 pub(crate) const STDOUT_KEPT: usize = 16 << 10;
 /// How much of stderr it keeps, the same way.
+#[cfg(unix)]
 pub(crate) const STDERR_KEPT: usize = 8 << 10;
 /// The prefix of the output's last line.
 const EXIT_LINE: &str = "exit code: ";
 /// How long a stopped command has between TERM and KILL.
+#[cfg(unix)]
 const GRACE: Duration = Duration::from_secs(2);
 /// How long a command that exited may leave its output open: longer, and
 /// what it left running in its group is killed.
+#[cfg(unix)]
 const PIPE_GRACE: Duration = Duration::from_secs(1);
+#[cfg(unix)]
 const POLL: Duration = Duration::from_millis(20);
 
 /// The exit code `command_ended` recorded for the command step attempt a
@@ -74,6 +82,7 @@ pub(crate) fn recorded_exit_code(events: &[RunEvent], input: &crate::RoutedInput
 /// One output stream: its first and last bytes and how many it had.
 #[derive(Default)]
 struct Kept {
+    #[cfg(unix)]
     keep: usize,
     head: Vec<u8>,
     tail: std::collections::VecDeque<u8>,
@@ -81,6 +90,7 @@ struct Kept {
 }
 
 impl Kept {
+    #[cfg(unix)]
     fn new(keep: usize) -> Self {
         Self {
             keep,
@@ -88,6 +98,7 @@ impl Kept {
         }
     }
 
+    #[cfg(unix)]
     fn push(&mut self, mut bytes: &[u8]) {
         self.total += bytes.len() as u64;
         let half = self.keep / 2;
@@ -292,6 +303,7 @@ pub(crate) fn run(
 }
 
 /// Reads one stream into `kept` until it closes, then says so.
+#[cfg(unix)]
 fn drain(mut from: impl Read + Send + 'static, kept: Arc<Mutex<Kept>>) -> mpsc::Receiver<()> {
     let (done, closed) = mpsc::channel();
     std::thread::spawn(move || {
@@ -340,6 +352,7 @@ impl Drop for Group {
 /// Waits until `until` for the streams that have not yet said they closed,
 /// and says whether all have. A stream that said so, or whose reader is
 /// gone, is closed; only running out of time leaves one open.
+#[cfg(unix)]
 fn wait_closed(closed: &[mpsc::Receiver<()>], reported: &mut [bool], until: Instant) -> bool {
     for (closed, reported) in closed.iter().zip(reported.iter_mut()) {
         if *reported {

@@ -28,6 +28,8 @@ usage:
 
 ahjo <command> --help says more. A <required> argument may also be given as --name value;
 after -- every word is a value, as is the word after a flag that takes one (--text=--json too).
+Without --node a command goes to this machine's node, or, where ahjo was installed from a node
+(install.json beside it, as on Windows), to that node.
 With --json the answer is JSON on stdout, and an error is {\"error\":{\"code\",\"message\"}} on stderr.
 Exit codes: 0 done, 1 the command failed, 2 the command line was wrong, 3 no node answers.";
 
@@ -131,10 +133,16 @@ async fn main() {
 /// when no node answers, 2 when the command line was wrong, else 1.
 fn failed(error: &anyhow::Error, json: bool) -> i32 {
     let (shaped, exit) = if let Some(unreachable) = error.downcast_ref::<Unreachable>() {
-        let message = format!(
-            "{unreachable}. Start it with ahjo serve, or with systemctl --user start ahjo \
-             where ahjo install put it; --node names another node"
-        );
+        let message = match ahjo_node_kit::address::installed() {
+            Some(node) if node == unreachable.authority => format!(
+                "{unreachable}. This ahjo was installed from that node: is it running, and does \
+                 this machine reach it (Tailscale)? --node names another node"
+            ),
+            _ => format!(
+                "{unreachable}. Start it with ahjo serve, or with systemctl --user start ahjo \
+                 where ahjo install put it; --node names another node"
+            ),
+        };
         (Error::new("no_node", message), 3)
     } else if let Some(wrong) = error.downcast_ref::<cli::Usage>() {
         (Error::new("bad_arguments", wrong.to_string()), 2)
@@ -170,6 +178,15 @@ async fn run(command: &str, args: &[String]) -> Result<i32> {
     match command {
         "" | "-h" | "--help" | "help" => help(args).await,
         "serve" => serve(args).await.map(|()| 0),
+        "install" | "upgrade" | "uninstall" if cfg!(windows) => Err(Error::new(
+            "not_here",
+            format!(
+                "ahjo {command} puts a node in place as a systemd unit, which Windows has not. \
+                 Ahjo on Windows comes from a node: Update in any Ahjo app brings every program, \
+                 this one too, to the node's build, and the line that installed it repairs it"
+            ),
+        )
+        .into()),
         "install" | "upgrade" | "uninstall" => Ok(install::run(command, args).await),
         "--version" | "-V" => {
             println!("ahjo {}", ahjo_node_kit::VERSION);

@@ -14,13 +14,41 @@ use crate::identity::{Environment, Identity, Ports};
 
 const FILE: &str = "listen";
 
-/// The local node's address: the one it recorded, or else its environment's
-/// default port on loopback.
+/// The node a command line without `--node` talks to: the node this copy of
+/// `ahjo` was installed from, else the one this machine records, else its
+/// environment's default port on loopback.
 pub fn local() -> String {
-    Identity::config_dir()
-        .ok()
-        .and_then(|dir| recorded(&dir))
+    installed()
+        .or_else(|| Identity::config_dir().ok().and_then(|dir| recorded(&dir)))
         .unwrap_or_else(|| format!("127.0.0.1:{}", Ports::default().of(Environment::detect())))
+}
+
+/// The node an install beside this binary names (`host:port`), as
+/// `install.ps1` writes it for the apps and `ahjo.exe` on another machine
+/// (`app-kit`'s `update` reads the same file). A machine that only reaches
+/// a node has no node of its own to fall back on.
+pub fn installed() -> Option<String> {
+    from_install(std::env::current_exe().ok()?.parent()?)
+}
+
+/// The file an install keeps beside its programs.
+pub const INSTALL: &str = "install.json";
+
+fn from_install(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(INSTALL)).ok()?;
+    let written: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    authority(written["from"].as_str()?)
+}
+
+/// `host:port` of an `http://` URL; port 80 when it names none.
+fn authority(url: &str) -> Option<String> {
+    let uri: axum::http::Uri = url.parse().ok()?;
+    if uri.scheme_str() != Some("http") {
+        return None;
+    }
+    let host = uri.host()?;
+    Some(format!("{host}:{}", uri.port_u16().unwrap_or(80)))
 }
 
 fn recorded(config_dir: &Path) -> Option<String> {
@@ -60,6 +88,32 @@ impl Drop for Recorded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_names_the_node_it_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(from_install(dir.path()), None);
+        let install = |text: &str| {
+            std::fs::write(dir.path().join(INSTALL), text).unwrap();
+            from_install(dir.path())
+        };
+        assert_eq!(
+            install(r#"{"from":"http://rig.tail1.ts.net:7300"}"#).as_deref(),
+            Some("rig.tail1.ts.net:7300")
+        );
+        // As install.ps1 writes the address the request used, and with the
+        // byte-order mark an editor may leave.
+        assert_eq!(
+            install("\u{feff}{\"from\":\"http://127.0.0.1:7310/\"}").as_deref(),
+            Some("127.0.0.1:7310")
+        );
+        assert_eq!(
+            install(r#"{"from":"http://rig"}"#).as_deref(),
+            Some("rig:80")
+        );
+        assert_eq!(install(r#"{"from":"https://rig:7300"}"#), None);
+        assert_eq!(install("not json"), None);
+    }
 
     #[test]
     fn a_recorded_address_lasts_while_its_node_runs_and_not_over_a_later_one() {

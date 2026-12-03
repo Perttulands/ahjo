@@ -4,14 +4,15 @@
 #   irm {{NODE}}/install.ps1 | iex
 #
 # It puts Ahjo Swarm, Ahjo Brain and Ahjo Desk in %LOCALAPPDATA%\Ahjo, adds
-# them to the Start menu, points them at that node and opens Ahjo Swarm. No
-# administrator rights. Run it again to repair; the apps update themselves
-# from the node (Update, at the top of each window).
+# them to the Start menu, points them at that node and opens Ahjo Swarm.
+# Beside them goes ahjo.exe, the command line, on your PATH and talking to
+# the same node. No administrator rights. Run it again to repair; everything
+# updates itself from the node (Update, at the top of each window).
 #
 # For a trial run elsewhere, AHJO_INSTALL_DIR (the apps), AHJO_CONFIG_DIR
 # (their settings, %APPDATA%\Ahjo)
 # and AHJO_START_MENU (the shortcuts) move what it writes, and then it
-# opens nothing.
+# opens nothing and leaves the user's PATH alone.
 #
 # This file is ASCII on purpose: Windows PowerShell reads a script without a
 # byte-order mark in the ANSI code page.
@@ -136,7 +137,32 @@ foreach ($l in $links) {
   $link.Save()
 }
 
+# ahjo on the user's PATH, for every terminal opened from now on and for
+# this one. The Path value is read and written as it is stored, unexpanded:
+# [Environment]::SetEnvironmentVariable would store it expanded and break
+# entries such as %USERPROFILE%\bin. Setting and clearing a variable through
+# it then tells Windows the environment changed, so new terminals see it.
+$onPath = $false
+$cli = Join-Path $dir 'ahjo.exe'
+if ((Test-Path -LiteralPath $cli) -and -not $trial) {
+  $key = (Get-Item 'HKCU:\').OpenSubKey('Environment', $true)
+  $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+  $entries = @($path -split ';' | Where-Object { $_ })
+  if ($entries -notcontains $dir) {
+    $kind = if ($entries.Count) { $key.GetValueKind('Path') } else { 'ExpandString' }
+    $key.SetValue('Path', (($entries + $dir) -join ';'), $kind)
+    [Environment]::SetEnvironmentVariable('AHJO_PATH_CHANGED', '1', 'User')
+    [Environment]::SetEnvironmentVariable('AHJO_PATH_CHANGED', $null, 'User')
+  }
+  $key.Close()
+  if (@($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
+  $onPath = $true
+}
+
 Write-Host "Installed in $dir. Ahjo Swarm, Ahjo Brain and Ahjo Desk are in the Start menu."
+if ($onPath) { Write-Host "ahjo, the command line, is on your PATH; try: ahjo help" }
+# Whether this machine reaches the node, as ahjo does.
+if (Test-Path -LiteralPath $cli) { & $cli version }
 Write-Host "Each offers Update when $node runs a newer build."
 if (-not $trial) { Start-Process -FilePath (Join-Path $dir 'ahjo-swarm.exe') -WorkingDirectory $dir }
 }

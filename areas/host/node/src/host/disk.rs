@@ -26,6 +26,7 @@ pub fn mounts() -> Vec<Mount> {
 
 /// WSL's Windows drives in `/proc/mounts`: `9p` (or the older `drvfs`)
 /// with `aname=drvfs`, mounted read-write at `/mnt/<letter>`.
+#[cfg(not(windows))]
 pub fn drives(mounts: &str) -> Vec<Mount> {
     mounts
         .lines()
@@ -100,6 +101,7 @@ pub fn usage(_path: &str) -> Option<Usage> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
     #[test]
     fn wsl_reports_its_writable_windows_drives() {
         let mounts = "/dev/sdd / ext4 rw,relatime 0 0\n\

@@ -11,8 +11,14 @@ use sha2::{Digest, Sha256};
 
 use super::io;
 
-/// What a Windows install holds, as `cargo build` names the files.
-pub const WINDOWS: &[&str] = &["ahjo-swarm.exe", "ahjo-brain.exe", "ahjo-desk.exe"];
+/// What a Windows install holds, as `cargo build` names the files: the
+/// three apps and `ahjo` itself, the command line over the node.
+pub const WINDOWS: &[&str] = &[
+    "ahjo-swarm.exe",
+    "ahjo-brain.exe",
+    "ahjo-desk.exe",
+    "ahjo.exe",
+];
 
 const PLATFORM: &str = "windows";
 
@@ -28,7 +34,7 @@ pub fn put(from: &Path, apps: &Path, version: &str) -> Result<PathBuf, Error> {
             Error::new(
                 "apps_missing",
                 format!(
-                    "{}: {e}; --windows-apps names the folder cargo built the three Windows apps in",
+                    "{}: {e}; --windows-apps names the folder cargo built the Windows apps and ahjo.exe in",
                     path.display()
                 ),
             )

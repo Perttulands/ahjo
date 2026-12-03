@@ -1,6 +1,6 @@
 //! The apps this node hands out, so another machine on the tailnet installs
 //! and updates them from here (ARCHITECTURE.md, Install and upgrade): the
-//! builds of Ahjo Swarm, Ahjo Brain and Ahjo Desk made from this node's own
+//! builds of Ahjo Swarm, Ahjo Brain, Ahjo Desk and `ahjo` made from this node's own
 //! commit, kept in `<apps>/<platform>/<version>/` beside the manifest
 //! `ahjo upgrade` wrote, and the install script.
 //!

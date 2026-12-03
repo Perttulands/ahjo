@@ -886,8 +886,9 @@ signals only the node, and a tmux server the node started keeps running.
   (`listen`). So `ahjo` commands on the same machine reach the node without
   `--node`.
 - **Apps for other machines.** A node serves the Windows builds of Swarm, Brain
-  and Desk made from its own commit. Another machine on the tailnet installs
-  the apps from that node, and so stays in step with it. Nothing is published.
+  and Desk made from its own commit, and of `ahjo` itself. Another machine on
+  the tailnet installs them from that node, and so stays in step with it. It
+  only reaches the node and runs none of its own. Nothing is published.
   - `ahjo upgrade --windows-apps <dir>` checks that each app carries the new
     build's version. It puts the apps in `<root>/apps/windows/<version>/` with
     a manifest of sizes and SHA-256s. It removes every other version.
@@ -896,7 +897,12 @@ signals only the node, and a tmux server the node started keeps running.
     node by the address the request used, and at `[node] desk`.
   - `irm <node>/install.ps1 | iex` puts the apps in `%LOCALAPPDATA%\Ahjo`, with
     an `install.json` that names the node. It sets Swarm's node and Desk's
-    first desk, and adds Start-menu entries. It needs no administrator rights.
+    first desk, and adds Start-menu entries. It puts that folder on the
+    user's `PATH`, so `ahjo` runs in any terminal, and ends with `ahjo
+    version` to show the node answers. It needs no administrator rights.
+  - `ahjo` with an `install.json` beside it talks to that node when no
+    `--node` names one. On Windows `ahjo install`, `upgrade` and `uninstall`
+    refuse with `not_here`: the apps' Update brings `ahjo.exe` too.
   - An app with `install.json` beside it asks the node for its build at these
     times: at start, when its window comes forward, and, for Swarm only, when
     its link opens or is refused. When the node's build differs from the app's
