@@ -158,7 +158,7 @@ before it is sent.
   show the ravens' art. Ahjo also has the light and dark themes people know
   from their editors. Every page must read well in every theme.
 - **Colour has fixed meanings, and everything else has character.** Five
-  meanings each keep one colour in every theme and every world:
+  meanings each keep one colour in every theme:
   - action and focus;
   - done;
   - failed;
@@ -166,7 +166,9 @@ before it is sent.
   - running.
 
   Never use one of these colours for anything else, or another colour for one
-  of these meanings. Everything else is free: surfaces, paint, texture, light,
+  of these meanings. A world keeps the last four and gives action and focus
+  its own light (the low sun, the ember, gold leaf), so the buttons belong to
+  the painting (AH58). Everything else is free: surfaces, paint, texture, light,
   type, motion and sound are there to make a place feel like itself and make
   the user glad to be in it.
 - **Each project is a world.** When the user works on a project, they should
@@ -233,7 +235,12 @@ before it is sent.
   whose it is, and choosing an ask puts the whole Desk in its world at once:
   the whole window, its rail, list, answer, menus and fields, breathes with
   that project, not a few elements on the old Desk.
-- The thing being asked about fills the screen.
+- The thing being asked about fills the screen. The answer column and the
+  reply never move between asks: an ask with nothing to look at shows its
+  world's painting where the pictures go. A smaller window drops that spare
+  painting first, and the user can resize the columns.
+- The list scans in one face, JetBrains Mono, whatever the rows' worlds; the
+  answer column wears its world's faces.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one. The agent says how two options
   are best compared: side by side, swiped across one frame, or faded over
