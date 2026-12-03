@@ -130,17 +130,24 @@ it last loaded, so after changing the `chatgpt` set press Refresh tools under
 Plugins > Ahjo Swarm in ChatGPT's settings). Upgrade only to what is on main,
 built in the deploy worktree, which holds nothing but main, together with
 the Windows apps of the same commit, which the node hands to other machines
-(the laptop installs and updates from it):
+(the laptop installs and updates from it). Run it as one background job and
+wait for it to finish: while `heavy` queues the builds it outlasts a
+foreground command. `bash -e` stops it at the first failed line, so a failed
+fetch or build never reaches the upgrade:
 
 ```sh
+bash -e <<'EOF'
 cd /home/perttu/.cache/ahjo-dev/deploy
-git fetch origin && git checkout --detach origin/main
+git fetch origin
+git checkout --detach origin/main
 C=$(git rev-parse HEAD)
 heavy run --memory 8 -- env PKG_CONFIG=/usr/bin/pkg-config cargo build --release -p ahjo -p ahjo-app-swarm
-git -C /mnt/c/Users/pertt/ahjo-build fetch origin && git -C /mnt/c/Users/pertt/ahjo-build merge --ff-only $C
+git -C /mnt/c/Users/pertt/ahjo-build fetch origin
+git -C /mnt/c/Users/pertt/ahjo-build merge --ff-only $C
 (cd /mnt/c/Users/pertt/ahjo-build && heavy run --memory 8 -- /mnt/c/Users/pertt/.cargo/bin/cargo.exe build --release -p ahjo-app-swarm -p ahjo-app-brain -p ahjo-app-desk)
 target/release/ahjo upgrade --app target/release/ahjo-swarm --windows-apps /mnt/c/Users/pertt/ahjo-build/target/release
 ahjo version
+EOF
 ```
 
 The upgrade restarts the node and only the node, so every tmux session lives
