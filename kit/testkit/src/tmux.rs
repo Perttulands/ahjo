@@ -539,7 +539,10 @@ mod tests {
         };
         let home = server.dir();
         let user_inputrc = home.join("user-inputrc");
-        let startup = r#": > "$HOME/startup-read""#;
+        // Only a shell inside the server counts: the client that starts it
+        // may itself be a bash script (a host's tmux wrapper) that reads
+        // `BASH_ENV` before tmux runs, and `command` clears `TMUX` for it.
+        let startup = r#"[ -z "$TMUX" ] || : > "$HOME/startup-read""#;
         for file in [".bash_profile", ".bashrc", ".profile", "user-env"] {
             std::fs::write(home.join(file), startup).unwrap();
         }
