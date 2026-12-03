@@ -128,16 +128,27 @@ impl Upstream {
         let (status, body) = tokio::time::timeout(within, self.post(&message))
             .await
             .map_err(|_| self.unreachable(format!("no answer within {} s", within.as_secs())))??;
+        // Only a JSON-RPC answer is the server's own: a result is an object
+        // (whose `_meta`, if any, is one too), an error an object with an
+        // integer code. Anything else, as a transport's `{"error": "..."}`
+        // with a 401, is said with its status.
         let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        if let Some(result) = answer.get("result") {
-            return Ok(Answer::Result(result.clone()));
-        }
-        if let Some(error) = answer.get("error") {
-            return Ok(Answer::Refused {
-                code: error["code"].as_i64().unwrap_or(-32603),
-                message: error["message"].as_str().unwrap_or_default().to_owned(),
-                data: error.get("data").cloned(),
-            });
+        if answer["jsonrpc"] == "2.0" {
+            if let Some(result) = answer.get("result")
+                && result.is_object()
+                && result.get("_meta").is_none_or(Value::is_object)
+            {
+                return Ok(Answer::Result(result.clone()));
+            }
+            if let Some(error) = answer.get("error")
+                && let Some(code) = error["code"].as_i64()
+            {
+                return Ok(Answer::Refused {
+                    code,
+                    message: error["message"].as_str().unwrap_or_default().to_owned(),
+                    data: error.get("data").cloned(),
+                });
+            }
         }
         let said = String::from_utf8_lossy(&body);
         let said: String = said.trim().chars().take(200).collect();

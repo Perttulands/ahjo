@@ -399,6 +399,17 @@ async fn fake_bridge() -> (
                     _ => json!({ "error": { "code": -32601, "message": "not here" } }),
                 };
                 took.send(message.clone()).unwrap();
+                if params["name"] == "guarded" {
+                    // A transport refusal, as the bridge's own token gives.
+                    let body = r#"{"error":"unauthorized"}"#;
+                    let response = format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                    return;
+                }
                 let mut answer = json!({ "jsonrpc": "2.0", "id": message["id"] });
                 answer
                     .as_object_mut()
@@ -442,6 +453,11 @@ fn bridge_tools() -> Value {
                 "properties": { "slug": { "type": "string" }, "base": { "type": "string" } },
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false },
+        },
+        {
+            "name": "guarded",
+            "description": "A tool the bridge refuses at its door.",
+            "inputSchema": { "type": "object" },
         },
     ])
 }
@@ -510,7 +526,42 @@ async fn the_assistant_set_forwards_the_brains_own_tools() {
         })
     );
 
+    // A refusal that is not a JSON-RPC answer says the bridge's status.
+    let failed = error_of(&call(address, "/mcp/assistant", "guarded", json!({})).await);
+    assert_eq!(failed["code"], "unavailable", "{failed}");
+    assert!(
+        failed["message"].as_str().unwrap().contains("401"),
+        "{failed}"
+    );
+
+    // The 2026-07-28 era gets the same result, as its envelope says.
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let params = json!({ "name": "search", "arguments": { "query": "ice" }, "_meta": meta });
+    let modern = rpc(address, "/mcp/assistant", "tools/call", params).await;
+    assert_eq!(modern["result"]["resultType"], "complete", "{modern}");
+    assert_eq!(
+        modern["result"]["structuredContent"]["results"][0]["query"], "ice",
+        "{modern}"
+    );
+
     for set in ["/mcp/assistant", "/mcp/chatgpt"] {
+        let search = json!({ "query": "brain_search" });
+        let found = call(address, set, "swarm_search", search).await;
+        let names: Vec<&Value> = found["structuredContent"]["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| &c["name"])
+            .collect();
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.as_str().unwrap().starts_with("brain_")),
+            "{set}: {names:?}"
+        );
         let read = json!({ "command": "brain_search", "arguments": { "query": "lake" } });
         let refused = error_of(&call(address, set, "swarm_read", read).await);
         assert_eq!(refused["code"], "unknown_command", "{set}: {refused}");
