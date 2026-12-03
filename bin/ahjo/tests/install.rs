@@ -565,8 +565,11 @@ async fn install_says_when_systemd_cannot_name_the_units_process() {
             &machine.listen(),
             "--config",
             config.to_str().unwrap(),
+            // Long enough for the node to be up and answering on a busy
+            // machine: the wait ends on what it saw last, which must be
+            // the node's answer, not its silence while it starts.
             "--timeout",
-            "2",
+            "15",
         ],
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
