@@ -20,6 +20,27 @@ pub const KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa2, 0xa8..=0xaa];
 /// The frames the Relays page takes: its relays and its runs.
 pub const PAGE_KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa1, 0xa8..=0xa9];
 
+fn framed(kind: u8, body: &impl Serialize) -> Vec<u8> {
+    let mut frame = vec![kind];
+    serde_json::to_writer(&mut frame, body).expect("relay frames are JSON");
+    frame
+}
+
+/// `0xa0` and the node's relays as JSON.
+pub fn snapshot(snapshot: &RelaySnapshot) -> Vec<u8> {
+    framed(SNAPSHOT, snapshot)
+}
+
+/// `0xa1` and runs as JSON: every run at first, then each run as it changes.
+pub fn runs_snapshot(runs: &[RunProjection]) -> Vec<u8> {
+    framed(RUNS_SNAPSHOT, &runs)
+}
+
+/// `0xa2` and which run changed as JSON.
+pub fn run_changed(change: &RunChange) -> Vec<u8> {
+    framed(RUN_CHANGED, change)
+}
+
 /// Which run changed and where it now stands. After changes came faster
 /// than they were read, `run_id` is empty: some runs changed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

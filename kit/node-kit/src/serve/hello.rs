@@ -1,37 +1,26 @@
 //! The hello this node sends first on every `/ws` connection
-//! ([`ahjo_core::Hello`] reads it).
+//! ([`ahjo_core::Hello`] writes and reads it).
 
 use crate::identity::Identity;
-use ahjo_core::PROTOCOL;
-use ahjo_core::frame::HELLO;
-use ahjo_core::json::push_string as push_json_string;
+use ahjo_core::{Hello, PROTOCOL};
 
-/// `0x00` and JSON: `{"node":…,"device":…,"environment":"wsl","version":"0.0.1","protocol":19}`.
+/// The hello this node sends, saying which of its areas are `off`.
 pub fn hello(node: &Identity, off: &[&str]) -> Vec<u8> {
-    let mut json = String::from("{\"node\":");
-    push_json_string(&mut json, node.id.as_str());
-    json.push_str(",\"device\":");
-    push_json_string(&mut json, &node.device);
-    json.push_str(",\"environment\":");
-    push_json_string(&mut json, node.environment.name());
-    json.push_str(",\"version\":");
-    push_json_string(&mut json, crate::VERSION);
-    json.push_str(&format!(",\"protocol\":{PROTOCOL}"));
-    // Listed only when some are off, so an older reader sees all on.
-    if !off.is_empty() {
-        json.push_str(&format!(",\"off\":{}", serde_json::json!(off)));
+    Hello {
+        node: node.id.as_str().into(),
+        device: node.device.clone(),
+        environment: node.environment.name().into(),
+        version: crate::VERSION.into(),
+        protocol: PROTOCOL,
+        off: off.iter().map(|area| area.to_string()).collect(),
     }
-    json.push('}');
-    let mut frame = vec![HELLO];
-    frame.extend_from_slice(json.as_bytes());
-    frame
+    .encode()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::Environment;
-    use ahjo_core::Hello;
 
     #[test]
     fn reads_back_the_hello_it_sends() {

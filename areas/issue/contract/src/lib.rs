@@ -13,9 +13,25 @@ pub use item::{Family, Item};
 pub use list::{Line, List, Listed};
 pub use model::*;
 pub use resolver::{Resolver, Resolving};
+/// Watch the snapshot (1), stop watching (0), or watch and read everything
+/// again now (2), a Refresh press; up.
 pub const WATCH: u8 = 0x98;
+/// The snapshot as JSON, without the items' text; down.
 pub const SNAPSHOT: u8 = 0x90;
 pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
+
+/// `0x98`, 2: watch, and read everything again now.
+pub fn refresh() -> Vec<u8> {
+    vec![WATCH, 2]
+}
+
+/// `0x90` and the snapshot as JSON, without the items' text.
+pub fn snapshot(snapshot: &Snapshot) -> Vec<u8> {
+    let mut frame = vec![SNAPSHOT];
+    serde_json::to_writer(&mut frame, &snapshot.lean()).expect("a snapshot always serialises");
+    frame
+}
+
 pub const BAD_REQUEST: &str = "bad_request";
 pub const TRACKER_ERROR: &str = "tracker_error";
 /// A reference that names no item this node can place: not a reference, a

@@ -4,14 +4,9 @@
 
 use anyhow::{Result, bail};
 
-use super::model::Snapshot;
-use super::poller::{Issues, Subscription};
+use ahjo_issue_contract::{WATCH, snapshot};
 
-/// Browser to server: watch (1), stop watching (0), or watch and read
-/// everything again now (2) — a Refresh press.
-pub const WATCH: u8 = 0x98;
-/// Server to browser: the snapshot as JSON.
-pub const SNAPSHOT: u8 = 0x90;
+use super::poller::{Issues, Subscription};
 
 /// One browser's end of the channel.
 pub struct Channel {
@@ -54,17 +49,11 @@ impl Channel {
     }
 }
 
-/// `0x90` and the snapshot as JSON, without the items' text.
-pub fn snapshot(snapshot: &Snapshot) -> Vec<u8> {
-    let mut frame = vec![SNAPSHOT];
-    serde_json::to_writer(&mut frame, &snapshot.lean()).expect("a snapshot always serialises");
-    frame
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issues::model::{ProjectView, RepoView};
+    use crate::issues::model::{ProjectView, RepoView, Snapshot};
+    use ahjo_issue_contract::SNAPSHOT;
 
     #[test]
     fn takes_only_one_byte_watch_frames() {

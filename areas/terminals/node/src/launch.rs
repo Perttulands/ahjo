@@ -14,7 +14,6 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use crate::agent_events::hooks::{self, Hooks};
-use ahjo_core::json::push_string as push_json_string;
 use ahjo_term::backend::Backend;
 use ahjo_term::engine::Engine;
 pub use ahjo_terminals_contract::Launch;
@@ -180,35 +179,6 @@ impl Config {
             (Some(harness), None) => Some(harness),
             _ => None,
         }
-    }
-
-    /// `{"harnesses":[{"id":…,"command":…,"flags":…}],"folders":[…],"cols":…,"rows":…}`
-    pub fn json(&self) -> String {
-        let mut json = String::from("{\"harnesses\":[");
-        for (i, harness) in self.harnesses.iter().enumerate() {
-            if i > 0 {
-                json.push(',');
-            }
-            json.push_str("{\"id\":");
-            push_json_string(&mut json, &harness.id);
-            json.push_str(",\"command\":");
-            push_json_string(&mut json, &harness.command);
-            json.push_str(",\"flags\":");
-            push_json_string(&mut json, &harness.flags);
-            json.push('}');
-        }
-        json.push_str("],\"folders\":[");
-        for (i, folder) in self.folders.iter().enumerate() {
-            if i > 0 {
-                json.push(',');
-            }
-            push_json_string(&mut json, folder);
-        }
-        json.push_str(&format!(
-            "],\"cols\":{},\"rows\":{}}}",
-            self.cols, self.rows
-        ));
-        json
     }
 }
 
@@ -700,8 +670,8 @@ mod tests {
     fn writes_the_launcher_as_json() {
         let config = Config::parse("harness x run \"a b\"\nfolder ~").unwrap();
         assert_eq!(
-            config.json(),
-            r#"{"harnesses":[{"id":"shell","command":"","flags":""},{"id":"x","command":"run","flags":"\"a b\""}],"folders":["~"],"cols":200,"rows":50}"#
+            crate::frames::launcher(&config, &[], None, None)[1..],
+            *br#"{"harnesses":[{"id":"shell","command":"","flags":""},{"id":"x","command":"run","flags":"\"a b\""}],"folders":["~"],"cols":200,"rows":50}"#
         );
     }
 

@@ -20,6 +20,11 @@ pub const WATCH: u8 = 0xc8;
 pub const CHANGED: u8 = 0xc0;
 pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
 
+/// `0xc0` alone: the prompts changed.
+pub fn changed() -> Vec<u8> {
+    vec![CHANGED]
+}
+
 /// The prompt does not exist.
 pub const NOT_FOUND: &str = "not_found";
 /// A request that cannot be kept: a bad prompt, schedule or JSON.

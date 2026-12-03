@@ -147,7 +147,8 @@ impl HarnessPage {
     }
     fn harness_refresh(&mut self, cx: &mut Context<Self>) {
         for node in self.host.nodes(cx) {
-            self.host.send(&node.id, vec![WATCH, 1], cx);
+            self.host
+                .send(&node.id, ahjo_core::frame::channel(WATCH, true), cx);
         }
     }
     fn harness_sync(&mut self, node: &str, checkout: &str, cx: &mut Context<Self>) {

@@ -1,166 +1,109 @@
 //! The terminals frames whose contents come from the engine and the
-//! launcher: the sessions list, the launcher, search results, and what
-//! became of a send. The rest are built in the contract.
+//! launcher, as the contract's types: the sessions list and the launcher;
+//! and what became of a send. The contract writes every frame.
 
 use std::collections::HashMap;
+use std::time::UNIX_EPOCH;
 
-use ahjo_core::json::push_string as push_json_string;
 use ahjo_term::engine::SessionInfo;
-use ahjo_terminals_contract::{LAUNCHER, MATCH, Outcome, SEARCHED, SESSIONS};
+use ahjo_terminals_contract::{
+    AgentEvent, EventKind, Harness, Launcher, Outcome, Pane, Session, SizingPane,
+};
 
-use crate::agent_events::Event;
+use crate::agent_events::{Event, Kind};
 use crate::launch::Config;
 
-/// `0x01` and a JSON array: `[{"id":"$0","name":"a","panes":[{"id":1,"cols":80,"rows":24}]}]`.
-/// A session whose sizing seat a client holds also has `"seat"`: `"mine"`
-/// for the client `me`, `"other"` for anyone else. A pane whose screen asks
-/// the user something has `"waiting"` with the question. A session on
-/// another Unix user's tmux server has `"user"`. A session whose agent
-/// reported has `"event"`, its last report (`crate::agent_events`).
+/// The sessions frame for client `me`: a session whose sizing seat a client
+/// holds says whether `me` holds it. A pane whose screen asks the user
+/// something has the question. A session on another Unix user's tmux
+/// server names the user. A session whose agent reported has its last
+/// report (`crate::agent_events`).
 pub fn sessions(sessions: &[SessionInfo], events: &HashMap<String, Event>, me: u64) -> Vec<u8> {
-    let mut json = String::from("[");
-    for (i, session) in sessions.iter().enumerate() {
-        if i > 0 {
-            json.push(',');
-        }
-        json.push_str("{\"id\":");
-        push_json_string(&mut json, &session.id);
-        json.push_str(",\"name\":");
-        push_json_string(&mut json, &session.name);
-        if let Some(user) = &session.user {
-            json.push_str(",\"user\":");
-            push_json_string(&mut json, user);
-        }
-        json.push_str(",\"panes\":[");
-        for (j, pane) in session.panes.iter().enumerate() {
-            let (id, cols, rows) = (pane.id, pane.cols, pane.rows);
-            if j > 0 {
-                json.push(',');
+    let listed: Vec<Session> = sessions
+        .iter()
+        .map(|session| {
+            let facts = session.facts.as_ref();
+            Session {
+                node: String::new(),
+                id: session.id.clone(),
+                name: session.name.clone(),
+                user: session.user.clone(),
+                panes: session
+                    .panes
+                    .iter()
+                    .map(|pane| Pane {
+                        id: pane.id,
+                        cols: pane.cols,
+                        rows: pane.rows,
+                        command: (!pane.command.is_empty()).then(|| pane.command.clone()),
+                        waiting: session
+                            .waiting
+                            .iter()
+                            .find(|(waiting, _)| *waiting == pane.id)
+                            .map(|(_, question)| question.clone()),
+                    })
+                    .collect(),
+                seat: session.seat.map(|holder| match holder == me {
+                    true => SizingPane::Mine,
+                    false => SizingPane::Other,
+                }),
+                windows: facts.map(|f| f.windows),
+                foreign: facts.map(|f| f.foreign_clients),
+                pinned: facts.map(|f| f.pinned),
+                mouse: facts.map(|f| f.mouse),
+                command: facts
+                    .filter(|f| !f.command.is_empty())
+                    .map(|f| f.command.clone()),
+                cwd: facts.filter(|f| !f.path.is_empty()).map(|f| f.path.clone()),
+                active: Some(session.activity.active),
+                last: session
+                    .activity
+                    .last_output
+                    .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                    .map(|ms| ms.as_millis() as u64),
+                event: events.get(&session.id).map(|event| AgentEvent {
+                    kind: match event.kind {
+                        Kind::Finished => EventKind::Finished,
+                        Kind::NeedsInput => EventKind::NeedsInput,
+                    },
+                    at: event.at,
+                    seen: event.seen,
+                    summary: event.summary.clone(),
+                }),
             }
-            json.push_str(&format!("{{\"id\":{id},\"cols\":{cols},\"rows\":{rows}"));
-            if !pane.command.is_empty() {
-                json.push_str(",\"command\":");
-                push_json_string(&mut json, &pane.command);
-            }
-            if let Some((_, question)) = session.waiting.iter().find(|(pane, _)| *pane == id) {
-                json.push_str(",\"waiting\":");
-                push_json_string(&mut json, question);
-            }
-            json.push('}');
-        }
-        json.push(']');
-        match session.seat {
-            Some(holder) if holder == me => json.push_str(",\"seat\":\"mine\""),
-            Some(_) => json.push_str(",\"seat\":\"other\""),
-            None => {}
-        }
-        if let Some(facts) = &session.facts {
-            json.push_str(&format!(
-                ",\"windows\":{},\"foreign\":{},\"pinned\":{},\"mouse\":{}",
-                facts.windows, facts.foreign_clients, facts.pinned, facts.mouse
-            ));
-            if !facts.command.is_empty() {
-                json.push_str(",\"command\":");
-                push_json_string(&mut json, &facts.command);
-            }
-            if !facts.path.is_empty() {
-                json.push_str(",\"cwd\":");
-                push_json_string(&mut json, &facts.path);
-            }
-        }
-        json.push_str(&format!(",\"active\":{}", session.activity.active));
-        if let Some(ms) = session
-            .activity
-            .last_output
-            .and_then(|at| at.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
-        {
-            json.push_str(&format!(",\"last\":{}", ms.as_millis()));
-        }
-        if let Some(event) = events.get(&session.id) {
-            json.push_str(&format!(
-                ",\"event\":{{\"kind\":\"{}\",\"at\":{},\"seen\":{}",
-                event.kind.word(),
-                event.at,
-                event.seen
-            ));
-            if !event.summary.is_empty() {
-                json.push_str(",\"summary\":");
-                push_json_string(&mut json, &event.summary);
-            }
-            json.push('}');
-        }
-        json.push('}');
-    }
-    json.push(']');
-    let mut frame = vec![SESSIONS];
-    frame.extend_from_slice(json.as_bytes());
-    frame
+        })
+        .collect();
+    ahjo_terminals_contract::sessions(&listed)
 }
 
-/// `0x02` and the launcher's configuration as JSON, see [`Config::json`],
-/// with `"users"`: the other Unix users a session can start for, if any, and
-/// `"notifyOff"`: why a launch asked to notify gets no completion hooks
-/// here, if it doesn't; and `"home"`: the folder `~` names for the node's
-/// own user, so a launcher can tell `~/work` and its full path are one
-/// folder.
+/// The launcher frame: its configuration, with the other Unix users a
+/// session can start for, if any; why a launch asked to notify gets no
+/// completion hooks here, if it doesn't; and the folder `~` names for the
+/// node's own user, so a launcher can tell `~/work` and its full path are
+/// one folder.
 pub fn launcher(
     config: &Config,
     users: &[String],
     notify_off: Option<&str>,
     home: Option<&std::path::Path>,
 ) -> Vec<u8> {
-    let mut json = config.json();
-    if let Some(home) = home {
-        json.pop();
-        json.push_str(",\"home\":");
-        push_json_string(&mut json, &home.to_string_lossy());
-        json.push('}');
-    }
-    if !users.is_empty() {
-        json.pop();
-        json.push_str(",\"users\":[");
-        for (i, user) in users.iter().enumerate() {
-            if i > 0 {
-                json.push(',');
-            }
-            push_json_string(&mut json, user);
-        }
-        json.push_str("]}");
-    }
-    if let Some(why) = notify_off {
-        json.pop();
-        json.push_str(",\"notifyOff\":");
-        push_json_string(&mut json, why);
-        json.push('}');
-    }
-    [&[LAUNCHER][..], json.as_bytes()].concat()
-}
-
-/// `0x26`, search id u32, pane u32, line u32, then UTF-8 `before\nline\nafter`.
-/// `line` counts from the pane's oldest history line.
-pub fn found(id: u32, found: &ahjo_term::search::Match) -> Vec<u8> {
-    let text = found.context.join("\n");
-    [
-        &[MATCH][..],
-        &id.to_le_bytes(),
-        &found.pane.to_le_bytes(),
-        &found.line.to_le_bytes(),
-        text.as_bytes(),
-    ]
-    .concat()
-}
-
-/// `0x27`, search id u32, matches u32, panes u32, truncated u8: the search
-/// has ended, having read this many panes.
-pub fn searched(id: u32, summary: &ahjo_term::search::Summary) -> Vec<u8> {
-    [
-        &[SEARCHED][..],
-        &id.to_le_bytes(),
-        &summary.matches.to_le_bytes(),
-        &summary.panes.to_le_bytes(),
-        &[u8::from(summary.truncated)],
-    ]
-    .concat()
+    ahjo_terminals_contract::launcher(&Launcher {
+        harnesses: config
+            .harnesses
+            .iter()
+            .map(|harness| Harness {
+                id: harness.id.clone(),
+                command: harness.command.clone(),
+                flags: harness.flags.clone(),
+            })
+            .collect(),
+        folders: config.folders.clone(),
+        cols: config.cols,
+        rows: config.rows,
+        users: users.to_vec(),
+        notify_off: notify_off.map(str::to_string),
+        home: home.map(|home| home.to_string_lossy().into_owned()),
+    })
 }
 
 /// What became of a send: its error says whether the text went in.
@@ -175,18 +118,18 @@ pub fn outcome(result: &anyhow::Result<()>) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::Duration;
 
     use super::*;
-    use crate::agent_events::Kind;
     use ahjo_term::engine::{Activity, Facts};
+    use ahjo_terminals_contract::SESSIONS;
 
     #[test]
     fn the_launcher_names_other_users_only_if_there_are_any() {
         let config = Config::default();
         assert_eq!(
             launcher(&config, &[], None, None)[1..],
-            *config.json().as_bytes()
+            *br#"{"harnesses":[{"id":"shell","command":"","flags":""}],"folders":["~"],"cols":200,"rows":50}"#
         );
         let users = ["alice".into(), "bob".into()];
         let json = String::from_utf8(

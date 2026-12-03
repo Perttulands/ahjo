@@ -172,10 +172,6 @@ impl Report {
                 .collect(),
         }
     }
-
-    pub fn json(&self, home: &Home) -> String {
-        serde_json::to_string(&self.wire(home)).expect("report serializes")
-    }
 }
 
 /// Runs the futures side by side and returns their outputs in order.

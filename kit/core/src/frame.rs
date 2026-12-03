@@ -49,6 +49,11 @@ pub fn describe(kinds: Kinds) -> String {
         .join(", ")
 }
 
+/// Turns a channel on (1) or off (0): its kind byte, then on.
+pub fn channel(kind: u8, on: bool) -> Vec<u8> {
+    vec![kind, u8::from(on)]
+}
+
 /// Whether `kinds` holds `kind`.
 pub fn owns(kinds: Kinds, kind: u8) -> bool {
     kinds.iter().any(|range| range.contains(&kind))
@@ -111,5 +116,11 @@ mod tests {
         assert_eq!(reserved(B), Some("the fleet's peer list"));
         assert_eq!(reserved(&[0xb8..=0xb8]), Some("view control"));
         assert_eq!(reserved(A), None);
+    }
+
+    #[test]
+    fn a_channel_is_its_kind_then_on() {
+        assert_eq!(channel(0x80, true), [0x80, 1]);
+        assert_eq!(channel(0x80, false), [0x80, 0]);
     }
 }

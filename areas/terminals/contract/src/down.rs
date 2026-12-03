@@ -1,6 +1,8 @@
-//! Node to client, as a client reads it: the frames the node sends, and
-//! the JSON its sessions and launcher frames carry.
+//! Node to client: the frames the node sends, and the JSON its sessions
+//! and launcher frames carry, as the node writes them and a client reads
+//! them.
 
+use ahjo_core::json::push_string;
 use serde::Deserialize;
 
 use crate::{
@@ -177,6 +179,183 @@ pub enum Down {
         pane: PaneId,
         reason: String,
     },
+}
+
+impl SizingPane {
+    fn word(self) -> &'static str {
+        match self {
+            SizingPane::Mine => "mine",
+            SizingPane::Other => "other",
+        }
+    }
+}
+
+impl EventKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            EventKind::Finished => "finished",
+            EventKind::NeedsInput => "needs-input",
+        }
+    }
+}
+
+/// `0x01` and a JSON array: `[{"id":"$0","name":"a","panes":[{"id":1,"cols":80,"rows":24}]}]`,
+/// each field that is `None` left out. `node` is not sent.
+pub fn sessions(sessions: &[Session]) -> Vec<u8> {
+    let mut json = String::from("[");
+    for (i, session) in sessions.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str("{\"id\":");
+        push_string(&mut json, &session.id);
+        json.push_str(",\"name\":");
+        push_string(&mut json, &session.name);
+        if let Some(user) = &session.user {
+            json.push_str(",\"user\":");
+            push_string(&mut json, user);
+        }
+        json.push_str(",\"panes\":[");
+        for (j, pane) in session.panes.iter().enumerate() {
+            if j > 0 {
+                json.push(',');
+            }
+            json.push_str(&format!(
+                "{{\"id\":{},\"cols\":{},\"rows\":{}",
+                pane.id, pane.cols, pane.rows
+            ));
+            if let Some(command) = &pane.command {
+                json.push_str(",\"command\":");
+                push_string(&mut json, command);
+            }
+            if let Some(question) = &pane.waiting {
+                json.push_str(",\"waiting\":");
+                push_string(&mut json, question);
+            }
+            json.push('}');
+        }
+        json.push(']');
+        if let Some(seat) = session.seat {
+            json.push_str(&format!(",\"seat\":\"{}\"", seat.word()));
+        }
+        let facts = [
+            ("windows", session.windows.map(|n| n.to_string())),
+            ("foreign", session.foreign.map(|n| n.to_string())),
+            ("pinned", session.pinned.map(|b| b.to_string())),
+            ("mouse", session.mouse.map(|b| b.to_string())),
+        ];
+        for (name, value) in facts {
+            if let Some(value) = value {
+                json.push_str(&format!(",\"{name}\":{value}"));
+            }
+        }
+        if let Some(command) = &session.command {
+            json.push_str(",\"command\":");
+            push_string(&mut json, command);
+        }
+        if let Some(cwd) = &session.cwd {
+            json.push_str(",\"cwd\":");
+            push_string(&mut json, cwd);
+        }
+        if let Some(active) = session.active {
+            json.push_str(&format!(",\"active\":{active}"));
+        }
+        if let Some(last) = session.last {
+            json.push_str(&format!(",\"last\":{last}"));
+        }
+        if let Some(event) = &session.event {
+            json.push_str(&format!(
+                ",\"event\":{{\"kind\":\"{}\",\"at\":{},\"seen\":{}",
+                event.kind.word(),
+                event.at,
+                event.seen
+            ));
+            if !event.summary.is_empty() {
+                json.push_str(",\"summary\":");
+                push_string(&mut json, &event.summary);
+            }
+            json.push('}');
+        }
+        json.push('}');
+    }
+    json.push(']');
+    [&[SESSIONS][..], json.as_bytes()].concat()
+}
+
+/// `0x02` and the launcher as JSON:
+/// `{"harnesses":[{"id":…,"command":…,"flags":…}],"folders":[…],"cols":…,"rows":…}`,
+/// then `"home"`, `"users"` and `"notifyOff"` when there are any.
+pub fn launcher(launcher: &Launcher) -> Vec<u8> {
+    let mut json = String::from("{\"harnesses\":[");
+    for (i, harness) in launcher.harnesses.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str("{\"id\":");
+        push_string(&mut json, &harness.id);
+        json.push_str(",\"command\":");
+        push_string(&mut json, &harness.command);
+        json.push_str(",\"flags\":");
+        push_string(&mut json, &harness.flags);
+        json.push('}');
+    }
+    json.push_str("],\"folders\":[");
+    for (i, folder) in launcher.folders.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        push_string(&mut json, folder);
+    }
+    json.push_str(&format!(
+        "],\"cols\":{},\"rows\":{}",
+        launcher.cols, launcher.rows
+    ));
+    if let Some(home) = &launcher.home {
+        json.push_str(",\"home\":");
+        push_string(&mut json, home);
+    }
+    if !launcher.users.is_empty() {
+        json.push_str(",\"users\":[");
+        for (i, user) in launcher.users.iter().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            push_string(&mut json, user);
+        }
+        json.push(']');
+    }
+    if let Some(why) = &launcher.notify_off {
+        json.push_str(",\"notifyOff\":");
+        push_string(&mut json, why);
+    }
+    json.push('}');
+    [&[LAUNCHER][..], json.as_bytes()].concat()
+}
+
+/// `0x26`, search id u32, pane u32, line u32, then UTF-8 `before\nline\nafter`.
+/// `line` counts from the pane's oldest history line.
+pub fn found(id: u32, pane: PaneId, line: u32, context: &[String]) -> Vec<u8> {
+    [
+        &[MATCH][..],
+        &id.to_le_bytes(),
+        &pane.to_le_bytes(),
+        &line.to_le_bytes(),
+        context.join("\n").as_bytes(),
+    ]
+    .concat()
+}
+
+/// `0x27`, search id u32, matches u32, panes u32, truncated u8: the search
+/// has ended, having read this many panes.
+pub fn searched(id: u32, matches: u32, panes: u32, truncated: bool) -> Vec<u8> {
+    [
+        &[SEARCHED][..],
+        &id.to_le_bytes(),
+        &matches.to_le_bytes(),
+        &panes.to_le_bytes(),
+        &[u8::from(truncated)],
+    ]
+    .concat()
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {

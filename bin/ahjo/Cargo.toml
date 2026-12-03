@@ -31,6 +31,13 @@ ahjo-files = { path = "../../areas/files/node" }
 ahjo-relays = { path = "../../areas/relays/node" }
 
 [dev-dependencies]
+# The contracts whose encoders tests/frames.rs holds to its snapshot.
+ahjo-harness-contract = { path = "../../areas/harness/contract" }
+ahjo-host-contract = { path = "../../areas/host/contract" }
+ahjo-issue-contract = { path = "../../areas/issue/contract" }
+ahjo-relays-contract = { path = "../../areas/relays/contract" }
+ahjo-scheduled-contract = { path = "../../areas/scheduled/contract" }
+ahjo-terminals-contract = { path = "../../areas/terminals/contract" }
 ahjo-node-kit = { path = "../../kit/node-kit", features = ["named-commands"] }
 schemars.workspace = true
 serde = { version = "1", features = ["derive"] }

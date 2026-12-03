@@ -1,14 +1,16 @@
 //! What every Ahjo crate shares, with no I/O: the one error shape, the ids
-//! every resource carries, and the frame envelope and hello of the node's
-//! socket.
+//! every resource carries, and the frames of the node's socket that are
+//! no area's: the envelope, the hello, the peer list and view control.
 
 mod command;
 pub mod commands;
 mod error;
+pub mod fleet;
 pub mod frame;
 mod hello;
 mod id;
 pub mod json;
+pub mod view;
 
 pub use command::TypedCommand;
 pub use error::Error;

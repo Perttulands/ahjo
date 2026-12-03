@@ -1,0 +1,45 @@
+protocol 19
+hello	\x00{"node":"0123abcd","device":"rig","environment":"wsl","version":"1.2.3","protocol":19,"off":["relays"]}
+nodes	\x03[{"node":"0123abcd","device":"rig","environment":"wsl","version":"1.2.3","protocol":19,"state":"online","address":"100.64.0.1:7777"}]
+nodes on	\x1b\x01
+view shown	\xb0{"page":"sessions"}
+view done	\xb1\x04\x00\x00\x00{"ok":true,"view":{"page":"sessions"}}
+view do	\xb8\x04\x00\x00\x00{"do":"open","page":"sessions"}
+subscribe	\x10\x07\x00\x00\x00
+unsubscribe	\x11\x07\x00\x00\x00
+input	\x12\x07\x00\x00\x00ls\x0d
+claim	\x13\x07\x00\x00\x00\xc8\x002\x00
+release	\x14\x07\x00\x00\x00
+send	\x15\x07\x00\x00\x00\x0b\x00\x00\x00\x01go
+send above	\x15\x07\x00\x00\x00\x0b\x00\x00\x00\x05\x00@\x00\x00go
+overview	\x16\x01
+search	\x19\x05\x00\x00\x00error
+history of	\x1a\x07\x00\x00\x00\x06\x00\x00\x00
+sessions	\x01[{"id":"$3","name":"work \\"a\\"","user":"alice","panes":[{"id":7,"cols":80,"rows":24,"command":"claude","waiting":"Proceed?"}],"seat":"mine","windows":2,"foreign":1,"pinned":false,"mouse":true,"command":"claude","cwd":"/srv/a","active":true,"last":1500,"event":{"kind":"needs-input","at":9,"seen":false,"summary":"May I?"}}]
+launcher	\x02{"harnesses":[{"id":"claude","command":"claude","flags":"--model x"}],"folders":["~"],"cols":200,"rows":50,"home":"/home/u","users":["alice"],"notifyOff":"no hooks"}
+screen	 \x07\x00\x00\x00P\x00\x18\x00\x1b[Hhi
+output	!\x07\x00\x00\x00hi
+pane gone	"\x07\x00\x00\x00
+delivered	#\x07\x00\x00\x00\x0b\x00\x00\x00\x02
+thumbnail	$\x07\x00\x00\x00P\x00\x02\x00a\x0ab
+match	&\x05\x00\x00\x00\x07\x00\x00\x00x\x00\x00\x00a\x0aerror\x0ab
+searched	'\x05\x00\x00\x00\x01\x00\x00\x00\x03\x00\x00\x00\x01
+history	(\x06\x00\x00\x00\x07\x00\x00\x00\x01a\x0ab
+claim refused	)\x07\x00\x00\x00held by another client
+host on	0\x01
+host state	1{"facts":{"os":"Linux","kernel":null,"cpu":null,"user":null,"threads":0},"minutes":[[1000,12.5,null,null,null,null,[]]],"latest":{"at":1000,"cpu":12.5,"memory":null,"swap":null,"swap_activity_bps":null,"gpu_reason":null,"disks":[],"gpus":[],"uptime":60},"events":[{"at":7,"kind":"peer","failure":true,"text":"rig went away"}]}
+host reading	2{"reading":{"at":1000,"cpu":12.5,"memory":null,"swap":null,"swap_activity_bps":null,"gpu_reason":null,"disks":[],"gpus":[],"uptime":60},"point":[1000,12.5,null,null,null,null,[]]}
+host event	3{"event":{"at":7,"kind":"peer","failure":true,"text":"rig went away"}}
+harness watch	\x80\x01
+harness report	\x88{"home_dir":"/home/u","folders":[{"id":"skills","path":"~/skills"}],"tools":[],"checkouts":[],"skills":[]}
+issue snapshot	\x90{"projects":[{"tracker":"github","name":"owner/repo","synced":1}],"refreshed":2}
+issue watch	\x98\x01
+issue refresh	\x98\x02
+relays snapshot	\xa0{"relays":[{"slug":"hello","id":"relay_1","title":"Hello","rev":2,"steps":3}]}
+runs snapshot	\xa1[{"run_id":"r1","status":"running","final":false,"resume_allowed":true,"epoch":1,"relay_slug":"hello","relay_id":"relay_1","relay_rev":2,"input_card_id":"card_in","issue":"ahjo-1","cwd":"/srv/a","repository":"/srv/a","base":"main","context_paths":[],"inputs":[],"outputs":[],"event_count":3,"started_by":"u","started_at":"2026-12-03T10:00:00Z","updated_at":"2026-12-03T10:01:00Z","waiting_gates":[],"events":[]}]
+run changed	\xa2{"run_id":"r1","status":"done","final":true}
+relays watch	\xa8\x01
+runs watch	\xa9\x01
+run changes watch	\xaa\x01
+scheduled changed	\xc0
+scheduled watch	\xc8\x01

@@ -22,6 +22,38 @@ pub fn encode_on(on: bool) -> Vec<u8> {
     vec![HOST, u8::from(on)]
 }
 
+fn framed(kind: u8, body: &impl Serialize) -> Vec<u8> {
+    let mut frame = vec![kind];
+    serde_json::to_writer(&mut frame, body).expect("host frames are JSON");
+    frame
+}
+
+/// `0x31` and the whole state as JSON.
+pub fn state(state: &State) -> Vec<u8> {
+    framed(HOST_STATE, state)
+}
+
+/// `0x32` and a reading with the point it makes, as JSON.
+pub fn reading(reading: &Reading) -> Vec<u8> {
+    framed(
+        HOST_READING,
+        &ReadingFrame {
+            point: Point::of(reading),
+            reading: reading.clone(),
+        },
+    )
+}
+
+/// `0x33` and an event as JSON.
+pub fn event(event: &Event) -> Vec<u8> {
+    framed(
+        HOST_EVENT,
+        &EventFrame {
+            event: event.clone(),
+        },
+    )
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
 pub struct Event {
     pub at: u64,

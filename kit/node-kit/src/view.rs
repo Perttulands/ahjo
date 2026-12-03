@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ahjo_core::view::{self, DONE, SHOWN};
 use ahjo_core::{
     Error, NodeId,
     commands::{AppView, View, ViewOpen, ViewSend, ViewShow, ViewsShown},
@@ -16,13 +17,6 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::{BoxFuture, Channel, Client, Command, Effect};
-
-/// What an app shows, up.
-const VIEW: u8 = 0xb0;
-/// An app's answer to a view command, up.
-const VIEW_DONE: u8 = 0xb1;
-/// A view command, down.
-const VIEW_DO: u8 = 0xb8;
 
 /// How long `view_open` waits for the app.
 const WAIT: Duration = Duration::from_secs(5);
@@ -81,12 +75,7 @@ impl Views {
     async fn open(&self, command: Value) -> Result<View, Error> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, mut answered) = mpsc::unbounded_channel();
-        let frame = [
-            &[VIEW_DO][..],
-            &id.to_le_bytes(),
-            command.to_string().as_bytes(),
-        ]
-        .concat();
+        let frame = view::command(id, &command);
         let sent = {
             let mut apps = self.apps.lock().expect("views");
             let mut sent = 0;
@@ -132,7 +121,7 @@ impl Channel for Link {
     fn receive(&mut self, frame: Vec<u8>) -> BoxFuture<'_, ()> {
         let mut apps = self.views.apps.lock().expect("views");
         match frame.split_first() {
-            Some((&VIEW, json)) => match serde_json::from_slice(json) {
+            Some((&SHOWN, json)) => match serde_json::from_slice(json) {
                 Ok(shown) => {
                     if let Some(app) = apps.get_mut(&self.client) {
                         app.shown = shown;
@@ -149,13 +138,13 @@ impl Channel for Link {
                 }
                 Err(e) => eprintln!("ahjo: an app's view is not JSON: {e}"),
             },
-            Some((&VIEW_DONE, body)) if body.len() >= 4 => {
-                let id = u32::from_le_bytes(body[..4].try_into().expect("four bytes"));
+            Some((&DONE, body)) if body.len() >= 4 => {
+                let (id, answer) = view::read_id(body).expect("four bytes");
                 if let Some(waiting) = apps
                     .get_mut(&self.client)
                     .and_then(|app| app.waiting.remove(&id))
                 {
-                    let _ = waiting.send(read_answer(&body[4..]));
+                    let _ = waiting.send(read_answer(answer));
                 }
             }
             _ => eprintln!("ahjo: a view-control frame the node does not take"),

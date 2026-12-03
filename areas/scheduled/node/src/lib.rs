@@ -160,7 +160,7 @@ impl Channel for Changes {
             match &mut self.watching {
                 Some(watching) => {
                     watching.changed().await.ok()?;
-                    Some(vec![ahjo_scheduled_contract::CHANGED])
+                    Some(ahjo_scheduled_contract::changed())
                 }
                 None => std::future::pending().await,
             }

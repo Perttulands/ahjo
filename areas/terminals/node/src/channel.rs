@@ -239,19 +239,35 @@ async fn search(hub: Arc<Hub>, id: u32, query: String, outbox: mpsc::Sender<Vec<
             })
         })
         .collect();
-    let (found, mut matches) = mpsc::channel(64);
+    let (found, mut matches) = mpsc::channel::<ahjo_term::search::Match>(64);
     let forward = {
         let outbox = outbox.clone();
         async move {
             while let Some(found) = matches.recv().await {
-                if outbox.send(frames::found(id, &found)).await.is_err() {
+                if outbox
+                    .send(ahjo_terminals_contract::found(
+                        id,
+                        found.pane,
+                        found.line,
+                        &found.context,
+                    ))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
         }
     };
     let (summary, ()) = tokio::join!(ahjo_term::search::search(panes, &query, found), forward);
-    let _ = outbox.send(frames::searched(id, &summary)).await;
+    let _ = outbox
+        .send(ahjo_terminals_contract::searched(
+            id,
+            summary.matches,
+            summary.panes,
+            summary.truncated,
+        ))
+        .await;
 }
 
 /// Sends one pane's screen and then its updates to a client, until the pane

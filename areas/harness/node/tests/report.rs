@@ -149,6 +149,12 @@ fn scratch() -> Scratch {
 }
 
 /// The report from its `key` list on.
+/// The report's JSON as its frame carries it.
+fn on_the_wire(report: &ahjo_harness::Report, home: &Home) -> String {
+    let frame = ahjo_harness_contract::report(&report.wire(home));
+    String::from_utf8(frame[1..].to_vec()).unwrap()
+}
+
 fn section<'a>(json: &'a str, key: &str) -> &'a str {
     &json[json
         .find(&format!("\"{key}\":["))
@@ -181,7 +187,7 @@ async fn reports_tools_skills_and_the_checkout() {
     let scratch = scratch();
     let home = &scratch.home;
     let report = gather(home, Fetch::Fetching).await;
-    let json = report.json(home);
+    let json = on_the_wire(&report, home);
     assert!(!json.contains(SECRET), "a secret came out: {json}");
 
     let claude = object(section(&json, "tools"), "id", "claude");
@@ -273,7 +279,7 @@ async fn reports_tools_skills_and_the_checkout() {
 
     git(&home.dir.join("kit"), &["fetch", "--quiet"]);
     let report = gather(home, Fetch::Fetched).await;
-    let json = report.json(home);
+    let json = on_the_wire(&report, home);
     let kit = object(section(&json, "checkouts"), "name", "kit");
     assert!(
         kit.contains("\"fetch\":\"fetched\"") && kit.contains("\"behind\":1"),
@@ -292,7 +298,7 @@ async fn a_failed_fetch_says_why_and_keeps_the_last_counts() {
         &["remote", "set-url", "origin", "/nonexistent/82.git"],
     );
     let report = gather(home, Fetch::Failed("fetch failed".into())).await;
-    let json = report.json(home);
+    let json = on_the_wire(&report, home);
     let kit = object(section(&json, "checkouts"), "name", "kit");
     assert!(
         kit.contains("\"fetch\":\"failed\",\"fetch_error\":"),

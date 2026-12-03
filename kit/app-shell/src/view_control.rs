@@ -10,35 +10,14 @@ use crate::shell::Shell;
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::link::socket::LinkId;
+use ahjo_core::view as frames;
 use ahjo_core::{NodeId, commands::View};
 use gpui::{Context, Task, Window};
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
-/// What the app shows, up.
-const VIEW: u8 = 0xb0;
-/// The answer to a view command, up.
-const VIEW_DONE: u8 = 0xb1;
-/// A view command, down.
-pub const VIEW_DO: u8 = 0xb8;
-
 /// The serving node hears of changes at most this often.
 const EVERY: Duration = Duration::from_millis(250);
-
-pub fn view(json: &[u8]) -> Vec<u8> {
-    [&[VIEW][..], json].concat()
-}
-
-/// The answer to view command `id`.
-pub fn view_done(id: u32, json: &[u8]) -> Vec<u8> {
-    [&[VIEW_DONE][..], &id.to_le_bytes(), json].concat()
-}
-
-/// A view command's body: its id, then its JSON. `None` if too short.
-pub fn view_do(body: &[u8]) -> Option<(u32, &[u8])> {
-    let id = u32::from_le_bytes(body.get(..4)?.try_into().ok()?);
-    Some((id, &body[4..]))
-}
 
 /// An `open` command: the page, and what to reveal on it.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,9 +124,8 @@ impl Shell {
 
     fn view_tell(&mut self, cx: &mut Context<Self>) {
         let view = self.view_snapshot();
-        let json = serde_json::to_vec(&view).expect("a view is JSON");
         let here = self.hub.read(cx).fleet.here();
-        if here.send(self::view(&json)) {
+        if here.send(frames::shown(&view)) {
             self.view.told = Some((here.link_id(), view));
             self.view.at = Some(Instant::now());
         }
@@ -166,7 +144,7 @@ impl Shell {
             log::warn!("a view command from {node}, not the serving node, was ignored");
             return;
         }
-        let Some((id, json)) = view_do(body) else {
+        let Some((id, json)) = frames::read_id(body) else {
             log::warn!("a view command frame too short to answer was ignored");
             return;
         };
@@ -183,7 +161,7 @@ impl Shell {
             .read(cx)
             .fleet
             .here()
-            .send(view_done(id, answer.to_string().as_bytes()));
+            .send(frames::done(id, &answer));
     }
 
     /// Another app's Send: the page that sends to sessions comes forward,
@@ -249,19 +227,6 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn view_frames_carry_an_id_and_json() {
-        assert_eq!(view(b"{}"), b"\xb0{}");
-        let done = view_done(7, br#"{"ok":true}"#);
-        assert_eq!(done[0], 0xb1);
-        assert_eq!(&done[1..5], &7u32.to_le_bytes());
-        assert_eq!(&done[5..], br#"{"ok":true}"#);
-        let mut down = 9u32.to_le_bytes().to_vec();
-        down.extend_from_slice(br#"{"do":"close","tab":1}"#);
-        assert_eq!(view_do(&down), Some((9, &br#"{"do":"close","tab":1}"#[..])));
-        assert_eq!(view_do(&[1, 0, 0]), None);
-    }
 
     #[test]
     fn open_names_a_page_and_one_thing_to_reveal_on_it() {

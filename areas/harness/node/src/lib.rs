@@ -15,7 +15,7 @@ mod tools;
 use ahjo_core::Error;
 use ahjo_harness_contract::commands::*;
 use ahjo_harness_contract::quota::ShowQuota;
-use ahjo_harness_contract::{FAILED, FETCH_FAILED, REPORT, WATCH};
+use ahjo_harness_contract::{FAILED, FETCH_FAILED, WATCH};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use ahjo_term::Sessions;
 use anyhow::{Context, Result};
@@ -279,10 +279,6 @@ fn decode(frame: &[u8]) -> Option<Request> {
     }
 }
 
-fn report_frame(json: &str) -> Vec<u8> {
-    [&[REPORT][..], json.as_bytes()].concat()
-}
-
 struct Connection {
     home: Option<Home>,
     out: mpsc::Sender<Vec<u8>>,
@@ -315,7 +311,11 @@ impl Channel for Connection {
                         self.watch = Some(tokio::spawn(async move {
                             loop {
                                 let report = sync_state.report(&home).await;
-                                if out.send(report_frame(&report.json(&home))).await.is_err() {
+                                if out
+                                    .send(ahjo_harness_contract::report(&report.wire(&home)))
+                                    .await
+                                    .is_err()
+                                {
                                     return;
                                 }
                                 match changes.recv().await {
@@ -340,11 +340,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decodes_watch_and_encodes_report() {
+    fn decodes_watch() {
         assert_eq!(decode(&[WATCH, 1]), Some(Request::Watch(true)));
         assert_eq!(decode(&[WATCH, 0]), Some(Request::Watch(false)));
         assert_eq!(decode(&[WATCH]), None);
         assert_eq!(decode(b"\x81\x07\0\0\0~/kit"), None, "a sync is a command");
-        assert_eq!(report_frame("{}"), b"\x88{}");
     }
 }

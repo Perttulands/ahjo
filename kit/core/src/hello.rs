@@ -6,11 +6,16 @@
 use serde::Deserialize;
 
 use crate::frame::HELLO;
+use crate::json::push_string;
 
 /// The protocol version. Bump it with any change to the `/ws` frames.
+/// `bin/ahjo/tests/frames.rs` holds every frame kind's sample, encoded by
+/// its real encoder, against `bin/ahjo/tests/frames.txt`, taken at this
+/// version: a frame that changes while it stays fails there. After the bump,
+/// regenerate with `AHJO_BLESS_FRAMES=1 cargo nextest run -p ahjo --test frames`.
 pub const PROTOCOL: u32 = 19;
 
-/// A hello as a node sent it.
+/// A node's hello, as it sends it and an app reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Hello {
     pub node: String,
@@ -24,6 +29,27 @@ pub struct Hello {
 }
 
 impl Hello {
+    /// `0x00` and JSON: `{"node":…,"device":…,"environment":"wsl","version":"0.0.1","protocol":19}`,
+    /// with `"off"` only when some are off, so an older reader sees all on.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut json = String::from("{\"node\":");
+        push_string(&mut json, &self.node);
+        json.push_str(",\"device\":");
+        push_string(&mut json, &self.device);
+        json.push_str(",\"environment\":");
+        push_string(&mut json, &self.environment);
+        json.push_str(",\"version\":");
+        push_string(&mut json, &self.version);
+        json.push_str(&format!(",\"protocol\":{}", self.protocol));
+        if !self.off.is_empty() {
+            json.push_str(&format!(",\"off\":{}", serde_json::json!(self.off)));
+        }
+        json.push('}');
+        let mut frame = vec![HELLO];
+        frame.extend_from_slice(json.as_bytes());
+        frame
+    }
+
     /// Reads a hello frame, or `None` when the frame is not one or does not read.
     pub fn decode(frame: &[u8]) -> Option<Hello> {
         let (&HELLO, json) = frame.split_first()? else {

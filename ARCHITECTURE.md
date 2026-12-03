@@ -61,11 +61,11 @@ their own words and marks.
 
 ```
 areas/<area>/
-    contract/   the area's wire types: requests, events, errors. No I/O.
+    contract/   the area's wire types: requests, events, errors, and its frames. No I/O.
     node/       the node side: state, routes, commands
     app/        the app side: store and views
 kit/
-    core/       ids (node + local id), the error shape, the frame envelope
+    core/       ids (node + local id), the error shape, the frame envelope and the node's own frames
     node-kit/   what a node area plugs into: events, config, registration
     app-kit/    what an app area plugs into: tokens, widgets (fields, a code editor),
                 node link, Host and Page
@@ -230,7 +230,11 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
 
 - **Frames.** The first byte of a `/ws` frame is its kind. The node sends a
   client's frame to the channel of the area that owns that kind. Each channel
-  pushes its own frames to clients.
+  pushes its own frames to clients. Its area's contract writes every frame,
+  and `core` writes the node's own (the hello, the peer list, view control),
+  so node and app call one encoder. `bin/ahjo/tests/frames.rs` encodes a
+  sample of every kind against `frames.txt`: a frame that changes without a
+  bump of `ahjo_core::PROTOCOL` fails there.
 - **Commands.** A command has a `noun_verb` name, a typed request, a typed
   response, and a handler. The handler returns the response or the error
   shape.

@@ -4,9 +4,7 @@
 
 use anyhow::{Result, bail};
 
-use ahjo_host_contract::{
-    Event as WireEvent, EventFrame, Facts, Point, Reading, ReadingFrame, State,
-};
+use ahjo_host_contract::{Event as WireEvent, Facts, Point, Reading, State};
 use ahjo_node_kit::events::Event;
 
 pub use ahjo_host_contract::{HOST, HOST_EVENT, HOST_READING, HOST_STATE, encode_on};
@@ -22,12 +20,6 @@ pub fn decode_on(frame: &[u8]) -> Result<bool> {
         [HOST, on] => Ok(*on != 0),
         _ => bail!("host frame needs one byte"),
     }
-}
-
-fn framed(kind: u8, body: &impl serde::Serialize) -> Vec<u8> {
-    let mut frame = vec![kind];
-    serde_json::to_writer(&mut frame, body).expect("host frames are JSON");
-    frame
 }
 
 pub(super) fn wire(e: &Event) -> WireEvent {
@@ -46,35 +38,22 @@ pub fn state(
     latest: Option<&Reading>,
     events: &[Event],
 ) -> Vec<u8> {
-    framed(
-        HOST_STATE,
-        &State {
-            facts: facts.clone(),
-            minutes,
-            latest: latest.cloned(),
-            events: events.iter().map(wire).collect(),
-        },
-    )
+    ahjo_host_contract::state(&State {
+        facts: facts.clone(),
+        minutes,
+        latest: latest.cloned(),
+        events: events.iter().map(wire).collect(),
+    })
 }
 
 pub fn event(event: &Event) -> Vec<u8> {
-    framed(HOST_EVENT, &EventFrame { event: wire(event) })
-}
-
-/// A reading and the point it makes.
-pub fn reading(reading: &Reading) -> Vec<u8> {
-    framed(
-        HOST_READING,
-        &ReadingFrame {
-            point: Point::of(reading),
-            reading: reading.clone(),
-        },
-    )
+    ahjo_host_contract::event(&wire(event))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ahjo_host_contract::{ReadingFrame, reading};
 
     #[test]
     fn on_and_off_round_trip() {

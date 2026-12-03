@@ -245,7 +245,7 @@ async fn sample(shared: Arc<Shared>, every: Duration, idle: Duration) {
             );
         }
         killed = now_killed.or(killed);
-        let frame = Arc::new(channel::reading(&reading));
+        let frame = Arc::new(ahjo_host_contract::reading(&reading));
         {
             let mut kept = shared.kept.lock().unwrap();
             kept.history.push(&ahjo_host_contract::Point::of(&reading));
@@ -272,7 +272,9 @@ mod tests {
         let mut kept = shared.kept.lock().unwrap();
         kept.history.push(&ahjo_host_contract::Point::of(&reading));
         kept.latest = Some(reading.clone());
-        let _ = shared.readings.send(Arc::new(channel::reading(&reading)));
+        let _ = shared
+            .readings
+            .send(Arc::new(ahjo_host_contract::reading(&reading)));
     }
 
     fn json(frame: &[u8]) -> serde_json::Value {

@@ -6,7 +6,7 @@
 use crate::close::{self, CloseGuard};
 use crate::keys::KeysPanel;
 use crate::settings_page::SettingsPage;
-use crate::view_control::{self, ViewControl};
+use crate::view_control::ViewControl;
 use ahjo_app_kit::chords::{self, Chord, KeyLike, Keyboard, Run, Verdict};
 use ahjo_app_kit::frame::{self, Cover, FrameEvent, Layer};
 use ahjo_app_kit::hub::HubEvent;
@@ -344,7 +344,7 @@ impl Shell {
     ) {
         match ev {
             HubEvent::Frame { node, kind, body } => {
-                if *kind == view_control::VIEW_DO {
+                if *kind == ahjo_core::view::DO {
                     self.view_do(node.as_str(), body, window, cx);
                 } else if let Some(p) = self.pages.iter().find(|p| p.meta.takes(*kind)) {
                     p.frame(node, *kind, body, window, cx);

@@ -559,7 +559,7 @@ impl Issue {
                 .get(node.id.as_str())
                 .map_or(0, |s| s.refreshed);
             self.refreshing.insert(node.id.as_str().into(), done);
-            self.host.send(&node.id, vec![WATCH, 2], cx);
+            self.host.send(&node.id, ahjo_issue_contract::refresh(), cx);
         }
         cx.notify();
     }

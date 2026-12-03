@@ -2,7 +2,8 @@
 use super::Relays;
 use ahjo_node_kit::{BoxFuture, Channel};
 use ahjo_relays_contract::{
-    RUN_CHANGED, RUNS_SNAPSHOT, RunChange, SNAPSHOT, WATCH, WATCH_RUN_CHANGES, WATCH_RUNS,
+    RelaySnapshot, RunChange, WATCH, WATCH_RUN_CHANGES, WATCH_RUNS, run_changed, runs_snapshot,
+    snapshot,
 };
 use std::collections::HashMap;
 use tokio::sync::broadcast;
@@ -101,9 +102,7 @@ impl Connection {
                             continue;
                         }
                     };
-                    let mut frame = vec![RUN_CHANGED];
-                    serde_json::to_writer(&mut frame, &word).expect("a run change serializes");
-                    return frame;
+                    return run_changed(&word);
                 },
                 projection = runs => {
                     if let Some(projection) = projection {
@@ -112,23 +111,18 @@ impl Connection {
                             continue;
                         }
                         *version = projection.event_count;
-                        let mut frame = vec![RUNS_SNAPSHOT];
-                        serde_json::to_writer(&mut frame, &vec![projection]).expect("run projection serializes");
-                        return frame;
+                        return runs_snapshot(&[projection]);
                     }
                     return self.runs_snapshot();
                 },
             }
         }
         self.initial = false;
-        let mut frame = vec![SNAPSHOT];
-        let data = self.relays.store.list_relays().unwrap_or_default();
-        serde_json::to_writer(&mut frame, &serde_json::json!({"relays": data}))
-            .expect("relay summaries serialize");
-        frame
+        snapshot(&RelaySnapshot {
+            relays: self.relays.store.list_relays().unwrap_or_default(),
+        })
     }
     fn runs_snapshot(&mut self) -> Vec<u8> {
-        let mut frame = vec![RUNS_SNAPSHOT];
         let data: Vec<_> = self
             .relays
             .coordinator
@@ -147,8 +141,7 @@ impl Connection {
                 .or_default();
             *version = (*version).max(projection.event_count);
         }
-        serde_json::to_writer(&mut frame, &data).expect("run projections serialize");
-        frame
+        runs_snapshot(&data)
     }
 }
 
@@ -167,6 +160,7 @@ impl Channel for Connection {
 mod tests {
     use super::*;
     use ahjo_relay_engine::{Coordinator, LabExecutor, RunSettings, Store};
+    use ahjo_relays_contract::{RUN_CHANGED, RUNS_SNAPSHOT, SNAPSHOT};
     struct NoResolver;
     impl ahjo_issue_contract::Resolver for NoResolver {
         fn resolve<'a>(&'a self, _: &'a str) -> ahjo_issue_contract::Resolving<'a> {
