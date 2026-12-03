@@ -59,10 +59,7 @@ mod tests {
     fn takes_only_one_byte_watch_frames() {
         let mut channel = Channel::new(Issues::default());
         assert!(ahjo_core::frame::owns(ahjo_issue_contract::KINDS, WATCH));
-        assert!(!ahjo_core::frame::owns(
-            ahjo_issue_contract::KINDS,
-            SNAPSHOT
-        ));
+        assert!(ahjo_core::frame::owns(ahjo_issue_contract::KINDS, SNAPSHOT));
         assert!(channel.receive(&[WATCH]).is_err());
         assert!(channel.receive(&[WATCH, 1, 0]).is_err());
     }

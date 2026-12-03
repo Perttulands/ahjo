@@ -22,9 +22,7 @@ pub const REPORT: u8 = 0x88;
 
 /// `0x88` and the node's report as JSON.
 pub fn report(report: &Report) -> Vec<u8> {
-    let mut frame = vec![REPORT];
-    serde_json::to_writer(&mut frame, report).expect("a report is JSON");
-    frame
+    ahjo_core::frame::framed(REPORT, report)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, JsonSchema)]

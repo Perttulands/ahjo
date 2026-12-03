@@ -18,7 +18,8 @@ pub use resolver::{Resolver, Resolving};
 pub const WATCH: u8 = 0x98;
 /// The snapshot as JSON, without the items' text; down.
 pub const SNAPSHOT: u8 = 0x90;
-pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
+/// Every frame kind of the issue area, both ways.
+pub const KINDS: ahjo_core::frame::Kinds = &[SNAPSHOT..=SNAPSHOT, WATCH..=WATCH];
 
 /// `0x98`, 2: watch, and read everything again now.
 pub fn refresh() -> Vec<u8> {
@@ -27,9 +28,7 @@ pub fn refresh() -> Vec<u8> {
 
 /// `0x90` and the snapshot as JSON, without the items' text.
 pub fn snapshot(snapshot: &Snapshot) -> Vec<u8> {
-    let mut frame = vec![SNAPSHOT];
-    serde_json::to_writer(&mut frame, &snapshot.lean()).expect("a snapshot always serialises");
-    frame
+    ahjo_core::frame::framed(SNAPSHOT, &snapshot.lean())
 }
 
 pub const BAD_REQUEST: &str = "bad_request";

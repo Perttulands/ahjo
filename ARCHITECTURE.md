@@ -231,8 +231,9 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
 - **Frames.** The first byte of a `/ws` frame is its kind. The node sends a
   client's frame to the channel of the area that owns that kind. Each channel
   pushes its own frames to clients. Its area's contract writes every frame,
-  and `core` writes the node's own (the hello, the peer list, view control),
-  so node and app call one encoder. `bin/ahjo/tests/frames.rs` encodes a
+  and `core` writes those no area owns (the hello, view control, the peer
+  list), so sender and test call one encoder. No node sends the peer list
+  yet: only the app's test fake writes it. `bin/ahjo/tests/frames.rs` encodes a
   sample of every kind against `frames.txt`: a frame that changes without a
   bump of `ahjo_core::PROTOCOL` fails there.
 - **Commands.** A command has a `noun_verb` name, a typed request, a typed

@@ -1,4 +1,5 @@
 //! Host and service wire types shared by the node and app.
+use ahjo_core::frame::framed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -20,12 +21,6 @@ pub const NO_CATALOG: &str = "No service catalog on this node: ";
 
 pub fn encode_on(on: bool) -> Vec<u8> {
     vec![HOST, u8::from(on)]
-}
-
-fn framed(kind: u8, body: &impl Serialize) -> Vec<u8> {
-    let mut frame = vec![kind];
-    serde_json::to_writer(&mut frame, body).expect("host frames are JSON");
-    frame
 }
 
 /// `0x31` and the whole state as JSON.

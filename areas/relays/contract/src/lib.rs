@@ -1,5 +1,6 @@
 //! Relay wire types shared by the node and its clients. This crate does no I/O.
 
+use ahjo_core::frame::framed;
 use serde::{Deserialize, Serialize};
 
 pub mod patch;
@@ -19,12 +20,6 @@ pub const RUN_CHANGED: u8 = 0xa2;
 pub const KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa2, 0xa8..=0xaa];
 /// The frames the Relays page takes: its relays and its runs.
 pub const PAGE_KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa1, 0xa8..=0xa9];
-
-fn framed(kind: u8, body: &impl Serialize) -> Vec<u8> {
-    let mut frame = vec![kind];
-    serde_json::to_writer(&mut frame, body).expect("relay frames are JSON");
-    frame
-}
 
 /// `0xa0` and the node's relays as JSON.
 pub fn snapshot(snapshot: &RelaySnapshot) -> Vec<u8> {

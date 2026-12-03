@@ -13,6 +13,9 @@ use crate::json::push_string;
 /// its real encoder, against `bin/ahjo/tests/frames.txt`, taken at this
 /// version: a frame that changes while it stays fails there. After the bump,
 /// regenerate with `AHJO_BLESS_FRAMES=1 cargo nextest run -p ahjo --test frames`.
+/// At an unchanged version that refuses any sample whose bytes differ or
+/// that is new; for a sample added or changed with the wire as it was, add
+/// `AHJO_BLESS_SAMPLES=1`.
 pub const PROTOCOL: u32 = 19;
 
 /// A node's hello, as it sends it and an app reads it.

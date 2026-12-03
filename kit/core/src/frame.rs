@@ -49,6 +49,13 @@ pub fn describe(kinds: Kinds) -> String {
         .join(", ")
 }
 
+/// `kind`, then `body` as JSON.
+pub fn framed(kind: u8, body: &impl serde::Serialize) -> Vec<u8> {
+    let mut frame = vec![kind];
+    serde_json::to_writer(&mut frame, body).expect("a frame's body is JSON");
+    frame
+}
+
 /// Turns a channel on (1) or off (0): its kind byte, then on.
 pub fn channel(kind: u8, on: bool) -> Vec<u8> {
     vec![kind, u8::from(on)]

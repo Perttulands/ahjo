@@ -344,7 +344,7 @@ impl Shell {
     ) {
         match ev {
             HubEvent::Frame { node, kind, body } => {
-                if *kind == ahjo_core::view::DO {
+                if *kind == ahjo_core::view::COMMAND {
                     self.view_do(node.as_str(), body, window, cx);
                 } else if let Some(p) = self.pages.iter().find(|p| p.meta.takes(*kind)) {
                     p.frame(node, *kind, body, window, cx);

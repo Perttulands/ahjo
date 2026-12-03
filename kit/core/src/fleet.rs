@@ -1,6 +1,6 @@
 //! The fleet's peer list (`ahjo_core::frame::NODES`): an app asks the
-//! serving node for it, and the node sends it and each change to it as
-//! JSON.
+//! serving node for it and each change to it, as JSON. No node sends it
+//! yet; the app's test fake does.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,9 +23,7 @@ pub struct Peer {
 
 /// `0x03` and the peer list as JSON.
 pub fn nodes(peers: &[Peer]) -> Vec<u8> {
-    let mut frame = vec![NODES];
-    serde_json::to_writer(&mut frame, peers).expect("a peer list is JSON");
-    frame
+    crate::frame::framed(NODES, &peers)
 }
 
 /// A nodes frame's body as the peer list.

@@ -18,6 +18,8 @@ use serde_json::json;
 
 /// Set to rewrite `tests/frames.txt` at today's protocol.
 const BLESS: &str = "AHJO_BLESS_FRAMES";
+/// With [`BLESS`], blesses samples added or changed at today's protocol.
+const SAMPLES: &str = "AHJO_BLESS_SAMPLES";
 const REGENERATE: &str = "AHJO_BLESS_FRAMES=1 cargo nextest run -p ahjo --test frames";
 
 /// Kinds an area or the node holds but nothing sends: retired frames and
@@ -84,11 +86,34 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         above,
         text: "go".into(),
     };
+    let usage = |used| Some(ahjo_host_contract::Usage { used, total: 8 });
     let reading = ahjo_host_contract::Reading {
         at: 1000,
         cpu: Some(12.5),
+        memory: usage(4),
+        swap: usage(1),
+        swap_activity_bps: Some(2.5),
+        gpu_reason: Some("no nvidia-smi".into()),
+        disks: vec![ahjo_host_contract::Disk {
+            name: "/".into(),
+            mount: "/".into(),
+            used: 3,
+            total: 8,
+        }],
+        gpus: vec![ahjo_host_contract::Gpu {
+            name: "RTX".into(),
+            util: Some(50.0),
+            memory: usage(2),
+            temp: Some(60.0),
+        }],
         uptime: Some(60),
-        ..Default::default()
+        heavy: Some(vec![ahjo_host_contract::Heavy {
+            name: "rustc".into(),
+            cwd: Some("/srv/a".into()),
+            pids: vec![42],
+            cpu: Some(90.0),
+            memory: 1024,
+        }]),
     };
     let host_event = ahjo_host_contract::Event {
         at: 7,
@@ -96,14 +121,15 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         failure: true,
         text: "rig went away".into(),
     };
-    let run = ahjo_relays_contract::RunProjection {
+    use ahjo_relays_contract as relays;
+    let run = relays::RunProjection {
         run_id: "r1".into(),
         status: "running".into(),
         r#final: false,
         resume_allowed: true,
         epoch: 1,
-        resume_policy: String::new(),
-        block_code: String::new(),
+        resume_policy: "ask".into(),
+        block_code: "blocked".into(),
         relay_slug: "hello".into(),
         relay_id: "relay_1".into(),
         relay_rev: 2,
@@ -112,18 +138,66 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         cwd: "/srv/a".into(),
         repository: "/srv/a".into(),
         base: "main".into(),
-        request_id: String::new(),
-        context_paths: vec![],
-        rerun_of: String::new(),
-        inputs: vec![],
-        outputs: vec![],
+        request_id: "req-1".into(),
+        context_paths: vec!["docs/a.md".into()],
+        rerun_of: "r0".into(),
+        inputs: vec![relays::RunInput {
+            name: "brief".into(),
+            kind: "text".into(),
+            value: "do it".into(),
+        }],
+        outputs: vec![relays::RunOutput {
+            name: "result".into(),
+            kind: "text".into(),
+            value: "done".into(),
+            card_id: "card_out".into(),
+            port_id: "port_1".into(),
+            attempt: 1,
+            picks: vec![json!({ "pick": 1 })],
+        }],
         event_count: 3,
         started_by: "u".into(),
         started_at: "2026-12-03T10:00:00Z".into(),
         updated_at: "2026-12-03T10:01:00Z".into(),
-        ended_by: String::new(),
-        waiting_gates: vec![],
-        events: vec![],
+        ended_by: "u".into(),
+        waiting_gates: vec![relays::WaitingGate {
+            gate_id: "gate_1".into(),
+            requested_seq: 2,
+            requested_at: "2026-12-03T10:00:30Z".into(),
+            pick: Some(json!({ "candidates": ["a", "b"] })),
+        }],
+        events: vec![relays::PublicEvent {
+            seq: 1,
+            kind: "seat_created".into(),
+            card_id: "card_in".into(),
+            seat_id: "seat_1".into(),
+            gate_id: "gate_1".into(),
+            attempt: 1,
+            requested_seq: 2,
+            status: "running".into(),
+            commit: "abc123".into(),
+            verdict: "pass".into(),
+            outcome: "ok".into(),
+            code: "c".into(),
+            session_name: "s".into(),
+            seat_node: "0123abcd".into(),
+            session_id: "$3".into(),
+            state: "ready".into(),
+            detail: "d".into(),
+            since: "2026-12-03T10:00:00Z".into(),
+            end_ids: vec!["end_1".into()],
+            input_refs: vec![relays::PublicInputRef {
+                edge_id: "edge_1".into(),
+                from_card_id: "card_in".into(),
+                from_port_id: "port_1".into(),
+                to_port_id: "port_2".into(),
+                origin: Some(relays::PublicOrigin {
+                    card_id: "card_in".into(),
+                    port_id: "port_1".into(),
+                    attempt: 1,
+                }),
+            }],
+        }],
     };
     vec![
         // The node's own.
@@ -229,7 +303,10 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             ahjo_host_contract::state(&ahjo_host_contract::State {
                 facts: ahjo_host_contract::Facts {
                     os: Some("Linux".into()),
-                    ..Default::default()
+                    kernel: Some("6.18".into()),
+                    cpu: Some("Ryzen".into()),
+                    user: Some("u".into()),
+                    threads: 16,
                 },
                 minutes: vec![ahjo_host_contract::Point::of(&reading)],
                 latest: Some(reading.clone()),
@@ -240,26 +317,154 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         ("host event", ahjo_host_contract::event(&host_event)),
         // harness.
         ("harness watch", channel(ahjo_harness_contract::WATCH, true)),
-        (
-            "harness report",
-            ahjo_harness_contract::report(&ahjo_harness_contract::Report {
+        ("harness report", {
+            use ahjo_harness_contract as harness;
+            harness::report(&harness::Report {
                 home_dir: "/home/u".into(),
-                folders: vec![ahjo_harness_contract::Folder {
+                folders: vec![harness::Folder {
                     id: "skills".into(),
                     path: "~/skills".into(),
                 }],
-                ..Default::default()
-            }),
-        ),
+                tools: vec![harness::Tool {
+                    id: "claude".into(),
+                    name: "Claude Code".into(),
+                    command: "claude".into(),
+                    path: Some("/usr/bin/claude".into()),
+                    version: Some("2.1.0".into()),
+                    skills: Some("~/.claude/skills".into()),
+                    signed_in: Some(true),
+                    credentials_present: true,
+                    settings: vec![harness::Setting {
+                        path: "~/.claude/settings.json".into(),
+                        present: true,
+                    }],
+                }],
+                checkouts: vec![harness::Checkout {
+                    name: "kit".into(),
+                    path: "~/kit".into(),
+                    branch: Some("main".into()),
+                    commit: Some("abc123".into()),
+                    subject: Some("a change".into()),
+                    upstream: Some("origin/main".into()),
+                    setup: Some("ok".into()),
+                    fetch: "failed".into(),
+                    fetch_error: Some("offline".into()),
+                    ahead: 1,
+                    behind: 2,
+                    dirty: true,
+                }],
+                skills: vec![harness::Skill {
+                    name: "beads".into(),
+                    description: Some("Beads".into()),
+                    source: Some("kit".into()),
+                    checkout: Some("kit".into()),
+                    behind: 1,
+                    links: [("skills".to_string(), "linked".to_string())].into(),
+                    locations: [(
+                        "skills".to_string(),
+                        harness::Location {
+                            state: "linked".into(),
+                            source: Some("kit".into()),
+                            checkout: Some("kit".into()),
+                            behind: 1,
+                        },
+                    )]
+                    .into(),
+                }],
+            })
+        }),
         // issue.
         ("issue snapshot", {
-            use ahjo_issue_contract::{ProjectView, RepoView, Snapshot};
-            ahjo_issue_contract::snapshot(&Snapshot {
-                projects: vec![ProjectView::Github(RepoView {
-                    name: "owner/repo".into(),
-                    synced: Some(1),
-                    ..Default::default()
-                })],
+            use ahjo_issue_contract::*;
+            let strings = |s: &str| vec![s.to_string()];
+            snapshot(&Snapshot {
+                projects: vec![
+                    ProjectView::Github(RepoView {
+                        name: "owner/repo".into(),
+                        checkout: Some("/srv/repo".into()),
+                        synced: Some(1),
+                        error: Some("rate limited".into()),
+                        issues: Some(GitHubIssues {
+                            url: "https://github.com/owner/repo".into(),
+                            open_issues: 1,
+                            closed_issues: 2,
+                            open_pulls: 1,
+                            closed_pulls: 3,
+                            issues: vec![Issue {
+                                number: 7,
+                                title: "A bug".into(),
+                                url: "https://github.com/owner/repo/issues/7".into(),
+                                state: IssueState::Open,
+                                author: Some("u".into()),
+                                created: "2026-12-01".into(),
+                                updated: "2026-12-02".into(),
+                                body: "left out".into(),
+                                labels: strings("bug"),
+                                assignees: strings("u"),
+                                branches: strings("fix-7"),
+                                pulls: vec![8],
+                            }],
+                            pulls: vec![Pull {
+                                number: 8,
+                                title: "Fix".into(),
+                                url: "https://github.com/owner/repo/pull/8".into(),
+                                state: PullState::Draft,
+                                author: Some("u".into()),
+                                created: "2026-12-01".into(),
+                                updated: "2026-12-02".into(),
+                                body: "left out".into(),
+                                head: "fix-7".into(),
+                                base: "main".into(),
+                                additions: 3,
+                                deletions: 1,
+                                labels: strings("bug"),
+                                assignees: strings("u"),
+                                closes: vec![7],
+                                checks: Some(Checks {
+                                    passed: 2,
+                                    failed: 1,
+                                    pending: 0,
+                                }),
+                            }],
+                        }),
+                    }),
+                    ProjectView::Beads(StoreView {
+                        folder: "/srv/a".into(),
+                        synced: Some(1),
+                        error: Some("bd failed".into()),
+                        unwatched: Some("no inotify".into()),
+                        items: Some(vec![Item {
+                            reference: "a-1".into(),
+                            id: "a-1".into(),
+                            title: "A task".into(),
+                            status: "open".into(),
+                            kind: Some("task".into()),
+                            priority: Some(1),
+                            url: Some("https://example.com/a-1".into()),
+                            author: Some("u".into()),
+                            assignees: strings("u"),
+                            labels: strings("ux"),
+                            created: "2026-12-01".into(),
+                            updated: "2026-12-02".into(),
+                            closed: Some("2026-12-03".into()),
+                            body: "left out".into(),
+                            family: Family {
+                                parent: Some("a-0".into()),
+                                children: strings("a-2"),
+                                blockers: strings("a-3"),
+                                blocking: strings("a-4"),
+                                pulls: strings("owner/repo#8"),
+                                related: strings("a-5"),
+                                supersedes: strings("a-6"),
+                                superseded_by: strings("a-7"),
+                                duplicates: strings("a-8"),
+                                duplicated_by: strings("a-9"),
+                                discovered: strings("a-10"),
+                                discovered_from: strings("a-11"),
+                            },
+                        }]),
+                    }),
+                ],
                 refreshed: 2,
             })
         }),
@@ -275,7 +480,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                     title: "Hello".into(),
                     rev: Some(2),
                     steps: 3,
-                    broken: None,
+                    broken: Some("its file moved".into()),
                 }],
             }),
         ),
@@ -358,13 +563,25 @@ fn every_declared_kind_has_a_sample() {
 fn no_frame_changed_without_a_protocol_bump() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/frames.txt");
     let now = written(&samples());
-    if std::env::var_os(BLESS).is_some() {
-        std::fs::write(&path, format!("protocol {PROTOCOL}\n{now}")).unwrap();
-        return;
-    }
     let taken = std::fs::read_to_string(&path).unwrap_or_default();
     let (first, then) = taken.split_once('\n').unwrap_or(("", ""));
     let at: Option<u32> = first.strip_prefix("protocol ").and_then(|n| n.parse().ok());
+    if std::env::var_os(BLESS).is_some() {
+        // At the same protocol, only samples changed on purpose are blessed.
+        let taken: BTreeSet<&str> = then.lines().collect();
+        let differ: Vec<&str> = (now.lines())
+            .filter(|line| !taken.contains(line))
+            .filter_map(|line| line.split('\t').next())
+            .collect();
+        assert!(
+            at != Some(PROTOCOL) || differ.is_empty() || std::env::var_os(SAMPLES).is_some(),
+            "{} differ at protocol {PROTOCOL}: bump ahjo_core::PROTOCOL first, or, if only \
+             the samples changed, add {SAMPLES}=1",
+            differ.join(", ")
+        );
+        std::fs::write(&path, format!("protocol {PROTOCOL}\n{now}")).unwrap();
+        return;
+    }
     if then != now {
         let was: BTreeSet<&str> = then.lines().collect();
         let is: BTreeSet<&str> = now.lines().collect();

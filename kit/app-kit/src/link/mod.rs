@@ -4,7 +4,6 @@
 pub mod client;
 pub mod devices;
 pub mod fleet;
-pub mod frames;
 pub mod http;
 pub mod serving;
 pub mod socket;

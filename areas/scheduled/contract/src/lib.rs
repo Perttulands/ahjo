@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 pub const WATCH: u8 = 0xc8;
 /// The node's prompts changed; the page should read them again.
 pub const CHANGED: u8 = 0xc0;
-pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
+/// Every frame kind of the scheduled area, both ways.
+pub const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED, WATCH..=WATCH];
 
 /// `0xc0` alone: the prompts changed.
 pub fn changed() -> Vec<u8> {

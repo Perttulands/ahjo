@@ -7,11 +7,11 @@
 
 use super::Fleet;
 use crate::link::client::{LinkState, Notice};
-use crate::link::frames::NODES;
 use crate::link::socket::{Event, Net};
 use crate::settings::KnownNode;
-use ahjo_core::PROTOCOL;
-use ahjo_core::frame::HELLO;
+use ahjo_core::fleet::{self, Peer};
+use ahjo_core::frame::NODES_ON;
+use ahjo_core::{Hello, PROTOCOL};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -24,7 +24,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// A frame of an area's, which each fake sends once a socket opens.
 const SESSIONS: u8 = 0x01;
-const NODES_ON: u8 = 0x1b;
 
 /// One fake node: who it is, where it listens, and its peer, if it serves.
 #[derive(Clone)]
@@ -104,7 +103,11 @@ impl Drop for Fake {
 fn frame(kind: u8, body: serde_json::Value) -> Message {
     let mut f = vec![kind];
     f.extend_from_slice(body.to_string().as_bytes());
-    Message::Binary(f.into())
+    binary(f)
+}
+
+fn binary(frame: Vec<u8>) -> Message {
+    Message::Binary(frame.into())
 }
 
 /// One client socket: the node itself, or its peer piped through it.
@@ -145,14 +148,18 @@ async fn be(
     who: Who,
     peer: Option<(Who, SocketAddr, Arc<AtomicBool>)>,
 ) {
-    let hello = serde_json::json!({
-        "node": who.node, "device": who.device, "environment": "linux",
-        "version": "test", "protocol": PROTOCOL,
-    });
+    let hello = Hello {
+        node: who.node.into(),
+        device: who.device.into(),
+        environment: "linux".into(),
+        version: "test".into(),
+        protocol: PROTOCOL,
+        off: vec![],
+    };
     let sessions = serde_json::json!([{
         "id": "$1", "name": who.session, "panes": [{"id": 1, "cols": 80, "rows": 24}],
     }]);
-    if ws.send(frame(HELLO, hello)).await.is_err()
+    if ws.send(binary(hello.encode())).await.is_err()
         || ws.send(frame(SESSIONS, sessions)).await.is_err()
     {
         return;
@@ -168,12 +175,16 @@ async fn be(
             },
             _ = tick.tick(), if listing => {
                 // A real node pushes each change; saying it often is the same.
-                let list: Vec<_> = peer.iter().map(|(p, _, up)| serde_json::json!({
-                    "node": p.node, "device": p.device, "environment": "linux",
-                    "version": "test", "protocol": PROTOCOL,
-                    "state": if up.load(Ordering::SeqCst) { "online" } else { "offline" },
-                })).collect();
-                if ws.send(frame(NODES, list.into())).await.is_err() {
+                let list: Vec<_> = peer.iter().map(|(p, _, up)| Peer {
+                    node: p.node.into(),
+                    device: p.device.into(),
+                    environment: "linux".into(),
+                    version: "test".into(),
+                    protocol: PROTOCOL,
+                    state: if up.load(Ordering::SeqCst) { "online" } else { "offline" }.into(),
+                    address: String::new(),
+                }).collect();
+                if ws.send(binary(fleet::nodes(&list))).await.is_err() {
                     return;
                 }
             }

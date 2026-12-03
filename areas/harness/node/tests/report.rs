@@ -148,13 +148,13 @@ fn scratch() -> Scratch {
     }
 }
 
-/// The report from its `key` list on.
 /// The report's JSON as its frame carries it.
 fn on_the_wire(report: &ahjo_harness::Report, home: &Home) -> String {
     let frame = ahjo_harness_contract::report(&report.wire(home));
     String::from_utf8(frame[1..].to_vec()).unwrap()
 }
 
+/// The report from its `key` list on.
 fn section<'a>(json: &'a str, key: &str) -> &'a str {
     &json[json
         .find(&format!("\"{key}\":["))

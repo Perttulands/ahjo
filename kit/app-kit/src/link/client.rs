@@ -3,9 +3,10 @@
 //! of pages; every other frame comes back as a notice for the page whose
 //! kinds hold it.
 
-use super::frames::{self, Peer};
 use super::socket::{Event, Link, LinkId, Net, ws_url};
 use ahjo_core::Hello;
+use ahjo_core::fleet::{self, Peer};
+use ahjo_core::frame::{NODES, channel};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -138,10 +139,10 @@ impl Client {
                 self.misses = 0;
                 self.reason = None;
                 if self.target.is_none() {
-                    self.send(frames::nodes_on());
+                    self.send(fleet::nodes_on());
                 }
                 for &kind in &self.channels {
-                    self.send(frames::channel(kind, true));
+                    self.send(channel(kind, true));
                 }
                 vec![Notice::Opened]
             }
@@ -156,7 +157,7 @@ impl Client {
                 self.reason = Some(why);
                 vec![]
             }
-            Event::Frame(_, frames::NODES, body) => match frames::nodes(&body) {
+            Event::Frame(_, NODES, body) => match fleet::read_nodes(&body) {
                 Some(list) if self.target.is_none() => vec![Notice::Nodes(list)],
                 _ => vec![],
             },
@@ -173,7 +174,7 @@ impl Client {
             self.channels.remove(&kind)
         };
         if changed {
-            self.send(frames::channel(kind, on));
+            self.send(channel(kind, on));
         }
     }
 }

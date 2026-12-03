@@ -6,10 +6,10 @@
 //! one answers again (`serving`).
 
 use super::client::{Client, LinkState, Notice};
-use super::frames::Peer;
 use super::serving::{self, Candidate, Move, Situation};
 use super::socket::{Event, Net, Tap};
 use crate::settings::KnownNode;
+use ahjo_core::fleet::Peer;
 use std::collections::{BTreeMap, HashSet};
 
 pub struct Fleet {
