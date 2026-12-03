@@ -69,7 +69,7 @@ async fn node_serves_brain_routes_commands_and_coded_errors() {
                         let git = ahjo_testkit::git().arg("-C").arg(&root).args(args).output();
                         assert!(git.unwrap().status.success());
                     }
-                    Json(json!({"committed": true}))
+                    Json(json!({"path": path, "committed": true}))
                 }
             }),
         );
@@ -114,8 +114,7 @@ async fn node_serves_brain_routes_commands_and_coded_errors() {
         call(&client, "brain_list_changes", json!({"limit":1})).await["changes"][0]["message"],
         "Initial pages"
     );
-    let save =
-        json!({"path":"notes/first.md", "text":"# First\n\nUpdated.\n", "summary":"Update first"});
+    let save = json!({"path":"notes/first.md", "text":"# First\n\nUpdated.\n", "summary":"Update first", "replace":true});
     let saved = call(&client, "brain_write", save).await;
     assert_eq!(saved["commit"]["message"], "Update first (local)");
     assert!(

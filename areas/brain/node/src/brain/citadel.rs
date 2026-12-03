@@ -42,6 +42,17 @@ pub struct Citadel {
 #[derive(Deserialize)]
 struct Answer {
     results: Vec<Found>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+/// What Citadel did with a write or a removal.
+#[derive(Debug, Deserialize)]
+pub struct Changed {
+    /// The page's path as Citadel names it.
+    pub path: String,
+    /// False when the page already read that way.
+    pub committed: bool,
 }
 
 impl Citadel {
@@ -68,8 +79,9 @@ impl Citadel {
         })
     }
 
-    /// Asks Citadel for the pages matching `query`, best first.
-    pub async fn search(&self, query: &str) -> Result<Vec<Found>, Refusal> {
+    /// Asks Citadel for the pages matching `query`, best first, and whether
+    /// it had more than it gave.
+    pub async fn search(&self, query: &str) -> Result<(Vec<Found>, bool), Refusal> {
         let failed = |why: String| Refusal::new(StatusCode::BAD_GATEWAY, why);
         let body = serde_json::json!({ "query": query, "limit": RESULTS });
         let (status, body) = tokio::time::timeout(TIMEOUT, self.post("search", &body, None))
@@ -80,7 +92,7 @@ impl Citadel {
             return Err(failed(format!("Citadel refused the search ({status})")));
         }
         serde_json::from_slice::<Answer>(&body)
-            .map(|answer| answer.results)
+            .map(|answer| (answer.results, answer.truncated))
             .map_err(|_| failed("Citadel answered with something other than results".to_owned()))
     }
 
@@ -93,7 +105,7 @@ impl Citadel {
         content: &str,
         message: &str,
         base: Option<&str>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Changed, Refusal> {
         let mut body = serde_json::json!({ "path": path, "content": content, "message": message });
         if let Some(base) = base {
             body["base"] = base.into();
@@ -109,7 +121,7 @@ impl Citadel {
         path: &str,
         message: &str,
         base: Option<&str>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Changed, Refusal> {
         let mut body = serde_json::json!({ "path": path, "message": message });
         if let Some(base) = base {
             body["base"] = base.into();
@@ -125,7 +137,7 @@ impl Citadel {
         route: &str,
         root: &Path,
         body: &serde_json::Value,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Changed, Refusal> {
         let failed = |why: String| Refusal::new(StatusCode::BAD_GATEWAY, why);
         let Some(root) = root.to_str() else {
             return Err(failed(format!(
@@ -139,7 +151,11 @@ impl Citadel {
                 .map_err(|_| failed("Citadel did not answer the write in time".to_owned()))?
                 .map_err(|error| failed(format!("Citadel did not answer: {error:#}")))?;
         if status == StatusCode::OK {
-            return Ok(());
+            return serde_json::from_slice(&answer).map_err(|error| {
+                failed(format!(
+                    "Citadel answered the {route} with something other than what it did: {error}"
+                ))
+            });
         }
         #[derive(Deserialize)]
         struct Refused {

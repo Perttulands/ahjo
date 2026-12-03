@@ -79,7 +79,7 @@ async fn brain_commands_save_and_read_changes() {
                     let message = format!("{} (local)", body["message"].as_str().unwrap());
                     git(&root, &["add", path]);
                     git(&root, &["commit", "-qm", &message, "--", path]);
-                    (axum::http::StatusCode::OK, axum::Json(json!({"committed": true})))
+                    (axum::http::StatusCode::OK, axum::Json(json!({"path": path, "committed": true})))
                 }
             }),
         );
@@ -199,6 +199,8 @@ async fn brain_commands_save_and_read_changes() {
             "# Updated\n",
             "--summary",
             "Shelve update",
+            "--base",
+            &base,
         ],
     )
     .await;

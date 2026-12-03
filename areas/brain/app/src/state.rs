@@ -350,6 +350,7 @@ mod tests {
                     ..Hit::default()
                 })
                 .collect(),
+            truncated: false,
         }
     }
 

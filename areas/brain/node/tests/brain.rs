@@ -328,7 +328,7 @@ async fn citadel(asked: Asked) -> SocketAddr {
             { "id": "bench", "slug": "bench", "path": "evidence/bench.md",
               "title": "Bench results", "kind": "", "collection": "evidence",
               "summary": "", "snippet": "»tiles« per second" },
-        ], "truncated": false }))
+        ], "truncated": true }))
     }
     let router = axum::Router::new()
         .route("/v1/library/search", post(search))
@@ -504,6 +504,7 @@ async fn searches_through_citadel_keeping_its_ranking() {
     );
     assert_eq!(answer["results"][0]["snippet"], "»Tiles« overlap");
     assert_eq!(answer["results"][1]["collection"], "evidence");
+    assert_eq!(answer["truncated"], true, "Citadel had more than it gave");
     assert_eq!(
         *asked.lock().unwrap(),
         [json!({ "query": "tiles overlap", "limit": 50 })]
@@ -681,7 +682,23 @@ async fn a_delete_is_one_commit_and_says_why_citadel_refuses_one() {
         "only the removal is committed"
     );
 
+    // No base: refused, naming the commit to remove it from.
+    let seams = git(
+        &corpus.0,
+        &["log", "-1", "--format=%H", "--", "knowledge/seams.md"],
+    );
+    let seams = seams.trim();
     let merged = json!({ "path": "knowledge/seams.md", "summary": "Merged into upscaling" });
+    let (status, body) = put(addr, "brain_delete", merged).await;
+    assert_eq!(status, 428, "{body}");
+    assert_eq!(body["error"]["code"], "base_required");
+    assert!(
+        body["error"]["message"].as_str().unwrap().contains(seams),
+        "{body}"
+    );
+    assert!(corpus.0.join("knowledge/seams.md").exists());
+    let merged =
+        json!({ "path": "knowledge/seams.md", "summary": "Merged into upscaling", "base": seams });
     let (status, commit) = put(addr, "brain_delete", merged).await;
     assert_eq!(status, 200, "{commit}");
     for (path, expected) in [("../x.md", 403), ("knowledge/seams.md", 404)] {
@@ -702,7 +719,12 @@ async fn a_delete_is_one_commit_and_says_why_citadel_refuses_one() {
         )
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let linked = json!({ "path": "knowledge/upscaling.md", "summary": "Gone" });
+        let base = git(
+            &corpus.0,
+            &["log", "-1", "--format=%H", "--", "knowledge/upscaling.md"],
+        );
+        let linked =
+            json!({ "path": "knowledge/upscaling.md", "summary": "Gone", "base": base.trim() });
         let (status, body) = put(addr, "brain_delete", linked).await;
         assert_eq!(status, 422, "{body}");
         assert_eq!(body["error"]["code"], "check_refused", "{body}");
@@ -798,6 +820,17 @@ async fn lists_collections_arrivals_and_a_pages_history() {
             .unwrap()
             .starts_with("20")
     );
+    // A page at a time: the cursor goes on after the last path given.
+    let one = json!({"name": "knowledge", "limit": 1});
+    let (_, first) = request(addr, "brain_list_collection", one).await;
+    assert_eq!(paths(&first["pages"]), ["knowledge/seams.md"]);
+    assert_eq!(first["next_cursor"], "knowledge/seams.md");
+    let on = json!({"name": "knowledge", "limit": 1, "cursor": first["next_cursor"]});
+    let (_, last) = request(addr, "brain_list_collection", on).await;
+    assert_eq!(paths(&last["pages"]), ["knowledge/upscaling.md"]);
+    assert!(last.get("next_cursor").is_none(), "{last}");
+    let none = json!({"name": "knowledge", "limit": 0});
+    assert_eq!(request(addr, "brain_list_collection", none).await.0, 400);
     for (name, status) in [("missing", 404), (".hidden", 403), ("../x", 403), ("", 403)] {
         let (got, body) = get(addr, &format!("brain_list_collection?name={name}")).await;
         assert_eq!(got, status, "{name}: {body}");
@@ -830,8 +863,8 @@ async fn an_edit_is_one_commit_through_citadel() {
     corpus.write("self/pace.md", "# Pace\n\nFast now.\n");
 
     let text = "---\nkind: topic\n---\n# Tiled upscaling\n\nTiles overlap by 64 px.\n";
-    let save =
-        json!({ "path": "knowledge/upscaling.md", "content": text, "summary": "Say the overlap" });
+    let save = json!({ "path": "knowledge/upscaling.md", "content": text,
+                       "summary": "Say the overlap", "replace": true });
     let (status, commit) = put(addr, "brain_write", save.clone()).await;
     assert_eq!(status, 200, "{commit}");
     assert_eq!(commit["message"], "Say the overlap (local)");
@@ -866,7 +899,8 @@ async fn an_edit_is_one_commit_through_citadel() {
     let (status, again) = put(addr, "brain_write", save).await;
     assert_eq!((status, &again["hash"]), (200, &commit["hash"]));
     // No summary: Edit and the path.
-    let plain = json!({ "path": "knowledge/seams.md", "content": "# Seam blending\n\nFeather.\n" });
+    let plain = json!({ "path": "knowledge/seams.md", "content": "# Seam blending\n\nFeather.\n",
+                        "replace": true });
     let (_, commit) = put(addr, "brain_write", plain).await;
     assert_eq!(commit["message"], "Edit knowledge/seams.md (local)");
 
@@ -874,7 +908,7 @@ async fn an_edit_is_one_commit_through_citadel() {
     let elsewhere = shelved("save-elsewhere");
     let other = citadel_writes(&elsewhere.0, Asked::default()).await;
     let astray = serve_brain(Some(&corpus.0), Some(&other)).await;
-    let edit = json!({ "path": "knowledge/seams.md", "content": "# Seams\n" });
+    let edit = json!({ "path": "knowledge/seams.md", "content": "# Seams\n", "replace": true });
     let (status, body) = put(astray, "brain_write", edit).await;
     assert_eq!(status, 409, "{body}");
     assert!(
@@ -886,7 +920,7 @@ async fn an_edit_is_one_commit_through_citadel() {
     );
 
     // A page already changed in the corpus is refused, and left as it is.
-    let dirty = json!({ "path": "self/pace.md", "content": "# Pace\n" });
+    let dirty = json!({ "path": "self/pace.md", "content": "# Pace\n", "replace": true });
     let (status, body) = put(addr, "brain_write", dirty).await;
     assert_eq!(status, 409, "{body}");
     assert!(
@@ -911,13 +945,130 @@ async fn an_edit_is_one_commit_through_citadel() {
     assert_eq!(status, 400);
 }
 
+/// A write creates only a page that is not there and changes one only
+/// from the commit it was read at, or over whatever it holds when asked to
+/// replace it; a write of the text a page already holds changes nothing,
+/// so a retry of one that landed is safe.
+#[tokio::test]
+async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit() {
+    let corpus = shelved("guards");
+    let asked = Asked::default();
+    let writes = citadel_writes(&corpus.0, asked.clone()).await;
+    let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
+    let newest = |path: &str| {
+        git(&corpus.0, &["log", "-1", "--format=%H", "--", path])
+            .trim()
+            .to_owned()
+    };
+    let error = |body: &Value| body["error"]["message"].as_str().unwrap().to_owned();
+    let tiles = "knowledge/tiles.md";
+
+    // Create: a page git never had is written from no commit at all.
+    let create = json!({"path": tiles, "text": "# Tiles\n", "summary": "File tiles", "new": true});
+    let (status, created) = request(addr, "brain_write", create.clone()).await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(
+        (&created["path"], &created["committed"]),
+        (&json!(tiles), &json!(true))
+    );
+    assert_eq!(created["commit"]["hash"], newest(tiles));
+    assert_eq!(asked.lock().unwrap().last().unwrap()["base"], "");
+    // Its retry finds it written and changes nothing.
+    let (status, again) = request(addr, "brain_write", create).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["committed"], false);
+    assert_eq!(again["commit"]["hash"], created["commit"]["hash"]);
+    // Creating over a page that is there is refused, naming its commit.
+    let over = json!({"path": tiles, "text": "# Other tiles\n", "new": true});
+    let (status, body) = request(addr, "brain_write", over).await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (409, Some("conflict")),
+        "{body}"
+    );
+    assert!(
+        error(&body).contains(&newest(tiles)) && error(&body).contains("replace"),
+        "{body}"
+    );
+    // A change with no base or replace is refused, naming the commit.
+    let unguarded = json!({"path": tiles, "text": "# Tiles\n\nOverlap.\n"});
+    let (status, body) = request(addr, "brain_write", unguarded).await;
+    assert_eq!(status, 428, "{body}");
+    assert_eq!(body["error"]["code"], "base_required");
+    assert!(error(&body).contains(&newest(tiles)), "{body}");
+    // From its newest commit, a change is written.
+    let read_at = newest(tiles);
+    let edit = json!({"path": tiles, "text": "# Tiles\n\nOverlap.\n", "base": read_at});
+    let (status, edited) = request(addr, "brain_write", edit.clone()).await;
+    assert_eq!(
+        (status, &edited["committed"]),
+        (200, &json!(true)),
+        "{edited}"
+    );
+    // Its retry, from a base now old, changes nothing and is no conflict.
+    let (status, again) = request(addr, "brain_write", edit).await;
+    assert_eq!(
+        (status, &again["committed"]),
+        (200, &json!(false)),
+        "{again}"
+    );
+    // Other text from that old base is refused, naming the commit now, and
+    // the newer page stays.
+    let stale = json!({"path": tiles, "text": "# Tiles\n\nGone.\n", "base": read_at});
+    let (status, body) = request(addr, "brain_write", stale).await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (409, Some("conflict")),
+        "{body}"
+    );
+    assert!(error(&body).contains(&newest(tiles)), "{body}");
+    let held = std::fs::read_to_string(corpus.0.join(tiles)).unwrap();
+    assert_eq!(held, "# Tiles\n\nOverlap.\n");
+    // Replace overwrites whatever it holds.
+    let replace = json!({"path": tiles, "text": "# Tiles\n\nReplaced.\n", "replace": true});
+    let (status, replaced) = request(addr, "brain_write", replace).await;
+    assert_eq!(
+        (status, &replaced["committed"]),
+        (200, &json!(true)),
+        "{replaced}"
+    );
+    assert_eq!(replaced["commit"]["hash"], newest(tiles));
+    assert!(asked.lock().unwrap().last().unwrap().get("base").is_none());
+
+    // A page that is not there is changed by nothing but new.
+    for guard in [
+        json!({"base": read_at}),
+        json!({"replace": true}),
+        json!({}),
+    ] {
+        let mut write = json!({"path": "knowledge/none.md", "text": "# None\n"});
+        write
+            .as_object_mut()
+            .unwrap()
+            .extend(guard.as_object().unwrap().clone());
+        let (status, body) = request(addr, "brain_write", write).await;
+        assert_eq!(status, 404, "{body}");
+        assert!(error(&body).contains("new: true"), "{body}");
+    }
+    // One guard at a time.
+    let both = json!({"path": tiles, "text": "# T\n", "new": true, "replace": true});
+    assert_eq!(request(addr, "brain_write", both).await.0, 400);
+    let both = json!({"path": tiles, "text": "# T\n", "base": read_at, "replace": true});
+    assert_eq!(request(addr, "brain_write", both).await.0, 400);
+    // A new page is still a page in the corpus.
+    let outside = json!({"path": "../x.md", "text": "# X\n", "new": true});
+    assert_eq!(request(addr, "brain_write", outside).await.0, 403);
+    assert!(!corpus.0.join("knowledge/none.md").exists());
+}
+
 #[tokio::test]
 async fn typed_save_accepts_a_page_at_the_size_limit_and_refuses_more() {
     let corpus = shelved("save-limit");
     let writes = citadel_writes(&corpus.0, Asked::default()).await;
     let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let text = "x".repeat(1 << 20);
-    let input = json!({"path":"self/pace.md", "text":text, "summary":"At the limit"});
+    let input =
+        json!({"path":"self/pace.md", "text":text, "summary":"At the limit", "replace":true});
     assert!(input.to_string().len() > 1 << 20);
     let (status, saved) = request(addr, "brain_write", input).await;
     assert_eq!(status, 200, "{saved}");
@@ -931,7 +1082,7 @@ async fn typed_save_accepts_a_page_at_the_size_limit_and_refuses_more() {
     let (status, refusal) = request(
         addr,
         "brain_write",
-        json!({"path":"self/pace.md", "text":too_large}),
+        json!({"path":"self/pace.md", "text":too_large, "replace":true}),
     )
     .await;
     assert_eq!(status, 413, "{refusal}");
@@ -959,7 +1110,8 @@ async fn a_write_citadel_refuses_says_why_and_leaves_the_page() {
     let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let before = std::fs::read_to_string(corpus.0.join("self/pace.md")).unwrap();
 
-    let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
+    let save =
+        json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n", "replace": true });
     let (status, body) = put(addr, "brain_write", save).await;
     assert_eq!(status, 502, "{body}");
     assert_eq!(
@@ -979,7 +1131,8 @@ async fn a_write_citadel_refuses_says_why_and_leaves_the_page() {
     assert_eq!(status, "", "the page is clean again");
 
     git(&corpus.0, &["config", "--unset", "core.hooksPath"]);
-    let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
+    let save =
+        json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n", "replace": true });
     let (status, commit) = put(addr, "brain_write", save).await;
     assert_eq!((status, commit["author"].as_str()), (200, Some("Citadel")));
 }
@@ -997,7 +1150,8 @@ async fn a_disconnected_editor_does_not_cancel_a_commit_halfway() {
     let writes = citadel_writes(&corpus.0, Asked::default()).await;
     let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
     let content = "# Pace\n\nSaved despite the disconnect.\n";
-    let body = json!({"path":"self/pace.md", "content":content, "summary":"Keep pace"});
+    let body =
+        json!({"path":"self/pace.md", "content":content, "summary":"Keep pace", "replace":true});
     let first = tokio::spawn(put(addr, "brain_write", body.clone()));
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while !corpus.0.join("ready").exists() {
@@ -1078,7 +1232,8 @@ async fn a_citadel_that_will_not_let_the_node_write_names_the_setting() {
         );
         let citadel = format!("http://{}", serve(router).await);
         let addr = serve_brain(Some(&corpus.0), Some(&citadel)).await;
-        let save = json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n" });
+        let save =
+            json!({ "path": "self/pace.md", "content": "# Pace\n\nChanged.\n", "replace": true });
         let (status, body) = put(addr, "brain_write", save).await;
         assert_eq!(status, 403, "{refused}: {body}");
         let message = body["error"]["message"].as_str().unwrap();

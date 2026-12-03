@@ -21,21 +21,29 @@ pub struct BrainRead {
     pub path: String,
 }
 
-/// Save a page as a commit. Pass the page's newest commit hash (the first in brain read's history) as base to guard the edit.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// Create or change a page as one commit through Citadel, the brain's one writer. Create a page with new: true; change one with base, its newest commit as you read it (the first in brain read's history), or with replace: true to overwrite whatever it holds. The text a page already holds changes nothing and answers committed false, so a retry is safe. brain_search finds the page at once.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrainWrite {
-    /// Page path relative to the corpus.
+    /// Page path relative to the corpus, a .md file in a collection.
     pub path: String,
     /// The page's full text, including its front matter.
     pub text: String,
     /// Commit message. Omit it to use the page's path in the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// The page's newest commit hash: the first in brain read's history. An empty string for an uncommitted page.
+    /// The page's newest commit as you read it: the first in brain read's history. Refused (conflict) when the page has changed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Create the page; refused when it exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<bool>,
+    /// Overwrite the page whatever it holds now, without a base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<bool>,
 }
 
-/// Remove a page as a commit. Pass the page's newest commit hash (the first in brain read's history) as base to guard the removal. Refused while other pages still link to it.
+/// Remove a page as one commit through Citadel. base, the page's newest commit as you read it (the first in brain read's history), is required, and a page changed since is refused. Refused while other pages still link to it.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrainDelete {
@@ -43,7 +51,7 @@ pub struct BrainDelete {
     pub path: String,
     /// Commit message: why the page goes (superseded by, abandoned, merged into).
     pub summary: String,
-    /// The page's newest commit hash: the first in brain read's history.
+    /// The page's newest commit as you read it: the first in brain read's history. Required.
     pub base: Option<String>,
 }
 
@@ -75,6 +83,9 @@ pub struct BrainSend {
 pub struct BrainSearchResults {
     pub node: String,
     pub results: Vec<Found>,
+    /// Citadel found more than it gave: narrow the words to see the rest.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -87,12 +98,20 @@ pub struct BrainPage {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct BrainSaved {
     pub node: String,
+    /// The page's path as the corpus names it.
+    pub path: String,
+    /// False when the page already read that way and nothing changed.
+    pub committed: bool,
+    /// The commit that wrote it, or the page's newest when nothing changed.
     pub commit: Commit,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct BrainDeleted {
     pub node: String,
+    /// The page's path as the corpus names it.
+    pub path: String,
+    /// The commit that removed it.
     pub commit: Commit,
 }
 
@@ -145,6 +164,13 @@ pub struct BrainReadTexts {
 pub struct BrainListCollection {
     /// Collection name, as brain list collections gives it, e.g. projects.
     pub name: String,
+    /// The most pages to give, by path. Defaults to 200 and is capped at 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub limit: Option<usize>,
+    /// The next_cursor of the answer before, to go on from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -164,6 +190,9 @@ pub struct BrainCollectionResult {
     pub node: String,
     pub pages: Vec<Listed>,
     pub error: Option<String>,
+    /// There are more pages: pass this as cursor for the next ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 ahjo_core::typed_commands! {

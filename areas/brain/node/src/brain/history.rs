@@ -92,6 +92,16 @@ pub async fn page(root: &Path, path: &str) -> (Vec<Commit>, Option<String>) {
     }
 }
 
+/// The newest commit naming `path`, as Citadel reads a base: not followed
+/// across moves, a removed page's being its removal, and empty for a path
+/// git never had.
+pub async fn newest(root: &Path, path: &str) -> Result<String, String> {
+    let path = format!(":(literal){path}");
+    git(root, &["log", "-1", "--format=%H", "--", &path])
+        .await
+        .map(|out| out.trim().to_owned())
+}
+
 /// The commit that last touched each file under `folder`.
 pub async fn last_changes(root: &Path, folder: &str) -> (HashMap<String, Commit>, Option<String>) {
     let folder = format!(":(literal){folder}");

@@ -10,6 +10,8 @@ use axum::response::{IntoResponse, Response};
 pub struct Refusal {
     pub status: StatusCode,
     pub message: String,
+    /// The code, when the status alone does not say it.
+    pub code: Option<&'static str>,
 }
 
 impl Refusal {
@@ -17,13 +19,27 @@ impl Refusal {
         Refusal {
             status,
             message: message.into(),
+            code: None,
         }
+    }
+
+    /// A refusal whose code is not the one its status gives.
+    pub fn coded(status: StatusCode, code: &'static str, message: impl Into<String>) -> Refusal {
+        Refusal {
+            code: Some(code),
+            ..Refusal::new(status, message)
+        }
+    }
+
+    /// Its stable error code.
+    pub fn code(&self) -> &'static str {
+        self.code.unwrap_or_else(|| code(self.status))
     }
 }
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
-        let code = code(self.status);
+        let code = self.code();
         ahjo_node_kit::Failure(self.status, ahjo_core::Error::new(code, self.message))
             .into_response()
     }

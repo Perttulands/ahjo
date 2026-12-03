@@ -1,6 +1,6 @@
-use crate::brain::{Brain, Refusal, refusal_code};
+use crate::brain::{Brain, Guard, Refusal};
 use ahjo_brain_contract::{
-    BAD_REQUEST, BRAIN_ERROR, CHECK_REFUSED, NOT_FOUND, UNAVAILABLE,
+    BAD_REQUEST, BASE_REQUIRED, BRAIN_ERROR, CHECK_REFUSED, NOT_FOUND, UNAVAILABLE,
     commands::{
         BrainChange, BrainChangesResult, BrainCollectionResult, BrainCollectionsResult,
         BrainDelete, BrainDeleted, BrainFilesResult, BrainListChanges, BrainListCollection,
@@ -32,7 +32,7 @@ where
 }
 
 fn refused(error: Refusal) -> Error {
-    Error::new(refusal_code(error.status), error.message)
+    Error::new(error.code(), error.message)
 }
 
 pub fn commands(
@@ -47,10 +47,11 @@ pub fn commands(
     });
     vec![
         command(&ctx, Effect::Reads, |ctx, args: BrainSearch| async move {
-            let results = ctx.brain.search(&args.query).await.map_err(refused)?;
+            let (results, truncated) = ctx.brain.search(&args.query).await.map_err(refused)?;
             Ok(BrainSearchResults {
                 node: ctx.node.clone(),
                 results,
+                truncated,
             })
         })
         .with_error_status(|error| {
@@ -93,18 +94,7 @@ pub fn commands(
                 })
             },
         ),
-        command(
-            &ctx,
-            Effect::Reads,
-            |ctx, args: BrainListCollection| async move {
-                let read = ctx.brain.collection(&args.name).await.map_err(refused)?;
-                Ok(BrainCollectionResult {
-                    node: ctx.node.clone(),
-                    pages: read.found,
-                    error: read.error,
-                })
-            },
-        ),
+        command(&ctx, Effect::Reads, collection),
         command(&ctx, Effect::Writes, send),
     ]
 }
@@ -114,12 +104,70 @@ pub fn commands(
 fn change_status(error: &Error) -> Option<axum::http::StatusCode> {
     match error.code.as_str() {
         CHECK_REFUSED => Some(axum::http::StatusCode::UNPROCESSABLE_ENTITY),
+        BASE_REQUIRED => Some(axum::http::StatusCode::PRECONDITION_REQUIRED),
         BRAIN_ERROR => Some(axum::http::StatusCode::BAD_GATEWAY),
         _ => None,
     }
 }
 
+/// How many pages one collection read gives when not asked, and at most.
+const COLLECTION_DEFAULT: usize = 200;
+const COLLECTION_LIMIT: usize = 1000;
+
+async fn collection(
+    ctx: Arc<Ctx>,
+    args: BrainListCollection,
+) -> Result<BrainCollectionResult, Error> {
+    if args.limit == Some(0) {
+        return Err(Error::new(
+            BAD_REQUEST,
+            "limit must be a positive whole number",
+        ));
+    }
+    let limit = args
+        .limit
+        .unwrap_or(COLLECTION_DEFAULT)
+        .min(COLLECTION_LIMIT);
+    let read = ctx.brain.collection(&args.name).await.map_err(refused)?;
+    // By path: the cursor is the last path given.
+    let mut pages: Vec<_> = read
+        .found
+        .into_iter()
+        .filter(|listed| {
+            args.cursor
+                .as_deref()
+                .is_none_or(|after| listed.page.path.as_str() > after)
+        })
+        .collect();
+    let next_cursor = (pages.len() > limit).then(|| pages[limit - 1].page.path.clone());
+    pages.truncate(limit);
+    Ok(BrainCollectionResult {
+        node: ctx.node.clone(),
+        pages,
+        error: read.error,
+        next_cursor,
+    })
+}
+
+/// What a write's arguments allow it to change.
+fn guard(args: &BrainWrite) -> Result<Guard, Error> {
+    let new = args.new.unwrap_or(false);
+    let replace = args.replace.unwrap_or(false);
+    match (new, replace, args.base.clone()) {
+        (false, false, None) => Ok(Guard::None),
+        (true, false, None) => Ok(Guard::New),
+        (false, true, None) => Ok(Guard::Replace),
+        (false, false, Some(base)) => Ok(Guard::Base(base)),
+        _ => Err(Error::new(
+            BAD_REQUEST,
+            "Give one of new (create the page), base (change it from that commit) \
+             and replace (overwrite it)",
+        )),
+    }
+}
+
 async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
+    let guard = guard(&args)?;
     // Finish the page save and commit even if the caller stops waiting.
     let brain = ctx.brain.clone();
     let task = tokio::spawn(async move {
@@ -128,17 +176,19 @@ async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
                 &args.path,
                 &args.text,
                 args.summary.as_deref().unwrap_or(""),
-                args.base.as_deref(),
+                guard,
             )
             .await
     });
-    let commit = task
+    let saved = task
         .await
         .map_err(|error| Error::new(BRAIN_ERROR, format!("Save stopped: {error}")))?
         .map_err(refused)?;
     Ok(BrainSaved {
         node: ctx.node.clone(),
-        commit,
+        path: saved.path,
+        committed: saved.committed,
+        commit: saved.commit,
     })
 }
 
@@ -150,12 +200,13 @@ async fn delete(ctx: Arc<Ctx>, args: BrainDelete) -> Result<BrainDeleted, Error>
             .delete(&args.path, &args.summary, args.base.as_deref())
             .await
     });
-    let commit = task
+    let (path, commit) = task
         .await
         .map_err(|error| Error::new(BRAIN_ERROR, format!("Delete stopped: {error}")))?
         .map_err(refused)?;
     Ok(BrainDeleted {
         node: ctx.node.clone(),
+        path,
         commit,
     })
 }

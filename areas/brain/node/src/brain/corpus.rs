@@ -193,9 +193,38 @@ impl Corpus {
         }
     }
 
+    /// Whether there is anything at the page path `path`, a path that
+    /// would be inside the corpus.
+    pub fn exists(&self, path: &str) -> Result<bool, Refusal> {
+        let relative = self.page_path(path)?;
+        let file = self.root.join(relative);
+        if file.symlink_metadata().is_ok() {
+            return self.resolve(path).map(|_| true);
+        }
+        // Not there yet: the nearest folder that is must be inside.
+        let inside = file
+            .ancestors()
+            .find_map(|folder| folder.canonicalize().ok())
+            .is_some_and(|real| real.starts_with(&self.root));
+        match inside {
+            true => Ok(false),
+            false => Err(outside()),
+        }
+    }
+
     /// The file a corpus-relative page path names, inside the corpus.
     fn resolve(&self, path: &str) -> Result<PathBuf, Refusal> {
-        let outside = || Refusal::new(StatusCode::FORBIDDEN, "That path is outside the corpus");
+        let relative = self.page_path(path)?;
+        let file = self.root.join(relative);
+        match file.canonicalize() {
+            Ok(real) if real.starts_with(&self.root) => Ok(real),
+            Ok(_) => Err(outside()),
+            Err(_) => Err(Refusal::new(StatusCode::NOT_FOUND, "No such page")),
+        }
+    }
+
+    /// `path` as a plain relative path to a `.md` file.
+    fn page_path<'a>(&self, path: &'a str) -> Result<&'a Path, Refusal> {
         let relative = Path::new(path);
         let plain = relative.components().all(|c| match c {
             Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
@@ -210,12 +239,7 @@ impl Corpus {
                 "A page is a .md file",
             ));
         }
-        let file = self.root.join(relative);
-        match file.canonicalize() {
-            Ok(real) if real.starts_with(&self.root) => Ok(real),
-            Ok(_) => Err(outside()),
-            Err(_) => Err(Refusal::new(StatusCode::NOT_FOUND, "No such page")),
-        }
+        Ok(relative)
     }
 
     /// Every page file, with its size and when it last changed.
@@ -330,4 +354,8 @@ fn read_page(file: &Path) -> std::io::Result<String> {
         .take(PAGE_LIMIT)
         .read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn outside() -> Refusal {
+    Refusal::new(StatusCode::FORBIDDEN, "That path is outside the corpus")
 }
