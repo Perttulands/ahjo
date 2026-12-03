@@ -217,6 +217,27 @@ impl Scrolled for ScrollHandle {
     }
 }
 
+/// Scrolls `scrolled` the least that shows `item` (window coordinates,
+/// as last drawn) whole with a little room around it, its top when it is taller than the view: a field
+/// the keyboard reached below a short form's fold comes up into it.
+pub fn reveal(scrolled: &impl Scrolled, item: Bounds<Pixels>, cx: &mut App) {
+    let at = scrolled.offset(cx);
+    // Room around it, for a field's border and padding outside its text.
+    let item = item.dilate(px(8.));
+    let y = revealed(scrolled.view(cx), item, at.y, scrolled.most(cx).y);
+    if y != at.y {
+        scrolled.set_offset(point(at.x, y), cx);
+    }
+}
+
+/// [`reveal`]'s offset: `y` moved by the least that brings `item` into
+/// `view`, within `0` and `-most`.
+fn revealed(view: Bounds<Pixels>, item: Bounds<Pixels>, y: Pixels, most: Pixels) -> Pixels {
+    let below = (item.bottom() - view.bottom()).max(px(0.));
+    let above = (view.top() - (item.top() - below)).max(px(0.));
+    (y - below + above).clamp(-most, px(0.))
+}
+
 /// The thumb [`scroll`] draws, for what scrolls by its own means: at the
 /// right edge of `scrolled`'s view, dragged, paging toward a press in its
 /// track, and nothing while it fits. `id` keeps its grip from one frame to
@@ -1087,6 +1108,39 @@ pub fn middle(text: &str, chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reveal_scrolls_the_least_that_shows_the_item() {
+        let view = Bounds::new(point(px(0.), px(100.)), gpui::size(px(200.), px(300.)));
+        let at =
+            |top: f32, h: f32| Bounds::new(point(px(0.), px(top)), gpui::size(px(200.), px(h)));
+        let most = px(500.);
+        assert_eq!(
+            revealed(view, at(150., 30.), px(-20.), most),
+            px(-20.),
+            "in view"
+        );
+        assert_eq!(
+            revealed(view, at(420., 30.), px(0.), most),
+            px(-50.),
+            "below"
+        );
+        assert_eq!(
+            revealed(view, at(80., 30.), px(-60.), most),
+            px(-40.),
+            "above"
+        );
+        assert_eq!(
+            revealed(view, at(350., 400.), px(0.), most),
+            px(-250.),
+            "taller: its top"
+        );
+        assert_eq!(
+            revealed(view, at(1000., 30.), px(0.), most),
+            px(-500.),
+            "no further than it goes"
+        );
+    }
 
     #[test]
     fn the_thumb_shows_the_share_shown_and_where() {

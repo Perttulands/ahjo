@@ -3108,6 +3108,64 @@ fn selection_copies_when_mouse_releases_outside_the_tile(cx: &mut TestAppContext
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
+/// A tag dragged along its window's strip onto another takes its place, as
+/// a browser's tab does, and the window does not split.
+#[gpui::test]
+fn a_tag_dragged_onto_another_in_its_strip_takes_its_place(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-tag-order") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "tag-order", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    page.update(cx, |p, cx| {
+        let ws = &mut p.settings.workspace;
+        let beta = Key {
+            name: "beta".into(),
+            ..ws.shown(0).unwrap().key.clone()
+        };
+        ws.bind(0, beta, None);
+        cx.notify();
+    });
+    until(cx, "both tags", |cx| {
+        cx.debug_bounds("tag-0-alpha").is_some() && cx.debug_bounds("tag-0-beta").is_some()
+    });
+    let names = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| {
+            p.settings.workspace.windows()[0]
+                .sessions
+                .iter()
+                .map(|b| b.key.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(names(cx), ["alpha", "beta"]);
+    let from = cx.debug_bounds("tag-0-beta").unwrap().center();
+    let to = cx.debug_bounds("tag-0-alpha").unwrap().center();
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(from.x - px(10.), from.y),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    until(cx, "beta first", |cx| names(cx) == ["beta", "alpha"]);
+    page.read_with(cx, |p, _| {
+        let ws = &p.settings.workspace;
+        assert_eq!(
+            ws.windows().iter().filter(|w| !w.is_empty()).count(),
+            1,
+            "no split"
+        );
+        assert_eq!(
+            ws.shown(0).unwrap().key.name,
+            "beta",
+            "the dragged tag shows"
+        );
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
 /// Arrange a real session using the same page actions as the tab menus and
 /// drag another session from the rail into an empty window.
 #[gpui::test]

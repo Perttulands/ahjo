@@ -93,6 +93,8 @@ pub enum Act {
     Remove(usize, Key),
     /// Puts a session's tag on screen in its window.
     ShowTag(usize, Key),
+    /// A tag dragged along its window's strip onto the tag at a place.
+    MoveTag(usize, Key, usize),
     Pane(usize, u32),
     WindowList(usize, Key),
     WindowPane(usize, Key, u32),
@@ -1540,6 +1542,9 @@ impl Terminals {
                     self.histories.remove(&w);
                 }
                 self.settings.workspace.focus = w;
+            }
+            Act::MoveTag(w, k, to) => {
+                self.settings.workspace.move_tag(w, &k, to);
             }
             Act::Pane(w, p) => {
                 self.settings.workspace.choose_pane(w, p);

@@ -618,6 +618,22 @@ impl Workspace {
         }
     }
 
+    /// Moves `key`'s tag in window `window` to where tag `to` is, as a
+    /// browser's tab dragged along its strip; the tag on screen stays so.
+    pub fn move_tag(&mut self, window: usize, key: &Key, to: usize) -> bool {
+        let Some(w) = self.tab_mut().windows.get_mut(window) else {
+            return false;
+        };
+        let Some(from) = w.holds(key).filter(|f| *f != to && to < w.sessions.len()) else {
+            return false;
+        };
+        let shown = w.sessions[w.active].key.clone();
+        let tag = w.sessions.remove(from);
+        w.sessions.insert(to, tag);
+        w.active = w.holds(&shown).unwrap_or(0);
+        true
+    }
+
     /// Starts a new session in window `w` of the active tab: its launcher
     /// goes on screen under a tag of its own, and the window is focused. A
     /// window with no session shows its launcher already, with no tag.
@@ -892,6 +908,30 @@ mod tests {
             user: String::new(),
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn a_tag_moves_along_its_strip_and_the_one_on_screen_stays() {
+        let mut ws = Workspace::default();
+        for k in ["a", "b", "c"] {
+            ws.bind(0, key(k), None);
+        }
+        ws.show_tag(0, &key("b"));
+        let names = |ws: &Workspace| -> Vec<String> {
+            ws.windows()[0]
+                .sessions
+                .iter()
+                .map(|b| b.key.name.clone())
+                .collect()
+        };
+        assert!(ws.move_tag(0, &key("a"), 2), "to the right, past c");
+        assert_eq!(names(&ws), ["b", "c", "a"]);
+        assert_eq!(ws.windows()[0].active, 0, "b still on screen");
+        assert!(ws.move_tag(0, &key("a"), 0), "back to the left");
+        assert_eq!(names(&ws), ["a", "b", "c"]);
+        assert_eq!(ws.windows()[0].active, 1);
+        assert!(!ws.move_tag(0, &key("a"), 0), "onto itself");
+        assert!(!ws.move_tag(0, &key("d"), 0), "not in it");
     }
 
     #[test]

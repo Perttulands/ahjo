@@ -1060,6 +1060,10 @@ impl Terminals {
         let name = key.name.clone();
         tag_card(t, active, focused)
             .id(("tag", id))
+            .debug_selector({
+                let name = name.clone();
+                move || format!("tag-{i}-{name}")
+            })
             .cursor_pointer()
             .when_some(session.as_ref().and_then(|s| s.user.clone()), |d, u| {
                 d.child(kit::user_square(t, &u))
@@ -1165,6 +1169,24 @@ impl Terminals {
                     s.menu(items, e.position, window, cx);
                 }),
             )
+            // A tag of this window dropped on this one takes its place.
+            .drag_over::<Dragged>({
+                let key = key.clone();
+                let accent = t.accent;
+                move |d, dragged: &Dragged, _, _| match dragged.from == Some(i)
+                    && dragged.key != key
+                {
+                    true => d.border_color(accent),
+                    false => d,
+                }
+            })
+            .on_drop(cx.listener(move |s, d: &Dragged, window, cx| {
+                if d.from == Some(i) {
+                    cx.stop_propagation();
+                    s.drop_at = None;
+                    s.act(Act::MoveTag(i, d.key.clone(), n), window, cx);
+                }
+            }))
             .on_drag(Dragged { key, from: Some(i) }, move |_, _, _, cx| {
                 cx.new(|_| DragPreview::named(name.clone()))
             })

@@ -91,6 +91,7 @@ impl Launcher {
                         l.focus_first(window, cx);
                     }
                 }
+                FieldEvent::Focused => l.reveal(f, cx),
                 FieldEvent::Changed => {
                     if *f == l.name {
                         l.named = !l.name.read(cx).text.is_empty();
@@ -105,6 +106,13 @@ impl Launcher {
             })
             .detach();
         }
+        let folder_field = folder.read(cx).field.clone();
+        cx.subscribe(&folder_field, |l: &mut Self, f, ev, cx| {
+            if matches!(ev, FieldEvent::Focused) {
+                l.reveal(&f, cx);
+            }
+        })
+        .detach();
         for field in [&search, &draft] {
             cx.subscribe_in(field, window, |l: &mut Self, field, ev, _, cx| {
                 if matches!(ev, FieldEvent::Changed) {
@@ -205,6 +213,15 @@ impl Launcher {
         self.folder.update(cx, |f, _| f.reset_recent());
         self.name.update(cx, |f, cx| f.set("", false, cx));
         cx.notify();
+    }
+
+    /// A field the keyboard reached comes into view when the window is too
+    /// short for every field.
+    fn reveal(&self, field: &Entity<TextField>, cx: &mut Context<Self>) {
+        if let Some(b) = field.read(cx).bounds() {
+            ahjo_app_kit::widgets::pane::reveal(&self.fields_scroll, b, cx);
+            cx.notify();
+        }
     }
 
     /// The node refused the launch: why, on the problem line, with the
