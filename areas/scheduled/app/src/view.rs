@@ -19,7 +19,7 @@ use gpui::{
 };
 use jiff::{SignedDuration, Timestamp};
 
-use crate::ops::{Kind, Occurrence, OperationKey, Ops, State};
+use crate::ops::{Band, Kind, Occurrence, OperationKey, Ops, State};
 use crate::page::{Look, STEP, ScheduledPage, local};
 use crate::tokens::*;
 
@@ -393,11 +393,8 @@ impl ScheduledPage {
             .collect();
         let bands = (0..days.count)
             .map(|day| {
-                let (from, until) = (days.start_of(day), days.start_of(day + 1));
-                ops.frequent
-                    .iter()
-                    .filter(|k| shown.contains(k))
-                    .filter_map(|k| ops.band(k, from, until))
+                ops.bands_on(days.start_of(day))
+                    .filter(|band| shown.contains(&band.key))
                     .map(|band| {
                         let key = band.key.clone();
                         let chosen = self.chosen.as_ref() == Some(&band.key);
@@ -425,7 +422,8 @@ impl ScheduledPage {
                             .text_size(px(size::SMALL))
                             .tooltip(kit::tip(format!("{} · {}", band.name, band.words)))
                             .child(kind_mark(t, key.kind, colour, true))
-                            .child(div().text_color(t.text).child(band.name))
+                            .child(div().text_color(t.text).child(band.name.clone()))
+                            .child(band_counts(t, band))
                             .on_click(
                                 cx.listener(move |page, _, _, cx| page.choose(key.clone(), cx)),
                             )
@@ -560,28 +558,27 @@ impl ScheduledPage {
             let date = days.date(day);
             let (from, until) = (days.start_of(day), days.start_of(day + 1));
             let mut rows: Vec<AnyElement> = vec![];
-            for key in ops.frequent.iter().filter(|k| shown.contains(k)) {
-                if let Some(band) = ops.band(key, from, until) {
-                    let k = key.clone();
-                    rows.push(
-                        agenda_row(
-                            t,
-                            format!("band-row-{}-{}-{day}", key.node, key.id),
-                            "All day".into(),
-                            key.kind,
-                            if band.failed > 0 {
-                                State::Failed
-                            } else {
-                                State::Done
-                            },
-                            band.name,
-                            band.words,
-                            self.chosen.as_ref() == Some(key),
-                        )
-                        .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
-                        .into_any_element(),
-                    );
-                }
+            for band in ops.bands_on(from).filter(|b| shown.contains(&b.key)) {
+                let key = &band.key;
+                let k = key.clone();
+                rows.push(
+                    agenda_row(
+                        t,
+                        format!("band-row-{}-{}-{day}", key.node, key.id),
+                        "All day".into(),
+                        key.kind,
+                        if band.failed > 0 {
+                            State::Failed
+                        } else {
+                            State::Done
+                        },
+                        band.name.clone(),
+                        band.words.clone(),
+                        self.chosen.as_ref() == Some(key),
+                    )
+                    .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
+                    .into_any_element(),
+                );
             }
             for o in ops.occurrences.iter().filter(|o| {
                 shown.contains(&o.key) && ops.marked(o) && o.start >= from && o.start < until
@@ -696,6 +693,33 @@ fn agenda_row(
                 })
                 .child(words),
         )
+}
+
+/// A band's counts after its name, "288 done · 2 failed", the failures
+/// in the error colour; nothing on a day with none yet.
+fn band_counts(t: &Theme, band: &Band) -> Div {
+    let selector = format!(
+        "band-counts-{}-{}-done-{}-failed",
+        band.key.id, band.done, band.failed
+    );
+    div()
+        .debug_selector(move || selector)
+        .flex()
+        .gap(px(size::HEAD_GAP))
+        .when(band.done > 0, |d| {
+            d.child(
+                div()
+                    .text_color(t.text2)
+                    .child(format!("{} done", band.done)),
+            )
+        })
+        .when(band.failed > 0, |d| {
+            d.child(
+                div()
+                    .text_color(t.error)
+                    .child(format!("{} failed", band.failed)),
+            )
+        })
 }
 
 /// A kind's mark: a prompt round, a timer square; filled in

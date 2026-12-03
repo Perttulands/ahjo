@@ -422,6 +422,91 @@ fn nothing_is_read_or_gathered_while_the_window_is_back(cx: &mut TestAppContext)
     });
 }
 
+/// One start of the user's backup, `Starting` then `Finished` or a
+/// failure, as invocation `invocation`.
+fn backup_start(at_ms: u64, invocation: &str, failed: bool) -> [String; 2] {
+    let started = entry(
+        at_ms,
+        "7d4958e842da4a758f6c1cdc7b36dcc5",
+        json!({"JOB_TYPE": "start", "USER_INVOCATION_ID": invocation}),
+    );
+    let ended = if failed {
+        entry(
+            at_ms + 2000,
+            "d9b373ed55a64feb8242e02dbe79a49c",
+            json!({"UNIT_RESULT": "exit-code", "USER_INVOCATION_ID": invocation}),
+        )
+    } else {
+        entry(
+            at_ms + 2000,
+            "39f53479d3a045ac8e11786248231fbf",
+            json!({"JOB_TYPE": "start", "JOB_RESULT": "done", "USER_INVOCATION_ID": invocation}),
+        )
+    };
+    [started, ended]
+}
+
+/// Last week, the backup started 20 times on Tuesday, two of them failing,
+/// and twice on Wednesday. The node says Tuesday is frequent: the page
+/// draws it as one band with its counts and marks its failures, Wednesday
+/// as a mark for each start, and the inspector gives Tuesday's counts.
+#[gpui::test]
+fn a_frequent_day_is_a_band_with_its_counts_and_a_listed_day_marks(cx: &mut TestAppContext) {
+    let running = start();
+    let fakes = running.fakes.clone();
+    let now = now_ms();
+    let zone = jiff::tz::TimeZone::system();
+    let last_week =
+        ahjo_app_kit::widgets::calendar::Days::week_of(jiff::Timestamp::now(), zone).shifted(-1);
+    let noon = |day: usize| last_week.start_of(day).as_millisecond() as u64 + 12 * 3_600_000;
+    let mut journal = vec![];
+    for i in 0..20u64 {
+        let failed = i == 3 || i == 7;
+        journal.extend(backup_start(
+            noon(1) + i * 300_000,
+            &format!("t{i}"),
+            failed,
+        ));
+    }
+    for i in 0..2u64 {
+        journal.extend(backup_start(
+            noon(2) + i * 3_600_000,
+            &format!("w{i}"),
+            false,
+        ));
+    }
+    std::fs::write(fakes.join("user.journal"), journal.join("\n") + "\n").unwrap();
+    std::fs::write(
+        fakes.join("user.list"),
+        listed(now + 3_600_000, noon(2) + 3_600_000),
+    )
+    .unwrap();
+    let (_shell, cx) = open(cx, &running.url, false);
+    until(cx, "this week's read shown", |cx| {
+        cx.debug_bounds("band-tsk_minutely").is_some()
+    });
+
+    click(cx, "operations-back");
+    until(cx, "Tuesday's band with its counts", |cx| {
+        cx.debug_bounds("band-counts-backup.timer-18-done-2-failed")
+            .is_some()
+    });
+    assert!(
+        cx.debug_bounds("occurrence-backup.timer-Failed").is_some(),
+        "the frequent day's failures are marked"
+    );
+    assert!(
+        cx.debug_bounds("occurrence-backup.timer-Done").is_some(),
+        "the listed day's starts are marked"
+    );
+
+    click(cx, "band-backup.timer");
+    until(cx, "Tuesday's counts in the inspector", |cx| {
+        cx.debug_bounds("timer-day-18-done-2-failed-2-listed")
+            .is_some()
+    });
+}
+
 /// The link to the node leaves Open while a read of its prompts and one of
 /// its timers are on their way (the node keeps answering requests): its
 /// prompts and timers leave the page at once, and the answers that land

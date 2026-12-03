@@ -1,24 +1,36 @@
 //! Timers: the host's own systemd timers, the user's and the system's,
-//! with their activations in a window. Past ones are read from the
-//! journal, where the service's manager recorded them; coming ones are
-//! systemd's next elapse and, for a calendar, `systemd-analyze calendar`'s
-//! times after it. Nothing is guessed: a past activation the journal does
-//! not hold is said to be unread, never shown as none.
+//! with their activations in a window, day by day in the zone asked for.
+//! Past ones are read from the journal, where the service's manager
+//! recorded them; coming ones are systemd's next elapse and, for a
+//! calendar, `systemd-analyze calendar`'s times after it. Nothing is
+//! guessed: a past activation the journal does not hold is said to be
+//! unread, never shown as none.
+//!
+//! A day is listed, every activation in it, or frequent: more than
+//! [`LISTED_A_DAY`], past and coming. A frequent day's done and failed
+//! counts are exact, and it lists only what needs attention; its coming
+//! times are worked out only until it has one too many, so a timer every
+//! minute costs one calendar call a day.
 //!
 //! A timer is the host's own when its unit file is under
 //! `~/.config/systemd/user` or `/etc`; the distribution's, under
 //! `/usr/lib`, are left out. Read only when asked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ahjo_host_contract::{HostTimer, HostTimerActivation, HostTimerResult, HostTimerScope};
+use ahjo_host_contract::{
+    HostTimer, HostTimerActivation, HostTimerDay, HostTimerResult, HostTimerScope, LISTED_A_DAY,
+};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use super::services::systemd::{self, Manager};
 
-/// The most activations a timer lists on each side of now.
-pub const MOST: usize = 200;
+/// How many calendar times one `systemd-analyze` call asks for: one more
+/// than a listed day holds, so a day that fills it is frequent.
+const CHUNK: usize = LISTED_A_DAY + 1;
 /// The most one systemd call may take.
 const READ: Duration = Duration::from_secs(10);
 /// What `timer_list` reads when the caller does not say: a day back and a
@@ -54,12 +66,14 @@ mod message {
 }
 
 /// The host's own timers with their activations whose start is in
-/// [`from`, `until`) (Unix ms), and what could not be read.
-pub async fn list(from: u64, until: u64) -> (Vec<HostTimer>, Vec<String>) {
+/// [`from`, `until`) (Unix ms), by `zone`'s days, and what could not be
+/// read.
+pub async fn list(from: u64, until: u64, zone: &TimeZone) -> (Vec<HostTimer>, Vec<String>) {
     let config = user_config();
+    let window = Window { from, until, zone };
     let (user, system) = tokio::join!(
-        scope(HostTimerScope::User, &config, from, until),
-        scope(HostTimerScope::System, &config, from, until),
+        scope(HostTimerScope::User, &config, &window),
+        scope(HostTimerScope::System, &config, &window),
     );
     let mut timers = Vec::new();
     let mut errors = Vec::new();
@@ -107,13 +121,46 @@ async fn run(
     systemd::read(c, program, READ).await
 }
 
+/// The window read: [`from`, `until`) in Unix ms, and the zone whose days
+/// its activations are grouped in.
+struct Window<'a> {
+    from: u64,
+    until: u64,
+    zone: &'a TimeZone,
+}
+
+impl Window<'_> {
+    fn holds(&self, ms: u64) -> bool {
+        self.from <= ms && ms < self.until
+    }
+
+    /// When the day holding `ms` begins, and when the next one does, Unix
+    /// ms: midnight in the zone, or the first instant after it where a
+    /// clock change skips midnight.
+    fn day_of(&self, ms: u64) -> Option<(u64, u64)> {
+        let date = Timestamp::from_millisecond(i64::try_from(ms).ok()?)
+            .ok()?
+            .to_zoned(self.zone.clone())
+            .date();
+        let start = |d: jiff::civil::Date| {
+            let ms = d
+                .to_zoned(self.zone.clone())
+                .ok()?
+                .timestamp()
+                .as_millisecond();
+            u64::try_from(ms).ok()
+        };
+        Some((start(date)?, start(date.tomorrow().ok()?)?))
+    }
+}
+
 /// One manager's own timers.
 async fn scope(
     scope: HostTimerScope,
     config: &Path,
-    from: u64,
-    until: u64,
+    window: &Window<'_>,
 ) -> Result<(Vec<HostTimer>, Vec<String>), String> {
+    let (from, until) = (window.from, window.until);
     let (listed, _) = run(
         scope,
         "systemctl",
@@ -155,10 +202,10 @@ async fn scope(
         return Ok(Default::default());
     }
     let services: Vec<&str> = timers.iter().map(|(t, _)| t.service.as_str()).collect();
-    let journal = journal(scope, &services, &oneshot, from).await;
+    let journal = journal(scope, &services, &oneshot, from, until).await;
     let comings = timers
         .iter()
-        .map(|(t, s)| coming(t.next, &s.calendars, from, until));
+        .map(|(t, s)| coming(t.next, &s.calendars, window));
     let comings = futures_util::future::join_all(comings).await;
     let unread = timers
         .iter()
@@ -197,7 +244,7 @@ async fn scope(
                     (past, error)
                 }
             };
-            let (activations, capped_past) = capped(past, coming.activations);
+            let days = days(past, coming.days, window);
             let commands = shown
                 .iter()
                 .find(|u| u.id == t.service)
@@ -212,10 +259,7 @@ async fn scope(
                 triggers: s.triggers,
                 next: t.next,
                 last: t.last,
-                activations,
-                capped: capped_past || coming.capped,
-                capped_past,
-                capped_coming: coming.capped,
+                days,
                 journal_error,
             }
         })
@@ -314,85 +358,161 @@ fn shown_units(show: &str) -> Vec<Shown> {
     units
 }
 
-/// A timer's coming activations in the window, and why its calendar's
-/// could not be read (the answer's errors say so).
+/// A timer's coming starts in the window by the day they fall in (its
+/// start, Unix ms), and why its calendar's could not be read (the
+/// answer's errors say so).
 struct Coming {
-    activations: Vec<HostTimerActivation>,
-    capped: bool,
+    days: BTreeMap<u64, ComingDay>,
     error: Option<String>,
 }
 
-/// systemd's next, then each calendar spec's times after it: a timer
-/// systemd holds no next for is not coming at all.
-async fn coming(next: Option<u64>, calendars: &[String], from: u64, until: u64) -> Coming {
+/// One day's coming starts: every one, unless the calendar holds more
+/// than [`LISTED_A_DAY`] in it, which `frequent` says.
+#[derive(Default)]
+struct ComingDay {
+    times: BTreeSet<u64>,
+    frequent: bool,
+}
+
+/// systemd's next, then each calendar spec's times after it, day by day:
+/// a timer systemd holds no next for is not coming at all, and one whose
+/// next is past the window has nothing coming in it. A spec is asked for
+/// [`CHUNK`] times at a time; a day they fill is frequent, and the next
+/// call starts at the day after it.
+async fn coming(next: Option<u64>, calendars: &[String], window: &Window<'_>) -> Coming {
     let mut coming = Coming {
-        activations: Vec::new(),
-        capped: false,
+        days: BTreeMap::new(),
         error: None,
     };
-    let Some(next) = next else {
+    let Some(next) = next.filter(|next| *next < window.until) else {
         return coming;
     };
-    let mut times = vec![next];
-    // Times after this one: systemd's next, or the window's start.
-    let base = (next.max(from.saturating_sub(1000)) / 1000).to_string();
-    let base = format!("--base-time=@{base}");
-    let iterations = format!("--iterations={}", MOST + 1);
+    // Puts a time in its day where the window holds it; gives its day.
+    let add = |days: &mut BTreeMap<u64, ComingDay>, at: u64| {
+        let day = window.day_of(at).filter(|_| window.holds(at))?;
+        days.entry(day.0).or_default().times.insert(at);
+        Some(day)
+    };
+    add(&mut coming.days, next);
+    let iterations = format!("--iterations={CHUNK}");
     for spec in calendars {
-        let args = [
-            "calendar",
-            base.as_str(),
-            iterations.as_str(),
-            spec.as_str(),
-        ];
-        let c = systemd::call(Manager::System, "systemd-analyze", &args);
-        let read = match c {
-            Ok(c) => systemd::read(c, "systemd-analyze", READ).await,
-            Err(error) => Err(error),
-        };
-        match read {
-            Ok((out, _)) => times.extend(calendar_times(&out).into_iter().filter(|t| *t > next)),
-            Err(error) => {
-                coming.error = Some(format!("the calendar {spec} could not be read: {error}"))
+        // This spec's times in each day, which say when a day is full.
+        let mut counted: BTreeMap<u64, usize> = BTreeMap::new();
+        // Times after this one: systemd's next, or the window's start.
+        let mut base = next.max(window.from.saturating_sub(1000));
+        while base < window.until {
+            let base_time = format!("--base-time=@{}", base / 1000);
+            let args = [
+                "calendar",
+                base_time.as_str(),
+                iterations.as_str(),
+                spec.as_str(),
+            ];
+            let read = match systemd::call(Manager::System, "systemd-analyze", &args) {
+                Ok(c) => systemd::read(c, "systemd-analyze", READ).await,
+                Err(error) => Err(error),
+            };
+            let times = match read {
+                Ok((out, _)) => calendar_times(&out),
+                Err(error) => {
+                    coming.error = Some(format!("the calendar {spec} could not be read: {error}"));
+                    break;
+                }
+            };
+            let got = times.len();
+            let mut last = None;
+            for at in times.into_iter().filter(|at| *at > next && *at > base) {
+                let day = add(&mut coming.days, at);
+                if let Some((start, _)) = day {
+                    *counted.entry(start).or_default() += 1;
+                }
+                last = Some((at, day));
             }
+            // The calendar ends, the window does, or it said nothing new.
+            let Some((last, Some((start, end)))) = last.filter(|_| got == CHUNK) else {
+                break;
+            };
+            base = if counted.get(&start).is_some_and(|n| *n > LISTED_A_DAY) {
+                coming.days.entry(start).or_default().frequent = true;
+                // The day's last second: the next call's first time is
+                // the next day's.
+                end.saturating_sub(1000)
+            } else {
+                last
+            };
         }
     }
-    times.sort_unstable();
-    times.dedup();
-    let mut times: Vec<u64> = times
-        .into_iter()
-        .filter(|t| *t >= from && *t < until)
-        .collect();
-    if times.len() > MOST {
-        times.truncate(MOST);
-        coming.capped = true;
-    }
-    coming.activations = times
-        .into_iter()
-        .map(|start| HostTimerActivation {
-            start,
-            end: None,
-            result: HostTimerResult::Coming,
-            exit_status: None,
-            failure: None,
-        })
-        .collect();
     coming
 }
 
-/// The past activations kept newest, the coming ones (already capped)
-/// after them, and whether the past ones were cut.
-fn capped(
-    mut past: Vec<HostTimerActivation>,
-    coming: Vec<HostTimerActivation>,
-) -> (Vec<HostTimerActivation>, bool) {
-    past.sort_by_key(|a| a.start);
-    let cut = past.len() > MOST;
-    if cut {
-        past.drain(..past.len() - MOST);
+/// A timer's days: its past activations in the window and its coming
+/// starts, each day listed or frequent.
+fn days(
+    past: Vec<HostTimerActivation>,
+    mut coming: BTreeMap<u64, ComingDay>,
+    window: &Window<'_>,
+) -> Vec<HostTimerDay> {
+    let mut by_day: BTreeMap<u64, Vec<HostTimerActivation>> = BTreeMap::new();
+    for a in past {
+        if let Some((start, _)) = window.day_of(a.start) {
+            by_day.entry(start).or_default().push(a);
+        }
     }
-    past.extend(coming);
-    (past, cut)
+    for start in coming.keys() {
+        by_day.entry(*start).or_default();
+    }
+    by_day
+        .into_iter()
+        .map(|(start, mut past)| {
+            past.sort_by_key(|a| a.start);
+            let ahead = coming.remove(&start).unwrap_or_default();
+            let count = |result| past.iter().filter(|a| a.result == result).count() as u32;
+            let (done, failed) = (count(HostTimerResult::Done), count(HostTimerResult::Failed));
+            let frequent = ahead.frequent || past.len() + ahead.times.len() > LISTED_A_DAY;
+            let activations = if frequent {
+                attention(past)
+            } else {
+                past.extend(ahead.times.into_iter().map(|start| HostTimerActivation {
+                    start,
+                    end: None,
+                    result: HostTimerResult::Coming,
+                    exit_status: None,
+                    failure: None,
+                }));
+                past
+            };
+            HostTimerDay {
+                start,
+                done,
+                failed,
+                frequent,
+                activations,
+            }
+        })
+        .collect()
+}
+
+/// What a frequent day lists of its past activations, oldest first: the
+/// running one, the newest [`LISTED_A_DAY`] failures, and the newest one
+/// whatever its result, which says where the timer stands.
+fn attention(past: Vec<HostTimerActivation>) -> Vec<HostTimerActivation> {
+    let newest = past.len().saturating_sub(1);
+    let mut failures_after = past
+        .iter()
+        .filter(|a| a.result == HostTimerResult::Failed)
+        .count();
+    past.into_iter()
+        .enumerate()
+        .filter(|(i, a)| match a.result {
+            HostTimerResult::Running => true,
+            HostTimerResult::Failed => {
+                failures_after -= 1;
+                failures_after < LISTED_A_DAY || *i == newest
+            }
+            _ => *i == newest,
+        })
+        .map(|(_, a)| a)
+        .collect()
 }
 
 /// `systemd-analyze calendar`'s times, Unix ms. Each iteration says its
@@ -429,15 +549,21 @@ fn utc_ms(date: &str, time: &str) -> Option<u64> {
     u64::try_from((days * 86_400 + h * 3600 + min * 60 + s) * 1000).ok()
 }
 
-/// What the journal says the services' activations since `from` were,
-/// by service. An activation that began before `from` is left out, as
-/// its start is not read. `oneshot` names the services whose start job
-/// ends with the service.
+/// How far past the window's end the journal is read, for the ends of
+/// activations that began in it: one that ends later still reads as
+/// running.
+const ENDS_AFTER: u64 = 24 * 3600 * 1000;
+
+/// What the journal says the services' activations from `from` were, up
+/// to `until` and [`ENDS_AFTER`] beyond it, by service. An activation
+/// that began before `from` is left out, as its start is not read.
+/// `oneshot` names the services whose start job ends with the service.
 async fn journal(
     scope: HostTimerScope,
     services: &[&str],
     oneshot: &[&str],
     from: u64,
+    until: u64,
 ) -> Result<BTreeMap<String, Vec<HostTimerActivation>>, String> {
     // `--system` is said, as without it a user who may not read the
     // system's journal is shown nothing as if there were nothing.
@@ -446,6 +572,10 @@ async fn journal(
         HostTimerScope::System => (Some("--system"), "UNIT", "INVOCATION_ID"),
     };
     let since = format!("--since=@{}", from / 1000);
+    let to = format!(
+        "--until=@{}",
+        until.saturating_add(ENDS_AFTER).div_ceil(1000)
+    );
     let fields = format!(
         "--output-fields=MESSAGE_ID,{unit_field},{invocation_field},JOB_TYPE,JOB_RESULT,\
          UNIT_RESULT,EXIT_CODE,EXIT_STATUS"
@@ -458,7 +588,14 @@ async fn journal(
         .chain(message::ALL.iter().map(|id| format!("MESSAGE_ID={id}")))
         .collect();
     let mut args: Vec<&str> = journal.into_iter().collect();
-    args.extend(["-o", "json", "--no-pager", since.as_str(), fields.as_str()]);
+    args.extend([
+        "-o",
+        "json",
+        "--no-pager",
+        since.as_str(),
+        to.as_str(),
+        fields.as_str(),
+    ]);
     args.extend(matches.iter().map(String::as_str));
     let (out, _) = run(scope, "journalctl", &args).await?;
     Ok(activations(&out, unit_field, invocation_field, oneshot))

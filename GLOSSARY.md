@@ -125,7 +125,10 @@ or an agent, and shows on the Relays page.
 
 **Occurrence**:
 One time an operation happened, is happening or will happen: a scheduled
-send or a timer's activation.
+send or a timer's activation. A day of an operation with more than twelve
+is frequent: the page draws it as one band with its counts, its failures
+still placed one by one. Which days are frequent, the operation's owner
+says.
 
 ## On screen
 

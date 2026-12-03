@@ -93,8 +93,11 @@ pub struct ServiceRead {
 }
 
 /// List the host's own systemd timers (not the distribution's) with their
-/// activations whose start is in a window: past ones from the journal,
-/// with how they ended, and coming ones from systemd's next and calendar.
+/// activations whose start is in a window, day by day: past ones from the
+/// journal, with how they ended, and coming ones from systemd's next and
+/// calendar. A day with more than 12 is frequent: it gives exact done and
+/// failed counts and lists only the running one, the newest 12 failures
+/// and the newest past one.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimerList {
@@ -102,6 +105,9 @@ pub struct TimerList {
     pub from: Option<u64>,
     /// The window's end, Unix ms, not included. Defaults to a week ahead.
     pub until: Option<u64>,
+    /// The IANA zone whose days the activations are grouped in:
+    /// `Europe/Helsinki`. Defaults to the node's own.
+    pub zone: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

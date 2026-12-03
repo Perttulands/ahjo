@@ -20,8 +20,8 @@ use jiff::Timestamp;
 
 use crate::editor::{target_key, target_name};
 use crate::form;
-use crate::ops::{Kind, OperationKey, Ops, State};
-use crate::page::{Act, ScheduledPage};
+use crate::ops::{Band, Kind, OperationKey, Ops, State};
+use crate::page::{Act, ScheduledPage, local};
 use crate::tokens::*;
 use crate::view::{kind_mark, state_colour, state_word};
 
@@ -418,23 +418,25 @@ impl ScheduledPage {
                         },
                     ),
             ));
-        let mut times: Vec<AnyElement> = ops
+        // Newest first: each frequent day's counts above the times it
+        // lists (its failures, the running one and its newest).
+        let mut rows: Vec<(Timestamp, AnyElement)> = ops
             .occurrences
             .iter()
             .filter(|o| &o.key == key && o.state != State::Coming)
-            .rev()
             .map(|o| {
-                time_row(t, form::when(Some(o.start)), o.state, o.words.clone()).into_any_element()
+                let row = time_row(t, form::when(Some(o.start)), o.state, o.words.clone());
+                (o.start, row.into_any_element())
             })
             .collect();
-        if timer.capped {
-            times.push(
-                div()
-                    .text_color(t.dim)
-                    .child("More happened this week than are listed.")
-                    .into_any_element(),
-            );
-        }
+        rows.extend(
+            ops.bands
+                .iter()
+                .filter(|b| &b.key == key && b.done + b.failed > 0)
+                .map(|b| (b.until, day_counts(t, b).into_any_element())),
+        );
+        rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let times: Vec<AnyElement> = rows.into_iter().map(|(_, row)| row).collect();
         let empty = match &timer.journal_error {
             Some(_) => "What it did could not be read.",
             None => "Nothing yet this week.",
@@ -558,6 +560,33 @@ fn time_row(t: &Theme, when: String, state: State, words: String) -> Div {
                 .into_any_element(),
         ],
     )
+}
+
+/// A frequent day's line in a timer's history: its day and how its times
+/// went, saying where only the newest failures are listed below it.
+fn day_counts(t: &Theme, band: &Band) -> Div {
+    let mut words = vec![];
+    if band.done > 0 {
+        words.push(format!("{} done", band.done));
+    }
+    if band.failed > 0 {
+        words.push(format!("{} failed", band.failed));
+    }
+    let mut words = words.join(" · ");
+    if band.failed > band.failures_listed {
+        words.push_str(&format!(", the newest {} listed", band.failures_listed));
+    }
+    let state = if band.failed > 0 {
+        State::Failed
+    } else {
+        State::Done
+    };
+    let selector = format!(
+        "timer-day-{}-done-{}-failed-{}-listed",
+        band.done, band.failed, band.failures_listed
+    );
+    let day = band.from.to_zoned(local()).strftime("%b %-d, all day");
+    time_row(t, day.to_string(), state, words).debug_selector(move || selector)
 }
 
 /// An operation's times, newest first, or why there are none.

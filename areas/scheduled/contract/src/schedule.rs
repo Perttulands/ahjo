@@ -139,6 +139,64 @@ pub fn sends_between(
     (out, false)
 }
 
+/// The most sends a day of a prompt lists one by one. A day with more,
+/// kept and coming, is frequent: it is drawn as one band.
+pub const LISTED_A_DAY: usize = 12;
+
+/// One day of a prompt's sends, as [`sends_by_day`] gives it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaySends {
+    /// More than [`LISTED_A_DAY`] kept and coming sends fall in the day.
+    pub frequent: bool,
+    /// Its coming sends from now on, every one; none on a frequent day.
+    pub coming: Vec<Timestamp>,
+}
+
+/// A prompt's sends in each of `days` (`[start, end)`, in order): its
+/// `kept` sends (the node's record of its recent ones) and the schedule's
+/// coming ones from `now`, the first at `first` where the node knows it.
+/// Every day reads one phase: an interval falls whole steps after `first`,
+/// else after the schedule's own first coming send in the days. Each day
+/// is worked out only as far as a band needs, so a prompt every minute
+/// costs a few sends a day; no past send is made up, so a day with no kept
+/// send and nothing coming is empty.
+pub fn sends_by_day(
+    s: &Schedule,
+    first: Option<Timestamp>,
+    kept: &[Timestamp],
+    now: Timestamp,
+    days: &[(Timestamp, Timestamp)],
+) -> Vec<DaySends> {
+    let (Some(from), Some(until)) = (days.first().map(|d| d.0), days.last().map(|d| d.1)) else {
+        return vec![];
+    };
+    let start = now.max(from);
+    let coming = !passed(s, now);
+    let first = first.or_else(|| sends_between(s, None, start, until, 1).0.first().copied());
+    days.iter()
+        .map(|&(open, close)| {
+            let kept = kept.iter().filter(|t| open <= **t && **t < close).count();
+            let open = open.max(start);
+            let coming = if coming && open < close {
+                sends_between(s, first, open, close, LISTED_A_DAY + 1).0
+            } else {
+                vec![]
+            };
+            if kept + coming.len() > LISTED_A_DAY {
+                DaySends {
+                    frequent: true,
+                    coming: vec![],
+                }
+            } else {
+                DaySends {
+                    frequent: false,
+                    coming,
+                }
+            }
+        })
+        .collect()
+}
+
 /// The first time at or after `from` a whole number of `step`s after
 /// `first`.
 fn in_phase(first: Timestamp, step: SignedDuration, from: Timestamp) -> Option<Timestamp> {
@@ -433,6 +491,104 @@ mod tests {
             vec![at("2026-12-05T15:00:00Z")],
             "a send at the window's start is in it"
         );
+    }
+
+    /// The week of 2026-11-30 in UTC, day by day.
+    fn week() -> Vec<(Timestamp, Timestamp)> {
+        let monday = at("2026-11-30T00:00:00Z");
+        (0..7)
+            .map(|d| {
+                let day = |n: i64| {
+                    monday
+                        .checked_add(SignedDuration::from_hours(24 * n))
+                        .unwrap()
+                };
+                (day(d), day(d + 1))
+            })
+            .collect()
+    }
+
+    /// Thursday noon, the week's now.
+    fn now() -> Timestamp {
+        at("2026-12-03T12:00:00Z")
+    }
+
+    #[test]
+    fn a_prompt_every_minute_is_frequent_on_each_coming_day_at_a_bounded_cost() {
+        let s = sched("cron", "* * * * *", 0);
+        let days = sends_by_day(&s, Some(at("2026-12-03T12:01:00Z")), &[], now(), &week());
+        let frequent: Vec<bool> = days.iter().map(|d| d.frequent).collect();
+        // Nothing kept before now, so no band is made up there.
+        assert_eq!(frequent, [false, false, false, true, true, true, true]);
+        assert!(days.iter().all(|d| d.coming.is_empty()));
+    }
+
+    #[test]
+    fn a_daily_interval_keeps_its_time_of_day_from_day_to_day() {
+        let s = sched("interval", "", 1440);
+        let times = |first: Option<Timestamp>| -> Vec<String> {
+            sends_by_day(&s, first, &[], now(), &week())
+                .into_iter()
+                .flat_map(|d| {
+                    assert!(!d.frequent);
+                    d.coming
+                })
+                .map(|t| t.strftime("%a %H:%M:%S").to_string())
+                .collect()
+        };
+        // The node's next send is the phase of every day after it.
+        assert_eq!(
+            times(Some(at("2026-12-03T15:00:00Z"))),
+            [
+                "Thu 15:00:00",
+                "Fri 15:00:00",
+                "Sat 15:00:00",
+                "Sun 15:00:00"
+            ]
+        );
+        // Without one, the schedule's own first coming send is: a step
+        // after the second before now.
+        assert_eq!(
+            times(None),
+            ["Fri 11:59:59", "Sat 11:59:59", "Sun 11:59:59"]
+        );
+    }
+
+    #[test]
+    fn a_day_is_frequent_by_its_kept_and_coming_sends_together() {
+        // Every two hours from 13:00: Thursday holds six coming sends.
+        let s = sched("cron", "0 1-23/2 * * *", 0);
+        let first = Some(at("2026-12-03T13:00:00Z"));
+        let hourly = |day: &str, hours: std::ops::Range<i64>| -> Vec<Timestamp> {
+            hours
+                .map(|h| {
+                    at(&format!("{day}T00:00:00Z"))
+                        .checked_add(SignedDuration::from_mins(h * 40))
+                        .unwrap()
+                })
+                .collect()
+        };
+        // Tuesday kept 16 sends; Thursday's morning 7, with six to come.
+        let mut kept = hourly("2026-12-01", 0..16);
+        kept.extend(hourly("2026-12-03", 0..7));
+        let days = sends_by_day(&s, first, &kept, now(), &week());
+        let seen: Vec<(bool, usize)> = days.iter().map(|d| (d.frequent, d.coming.len())).collect();
+        assert_eq!(
+            seen,
+            [
+                (false, 0),
+                (true, 0),
+                (false, 0),
+                (true, 0),
+                (false, 12),
+                (false, 12),
+                (false, 12),
+            ],
+            "Monday kept nothing and Wednesday nothing: no band"
+        );
+        // Thursday's coming sends alone are listed when it kept few.
+        let days = sends_by_day(&s, first, &kept[..18], now(), &week());
+        assert_eq!((days[3].frequent, days[3].coming.len()), (false, 6));
     }
 
     #[test]

@@ -372,9 +372,14 @@ pub enum HostTimerScope {
     System,
 }
 
+/// The most activations a timer's day lists one by one. A day with more,
+/// past and coming, is frequent: its counts are exact, and only what needs
+/// attention is listed.
+pub const LISTED_A_DAY: usize = 12;
+
 /// One of the host's own systemd timers (its unit file under
 /// `~/.config/systemd/user` or `/etc`, not the distribution's), with its
-/// activations in the window asked for.
+/// activations in the window asked for, day by day.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct HostTimer {
     /// The timer's unit: `landmass-backup.timer`.
@@ -395,21 +400,34 @@ pub struct HostTimer {
     pub next: Option<u64>,
     /// When systemd last started it, Unix ms.
     pub last: Option<u64>,
-    /// Its activations whose start is in the window, oldest first.
-    pub activations: Vec<HostTimerActivation>,
-    /// More activations fell in the window than are listed: the newest
-    /// past ones and the earliest coming ones are kept.
-    pub capped: bool,
-    /// The past ones were cut: earlier ones in the window are not listed.
-    #[serde(default)]
-    pub capped_past: bool,
-    /// The coming ones were cut: later ones in the window are not listed.
-    #[serde(default)]
-    pub capped_coming: bool,
-    /// Why its past activations could not be read from the journal; the
-    /// list then holds only coming ones, whatever happened.
+    /// Its days in the window, in the zone asked for, that hold an
+    /// activation, oldest first.
+    pub days: Vec<HostTimerDay>,
+    /// Why its past activations could not be read from the journal; its
+    /// days then hold only coming ones, whatever happened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub journal_error: Option<String>,
+}
+
+/// One day of a timer's activations whose start is in the window. A day
+/// is listed, every activation in it, or frequent: more than
+/// [`LISTED_A_DAY`] past and coming, its counts exact and only what needs
+/// attention listed. Never part of a list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct HostTimerDay {
+    /// When the day begins in the zone asked for, Unix ms.
+    pub start: u64,
+    /// How many of its past activations ended well, as the journal says.
+    pub done: u32,
+    /// How many of its past activations ended in a failure.
+    pub failed: u32,
+    /// More than [`LISTED_A_DAY`] activations, past and coming, fall in
+    /// it.
+    pub frequent: bool,
+    /// Oldest first. A listed day: every one, past, running and coming. A
+    /// frequent day: the running one, the newest [`LISTED_A_DAY`] failures
+    /// and the newest past one, whatever its result.
+    pub activations: Vec<HostTimerActivation>,
 }
 
 /// One time a timer starts its service: a past one as the journal

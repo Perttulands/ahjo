@@ -6,15 +6,15 @@
 //! systemd's. Nothing is made up: a coming
 //! occurrence is one its owner says will come.
 //!
-//! An operation that happens more often than every two hours is a band per day
-//! ([`Band`]) rather than a mark for each time; its failures are still
-//! placed one by one, as they are worth seeing.
-
-use std::collections::BTreeMap;
+//! A day of an operation is listed, a mark for each time, or frequent, a
+//! band ([`Band`]) with its counts; its failures are still placed one by
+//! one, as they are worth seeing. Which a day is, its owner says: the
+//! host's node for a timer, the schedule for a prompt
+//! ([`schedule::sends_by_day`]). The page draws what it is given.
 
 use ahjo_app_kit::text::fuzzy;
 use ahjo_app_kit::widgets::calendar::Days;
-use ahjo_host_contract::{HostTimer, HostTimerResult, HostTimerScope};
+use ahjo_host_contract::{HostTimer, HostTimerActivation, HostTimerResult, HostTimerScope};
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, Target, schedule};
 use jiff::{SignedDuration, Timestamp};
 
@@ -97,14 +97,22 @@ pub struct Occurrence {
     pub words: String,
 }
 
-/// An operation too frequent to mark one by one in a day: how often, and
-/// how its times in that day went.
+/// A day of an operation too frequent to mark one by one: how often, and
+/// how its times in that day went, as its owner counted them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Band {
     pub key: OperationKey,
+    /// The day, as the calendar's: its first instant and the next day's.
+    pub from: Timestamp,
+    pub until: Timestamp,
     pub name: String,
+    /// How often, and the counts: "*:0/5 · 288 done · 2 failed".
     pub words: String,
+    pub done: usize,
     pub failed: usize,
+    /// How many of its failures are listed as occurrences: the newest
+    /// ones, where the owner shortened the list.
+    pub failures_listed: usize,
 }
 
 /// The window the page shows: its days, in the calendar's zone, and now.
@@ -126,6 +134,13 @@ impl Window {
             now,
         }
     }
+
+    /// Each day's first instant and the next day's.
+    pub fn each_day(&self) -> Vec<(Timestamp, Timestamp)> {
+        (0..self.days.count)
+            .map(|d| (self.days.start_of(d), self.days.start_of(d + 1)))
+            .collect()
+    }
 }
 
 /// What each node gave the page, as last read.
@@ -135,27 +150,14 @@ pub struct Read<'a> {
     pub timers: Vec<(&'a str, &'a HostTimer)>,
 }
 
-/// Every operation, its occurrences in the window, and the frequent ones'
-/// bands. Occurrences are oldest first.
+/// Every operation, its occurrences in the window, and its frequent days'
+/// bands. Occurrences are oldest first, bands by day.
 #[derive(Default, Debug)]
 pub struct Ops {
     pub operations: Vec<Operation>,
     pub occurrences: Vec<Occurrence>,
-    /// The operations shown as bands, not marks: more than [`BUSY_DAY`]
-    /// times in a day.
-    pub frequent: Vec<OperationKey>,
-    /// Spans in which an operation happens more often than its times were
-    /// listed (a timer the node capped): its band covers them, saying so.
-    pub unlisted: Vec<(OperationKey, Timestamp, Timestamp)>,
+    pub bands: Vec<Band>,
 }
-
-/// More times than this in one day (more often than every two hours)
-/// makes an operation a band: its marks would fill the day.
-pub const BUSY_DAY: usize = 12;
-/// A day's coming sends are worked out only to here: one more than
-/// [`BUSY_DAY`] already makes the operation a band, and a band needs no
-/// more of them.
-const MOST_A_DAY: usize = BUSY_DAY + 1;
 
 thread_local! {
     static GATHERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -185,7 +187,8 @@ impl Ops {
                 .then(a.next.cmp(&b.next))
                 .then(a.name.cmp(&b.name))
         });
-        ops.frequent = ops.find_frequent(&window.days);
+        ops.bands
+            .sort_by(|a, b| (a.from, &a.key).cmp(&(b.from, &b.key)));
         ops
     }
 
@@ -267,32 +270,26 @@ impl Ops {
             });
         }
         // Coming sends as the schedule reads them, from the node's next
-        // send. A prompt that will not send (paused, off, or held until the
-        // user acts) shows its would-be sends, in the state that says why.
-        if schedule::passed(&p.schedule, w.now) {
-            return;
-        }
+        // send, day by day in the calendar's days; a day with more than
+        // the schedule lists is a band. A prompt that will not send
+        // (paused, off, or held until the user acts) shows its would-be
+        // sends, in the state that says why.
         let live = p.live() && p.held.is_empty();
-        // One first send for every day, so an interval keeps its phase
-        // from day to day: the node's next send, else the schedule's own
-        // first in what is left of the window.
-        let start = w.now.max(w.from);
-        let first = if live { p.next_send } else { None }.or_else(|| {
-            schedule::sends_between(&p.schedule, None, start, w.until, 1)
-                .0
-                .first()
-                .copied()
-        });
-        // Day by day in the calendar's days, each worked out only as far
-        // as a band needs: an every-minute prompt costs a few marks a day,
-        // and no day is left without its band.
+        let days = w.each_day();
+        let kept: Vec<Timestamp> = p.recent_sends.iter().map(|s| s.started_at).collect();
+        let first = if live { p.next_send } else { None };
+        let by_day = schedule::sends_by_day(&p.schedule, first, &kept, w.now, &days);
         let mut sends = vec![];
-        for day in 0..w.days.count {
-            let open = w.days.start_of(day).max(w.now).max(w.from);
-            let close = w.days.start_of(day + 1).min(w.until);
-            if open < close {
-                sends
-                    .extend(schedule::sends_between(&p.schedule, first, open, close, MOST_A_DAY).0);
+        for (&(from, until), day) in days.iter().zip(by_day) {
+            sends.extend(day.coming);
+            if day.frequent {
+                let kept = p
+                    .recent_sends
+                    .iter()
+                    .filter(|s| from <= s.started_at && s.started_at < until);
+                let failed = kept.clone().filter(|s| s.status != SUCCESS).count();
+                let done = kept.count() - failed;
+                self.band(&key, from, until, done, failed, failed);
             }
         }
         let (state, words) = if !p.held.is_empty() {
@@ -322,9 +319,12 @@ impl Ops {
             id: t.unit.clone(),
         };
         let ms = |ms: u64| Timestamp::from_millisecond(ms as i64).ok();
+        // A frequent day lists its newest past one too, so this is the
+        // newest whatever the days are.
         let last_past = t
-            .activations
+            .days
             .iter()
+            .flat_map(|d| &d.activations)
             .rev()
             .find(|a| a.result != HostTimerResult::Coming);
         let state = match last_past.map(|a| a.result) {
@@ -352,110 +352,85 @@ impl Ops {
             state,
             next: t.next.and_then(ms),
         });
-        for a in &t.activations {
-            let Some(start) = ms(a.start) else { continue };
-            if start < w.from || start >= w.until {
+        // The node's days are the calendar's, as the page asks in its zone.
+        for day in &t.days {
+            let Some(index) = ms(day.start).and_then(|start| w.days.day_of(start)) else {
                 continue;
-            }
-            let (state, end, words) = match a.result {
-                HostTimerResult::Coming => (State::Coming, start, "Will start".to_string()),
-                HostTimerResult::Running => {
-                    (State::Running, w.now.max(start), "Running now".into())
-                }
-                HostTimerResult::Done => (
-                    State::Done,
-                    a.end.and_then(ms).unwrap_or(start).max(start),
-                    took("Done", start, a.end.and_then(ms)),
-                ),
-                HostTimerResult::Failed => {
-                    let why = match (&a.failure, a.exit_status) {
-                        (Some(f), Some(code)) if f == "exit-code" => format!("exit {code}"),
-                        (Some(f), _) => f.clone(),
-                        (None, Some(code)) => format!("exit {code}"),
-                        (None, None) => "failed".into(),
-                    };
-                    (
-                        State::Failed,
-                        a.end.and_then(ms).unwrap_or(start).max(start),
-                        took(&format!("Failed: {why}"), start, a.end.and_then(ms)),
-                    )
-                }
             };
-            self.occurrences.push(Occurrence {
-                key: key.clone(),
-                start,
-                end,
-                state,
-                words,
-            });
-        }
-        // Where the node listed only some of its times, the rest of that
-        // side of the window holds more of them: never drawn as times, but
-        // its band says so there.
-        let listed = |coming: bool| {
-            t.activations
-                .iter()
-                .filter(move |a| (a.result == HostTimerResult::Coming) == coming)
-                .filter_map(|a| ms(a.start))
-        };
-        if t.capped_past
-            && let Some(earliest) = listed(false).min()
-            && earliest > w.from
-        {
-            self.unlisted.push((key.clone(), w.from, earliest));
-        }
-        if t.capped_coming
-            && t.next.is_some()
-            && let Some(latest) = listed(true).max()
-            && latest < w.until
-        {
-            self.unlisted.push((key.clone(), latest, w.until));
-        }
-    }
-
-    /// The operations with more than [`BUSY_DAY`] occurrences in one of
-    /// the calendar's days, and those whose times were not all listed.
-    fn find_frequent(&self, days: &Days) -> Vec<OperationKey> {
-        let mut per_day: BTreeMap<(&OperationKey, usize), usize> = BTreeMap::new();
-        for o in &self.occurrences {
-            if let Some(day) = days.day_of(o.start) {
-                *per_day.entry((&o.key, day)).or_default() += 1;
+            for a in &day.activations {
+                self.activation(&key, a, w);
+            }
+            if day.frequent {
+                let failures_listed = day
+                    .activations
+                    .iter()
+                    .filter(|a| a.result == HostTimerResult::Failed)
+                    .count();
+                self.band(
+                    &key,
+                    w.days.start_of(index),
+                    w.days.start_of(index + 1),
+                    day.done as usize,
+                    day.failed as usize,
+                    failures_listed,
+                );
             }
         }
-        let mut out: Vec<OperationKey> = per_day
-            .into_iter()
-            .filter(|(_, n)| *n > BUSY_DAY)
-            .map(|((key, _), _)| key.clone())
-            .chain(self.unlisted.iter().map(|(key, _, _)| key.clone()))
-            .collect();
-        out.sort();
-        out.dedup();
-        out
     }
 
-    /// Whether an occurrence is drawn one by one: an operation that is not
-    /// frequent, or a frequent one's failure.
-    pub fn marked(&self, o: &Occurrence) -> bool {
-        !self.frequent.contains(&o.key) || matches!(o.state, State::Failed | State::NeedsUser)
-    }
-
-    /// A frequent operation's band for the times in `[from, until)`.
-    pub fn band(&self, key: &OperationKey, from: Timestamp, until: Timestamp) -> Option<Band> {
-        let op = self.operation(key)?;
-        let times: Vec<&Occurrence> = self
-            .occurrences
-            .iter()
-            .filter(|o| &o.key == key && o.start >= from && o.start < until)
-            .collect();
-        let unlisted = self
-            .unlisted
-            .iter()
-            .any(|(k, a, b)| k == key && *a < until && *b > from);
-        if times.is_empty() && !unlisted {
-            return None;
+    /// One of a timer's activations, where it starts in the window.
+    fn activation(&mut self, key: &OperationKey, a: &HostTimerActivation, w: &Window) {
+        let ms = |ms: u64| Timestamp::from_millisecond(ms as i64).ok();
+        let Some(start) = ms(a.start) else { return };
+        if start < w.from || start >= w.until {
+            return;
         }
-        let failed = times.iter().filter(|o| o.state == State::Failed).count();
-        let done = times.iter().filter(|o| o.state == State::Done).count();
+        let ended = a.end.and_then(ms);
+        let (state, end, words) = match a.result {
+            HostTimerResult::Coming => (State::Coming, start, "Will start".to_string()),
+            HostTimerResult::Running => (State::Running, w.now.max(start), "Running now".into()),
+            HostTimerResult::Done => (
+                State::Done,
+                ended.unwrap_or(start).max(start),
+                took("Done", start, ended),
+            ),
+            HostTimerResult::Failed => {
+                let why = match (&a.failure, a.exit_status) {
+                    (Some(f), Some(code)) if f == "exit-code" => format!("exit {code}"),
+                    (Some(f), _) => f.clone(),
+                    (None, Some(code)) => format!("exit {code}"),
+                    (None, None) => "failed".into(),
+                };
+                (
+                    State::Failed,
+                    ended.unwrap_or(start).max(start),
+                    took(&format!("Failed: {why}"), start, ended),
+                )
+            }
+        };
+        self.occurrences.push(Occurrence {
+            key: key.clone(),
+            start,
+            end,
+            state,
+            words,
+        });
+    }
+
+    /// A frequent day's band: how often its operation happens, and how
+    /// many of its times in the day went well or failed.
+    fn band(
+        &mut self,
+        key: &OperationKey,
+        from: Timestamp,
+        until: Timestamp,
+        done: usize,
+        failed: usize,
+        failures_listed: usize,
+    ) {
+        let Some(op) = self.operation(key) else {
+            return;
+        };
         let mut words = op.when.clone();
         if done > 0 {
             words.push_str(&format!(" · {done} done"));
@@ -463,15 +438,33 @@ impl Ops {
         if failed > 0 {
             words.push_str(&format!(" · {failed} failed"));
         }
-        if unlisted {
-            words.push_str(" · not every time listed");
-        }
-        Some(Band {
+        let band = Band {
             key: key.clone(),
+            from,
+            until,
             name: op.name.clone(),
             words,
+            done,
             failed,
-        })
+            failures_listed,
+        };
+        self.bands.push(band);
+    }
+
+    /// The bands of the day that begins at `from`.
+    pub fn bands_on(&self, from: Timestamp) -> impl Iterator<Item = &Band> {
+        self.bands.iter().filter(move |b| b.from == from)
+    }
+
+    /// Whether an occurrence is drawn one by one: one on a day that is
+    /// listed, or a failure (or a send held for the user) on a frequent
+    /// day.
+    pub fn marked(&self, o: &Occurrence) -> bool {
+        matches!(o.state, State::Failed | State::NeedsUser)
+            || !self
+                .bands
+                .iter()
+                .any(|b| b.key == o.key && b.from <= o.start && o.start < b.until)
     }
 }
 
@@ -520,7 +513,7 @@ fn took(what: &str, start: Timestamp, end: Option<Timestamp>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ahjo_host_contract::HostTimerActivation;
+    use ahjo_host_contract::HostTimerDay;
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -554,7 +547,25 @@ mod tests {
         )
     }
 
+    /// A timer whose days, in UTC, are each listed: every activation.
     fn timer(activations: Vec<HostTimerActivation>) -> HostTimer {
+        let mut days: Vec<HostTimerDay> = vec![];
+        for a in activations {
+            let start = a.start - a.start % 86_400_000;
+            if days.last().is_none_or(|d| d.start != start) {
+                days.push(HostTimerDay {
+                    start,
+                    done: 0,
+                    failed: 0,
+                    frequent: false,
+                    activations: vec![],
+                });
+            }
+            let day = days.last_mut().unwrap();
+            day.done += u32::from(a.result == HostTimerResult::Done);
+            day.failed += u32::from(a.result == HostTimerResult::Failed);
+            day.activations.push(a);
+        }
         HostTimer {
             unit: "landmass-backup.timer".into(),
             scope: HostTimerScope::System,
@@ -563,10 +574,7 @@ mod tests {
             triggers: vec!["OnCalendar=*-*-* 05:30:00".into()],
             next: Some(at("2026-12-04T03:30:00Z").as_millisecond() as u64),
             last: None,
-            activations,
-            capped: false,
-            capped_past: false,
-            capped_coming: false,
+            days,
             commands: vec![],
             journal_error: None,
         }
@@ -757,6 +765,14 @@ mod tests {
         assert_eq!(names("", &Kind::ALL).len(), 2);
     }
 
+    /// Whether each day of the week holds a band of the operation `id`.
+    fn banded(ops: &Ops, w: &Window, id: &str) -> Vec<bool> {
+        w.each_day()
+            .into_iter()
+            .map(|(from, _)| ops.bands_on(from).any(|b| b.key.id == id))
+            .collect()
+    }
+
     #[test]
     fn an_operation_more_often_than_every_two_hours_is_a_band_with_its_failures_marked() {
         let p = prompt(
@@ -766,14 +782,18 @@ mod tests {
             "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z",
             "recent_sends":[{"id":"s1","trigger":"schedule","started_at":"2026-12-03T11:30:00Z","finished_at":"2026-12-03T11:30:01Z","status":"error","targets":[]}]}"#,
         );
+        let w = window();
         let ops = Ops::gather(
             &Read {
                 prompts: vec![("n", &p)],
                 ..Read::default()
             },
-            window(),
+            w.clone(),
         );
-        assert_eq!(ops.frequent.len(), 1);
+        assert_eq!(
+            banded(&ops, &w, "tsk_3"),
+            [false, false, false, true, true, true, true]
+        );
         let marked: Vec<State> = ops
             .occurrences
             .iter()
@@ -781,21 +801,12 @@ mod tests {
             .map(|o| o.state)
             .collect();
         assert_eq!(marked, vec![State::Failed]);
-        let band = ops
-            .band(
-                &ops.frequent[0],
-                at("2026-12-04T00:00:00Z"),
-                at("2026-12-05T00:00:00Z"),
-            )
-            .unwrap();
-        assert_eq!(band.words, "Every 30 minutes");
-    }
-
-    /// The days of the week shown, as `(from, until)`.
-    fn each_day(w: &Window) -> Vec<(Timestamp, Timestamp)> {
-        (0..w.days.count)
-            .map(|d| (w.days.start_of(d), w.days.start_of(d + 1)))
-            .collect()
+        let words: Vec<&str> = ops.bands.iter().map(|b| b.words.as_str()).collect();
+        assert_eq!(
+            words[..2],
+            ["Every 30 minutes · 1 failed", "Every 30 minutes"],
+            "Thursday's band counts its failed send"
+        );
     }
 
     #[test]
@@ -816,16 +827,14 @@ mod tests {
             },
             w.clone(),
         );
-        assert_eq!(ops.frequent.len(), 1);
-        let bands: Vec<bool> = each_day(&w)
-            .into_iter()
-            .map(|(from, until)| ops.band(&ops.frequent[0], from, until).is_some())
-            .collect();
         // Thursday (now) to Sunday, each with its band; nothing before now.
-        assert_eq!(bands, [false, false, false, true, true, true, true]);
+        assert_eq!(
+            banded(&ops, &w, "tsk_m"),
+            [false, false, false, true, true, true, true]
+        );
         assert!(
-            ops.occurrences.len() <= 4 * MOST_A_DAY,
-            "a few a day, not every send: {}",
+            ops.occurrences.is_empty(),
+            "a band, not its sends: {}",
             ops.occurrences.len()
         );
     }
@@ -850,12 +859,12 @@ mod tests {
             },
             w.clone(),
         );
-        assert_eq!(ops.occurrences.len(), MOST_A_DAY, "a band's worth, no more");
-        assert_eq!(ops.frequent.len(), 1, "sixteen in one Helsinki day");
-        let friday = each_day(&w)[4];
-        assert!(ops.band(&ops.frequent[0], friday.0, friday.1).is_some());
-        let thursday = each_day(&w)[3];
-        assert!(ops.band(&ops.frequent[0], thursday.0, thursday.1).is_none());
+        assert_eq!(
+            banded(&ops, &w, "tsk_h"),
+            [false, false, false, false, true, false, false],
+            "sixteen in one Helsinki day"
+        );
+        assert!(ops.occurrences.is_empty(), "a band, no marks");
     }
 
     #[test]
@@ -895,31 +904,44 @@ mod tests {
         let two = times("tsk_t");
         assert_eq!(two.len(), 6 + 12 * 3, "Thursday from 13:07, then every day");
         assert!(two.iter().all(|t| t.ends_with(":07")), "{two:?}");
-        assert!(ops.frequent.is_empty());
+        assert!(ops.bands.is_empty());
     }
 
     #[test]
-    fn a_capped_timers_unlisted_days_keep_its_band_and_say_so() {
-        // The node listed the coming activations up to Friday noon only.
-        let coming = |text: &str| HostTimerActivation {
-            start: at(text).as_millisecond() as u64,
-            end: None,
-            result: HostTimerResult::Coming,
-            exit_status: None,
-            failure: None,
-        };
-        let mut t = timer(
-            (0..20)
-                .map(|i| {
-                    let start = at("2026-12-04T09:00:00Z")
-                        .checked_add(SignedDuration::from_mins(9 * i))
-                        .unwrap();
-                    coming(&start.to_string())
-                })
-                .collect(),
+    fn a_timers_frequent_day_is_a_band_with_its_counts_and_a_listed_day_marks() {
+        // The node says Thursday is frequent: 286 done, 2 failed, and
+        // lists its failures and its newest; Friday it lists both times.
+        let mut t = timer(vec![
+            activation("2026-12-04T09:00:00Z", None, HostTimerResult::Coming),
+            activation("2026-12-04T21:00:00Z", None, HostTimerResult::Coming),
+        ]);
+        let ms = |text: &str| at(text).as_millisecond() as u64;
+        t.days.insert(
+            0,
+            HostTimerDay {
+                start: ms("2026-12-03T00:00:00Z"),
+                done: 286,
+                failed: 2,
+                frequent: true,
+                activations: vec![
+                    activation(
+                        "2026-12-03T04:00:00Z",
+                        Some("2026-12-03T04:00:05Z"),
+                        HostTimerResult::Failed,
+                    ),
+                    activation(
+                        "2026-12-03T09:00:00Z",
+                        Some("2026-12-03T09:00:05Z"),
+                        HostTimerResult::Failed,
+                    ),
+                    activation(
+                        "2026-12-03T11:55:00Z",
+                        Some("2026-12-03T11:55:05Z"),
+                        HostTimerResult::Done,
+                    ),
+                ],
+            },
         );
-        t.capped = true;
-        t.capped_coming = true;
         let w = window();
         let ops = Ops::gather(
             &Read {
@@ -928,39 +950,33 @@ mod tests {
             },
             w.clone(),
         );
-        assert_eq!(ops.frequent.len(), 1, "capped is frequent");
-        let days: Vec<Option<String>> = each_day(&w)
-            .into_iter()
-            .map(|(from, until)| ops.band(&ops.frequent[0], from, until).map(|b| b.words))
+        assert_eq!(
+            banded(&ops, &w, "landmass-backup.timer"),
+            [false, false, false, true, false, false, false]
+        );
+        let band = &ops.bands[0];
+        assert_eq!(band.words, "*-*-* 05:30:00 · 286 done · 2 failed");
+        assert_eq!((band.failed, band.failures_listed), (2, 2));
+        let marked: Vec<(String, State)> = ops
+            .occurrences
+            .iter()
+            .filter(|o| ops.marked(o))
+            .map(|o| (o.start.strftime("%a %H:%M").to_string(), o.state))
             .collect();
-        assert_eq!(days[..4], [None, None, None, None]);
-        assert!(
-            days[4]
-                .as_deref()
-                .unwrap()
-                .ends_with("not every time listed")
+        assert_eq!(
+            marked,
+            [
+                ("Thu 04:00".into(), State::Failed),
+                ("Thu 09:00".into(), State::Failed),
+                ("Fri 09:00".into(), State::Coming),
+                ("Fri 21:00".into(), State::Coming),
+            ],
+            "the frequent day's failures and the listed day's every time"
         );
-        assert!(
-            days[5]
-                .as_deref()
-                .unwrap()
-                .ends_with("not every time listed")
+        assert_eq!(
+            ops.operations[0].state,
+            State::Coming,
+            "its newest, after the failures, ended well"
         );
-        assert!(days[6].is_some());
-        // No time is made up for the days it did not list.
-        let after = at("2026-12-04T12:00:00Z");
-        assert!(!ops.occurrences.iter().any(|o| o.start > after));
-        // Not capped, the same list is a band on Friday alone.
-        t.capped = false;
-        t.capped_coming = false;
-        let ops = Ops::gather(
-            &Read {
-                timers: vec![("n", &t)],
-                ..Read::default()
-            },
-            w.clone(),
-        );
-        let (from, until) = each_day(&w)[5];
-        assert!(ops.band(&ops.frequent[0], from, until).is_none());
     }
 }

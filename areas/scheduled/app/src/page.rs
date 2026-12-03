@@ -474,12 +474,14 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Reads a node's timers in the week shown. They do not tell the page
+    /// Reads a node's timers in the week shown, by the calendar's days:
+    /// the node is told the calendar's zone. They do not tell the page
     /// when they change: they are read as the page opens, as the week moves,
     /// on Refresh, and once after a start they listed as coming has passed
     /// ([`Self::reread_passed`]).
     pub(crate) fn read_others(&mut self, node: &str, cx: &mut Context<Self>) {
-        let (from, until) = self.days().span();
+        let days = self.days();
+        let (from, until) = days.span();
         let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
         let window = (ms(from), ms(until));
         let stamp = self.timers.entry(node.to_string()).or_default().ask();
@@ -489,6 +491,9 @@ impl ScheduledPage {
             TimerList {
                 from: Some(window.0),
                 until: Some(window.1),
+                // A zone without a name (none in practice: the calendar's
+                // is looked up by its name) leaves the node's own.
+                zone: days.zone.iana_name().map(str::to_string),
             },
             move |page, answer, cx| {
                 ANSWERS.with(|a| a.set(a.get() + 1));

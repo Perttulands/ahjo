@@ -222,7 +222,10 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
     unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
 
     let answer = node
-        .call("timer_list", json!({"from": FROM, "until": UNTIL}))
+        .call(
+            "timer_list",
+            json!({"from": FROM, "until": UNTIL, "zone": "UTC"}),
+        )
         .await
         .unwrap();
     let listed: TimersListed = serde_json::from_value(answer.clone()).unwrap();
@@ -245,11 +248,29 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
         (Some(NEXT), Some(FROM + 25 * HOUR))
     );
     assert_eq!(backup.journal_error, None);
-    assert!(!backup.capped && !backup.capped_past && !backup.capped_coming);
     assert_eq!(backup.commands, ["/usr/local/bin/backup --nightly"]);
-    let seen: Vec<_> = backup
-        .activations
+    // Once a day: each day listed, every activation in it, in UTC's days.
+    let days: Vec<_> = backup
+        .days
         .iter()
+        .map(|d| (d.start, d.done, d.failed, d.frequent, d.activations.len()))
+        .collect();
+    let midnight = |ms: u64| ms - ms % DAY;
+    assert_eq!(
+        days,
+        [
+            (midnight(FROM), 1, 0, false, 1),
+            (midnight(FROM) + DAY, 0, 1, false, 1),
+            (midnight(NEXT), 0, 0, false, 1),
+            (midnight(NEXT) + DAY, 0, 0, false, 1),
+            (midnight(NEXT) + 2 * DAY, 0, 0, false, 1),
+        ],
+        "only days with an activation, none frequent"
+    );
+    let seen: Vec<_> = backup
+        .days
+        .iter()
+        .flat_map(|d| &d.activations)
         .map(|a| {
             (
                 a.start,
@@ -291,20 +312,17 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
         unread.contains("insufficient permissions"),
         "a journal the node cannot read is said, not shown as no history: {unread}"
     );
-    assert!(
-        landmass
-            .activations
-            .iter()
-            .all(|a| a.result == HostTimerResult::Coming)
-    );
-    assert_eq!(landmass.activations.len(), 3);
+    let coming: Vec<_> = landmass.days.iter().flat_map(|d| &d.activations).collect();
+    assert!(coming.iter().all(|a| a.result == HostTimerResult::Coming));
+    assert_eq!(coming.len(), 3);
 
     let squire = &listed.timers[2];
     assert_eq!(squire.triggers, ["OnUnitActiveSec=30min"]);
     assert_eq!((squire.next, squire.last), (Some(FROM + 3 * HOUR), None));
     let seen: Vec<_> = squire
-        .activations
+        .days
         .iter()
+        .flat_map(|d| &d.activations)
         .map(|a| (a.start, a.result))
         .collect();
     assert_eq!(
@@ -323,6 +341,10 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
     let user = journal.lines().find(|l| l.starts_with("user ")).unwrap();
     assert!(user.contains("USER_UNIT=backup.service") && user.contains("USER_UNIT=squire.service"));
     assert!(!user.contains("launchpadlib"), "{user}");
+    // From the window's start to a day past its end, for the ends of
+    // activations that began in it.
+    let read = format!("--since=@{} --until=@{}", FROM / 1000, (UNTIL + DAY) / 1000);
+    assert!(user.contains(&read), "{user}");
     let system = journal.lines().find(|l| l.starts_with("system ")).unwrap();
     assert!(system.contains("UNIT=landmass-backup.service") && !system.contains("apt-daily"));
     let analyze = std::fs::read_to_string(fakes.join("analyze.calls")).unwrap();
@@ -340,6 +362,8 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
         &FROM.to_string(),
         "--until",
         &UNTIL.to_string(),
+        "--zone",
+        "UTC",
         "--node",
         &node.url(),
         "--json",
@@ -349,8 +373,9 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
     assert_eq!(cli::run("timer", &args, &mut out).await.unwrap(), 0);
     assert_eq!(answer, serde_json::from_slice::<Value>(&out).unwrap());
 
-    // Without a window: a day back and a week ahead. A window that ends
-    // before it starts is refused.
+    // Without a window: a day back and a week ahead, in the node's zone. A
+    // window that ends before it starts is refused, and so is a zone the
+    // node does not know, rather than read as its own.
     let default = node.call("timer_list", json!({})).await.unwrap();
     let span = default["until"].as_u64().unwrap() - default["from"].as_u64().unwrap();
     assert_eq!(span, 8 * DAY);
@@ -359,4 +384,243 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, ahjo_host_contract::BAD_REQUEST);
+    let refused = node
+        .call("timer_list", json!({"zone": "Mars/Olympus"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ahjo_host_contract::BAD_REQUEST);
+    assert!(
+        refused.message.contains("Mars/Olympus"),
+        "{}",
+        refused.message
+    );
+}
+
+/// A 5-minute timer's journal across the October clock change in
+/// Helsinki, which makes Sunday 25 hours long.
+mod frequent {
+    use super::*;
+    use jiff::Timestamp;
+
+    const MINUTES_5: u64 = 300_000;
+    /// The window: Saturday 2026-10-24 to Monday 2026-10-26 in Helsinki,
+    /// as each day begins there.
+    const SATURDAY: u64 = 1_792_789_200_000; // 2026-10-23T21:00:00Z
+    const SUNDAY: u64 = SATURDAY + DAY; // 2026-10-24T21:00:00Z
+    const MONDAY: u64 = SUNDAY + DAY + HOUR; // 2026-10-25T22:00:00Z, 25 hours on
+    const TUESDAY: u64 = MONDAY + DAY;
+    /// systemd's next start: Sunday 2026-10-25T12:00:00Z.
+    const NEXT: u64 = SUNDAY + 15 * HOUR;
+    /// Saturday's failures, by their place in its 288 starts.
+    const FAILING: std::ops::Range<u64> = 100..114;
+    /// Sunday's one failure: 00:30 on Sunday in Helsinki, Saturday in UTC.
+    const SUNDAY_FAILURE: u64 = SUNDAY + 30 * 60_000;
+
+    /// A finished start of the feedback service: `Starting`, then
+    /// `Finished` or a failure.
+    fn start(at: u64, invocation: &str, failed: bool) -> Vec<String> {
+        let unit = "feedback.service";
+        let mut lines = vec![entry(
+            at,
+            "7d4958e842da4a758f6c1cdc7b36dcc5",
+            unit,
+            invocation,
+            json!({"JOB_TYPE": "start"}),
+        )];
+        lines.push(if failed {
+            entry(
+                at + 3000,
+                "d9b373ed55a64feb8242e02dbe79a49c",
+                unit,
+                invocation,
+                json!({"UNIT_RESULT": "exit-code"}),
+            )
+        } else {
+            entry(
+                at + 3000,
+                "39f53479d3a045ac8e11786248231fbf",
+                unit,
+                invocation,
+                json!({"JOB_TYPE": "start", "JOB_RESULT": "done"}),
+            )
+        });
+        lines
+    }
+
+    /// The calendar's times, as `systemd-analyze` on a UTC host says them,
+    /// from a list of every 5-minute time the test writes: the `n` after
+    /// the base time.
+    const ANALYZE: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >>"$here/analyze.calls"
+for a; do
+  case "$a" in
+  --base-time=@*) base=${a#--base-time=@} ;;
+  --iterations=*) n=${a#--iterations=} ;;
+  esac
+done
+awk -v base="$base" -v n="$n" '$1 > base && c < n {
+  c++
+  if (c == 1) label = "    Next elapse"; else label = "  Iteration #" c
+  printf "%s: %s %s %s UTC\n", label, $2, $3, $4
+}' "$here/times"
+"#;
+
+    fn fakes(dir: &Path) -> std::path::PathBuf {
+        let fakes = dir.join("fakes");
+        std::fs::create_dir_all(&fakes).unwrap();
+        let config = std::env::var("HOME").unwrap() + "/.config";
+        let us = |ms: u64| ms * 1000;
+        write(
+            &fakes,
+            "user.list",
+            json!([{"next": us(NEXT), "last": us(NEXT - MINUTES_5),
+                    "unit": "feedback.timer", "activates": "feedback.service"}])
+            .to_string(),
+        );
+        write(
+            &fakes,
+            "user.show",
+            format!(
+                "Id=feedback.timer\nDescription=Feedback every 5 minutes\n\
+                 FragmentPath={config}/systemd/user/feedback.timer\n\
+                 TimersCalendar={{ OnCalendar=*:0/5 ; next_elapse=Sun 2026-10-25 14:00:00 EET }}\n\n\
+                 Id=feedback.service\nDescription=Feedback\nType=oneshot\n"
+            ),
+        );
+        write(&fakes, "system.list", "[]");
+        // Every 5 minutes from Saturday's start up to the next, the last
+        // one still running.
+        let mut journal = vec![];
+        let mut at = SATURDAY;
+        let mut i = 0;
+        while at < NEXT - MINUTES_5 {
+            let failed = (at < SUNDAY && FAILING.contains(&i)) || at == SUNDAY_FAILURE;
+            journal.extend(start(at, &format!("i{i}"), failed));
+            at += MINUTES_5;
+            i += 1;
+        }
+        journal.push(entry(
+            at,
+            "7d4958e842da4a758f6c1cdc7b36dcc5",
+            "feedback.service",
+            "running",
+            json!({"JOB_TYPE": "start"}),
+        ));
+        write(&fakes, "user.journal", journal.join("\n") + "\n");
+        // Every 5-minute time in the window, a little either side.
+        let times: Vec<String> = (SATURDAY / MINUTES_5..=(TUESDAY + DAY) / MINUTES_5)
+            .map(|k| {
+                let t = Timestamp::from_millisecond((k * MINUTES_5) as i64).unwrap();
+                format!("{} {}", t.as_second(), t.strftime("%a %Y-%m-%d %H:%M:%S"))
+            })
+            .collect();
+        write(&fakes, "times", times.join("\n") + "\n");
+        write_script(&fakes.join("systemctl"), SYSTEMCTL);
+        write_script(&fakes.join("journalctl"), JOURNALCTL);
+        write_script(&fakes.join("systemd-analyze"), ANALYZE);
+        fakes
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_day_of_more_than_twelve_gives_exact_counts_and_what_needs_attention() {
+        let node = Node::start(&[ahjo_host::LISTING], "").await.unwrap();
+        let fakes = fakes(node.dir());
+        // SAFETY: set before the node runs any program; nothing else in
+        // this test process reads the environment meanwhile.
+        unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
+
+        let read = async |zone: &str| -> TimersListed {
+            let answer = node
+                .call(
+                    "timer_list",
+                    json!({"from": SATURDAY, "until": TUESDAY, "zone": zone}),
+                )
+                .await
+                .unwrap();
+            serde_json::from_value(answer).unwrap()
+        };
+        let listed = read("Europe/Helsinki").await;
+        assert_eq!(listed.errors, Vec::<String>::new());
+        let feedback = &listed.timers[0];
+        let days: Vec<_> = feedback
+            .days
+            .iter()
+            .map(|d| (d.start, d.done, d.failed, d.frequent))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                (SATURDAY, 288 - 14, 14, true),
+                // 00:00 to 14:55 in Helsinki: 180 starts, the 00:30 one
+                // failed and the last still running.
+                (SUNDAY, 178, 1, true),
+                // Begins at midnight after the 25-hour Sunday.
+                (MONDAY, 0, 0, true),
+            ],
+            "Helsinki's days, every one frequent, its counts exact"
+        );
+
+        // Saturday: its newest 12 failures and its newest start, which
+        // ended well after them; not every start.
+        let saturday: Vec<_> = feedback.days[0]
+            .activations
+            .iter()
+            .map(|a| (a.start, a.result))
+            .collect();
+        let failure = |i: u64| (SATURDAY + i * MINUTES_5, HostTimerResult::Failed);
+        let mut expected: Vec<_> = (FAILING.start + 2..FAILING.end).map(failure).collect();
+        expected.push((SUNDAY - MINUTES_5, HostTimerResult::Done));
+        assert_eq!(saturday, expected);
+
+        // Sunday: its failure and the running one; nothing coming listed.
+        let sunday: Vec<_> = feedback.days[1]
+            .activations
+            .iter()
+            .map(|a| (a.start, a.result))
+            .collect();
+        assert_eq!(
+            sunday,
+            [
+                (SUNDAY_FAILURE, HostTimerResult::Failed),
+                (NEXT - MINUTES_5, HostTimerResult::Running),
+            ]
+        );
+        assert!(feedback.days[2].activations.is_empty());
+
+        // One calendar call fills Sunday from the next start, one fills
+        // Monday, and one finds the window's end: not a call per start.
+        let analyze = std::fs::read_to_string(fakes.join("analyze.calls")).unwrap();
+        let bases: Vec<&str> = analyze
+            .lines()
+            .map(|l| l.split_whitespace().nth(1).unwrap())
+            .collect();
+        assert_eq!(
+            bases,
+            [
+                format!("--base-time=@{}", NEXT / 1000),
+                format!("--base-time=@{}", MONDAY / 1000 - 1),
+                format!("--base-time=@{}", TUESDAY / 1000 - 1),
+            ]
+        );
+
+        // In UTC the same starts fall in UTC's days: Sunday's 00:30
+        // failure in Helsinki is Saturday's in UTC.
+        let utc = read("UTC").await;
+        let days: Vec<(u64, u32)> = utc.timers[0]
+            .days
+            .iter()
+            .map(|d| (d.start, d.failed))
+            .collect();
+        let midnight = SUNDAY + 3 * HOUR - DAY;
+        assert_eq!(
+            days,
+            [
+                (midnight - DAY, 0),
+                (midnight, 15),
+                (midnight + DAY, 0),
+                (midnight + 2 * DAY, 0),
+            ]
+        );
+    }
 }

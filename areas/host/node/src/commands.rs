@@ -100,7 +100,18 @@ pub(crate) fn commands(services: Arc<Services>, events: Arc<Log>, node: String) 
                     format!("--from {from} is not before --until {until}"),
                 ));
             }
-            let (timers, errors) = timers::list(from, until).await;
+            // The node's own zone only where none is asked for: a zone it
+            // does not know is refused, not read as another.
+            let zone = match args.zone.as_deref().map(str::trim) {
+                None => jiff::tz::TimeZone::system(),
+                Some(name) => jiff::tz::TimeZone::get(name).map_err(|_| {
+                    Error::new(
+                        BAD_REQUEST,
+                        format!("--zone {name:?} is not a known time zone"),
+                    )
+                })?,
+            };
+            let (timers, errors) = timers::list(from, until, &zone).await;
             Ok(TimersListed {
                 node: ctx.node.clone(),
                 from,
