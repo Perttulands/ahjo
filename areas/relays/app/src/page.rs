@@ -1,4 +1,5 @@
 mod activity;
+mod attempts_grid;
 mod canvas;
 mod card_panel;
 mod comments;
@@ -2065,11 +2066,12 @@ impl RelaysPage {
     }
 
     /// Whether a card's or a wire's panel is open: an editor, a wire, or
-    /// a card on the run's board.
+    /// a card on the run's board, which steps aside while the step's
+    /// attempts cover the page and comes back when they close.
     fn is_card_panel_open(&self) -> bool {
         self.editor.is_some()
             || self.canvas.wire.is_some()
-            || (self.run.inspect.is_some() && self.selected_run().is_some())
+            || (self.run.inspect.is_some() && self.selected_run().is_some() && !self.run.grid.open)
     }
 
     /// Shows the open card in the window's panel while a card is open, on

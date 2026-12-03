@@ -1,6 +1,6 @@
 //! Evidence paths and problems for a run, fetched independently of its live projection.
 use ahjo_relays_contract::{RunEvidence, RunOutput};
-use std::collections::BTreeMap;
+
 use std::sync::Arc;
 
 /// Files the run wrote which are not already among its outputs.
@@ -35,7 +35,6 @@ pub struct Store {
     pub evidence: Option<RunEvidence>,
     pub read_at: Option<usize>,
     pub error: Option<String>,
-    pub images: BTreeMap<String, Image>,
 }
 
 pub enum Image {

@@ -753,6 +753,7 @@ dependencies = [
  "axum",
  "gpui-pre",
  "http",
+ "image",
  "log",
  "serde",
  "serde_json",

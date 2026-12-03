@@ -1,5 +1,6 @@
 //! Channel state and the selected relay, independent of the page's views.
 pub mod attempts;
+pub mod attempts_grid;
 pub mod canvas;
 pub mod evidence;
 pub mod gate;

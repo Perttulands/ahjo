@@ -21,6 +21,7 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 time = { version = "0.3", features = ["local-offset", "parsing"] }
+image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false }

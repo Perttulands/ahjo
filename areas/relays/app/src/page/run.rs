@@ -1,19 +1,15 @@
 //! Run controls and views; the channel projection remains in the store.
 use super::*;
 use crate::store::run_state;
-use ahjo_app_kit::host::Request;
+
 use ahjo_app_kit::{ask::Ask, theme::Theme};
 use ahjo_relays_contract::{
     Relay, RunAttempts, RunProjection,
     commands::{RelayRun, RelayStarted},
     run_commands::{RunAbort, RunApprove, RunPick, RunReject, RunShow},
 };
-use gpui::{AnyElement, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription};
+use gpui::{AnyElement, FocusHandle, Focusable, SharedString, Subscription};
 use std::collections::BTreeMap;
-
-/// The attempts' popup at its largest.
-const ATTEMPTS_W: f32 = 900.;
-const ATTEMPTS_H: f32 = 650.;
 
 pub(super) struct RunUi {
     pub(super) selected: Option<String>,
@@ -66,8 +62,11 @@ pub(super) struct RunUi {
     pub(super) attempt_window: Option<crate::store::attempts::AttemptsWindow>,
     /// What the attempts were asked for from, and their popup once read.
     pub(super) attempts_from: Option<Spot>,
-    pub(super) attempts_popup: Option<PopupId>,
     pub(super) attempts_focus: FocusHandle,
+    /// The attempts side by side: what their outputs hold, and the zoom.
+    pub(super) grid: super::attempts_grid::Grid,
+    /// The picture open large from them.
+    pub(super) large_focus: FocusHandle,
     pub(super) attempt_reason: Entity<TextField>,
     pub(super) attempts_at: Option<usize>,
     pub(super) pending_attempt: Option<(String, bool)>,
@@ -123,8 +122,9 @@ impl RunUi {
             attempts: None,
             attempt_window: None,
             attempts_from: None,
-            attempts_popup: None,
             attempts_focus: cx.focus_handle(),
+            grid: Default::default(),
+            large_focus: cx.focus_handle(),
             attempt_reason: cx.new(|cx| TextField::new(cx, "Why this attempt?")),
             attempts_at: None,
             pending_attempt: None,
@@ -704,43 +704,6 @@ impl RelaysPage {
             self.host.close_popup(id, cx);
         }
     }
-    /// The attempts, read, beside what asked for them; a press outside
-    /// leaves the reason typed for a pick.
-    fn open_attempts(&mut self, cx: &mut Context<Self>) {
-        if self.run.attempts_popup.is_some() {
-            return;
-        }
-        let spot = self
-            .run
-            .attempts_from
-            .take()
-            .unwrap_or_else(|| Spot::point(gpui::point(px(size::PAD), px(size::TAB_BAR))));
-        let view = popup::drawn(
-            &cx.entity(),
-            |p: &mut Self, window, cx| p.attempts_form(window, cx),
-            cx,
-        );
-        let page = cx.entity().downgrade();
-        self.run.attempts_popup = self.host.popup(
-            Popup::beside(spot, view)
-                .focus(self.run.attempts_focus.clone())
-                .outside(Outside::Keep)
-                .on_dismiss(move |_, cx| {
-                    let _ = page.update(cx, |p, cx| {
-                        p.run.attempts_popup = None;
-                        p.run.attempt_window = None;
-                        cx.notify();
-                    });
-                }),
-            cx,
-        );
-    }
-    pub(super) fn end_attempts(&mut self, cx: &mut Context<Self>) {
-        self.run.attempt_window = None;
-        if let Some(id) = self.run.attempts_popup.take() {
-            self.host.close_popup(id, cx);
-        }
-    }
     pub(super) fn start_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.run.busy {
             return;
@@ -990,7 +953,7 @@ impl RelaysPage {
         let reason = self.run.reasons.get(gate).map(|f| f.read(cx).text.clone());
         self.pick_with_reason(gate, seq, (step, attempt), reason, cx);
     }
-    fn pick_with_reason(
+    pub(super) fn pick_with_reason(
         &mut self,
         gate: &str,
         seq: u64,
@@ -1055,75 +1018,6 @@ impl RelaysPage {
         })
         .detach();
     }
-    /// Read image bytes through Files on the node that owns the run.
-    fn load_attempt_images(&mut self, cx: &mut Context<Self>) {
-        let Some(window) = self.run.attempt_window.as_ref() else {
-            return;
-        };
-        let node = window.node.clone();
-        let run = window.run.clone();
-        let paths: Vec<_> = window
-            .attempts()
-            .iter()
-            .flat_map(|a| &a.outputs)
-            .filter_map(|o| {
-                crate::store::evidence::image_format(&o.path).map(|format| (o.path.clone(), format))
-            })
-            .collect();
-        for (path, format) in paths {
-            if self.run.evidence.images.contains_key(&path) {
-                continue;
-            }
-            self.run
-                .evidence
-                .images
-                .insert(path.clone(), crate::store::evidence::Image::Loading);
-            let asked = self.host.request(
-                Request::get(
-                    NodeId(node.clone()),
-                    format!(
-                        "{}?path={}",
-                        ahjo_files_contract::FILE_BYTES_PATH,
-                        segment(&path)
-                    ),
-                ),
-                cx,
-            );
-            let svg = cx.svg_renderer();
-            let selected_node = node.clone();
-            let selected_run = run.clone();
-            cx.spawn(async move |this, cx| {
-                let result = asked.await;
-                let image = match result {
-                    Ok(answer) if answer.ok() => {
-                        let task = cx.background_executor().spawn(async move {
-                            gpui::Image::from_bytes(format, answer.body).to_image_data(svg)
-                        });
-                        match task.await {
-                            Ok(image) => crate::store::evidence::Image::Ready(image),
-                            Err(error) => crate::store::evidence::Image::Failed(error.to_string()),
-                        }
-                    }
-                    Ok(answer) => crate::store::evidence::Image::Failed(answer.error_text()),
-                    Err(error) => crate::store::evidence::Image::Failed(error.message),
-                };
-                let _ = this.update(cx, |page, cx| {
-                    if page.run.selected.as_deref() != Some(&selected_run)
-                        || page
-                            .state
-                            .selected
-                            .as_ref()
-                            .is_none_or(|(n, _)| n != &selected_node)
-                    {
-                        return;
-                    }
-                    page.run.evidence.images.insert(path, image);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-    }
     pub(super) fn attempts(&mut self, cx: &mut Context<Self>) {
         let (Some((node, _)), Some(run)) = (self.state.selected.clone(), self.run.selected.clone())
         else {
@@ -1183,7 +1077,7 @@ impl RelaysPage {
                                 page.run.attempt_window = Some(window);
                                 page.open_attempts(cx);
                             }
-                            page.load_attempt_images(cx);
+                            page.grid_read(cx);
                         }
                         None => page.run.error = Some("The node sent no attempts.".into()),
                     },
@@ -1205,54 +1099,6 @@ impl RelaysPage {
         self.run.pending_attempt = Some((step.to_owned(), false));
         self.run.attempts_from = Some(Spot::here(window, cx));
         self.attempts(cx);
-    }
-    /// The old attempts window's shortcuts move the focused attempt or the
-    /// other comparison side; text-entry and modified shortcuts stay theirs.
-    fn attempts_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.run.attempt_window.as_mut() else {
-            return;
-        };
-        let key = &event.keystroke;
-        if key.modifiers.control || key.modifiers.alt || key.modifiers.platform {
-            return;
-        }
-        let numbers = open.numbers();
-        match key.key.as_str() {
-            "left" | "right" => {
-                let delta = if key.key == "left" { -1 } else { 1 };
-                if key.modifiers.shift && open.compare.is_none() {
-                    open.toggle_compare();
-                }
-                if key.modifiers.shift && open.compare.is_some() {
-                    open.side = 1 - open.side;
-                }
-                open.step(delta);
-                if key.modifiers.shift && open.compare.is_some() {
-                    open.side = 1 - open.side;
-                }
-            }
-            "home" => {
-                if let Some(n) = numbers.first() {
-                    open.choose(*n);
-                }
-            }
-            "end" => {
-                if let Some(n) = numbers.last() {
-                    open.choose(*n);
-                }
-            }
-            "c" if numbers.len() > 1 => open.toggle_compare(),
-            digit if digit.len() == 1 && digit.bytes().all(|c| c.is_ascii_digit()) => {
-                let n = digit.parse::<i64>().unwrap_or(0);
-                if !numbers.contains(&n) {
-                    return;
-                }
-                open.choose(n);
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-        cx.notify();
     }
     /// Where an input's value can come from besides typing: a file picked
     /// on this device, or what an earlier run produced.
@@ -1647,306 +1493,6 @@ impl RelaysPage {
                     })),
             );
         Some(body.into_any_element())
-    }
-    /// The attempts of a step, side by side, in their popup.
-    fn attempts_form(&mut self, room: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = &theme(cx).clone();
-        let room = room.viewport_size();
-        let run = self.selected_run()?.clone();
-        let (node, _) = self.state.selected.clone()?;
-        if let Some(window) = &self.run.attempt_window {
-            let mut bar = div()
-                .flex()
-                .items_center()
-                .gap(px(TAB_GAP))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Attempts: {}", window.title)),
-                )
-                .child(
-                    kit::button(t, "attempt-prev", "Previous", Kind::Quiet).on_click(cx.listener(
-                        |p, _, _, cx| {
-                            if let Some(w) = &mut p.run.attempt_window {
-                                w.step(-1);
-                            }
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    kit::button(t, "attempt-next", "Next", Kind::Quiet).on_click(cx.listener(
-                        |p, _, _, cx| {
-                            if let Some(w) = &mut p.run.attempt_window {
-                                w.step(1);
-                            }
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    kit::button(t, "attempt-compare", "Compare", Kind::Quiet)
-                        .debug_selector(|| "attempt-compare".into())
-                        .on_click(cx.listener(|p, _, _, cx| {
-                            if let Some(w) = &mut p.run.attempt_window {
-                                w.toggle_compare();
-                            }
-                            cx.notify();
-                        })),
-                );
-            if window.compare.is_some() {
-                bar = bar.child(
-                    kit::button(
-                        t,
-                        "attempt-side",
-                        if window.side == 0 {
-                            "Focus right"
-                        } else {
-                            "Focus left"
-                        },
-                        Kind::Quiet,
-                    )
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        if let Some(w) = &mut p.run.attempt_window {
-                            w.side = 1 - w.side;
-                        }
-                        cx.notify();
-                    })),
-                );
-            }
-            let mut panel = div()
-                .id("attempts-window")
-                .track_focus(&self.run.attempts_focus)
-                .on_key_down(cx.listener(Self::attempts_key))
-                .flex()
-                .flex_col()
-                .gap(px(PAD))
-                .debug_selector(|| "attempts-window".into())
-                .child(bar);
-            let mut pips = div().flex().flex_wrap().gap(px(PAD));
-            for attempt in window.attempts() {
-                let number = attempt.attempt;
-                let label = format!(
-                    "Attempt {number} · {}",
-                    crate::store::attempts::outcome_word(crate::store::attempts::outcome(
-                        attempt,
-                        &run.waiting_gates
-                            .iter()
-                            .map(|g| g.gate_id.clone())
-                            .collect()
-                    ))
-                );
-                let selector = format!("attempt-pip-{number}");
-                pips = pips.child(
-                    kit::button(t, SharedString::from(selector.clone()), label, Kind::Quiet)
-                        .debug_selector(move || selector.clone())
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            if let Some(w) = &mut p.run.attempt_window {
-                                w.choose(number);
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            panel = panel.child(pips);
-            let selected: Vec<i64> = window
-                .compare
-                .map(|(a, b)| vec![a, b])
-                .unwrap_or_else(|| window.chosen().into_iter().collect());
-            let mut columns = div().flex().gap(px(PAD));
-            for number in selected {
-                if let Some(attempt) = window.attempts().iter().find(|a| a.attempt == number) {
-                    let selector = format!("attempt-card-{}", attempt.attempt);
-                    let mut card = div()
-                        .debug_selector(move || selector.clone())
-                        .flex_1()
-                        .min_w_0()
-                        .p(px(PAD))
-                        .border_1()
-                        .border_color(t.divider)
-                        .child(format!(
-                            "Attempt {} · {}",
-                            attempt.attempt,
-                            crate::store::attempts::outcome_word(crate::store::attempts::outcome(
-                                attempt,
-                                &run.waiting_gates
-                                    .iter()
-                                    .map(|g| g.gate_id.clone())
-                                    .collect()
-                            ))
-                        ));
-                    let timing =
-                        crate::store::attempts::timing(attempt, time::OffsetDateTime::now_utc());
-                    if !timing.is_empty() {
-                        card = card.child(timing);
-                    }
-                    if let Some(reason) = &attempt.stop_reason {
-                        card = card.child(reason.text.clone());
-                    }
-                    for verdict in &attempt.verdicts {
-                        let waiting = run
-                            .waiting_gates
-                            .iter()
-                            .map(|g| g.gate_id.clone())
-                            .collect();
-                        card = card.child(format!(
-                            "{} · {}",
-                            crate::store::attempts::verdict_headline(verdict, &waiting),
-                            verdict.reason.text
-                        ));
-                        for evidence in &verdict.evidence {
-                            card = card.child(format!("• {}", evidence.text.text));
-                        }
-                    }
-                    if let Some(pick) = &attempt.picked {
-                        let by = crate::store::attempts::picker_words(&pick.decided_by, |id| {
-                            self.run
-                                .frozen
-                                .as_ref()
-                                .map(|m| m.card_name(id).to_owned())
-                                .unwrap_or_else(|| id.to_owned())
-                        });
-                        card =
-                            card.child(format!("Picked as the best · {by}: {}", pick.reason.text));
-                    }
-                    let recommendation = run
-                        .waiting_gates
-                        .iter()
-                        .filter_map(|gate| gate.pick.as_ref())
-                        .filter(|pick| {
-                            pick.get("step_id").and_then(|v| v.as_str())
-                                == Some(window.step.as_str())
-                        })
-                        .filter_map(|pick| pick.get("recommendation"))
-                        .find(|rec| {
-                            rec.get("attempt").and_then(|v| v.as_i64()) == Some(attempt.attempt)
-                        });
-                    if let Some(rec) = recommendation {
-                        card = card.child(format!(
-                            "The judge picks this one: {}",
-                            rec.get("reason")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                        ));
-                    }
-                    if attempt.outputs.is_empty() && attempt.stop_reason.is_none() {
-                        card = card.child(match attempt.status.as_str() {
-                            "running" => "No output yet.",
-                            "stopped" => "Stopped before its output.",
-                            _ => "No output recorded.",
-                        });
-                    }
-                    for output in &attempt.outputs {
-                        card = card.child(format!("{}: {}", output.label, output.text.text));
-                        match self.run.evidence.images.get(&output.path) {
-                            Some(crate::store::evidence::Image::Ready(image)) => {
-                                let selector = format!("attempt-image-{}", attempt.attempt);
-                                card = card.child(
-                                    div().debug_selector(move || selector.clone()).child(
-                                        gpui::img(image.clone())
-                                            .w_full()
-                                            .max_h(px(size::NOTICE))
-                                            .object_fit(gpui::ObjectFit::Contain),
-                                    ),
-                                );
-                            }
-                            Some(crate::store::evidence::Image::Loading) => {
-                                card = card.child("Loading image…");
-                            }
-                            Some(crate::store::evidence::Image::Failed(error)) => {
-                                card = card.child(format!("Image unavailable: {error}"));
-                            }
-                            None => (),
-                        }
-                        if output.text.truncated {
-                            card = card.child("Showing the start of a long output.");
-                        }
-                        if !output.path.is_empty() {
-                            let path = output.path.clone();
-                            let node = node.clone();
-                            card = card.child(
-                                kit::button(
-                                    t,
-                                    SharedString::from(format!(
-                                        "attempt-path-{}-{}",
-                                        window.step, attempt.attempt
-                                    )),
-                                    "Open file",
-                                    Kind::Quiet,
-                                )
-                                .on_click(cx.listener(
-                                    move |p, _, _, cx| {
-                                        if let Err(e) = p.host.ask(
-                                            Ask::OpenPath {
-                                                node: NodeId(node.clone()),
-                                                path: path.clone(),
-                                                beside: false,
-                                            },
-                                            cx,
-                                        ) {
-                                            p.run.error = Some(e.message);
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            );
-                        }
-                    }
-                    columns = columns.child(card);
-                }
-            }
-            panel = panel.child(columns);
-            if let Some((gate, seq, candidates)) = run.waiting_gates.iter().find_map(|gate| {
-                let pick = gate.pick.as_ref()?;
-                (pick.get("step_id")?.as_str()? == window.step).then(|| {
-                    (
-                        gate.gate_id.clone(),
-                        gate.requested_seq,
-                        pick.get("candidates")
-                            .and_then(|v| v.as_array())
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
-                })
-            }) && let Some(chosen) = window
-                .chosen()
-                .filter(|number| candidates.iter().any(|c| c.as_i64() == Some(*number)))
-            {
-                panel = panel
-                    .child(
-                        div()
-                            .debug_selector(|| "attempt-pick-reason".into())
-                            .child(self.run.attempt_reason.clone()),
-                    )
-                    .child(
-                        kit::button(
-                            t,
-                            "attempts-pick-go",
-                            format!("Pick attempt {chosen}"),
-                            Kind::Primary,
-                        )
-                        .debug_selector(|| "attempts-pick-go".into())
-                        .on_click(cx.listener(move |page, _, _, cx| {
-                            let reason = page.run.attempt_reason.read(cx).text.trim().to_owned();
-                            page.pick_with_reason(&gate, seq, (None, chosen), Some(reason), cx);
-                        })),
-                    );
-            }
-            // Wide enough to read two attempts side by side, and never
-            // wider or taller than the window keeps room for.
-            return Some(
-                div()
-                    .w(px(ATTEMPTS_W).min(room.width - px(2. * size::POPUP_EDGE)))
-                    .max_h(px(ATTEMPTS_H).min(room.height - px(2. * size::POPUP_EDGE)))
-                    .flex()
-                    .flex_col()
-                    .child(pane::scroll("attempts-body").p(px(PAD)).child(panel))
-                    .into_any_element(),
-            );
-        }
-        None
     }
     pub(super) fn open_beside(&mut self, node: &str, path: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.host.ask(

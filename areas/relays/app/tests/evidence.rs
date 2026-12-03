@@ -299,7 +299,7 @@ fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
     until(cx, "flow attempts window", |cx| {
         cx.debug_bounds("attempts-window").is_some()
     });
-    click(cx, "popup-close");
+    click(cx, "attempts-close");
     until(cx, "flow attempts closed", |cx| {
         cx.debug_bounds("attempts-window").is_none()
     });
@@ -313,42 +313,54 @@ fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
     cx.run_until_parked();
     reveal_control(cx, "run-step-attempts-fmn_work");
     click(cx, "run-step-attempts-fmn_work");
-    until(cx, "compare button", |cx| {
-        cx.debug_bounds("attempt-compare").is_some()
-    });
-    click(cx, "attempt-compare");
+    // Both attempts sit side by side, their pictures in one row.
     until(cx, "both decoded images", |cx| {
         cx.debug_bounds("attempt-image-1").is_some() && cx.debug_bounds("attempt-image-2").is_some()
     });
     let a = cx.debug_bounds("attempt-image-1").unwrap();
     let b = cx.debug_bounds("attempt-image-2").unwrap();
     assert!(
-        a.origin.x < b.origin.x,
+        a.origin.x < b.origin.x && (a.origin.y - b.origin.y).abs() < px(1.),
         "images must be side by side: {a:?}, {b:?}"
     );
-    cx.simulate_keystrokes("c");
-    until(cx, "single attempt", |cx| {
-        cx.debug_bounds("attempt-card-1").is_none() && cx.debug_bounds("attempt-card-2").is_some()
-    });
+    // The keys choose an attempt.
+    let chosen = |cx: &mut VisualTestContext, n: usize| {
+        let selector = ["attempt-chosen-1", "attempt-chosen-2"][n - 1];
+        until(cx, selector, |cx| cx.debug_bounds(selector).is_some());
+    };
     cx.simulate_keystrokes("left");
-    until(cx, "previous attempt", |cx| {
-        cx.debug_bounds("attempt-card-1").is_some() && cx.debug_bounds("attempt-card-2").is_none()
-    });
+    chosen(cx, 1);
     cx.simulate_keystrokes("end");
-    until(cx, "last attempt", |cx| {
-        cx.debug_bounds("attempt-card-2").is_some()
-    });
+    chosen(cx, 2);
     cx.simulate_keystrokes("home");
-    until(cx, "first attempt", |cx| {
-        cx.debug_bounds("attempt-card-1").is_some()
-    });
+    chosen(cx, 1);
     cx.simulate_keystrokes("2");
-    until(cx, "numbered attempt", |cx| {
-        cx.debug_bounds("attempt-card-2").is_some()
+    chosen(cx, 2);
+    // Ctrl+= shows fewer, larger; Ctrl+0 fits both again.
+    let wide = cx.debug_bounds("attempt-card-1").unwrap().size.width;
+    cx.simulate_keystrokes("ctrl-=");
+    until(cx, "one attempt across", |cx| {
+        cx.debug_bounds("attempt-card-1")
+            .is_some_and(|b| b.size.width > wide * 1.5)
     });
-    cx.simulate_keystrokes("shift-left");
-    until(cx, "keyboard comparison", |cx| {
-        cx.debug_bounds("attempt-card-1").is_some() && cx.debug_bounds("attempt-card-2").is_some()
+    cx.simulate_keystrokes("ctrl-0");
+    until(cx, "both attempts fit", |cx| {
+        cx.debug_bounds("attempt-card-1")
+            .is_some_and(|b| (b.size.width - wide).abs() < px(1.))
+    });
+    // A picture opens large; the arrows go to the same picture in the
+    // other attempt, and Escape comes back to the attempts.
+    click(cx, "attempt-image-1");
+    until(cx, "the picture large", |cx| {
+        cx.debug_bounds("attempt-picture-of-1").is_some()
+    });
+    cx.simulate_keystrokes("right");
+    until(cx, "the other attempt's picture", |cx| {
+        cx.debug_bounds("attempt-picture-of-2").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    until(cx, "back at the attempts", |cx| {
+        cx.debug_bounds("attempt-picture").is_none() && cx.debug_bounds("attempts-window").is_some()
     });
     cx.simulate_keystrokes("escape");
     until(cx, "closed attempts", |cx| {
