@@ -295,7 +295,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   area, shaped for one client. For example, `chatgpt` holds the agent session, issue, image
   and host tools. A set may also add three tools that exist only in tool sets:
   - `swarm_search` finds any other command from an agent's own words. The
-    set's vocabulary maps the words agents reach for (ticket, terminal, cron)
+    set's vocabulary maps the words agents reach for (terminal, cron, kill)
     to the names' nouns and verbs, and each match says why it matched.
   - `swarm_read` runs a command that reads. It never needs confirming.
   - `swarm_change` runs a command that changes something. It always needs

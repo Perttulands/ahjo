@@ -274,6 +274,8 @@ pub const WORDS: Vocabulary = &[
     ("unclaim", "release"),
     ("give back", "release"),
     ("unassign", "release"),
+    ("drop my claim", "release"),
+    ("give up", "release"),
     ("changes", "diff"),
     ("uncommitted", "diff"),
     ("clone", "copy"),

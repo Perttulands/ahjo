@@ -85,6 +85,16 @@ const TUNED: &[Query] = &[
     ("saved agents track record", &["agent_show", "agent_record"]),
     ("create a relay", &["relay_create"]),
     ("merge the run's branch", &["run_land"]),
+    ("close a ticket", &["issue_edit"]),
+    ("reopen the bug", &["issue_edit"]),
+    ("assign the bead to me", &["issue_claim", "issue_edit"]),
+    ("claim a task", &["issue_claim"]),
+    ("drop my claim", &["issue_release"]),
+    ("unassign the issue", &["issue_release", "issue_edit"]),
+    ("mark a bead as blocked by another", &["issue_link"]),
+    ("duplicate of another issue", &["issue_link"]),
+    ("what needs my attention", &["overview_show"]),
+    ("what changed since I last looked", &["overview_show"]),
 ];
 
 /// Intents written after the vocabulary was, to see that it generalises.

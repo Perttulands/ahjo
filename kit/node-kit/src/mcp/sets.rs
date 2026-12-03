@@ -471,7 +471,8 @@ fn score(command: &Command, terms: &[Term], weights: &[f64]) -> (f64, Vec<String
 
 /// Where `term` meets `command`, best first: a noun (the name's first
 /// word, or the thing a longer name ends with, as `quota` of
-/// `harness_show_quota`) counts 4, a verb 3, a word of its description 1.
+/// `harness_show_quota`) counts 4, the verb 3, another word of the name 2,
+/// a word of its description 1.
 fn hit(command: &Command, term: &Term) -> Option<(usize, String)> {
     let matches = |word: &str| {
         term.means.iter().any(|m| same(m, word))
@@ -482,8 +483,10 @@ fn hit(command: &Command, term: &Term) -> Option<(usize, String)> {
     if let Some(noun) = std::iter::once(words[0]).chain(object).find(|w| matches(w)) {
         return Some((4, noun.to_owned()));
     }
-    if let Some(verb) = words[1..].iter().find(|w| matches(w)) {
-        return Some((3, (*verb).to_owned()));
+    // The verb is the name's second word; one further in (`launch` in
+    // session_list_launch_flags) qualifies the object and counts for less.
+    if let Some(at) = words.iter().skip(1).position(|w| matches(w)) {
+        return Some((if at == 0 { 3 } else { 2 }, words[1 + at].to_owned()));
     }
     let description = command.description.to_lowercase();
     description
@@ -519,7 +522,8 @@ fn terms(query: &str, vocabulary: Vocabulary) -> Vec<Term> {
     let saying: Vec<&str> = left
         .iter()
         .copied()
-        .filter(|w| !FILLER.contains(w))
+        // One letter says nothing: the s of "agent's".
+        .filter(|w| w.len() > 1 && !FILLER.contains(w))
         .collect();
     // A query of filler words alone still means something.
     let saying = if saying.is_empty() && terms.is_empty() {
