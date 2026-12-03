@@ -326,6 +326,8 @@ fn find(
         });
     }
     let terms = terms(&query, vocabulary);
+    // How many matches are near the best; the first page shows only those.
+    let mut strong = usize::MAX;
     let ranked: Vec<(&Command, String)> = if terms.is_empty() {
         if area.is_none() && args.effect.is_none() {
             return Ok(CommandsFound {
@@ -368,10 +370,11 @@ fn find(
             })
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        // A match much weaker than the best is noise for this query: once
-        // a noun and a verb matched, the noun alone is not enough.
+        // A match much weaker than the best is noise on the first page:
+        // once a noun and a verb matched, the noun alone is not enough.
+        // It is still a match, on the pages after.
         if let Some(best) = scored.first().map(|s| s.0) {
-            scored.retain(|s| s.0 * 3.0 >= best * 2.0);
+            strong = scored.iter().filter(|s| s.0 * 3.0 >= best * 2.0).count();
         }
         scored.into_iter().map(|(_, _, c, why)| (c, why)).collect()
     };
@@ -400,10 +403,11 @@ fn find(
             format!("cursor {offset} is past the {total} matches; ask again without it"),
         ));
     }
+    let page = if offset == 0 { PAGE.min(strong) } else { PAGE };
     let commands: Vec<CommandMatch> = ranked
         .into_iter()
         .skip(offset)
-        .take(PAGE)
+        .take(page)
         .map(|(command, why)| matched(command, why, full))
         .collect();
     let next = offset + commands.len();
@@ -412,12 +416,14 @@ fn find(
         areas: Vec::new(),
         total,
         next_cursor: (next < total).then(|| next.to_string()),
-        hint: None,
+        hint: (offset == 0 && strong < PAGE.min(total))
+            .then(|| "Weaker matches follow under next_cursor.".to_owned()),
     })
 }
 
 fn matched(command: &Command, why: String, full: bool) -> CommandMatch {
-    let schema = (command.schema)();
+    let mut schema = (command.schema)();
+    super::once::offer(command, &mut schema);
     CommandMatch {
         name: command.name,
         does: command.effect.word(),
@@ -555,7 +561,9 @@ fn same(a: &str, b: &str) -> bool {
 fn stem(word: &str) -> String {
     let mut stem = word.to_owned();
     for (suffix, with) in [("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")] {
-        if stem.len() > suffix.len() + 2 && stem.ends_with(suffix) {
+        // The s of status, process and analysis is the word's own.
+        let own = suffix == "s" && ["us", "ss", "is"].iter().any(|end| stem.ends_with(end));
+        if !own && stem.len() > suffix.len() + 2 && stem.ends_with(suffix) {
             stem.truncate(stem.len() - suffix.len());
             stem.push_str(with);
             break;
@@ -684,7 +692,15 @@ mod tests {
         assert_eq!(found["commands"][0]["run_with"], "swarm_change");
         assert_eq!(found["commands"][0]["why"], "approve, run");
         assert!(found["commands"][0].get("input_schema").is_none());
-        assert_eq!(found["commands"][0]["arguments"], "none");
+        // A change that would happen again on a repeat says it takes a key.
+        assert_eq!(found["commands"][0]["arguments"], "idempotency_key?");
+        // The weaker match, the run alone, is on the next page.
+        assert_eq!(found["total"], 2, "{found}");
+        let rest = search(
+            &every,
+            json!({ "query": "approve a run", "cursor": found["next_cursor"] }),
+        );
+        assert_eq!(names(&rest), ["run_show"], "{rest}");
 
         // The vocabulary's words, a phrase among them, and word forms.
         let found = search(&every, json!({ "query": "close the tickets" }));
@@ -782,6 +798,8 @@ mod tests {
             ("stopped", "stop"),
             ("issues", "issue"),
             ("replies", "reply"),
+            ("statuses", "status"),
+            ("processes", "process"),
         ] {
             assert!(same(a, b), "{a} {b}");
         }

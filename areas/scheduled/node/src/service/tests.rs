@@ -649,7 +649,13 @@ async fn a_claimed_due_prompt_waits_for_its_claim_without_spinning() {
     let idle = looks.load(std::sync::atomic::Ordering::SeqCst);
     assert!(idle <= 2, "the timer waits, it does not spin: {idle} looks");
     drop(claim);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Waits on the send, not a fixed time: a loaded machine may take
+    // longer, and a lost wakeup never sends (claimed alone, the timer
+    // waits only for a change).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while fake.sends() == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(fake.sends(), 1, "the claim's release woke it");
     timer.abort();
     std::fs::remove_dir_all(dir).unwrap();

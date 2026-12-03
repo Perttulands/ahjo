@@ -79,7 +79,7 @@ fn headers(message: &str) -> String {
             headers.push_str(&format!("{name}: {value}\r\n"));
         }
     };
-    let protocol = message["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
+    let protocol = message["params"]["_meta"][super::rpc::PROTOCOL].as_str();
     if protocol.is_some() {
         add("MCP-Protocol-Version", protocol);
         add("Mcp-Method", message["method"].as_str());

@@ -244,6 +244,9 @@ impl Mcp {
             Ok(()) => {
                 let transport = match caller.transport {
                     "api" => Transport::App,
+                    // One area asking another: the call it serves decides,
+                    // so an agent's stays guarded and the app's does not.
+                    "area" => transport().unwrap_or(Transport::App),
                     _ => Transport::Mcp,
                 };
                 TRANSPORT
@@ -344,11 +347,7 @@ fn tool(command: &Command, outputs: bool) -> Value {
     if command.effect == Effect::Sets {
         annotations["idempotentHint"] = json!(true);
     }
-    if once::takes_key(command)
-        && let Some(properties) = schema["properties"].as_object_mut()
-    {
-        properties.insert(once::KEY.into(), once::property());
-    }
+    once::offer(command, &mut schema);
     annotations["openWorldHint"] = json!(command.open_world);
     let mut tool = json!({
         "name": command.name,

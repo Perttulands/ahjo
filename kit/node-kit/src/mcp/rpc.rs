@@ -18,7 +18,7 @@ const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 /// The revisions whose every request names itself in `_meta`.
 pub(super) const MODERN: &[&str] = &["2026-07-28"];
 
-const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
+pub(super) const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 

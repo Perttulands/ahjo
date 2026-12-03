@@ -1,8 +1,10 @@
 //! Idempotency keys: a change retried after its answer was lost happens
 //! once. A call that names a key runs to the end even if its caller goes
 //! away; a repeat with the same key and arguments gets the first call's
-//! answer, success or failure, waiting for it if it is still running. The
-//! node keeps keys for a day in memory: a restart forgets them.
+//! answer, waiting for it if it is still running. A refusal is not kept:
+//! one that asks for a retry (a guard's pause, a stale base) must be
+//! asked again, so a key whose call failed is free once it has answered.
+//! The node keeps keys for a day in memory: a restart forgets them.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -35,7 +37,7 @@ struct Kept {
 /// The keys this node remembers, by command and key.
 #[derive(Default)]
 pub(crate) struct Once {
-    kept: Mutex<HashMap<(&'static str, String), Kept>>,
+    kept: std::sync::Arc<Mutex<HashMap<(&'static str, String), Kept>>>,
 }
 
 impl Once {
@@ -82,9 +84,12 @@ impl Once {
                 }
                 Some(first) => Err(first.outcome.clone()),
                 None => {
+                    // Past the bound the oldest answered key goes; one still
+                    // running stays, or its repeat would run it again.
                     if kept.len() >= MOST
                         && let Some(oldest) = kept
                             .iter()
+                            .filter(|(_, k)| k.outcome.borrow().is_some())
                             .min_by_key(|(_, k)| k.at)
                             .map(|(at, _)| at.clone())
                     {
@@ -92,25 +97,29 @@ impl Once {
                     }
                     let (tell, outcome) = watch::channel(None);
                     kept.insert(
-                        (command.name, key),
+                        (command.name, key.clone()),
                         Kept {
                             arguments: arguments.clone(),
                             at: now,
                             outcome,
                         },
                     );
-                    Ok(tell)
+                    Ok((tell, (command.name, key)))
                 }
             }
         };
         match waiting {
             // The first call: it runs on its own task, so it finishes and
             // its answer is kept even if this caller goes.
-            Ok(tell) => {
+            Ok((tell, key)) => {
                 // The task runs under the call's transport, as the call did.
                 let running = super::carry(run(arguments));
+                let once = self.kept.clone();
                 let outcome = tokio::spawn(async move {
                     let outcome = running.await;
+                    if outcome.is_err() {
+                        once.lock().unwrap().remove(&key);
+                    }
                     tell.send_replace(Some(outcome.clone()));
                     outcome
                 })
@@ -139,8 +148,17 @@ pub(crate) fn takes_key(command: &Command) -> bool {
     command.effect == Effect::Writes || command.name == super::sets::CHANGE
 }
 
+/// Adds the key to `schema`, a command's input schema, if it takes one:
+/// in tools/list and in what swarm_search shows.
+pub(crate) fn offer(command: &Command, schema: &mut Value) {
+    // A command of no arguments may have no properties yet.
+    if takes_key(command) && schema.is_object() {
+        schema["properties"][KEY] = property();
+    }
+}
+
 /// The key's place in a tool's input schema.
-pub(crate) fn property() -> Value {
+fn property() -> Value {
     json!({
         "type": "string",
         "description": "Any unique string, to make a retry safe: repeating the call with the \
@@ -213,6 +231,28 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(runs.load(Ordering::SeqCst), 3);
+    }
+
+    /// A guard's pause asks for the same call again: the repeat must reach
+    /// the guard, not get the pause back from the key.
+    #[tokio::test]
+    async fn a_refused_call_leaves_its_key_free_to_retry() {
+        let (once, runs) = (Once::default(), Arc::new(AtomicUsize::new(0)));
+        for expected in [1, 2] {
+            let counted = runs.clone();
+            let refused = once
+                .run(
+                    &command(Effect::Writes),
+                    json!({ KEY: "g" }),
+                    move |_| async move {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        Err::<Value, _>(Error::new("guard_paused", "repeat to go on"))
+                    },
+                )
+                .await;
+            assert_eq!(refused.unwrap_err().code, "guard_paused");
+            assert_eq!(runs.load(Ordering::SeqCst), expected);
+        }
     }
 
     #[tokio::test]
