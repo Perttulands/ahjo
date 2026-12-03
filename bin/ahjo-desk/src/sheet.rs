@@ -16,7 +16,7 @@ use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, rgba};
 use ahjo_app_kit::widgets::kit;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, SharedString,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, SharedString,
     StrikethroughStyle, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, point,
     prelude::*, px,
 };
@@ -1251,18 +1251,30 @@ fn line_boxes(layout: &TextLayout, p: &Piece, bytes: Range<usize>) -> Vec<Rect> 
         let Some(at) = layout.position_for_index(i) else {
             continue;
         };
-        let right = layout
-            .position_for_index(i + c.len_utf8())
-            .filter(|n| n.y == at.y && n.x > at.x)
-            .map_or(f32::from(at.x) + h * 0.4, |n| f32::from(n.x));
-        boxes.push(Rect {
-            x: f32::from(at.x),
-            y: f32::from(at.y),
-            w: right - f32::from(at.x),
-            h,
-        });
+        let next = layout.position_for_index(i + c.len_utf8());
+        boxes.push(glyph_box(at, next, layout.bounds().left(), h));
     }
     paper::join_lines(boxes)
+}
+
+/// The box of one letter from where its text puts it (`at`) and the letter
+/// after it (`next`), in a text whose rows start at `left`. The first
+/// letter of a wrapped row is put at the end of the row above (where the
+/// row breaks), so it is placed by the letter after it, at the start of
+/// its own row: else a stroke over a break runs past the row above's
+/// last word and misses the next row's first letter.
+fn glyph_box(at: Point<Pixels>, next: Option<Point<Pixels>>, left: Pixels, h: f32) -> Rect {
+    let (x, y, right) = match next {
+        Some(n) if n.y > at.y => (left, n.y, n.x),
+        Some(n) if n.y == at.y && n.x > at.x => (at.x, at.y, n.x),
+        _ => (at.x, at.y, at.x + px(h * 0.4)),
+    };
+    Rect {
+        x: f32::from(x),
+        y: f32::from(y),
+        w: f32::from(right - x),
+        h,
+    }
 }
 
 /// A mark's strokes over a piece's words; a tick only where its passage
@@ -1330,5 +1342,38 @@ mod tests {
         assert_eq!(ranges, [0..2, 2..4, 4..6]);
         assert_eq!(out[1].1.font_weight, Some(FontWeight::BOLD));
         assert!(out[1].1.background_color.is_some());
+    }
+
+    /// A row wraps before "into": its "i" is put at the end of the row
+    /// above, after "runs". Its box is at the start of its own row, so a
+    /// cut over the break stops at "runs" and starts at "into".
+    #[test]
+    fn a_letter_starting_a_wrapped_row_is_boxed_on_its_row() {
+        let p = |x: f32, y: f32| point(px(x), px(y));
+        let (left, h) = (px(100.), 20.);
+        let wrapped = glyph_box(p(400., 10.), Some(p(106., 30.)), left, h);
+        assert_eq!(
+            wrapped,
+            Rect {
+                x: 100.,
+                y: 30.,
+                w: 6.,
+                h
+            }
+        );
+        let lines = paper::join_lines(vec![
+            glyph_box(p(390., 10.), Some(p(400., 10.)), left, h),
+            wrapped,
+            glyph_box(p(106., 30.), Some(p(114., 30.)), left, h),
+        ]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[0].x + lines[0].w,
+            400.,
+            "the row above ends at its last letter"
+        );
+        assert_eq!(lines[1].x, 100., "the row below starts at its first letter");
+        // The last letter of the text, with nothing after it.
+        assert_eq!(glyph_box(p(50., 0.), None, left, h).w, 8.);
     }
 }
