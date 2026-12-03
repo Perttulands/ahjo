@@ -202,7 +202,7 @@ async fn scope(
         return Ok(Default::default());
     }
     let services: Vec<&str> = timers.iter().map(|(t, _)| t.service.as_str()).collect();
-    let journal = journal(scope, &services, &oneshot, from, until).await;
+    let journal = journal(scope, &services, &oneshot, from).await;
     let comings = timers
         .iter()
         .map(|(t, s)| coming(t.next, &s.calendars, window));
@@ -378,7 +378,8 @@ struct ComingDay {
 /// a timer systemd holds no next for is not coming at all, and one whose
 /// next is past the window has nothing coming in it. A spec is asked for
 /// [`CHUNK`] times at a time; a day they fill is frequent, and the next
-/// call starts at the day after it.
+/// call starts at the day after it. A calendar that cannot be read leaves
+/// nothing coming, rather than days that look whole and are not.
 async fn coming(next: Option<u64>, calendars: &[String], window: &Window<'_>) -> Coming {
     let mut coming = Coming {
         days: BTreeMap::new(),
@@ -414,9 +415,13 @@ async fn coming(next: Option<u64>, calendars: &[String], window: &Window<'_>) ->
             };
             let times = match read {
                 Ok((out, _)) => calendar_times(&out),
+                // A walk cut short would offer a day as every time it
+                // holds: nothing coming is listed, and the error says why
+                // (systemd's next is still the timer's).
                 Err(error) => {
+                    coming.days.clear();
                     coming.error = Some(format!("the calendar {spec} could not be read: {error}"));
-                    break;
+                    return coming;
                 }
             };
             let got = times.len();
@@ -549,21 +554,17 @@ fn utc_ms(date: &str, time: &str) -> Option<u64> {
     u64::try_from((days * 86_400 + h * 3600 + min * 60 + s) * 1000).ok()
 }
 
-/// How far past the window's end the journal is read, for the ends of
-/// activations that began in it: one that ends later still reads as
-/// running.
-const ENDS_AFTER: u64 = 24 * 3600 * 1000;
-
-/// What the journal says the services' activations from `from` were, up
-/// to `until` and [`ENDS_AFTER`] beyond it, by service. An activation
-/// that began before `from` is left out, as its start is not read.
-/// `oneshot` names the services whose start job ends with the service.
+/// What the journal says the services' activations from `from` were, by
+/// service. An activation that began before `from` is left out, as its
+/// start is not read. The journal is read up to now, whatever the window:
+/// an activation that began in it may end at any time since, and one whose
+/// end is not read would show as running. `oneshot` names the services
+/// whose start job ends with the service.
 async fn journal(
     scope: HostTimerScope,
     services: &[&str],
     oneshot: &[&str],
     from: u64,
-    until: u64,
 ) -> Result<BTreeMap<String, Vec<HostTimerActivation>>, String> {
     // `--system` is said, as without it a user who may not read the
     // system's journal is shown nothing as if there were nothing.
@@ -572,10 +573,6 @@ async fn journal(
         HostTimerScope::System => (Some("--system"), "UNIT", "INVOCATION_ID"),
     };
     let since = format!("--since=@{}", from / 1000);
-    let to = format!(
-        "--until=@{}",
-        until.saturating_add(ENDS_AFTER).div_ceil(1000)
-    );
     let fields = format!(
         "--output-fields=MESSAGE_ID,{unit_field},{invocation_field},JOB_TYPE,JOB_RESULT,\
          UNIT_RESULT,EXIT_CODE,EXIT_STATUS"
@@ -588,14 +585,7 @@ async fn journal(
         .chain(message::ALL.iter().map(|id| format!("MESSAGE_ID={id}")))
         .collect();
     let mut args: Vec<&str> = journal.into_iter().collect();
-    args.extend([
-        "-o",
-        "json",
-        "--no-pager",
-        since.as_str(),
-        to.as_str(),
-        fields.as_str(),
-    ]);
+    args.extend(["-o", "json", "--no-pager", since.as_str(), fields.as_str()]);
     args.extend(matches.iter().map(String::as_str));
     let (out, _) = run(scope, "journalctl", &args).await?;
     Ok(activations(&out, unit_field, invocation_field, oneshot))

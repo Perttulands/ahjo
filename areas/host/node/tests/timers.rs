@@ -43,7 +43,20 @@ if [ "$1" = --system ]; then
   echo 'No journal files were opened due to insufficient permissions.' >&2
   exit 1
 fi
-cat "$here/user.journal"
+# As journalctl does: only entries from --since to --until, both included.
+since=0
+until=99999999999
+for a; do
+  case "$a" in
+  --since=@*) since=${a#--since=@} ;;
+  --until=@*) until=${a#--until=@} ;;
+  esac
+done
+awk -v since="$since" -v until="$until" '{
+  if (!match($0, /"__REALTIME_TIMESTAMP":"[0-9]+"/)) next
+  at = substr($0, RSTART + 24, RLENGTH - 25) / 1000000
+  if (at >= since && at <= until) print
+}' "$here/user.journal"
 "#;
 
 const ANALYZE: &str = r#"#!/bin/sh
@@ -341,10 +354,13 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
     let user = journal.lines().find(|l| l.starts_with("user ")).unwrap();
     assert!(user.contains("USER_UNIT=backup.service") && user.contains("USER_UNIT=squire.service"));
     assert!(!user.contains("launchpadlib"), "{user}");
-    // From the window's start to a day past its end, for the ends of
-    // activations that began in it.
-    let read = format!("--since=@{} --until=@{}", FROM / 1000, (UNTIL + DAY) / 1000);
-    assert!(user.contains(&read), "{user}");
+    // From the window's start up to now, for the ends of activations that
+    // began in it.
+    assert!(
+        user.contains(&format!("--since=@{} ", FROM / 1000)),
+        "{user}"
+    );
+    assert!(!user.contains("--until"), "{user}");
     let system = journal.lines().find(|l| l.starts_with("system ")).unwrap();
     assert!(system.contains("UNIT=landmass-backup.service") && !system.contains("apt-daily"));
     let analyze = std::fs::read_to_string(fakes.join("analyze.calls")).unwrap();
@@ -453,6 +469,11 @@ mod frequent {
     const ANALYZE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >>"$here/analyze.calls"
+# While `fail-second` is there, its second call fails, as one timing out.
+if [ -e "$here/fail-second" ] && [ "$(wc -l < "$here/analyze.calls")" -eq 2 ]; then
+  echo 'Failed to read the calendar: Connection timed out' >&2
+  exit 1
+fi
 for a; do
   case "$a" in
   --base-time=@*) base=${a#--base-time=@} ;;
@@ -623,4 +644,134 @@ awk -v base="$base" -v n="$n" '$1 > base && c < n {
             ]
         );
     }
+
+    /// Every two hours, so a day holds twelve; the calendar's second call
+    /// fails, as one that times out does. The first call's times would
+    /// make the next day look whole with two of its twelve: nothing coming
+    /// is listed instead, and the error says why.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_calendar_that_fails_midway_lists_nothing_coming() {
+        let node = Node::start(&[ahjo_host::LISTING], "").await.unwrap();
+        let fakes = fakes(node.dir());
+        let us = |ms: u64| ms * 1000;
+        write(
+            &fakes,
+            "user.list",
+            json!([{"next": us(SATURDAY), "last": 0,
+                    "unit": "feedback.timer", "activates": "feedback.service"}])
+            .to_string(),
+        );
+        write(&fakes, "user.journal", "");
+        let times: Vec<String> = (0..48)
+            .map(|k| {
+                let ms = SATURDAY + k * 2 * HOUR;
+                let t = Timestamp::from_millisecond(ms as i64).unwrap();
+                format!("{} {}", t.as_second(), t.strftime("%a %Y-%m-%d %H:%M:%S"))
+            })
+            .collect();
+        write(&fakes, "times", times.join("\n") + "\n");
+        write(&fakes, "fail-second", "");
+        // SAFETY: set before the node runs any program; nothing else in
+        // this test process reads the environment meanwhile.
+        unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
+
+        let answer = node
+            .call(
+                "timer_list",
+                json!({"from": SATURDAY, "until": TUESDAY, "zone": "Europe/Helsinki"}),
+            )
+            .await
+            .unwrap();
+        let listed: TimersListed = serde_json::from_value(answer).unwrap();
+        let analyze = std::fs::read_to_string(fakes.join("analyze.calls")).unwrap();
+        assert_eq!(analyze.lines().count(), 2, "{analyze}");
+        assert!(
+            listed
+                .errors
+                .iter()
+                .any(|e| e.contains("could not be read")),
+            "{:?}",
+            listed.errors
+        );
+        let feedback = &listed.timers[0];
+        assert_eq!(feedback.next, Some(SATURDAY), "systemd's next stays");
+        assert_eq!(
+            feedback.days,
+            vec![],
+            "no day offered as every time it holds"
+        );
+    }
+}
+
+/// Last week's run that started on its last day and ended days later,
+/// after the window and a day past it, before now: it is read as ended,
+/// and counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_of_a_past_week_that_ended_since_is_read_as_ended() {
+    let node = Node::start(&[ahjo_host::LISTING], "").await.unwrap();
+    let fakes = fakes(node.dir());
+    let now = jiff::Timestamp::now().as_millisecond() as u64;
+    let until = now - now % DAY - 3 * DAY;
+    let from = until - 7 * DAY;
+    let (started, ended) = (until - HOUR, now - HOUR);
+    let us = |ms: u64| ms * 1000;
+    write(
+        &fakes,
+        "user.list",
+        json!([{"next": us(now + HOUR), "last": us(started),
+                "unit": "backup.timer", "activates": "backup.service"}])
+        .to_string(),
+    );
+    let journal = [
+        entry(
+            started,
+            "7d4958e842da4a758f6c1cdc7b36dcc5",
+            "backup.service",
+            "long",
+            json!({"JOB_TYPE": "start"}),
+        ),
+        entry(
+            ended,
+            "39f53479d3a045ac8e11786248231fbf",
+            "backup.service",
+            "long",
+            json!({"JOB_TYPE": "start", "JOB_RESULT": "done"}),
+        ),
+    ];
+    write(&fakes, "user.journal", journal.join("\n") + "\n");
+    // SAFETY: set before the node runs any program; nothing else in this
+    // test process reads the environment meanwhile.
+    unsafe { std::env::set_var("PATH", stubbed_path(&fakes)) };
+
+    let answer = node
+        .call(
+            "timer_list",
+            json!({"from": from, "until": until, "zone": "UTC"}),
+        )
+        .await
+        .unwrap();
+    let listed: TimersListed = serde_json::from_value(answer).unwrap();
+    let backup = &listed.timers[0];
+    assert_eq!(backup.unit, "backup.timer");
+    let days: Vec<_> = backup
+        .days
+        .iter()
+        .map(|d| {
+            let a: Vec<_> = d
+                .activations
+                .iter()
+                .map(|a| (a.start, a.end, a.result))
+                .collect();
+            (d.start, d.done, a)
+        })
+        .collect();
+    assert_eq!(
+        days,
+        [(
+            until - DAY,
+            1,
+            vec![(started, Some(ended), HostTimerResult::Done)]
+        )],
+        "ended, not running now"
+    );
 }
