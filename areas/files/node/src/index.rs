@@ -2,8 +2,10 @@
 //! when asked for and kept a little while: what changed most recently, and
 //! files by part of their name, answer from it as fast as typing.
 //!
-//! A walk follows the rules of [`super::find`]: no links, no hidden folders,
-//! no generated ones and no other mounted filesystem. Nothing walks on its
+//! A walk follows the rules of [`super::find`]: no hidden folders, no
+//! generated ones and no other mounted filesystem. It never follows a link:
+//! a find answers a link to a file under the roots, followed only once its
+//! path holds the words asked for; what changed lists files alone. Nothing walks on its
 //! own: a request builds the index (or refreshes a stale one), and the
 //! index is let go once nobody has asked for it a while.
 //!
@@ -50,6 +52,9 @@ struct Item {
     /// Where the name starts in `path`.
     name: usize,
     modified: u64,
+    /// A link, not yet followed: [`find_in`] answers it only when it leads
+    /// to a file under the roots.
+    link: bool,
 }
 
 struct Built {
@@ -86,7 +91,12 @@ impl Index {
             Some(folder) if left_out(roots, folder) => walk_one(folder),
             _ => Vec::new(),
         };
-        find_in(beside.iter().chain(items.iter()), &words, near)
+        find_in(
+            beside.iter().chain(items.iter()),
+            &words,
+            near,
+            linked(roots),
+        )
     }
 
     /// The same find over the files under `folder` alone: what
@@ -106,8 +116,9 @@ impl Index {
                 items.iter().filter(|i| under(&i.path, folder)),
                 &words,
                 None,
+                linked(roots),
             ),
-            None => find_in(walk_one(folder).iter(), &words, None),
+            None => find_in(walk_one(folder).iter(), &words, None, linked(roots)),
         }
     }
 
@@ -122,7 +133,7 @@ impl Index {
         let items = self.items(roots, FRESH, false);
         let mut inside: Vec<&Item> = items
             .iter()
-            .filter(|i| Path::new(&i.path).starts_with(folder))
+            .filter(|i| !i.link && Path::new(&i.path).starts_with(folder))
             .filter(|i| !super::recent::machine_state(&i.path[i.name..]))
             .collect();
         inside.sort_unstable_by(|a, b| b.modified.cmp(&a.modified).then(a.path.cmp(&b.path)));
@@ -295,7 +306,7 @@ impl Walk {
                 if !super::find::skipped(&name) && !self.mounts.contains(&path) {
                     below.push(path);
                 }
-            } else if kind.is_file()
+            } else if (kind.is_file() || kind.is_symlink())
                 && let Some(text) = path.to_str()
             {
                 if self.found.fetch_add(1, Ordering::Relaxed) >= self.most {
@@ -311,6 +322,7 @@ impl Walk {
                     name: text.len() - name.len(),
                     path: text.to_owned(),
                     modified,
+                    link: kind.is_symlink(),
                 });
             }
         }
@@ -344,7 +356,7 @@ fn recent_of(items: &[Item], roots: &Roots, most: usize) -> Vec<Changed> {
     use super::recent;
     let mut order: Vec<&Item> = items
         .iter()
-        .filter(|i| !recent::machine_state(&i.path[i.name..]))
+        .filter(|i| !i.link && !recent::machine_state(&i.path[i.name..]))
         .collect();
     order.sort_unstable_by(|a, b| b.modified.cmp(&a.modified).then(a.path.cmp(&b.path)));
     order.truncate(recent::CANDIDATES);
@@ -380,10 +392,19 @@ fn under(path: &str, folder: &Path) -> bool {
     Path::new(path).starts_with(folder)
 }
 
+/// Whether the link at a path leads to a file under `roots`, as the tree
+/// opens it.
+fn linked(roots: &Roots) -> impl Fn(&str) -> bool {
+    |link| super::find::linked_file(roots, Path::new(link)).is_some()
+}
+
+/// The best of `items` for `words`. A link among them is followed, by
+/// `linked`, only once its path holds the words.
 fn find_in<'a>(
     items: impl Iterator<Item = &'a Item>,
     words: &[String],
     near: Option<&Path>,
+    linked: impl Fn(&str) -> bool,
 ) -> Matches {
     // Rank: under the folder stood in, every word in the name, the name
     // starting with the first word, then the shorter path, the newer, and
@@ -404,6 +425,9 @@ fn find_in<'a>(
         } else {
             continue;
         };
+        if item.link && !linked(&item.path) {
+            continue;
+        }
         let name = &path[item.name..];
         let rank = if name.starts_with(words[0].as_str()) {
             0
@@ -485,6 +509,7 @@ mod tests {
             name: path.rfind('/').map_or(0, |i| i + 1),
             path: path.into(),
             modified,
+            link: false,
         }
     }
 
@@ -498,7 +523,7 @@ mod tests {
         ];
         let found = |q: &str| -> Vec<String> {
             let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
-            find_in(items.iter(), &words, None)
+            find_in(items.iter(), &words, None, |_| false)
                 .matches
                 .into_iter()
                 .map(|m| m.path)
@@ -527,7 +552,7 @@ mod tests {
         ];
         let found = |q: &str| -> Vec<String> {
             let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
-            find_in(items.iter(), &words, None)
+            find_in(items.iter(), &words, None, |_| false)
                 .matches
                 .into_iter()
                 .map(|m| m.path)
@@ -553,7 +578,7 @@ mod tests {
         ];
         let words = ["terrain".to_string()];
         let paths = |near: Option<&Path>| -> Vec<String> {
-            find_in(items.iter(), &words, near)
+            find_in(items.iter(), &words, near, |_| false)
                 .matches
                 .into_iter()
                 .map(|m| m.path)
@@ -590,6 +615,43 @@ mod tests {
         let found = index.find(&roots, "a.rs", None);
         assert_eq!(found.matches.len(), 1);
         assert_eq!(found.matches[0].name, "a.rs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_find_answers_a_link_to_a_file_under_the_roots_and_no_other_link() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        fs::create_dir_all(root.join("dir")).unwrap();
+        fs::write(root.join("55-target.txt"), "linked").unwrap();
+        std::os::unix::fs::symlink("55-target.txt", root.join("55-link.txt")).unwrap();
+        let outside = scratch.file("outside.txt", "outside");
+        std::os::unix::fs::symlink(&outside, root.join("55-away.txt")).unwrap();
+        std::os::unix::fs::symlink("dir", root.join("55-dir")).unwrap();
+        std::os::unix::fs::symlink(".", root.join("55-loop")).unwrap();
+        let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
+        let index = Arc::new(Index::default());
+        let names = |found: Matches| -> Vec<String> {
+            let mut names: Vec<_> = found.matches.into_iter().map(|m| m.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(index.find(&roots, "55-", None)),
+            ["55-link.txt", "55-target.txt"]
+        );
+        assert_eq!(
+            names(index.find(&roots, "55-link.txt", None)),
+            ["55-link.txt"]
+        );
+        assert_eq!(
+            names(index.find_beside(&roots, "55-link", &root)),
+            ["55-link.txt"]
+        );
+        // What changed is the file itself, not a link to it.
+        let recent = index.recent(&roots, RECENT);
+        assert_eq!(recent.len(), 1);
+        assert!(recent[0].path.ends_with("/55-target.txt"));
     }
 
     #[test]

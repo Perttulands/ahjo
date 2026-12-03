@@ -328,7 +328,7 @@ fn walk(roots: &Roots, root: &Path, needle: &str) -> Result<(Vec<Match>, bool), 
 
 /// The file under the roots `link` leads to, as the tree opens it: what
 /// is read in its place, so a link changed after the look is not followed.
-fn linked_file(roots: &Roots, link: &Path) -> Option<PathBuf> {
+pub(super) fn linked_file(roots: &Roots, link: &Path) -> Option<PathBuf> {
     fs::canonicalize(link)
         .ok()
         .filter(|target| roots.contains(target) && target.is_file())
