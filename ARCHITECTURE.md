@@ -294,14 +294,25 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   Each set is an MCP server at `/mcp/<set>`. It holds chosen commands from any
   area, shaped for one client. For example, `chatgpt` holds the agent session, issue, image
   and host tools. A set may also add three tools that exist only in tool sets:
-  - `swarm_search` finds any other command by words.
+  - `swarm_search` finds any other command from an agent's own words. The
+    set's vocabulary maps the words agents reach for (ticket, terminal, cron)
+    to the names' nouns and verbs, and each match says why it matched.
   - `swarm_read` runs a command that reads. It never needs confirming.
   - `swarm_change` runs a command that changes something. It always needs
     confirming.
 
   `swarm_read` and `swarm_change` go through the same call and the same `node`
   check as `tools/call`. With them, a client carries about a dozen tools'
-  schemas and can still reach every command.
+  schemas and can still reach every command. `bin/ahjo/tests/mcp_quality.rs`
+  holds each set's size and `swarm_search`'s recall to a checked-in baseline.
+- **Protocol eras.** Every MCP endpoint speaks both eras. A request whose
+  `_meta` names a protocol version, or `server/discover`, follows the
+  2026-07-28 revision: no session, each request carries its version and
+  client capabilities. `initialize` serves the revisions before it.
+- **Idempotency keys.** A `Writes` command, and `swarm_change`, take
+  `idempotency_key`. The kit runs a keyed call to the end even if its caller
+  goes, and a repeat with the same key and arguments gets the first answer.
+  Keys live a day in the node's memory.
 - **One node at a time.** A request names its node with `?node=`, on any route
   and on `/ws`. A command call names its node with the `node` argument. The
   node does not forward requests to other nodes. It refuses a request that names

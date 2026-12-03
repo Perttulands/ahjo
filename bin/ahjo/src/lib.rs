@@ -32,6 +32,7 @@ pub const CHATGPT: ToolSet = ToolSet {
     output_schemas: true,
     vocabulary: WORDS,
     tools: &[
+        "overview_show",
         "project_search",
         "session_launch",
         "session_show",
@@ -52,19 +53,21 @@ pub const CHATGPT: ToolSet = ToolSet {
         "swarm_read",
         "swarm_change",
     ],
-    instructions: "Ahjo Swarm runs coding agents (Codex, Claude Code) in terminal sessions \
-        and handles Beads and GitHub issues, relays and services. \
-        To hand work to an agent: project_search, then session_launch with a brief that stands \
-        on its own; follow with session_show (wait long-polls) and answer with \
-        session_reply. The company brain is the Context Citadel app, not this one. \
-        swarm_search finds any other Swarm command; run it with swarm_read if it only \
-        reads, swarm_change if it changes something.\n\n\
-        Every tool runs on the user's machine as the user. A launched session shows in the \
-        Swarm app, where the user can watch and type into it; its name is how to follow it \
-        later. session_list shows every session, including ones the user started. \
-        To read a file: file_search_paths or file_list, then file_read. file_search finds \
-        text under a folder. To see a screenshot or render an agent made, file_list_images \
-        in the folder it saved to, then file_read_image, which gives the picture itself.",
+    instructions: "Ahjo Swarm is the user's agent workspace: coding \
+        agents (Codex, Claude Code) in terminal sessions, Beads and GitHub issues, relays, \
+        scheduled prompts and services. Start with overview_show for what needs attention; \
+        each item names what to act on. To hand work to an agent: \
+        project_search, then session_launch with a brief that stands on its own; follow with \
+        session_show (wait long-polls). swarm_search finds any other command from your own \
+        words. The brain is the Context Citadel app, not this one.\n\n\
+        Every tool runs as the user, with the user's access; the user sees the same sessions \
+        in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
+        if it only reads, swarm_change if it changes something. A change that takes \
+        idempotency_key is safe to retry with the same key. An error says its code and what \
+        to do next: base_required means file_read first and pass its version as base; \
+        guard_paused means a guard stopped the write, so tell the user its reason before \
+        repeating it. To see a screenshot or render an agent made, file_list_images in the \
+        folder it saved to, then file_read_image.",
 };
 
 /// A remote assistant's (Grok, Claude): ChatGPT's set plus the brain, since
@@ -75,6 +78,7 @@ pub const ASSISTANT: ToolSet = ToolSet {
     output_schemas: false,
     vocabulary: WORDS,
     tools: &[
+        "overview_show",
         "project_search",
         "session_launch",
         "session_show",
@@ -101,22 +105,21 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "swarm_read",
         "swarm_change",
     ],
-    instructions: "Ahjo Swarm runs coding agents (Claude Code, Grok Build, Codex) in terminal \
-        sessions, handles Beads and GitHub issues, relays and services, and holds the \
-        company brain. To hand work to an agent: project_search, then session_launch with a \
-        brief that stands on its own; follow with session_show (wait long-polls) and answer \
-        with session_reply. swarm_search finds any other Swarm command; run it with \
-        swarm_read if it only reads, swarm_change if it changes something.\n\n\
-        Every tool runs on the user's machine as the user. A launched session shows in the \
-        Swarm app, where the user can watch and type into it; its name is how to follow it \
-        later. session_list shows every session, including ones the user started. \
-        brain_search and brain_read find what we already know; brain_write saves a page \
-        and brain_delete retires one. \
-        To browse the brain, brain_list_collections names its collections (projects, \
-        knowledge, self) and brain_list_collection lists one's pages with their paths. \
-        To read a file: file_search_paths or file_list, then file_read. file_search finds \
-        text under a folder. To see a screenshot or render an agent made, file_list_images \
-        in the folder it saved to, then file_read_image, which gives the picture itself.",
+    instructions: "Ahjo Swarm is the user's agent workspace: coding \
+        agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \
+        issues, relays, scheduled prompts, services and the company brain. Start with \
+        overview_show for what needs attention; each item names what to act on. To hand work to an agent: project_search, then session_launch with a brief \
+        that stands on its own; follow with session_show (wait long-polls). swarm_search \
+        finds any other command from your own words.\n\n\
+        Every tool runs as the user, with the user's access; the user sees the same sessions \
+        in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
+        if it only reads, swarm_change if it changes something. A change that takes \
+        idempotency_key is safe to retry with the same key. An error says its code and what \
+        to do next: base_required means read first and pass its version as base; \
+        guard_paused means a guard stopped the write, so tell the user its reason before \
+        repeating it. brain_search and brain_read find what we already know; brain_write \
+        saves a page. To see a screenshot or render an agent made, file_list_images in the \
+        folder it saved to, then file_read_image.",
 };
 
 /// The words people use for what Swarm's command names say, so that
