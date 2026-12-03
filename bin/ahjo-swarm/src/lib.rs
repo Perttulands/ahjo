@@ -21,6 +21,7 @@ pub const PAGES: &[Build] = &[
     ahjo_relays_app::build,
     ahjo_scheduled_app::build,
     ahjo_host_app::build,
+    ahjo_plugins_app::build,
 ];
 
 fn fonts() -> Vec<Cow<'static, [u8]>> {

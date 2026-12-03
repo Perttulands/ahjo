@@ -252,6 +252,7 @@ dependencies = [
  "ahjo-harness-app",
  "ahjo-host-app",
  "ahjo-issue-app",
+ "ahjo-plugins-app",
  "ahjo-relays-app",
  "ahjo-scheduled-app",
  "ahjo-terminals-app",
@@ -635,6 +636,26 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "ahjo-plugins-app"
+version = "0.0.1"
+dependencies = [
+ "ahjo-app-kit",
+ "ahjo-app-shell",
+ "ahjo-core",
+ "ahjo-node-kit",
+ "ahjo-plugins",
+ "ahjo-plugins-contract",
+ "ahjo-terminals-contract",
+ "ahjo-testkit",
+ "async-channel",
+ "gpui-pre",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

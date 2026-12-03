@@ -632,6 +632,37 @@ fn other_pages_read_the_sessions_and_open_views_beside_them(cx: &mut TestAppCont
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }
 
+/// The session in focus, which other pages read (a plugin's page is told
+/// it, ADR 0007), follows the keyboard as well as the pointer: a window
+/// added and focused by its chord shows none, and Alt+W back to alpha's
+/// window names alpha again.
+#[gpui::test]
+fn the_session_in_focus_follows_the_keyboard(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-page-focus") else {
+        return;
+    };
+    let (shell, cx, settings) = open_with_alpha(&running, "focus", cx);
+    let toy = shell.read_with(cx, |s, _| Host::new(s.hub()).for_page("toy", &[]));
+    let sessions = cx
+        .update(|_, cx| toy.model::<SessionList>(cx))
+        .expect("the hub");
+    let focused = |cx: &mut VisualTestContext| {
+        sessions.read_with(cx, |l, _| l.focused.as_ref().map(|f| f.name.clone()))
+    };
+    until(cx, "alpha in focus", |cx| {
+        focused(cx).as_deref() == Some("alpha")
+    });
+    cx.simulate_keystrokes("alt-+");
+    until(cx, "the new empty window in focus", |cx| {
+        focused(cx).is_none()
+    });
+    cx.simulate_keystrokes("alt-w");
+    until(cx, "alpha in focus again", |cx| {
+        focused(cx).as_deref() == Some("alpha")
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
+}
+
 /// Every way into the window's one panel makes the windows squeeze, tmux
 /// windows included, and gives them their width back as it closes by its
 /// Close, Escape or its key; the terminal has the keyboard back. Only one

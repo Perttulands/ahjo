@@ -1,0 +1,133 @@
+//! A plugin's page in the panel (ADR 0007), against a testkit node whose
+//! config names two plugins: one whose program takes connections and one
+//! whose does not. On Linux the page opens in the browser, so this shows
+//! the panel's head, its switch, what it says and Alt+U; the web view and
+//! what it tells the page are seen in the Windows app.
+
+use ahjo_app_kit::link::client::LinkState;
+use ahjo_testkit::app::{Started, click, serve, until};
+use ahjo_testkit::{fresh_dir, node::Node};
+use gpui::{TestAppContext, VisualTestContext};
+use serde_json::Value;
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+/// A stand-in for the terminals, shown first.
+struct Toy;
+impl ahjo_app_kit::Page for Toy {
+    const ID: &'static str = "sessions";
+    const TITLE: &'static str = "Terminals";
+}
+impl gpui::Render for Toy {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+fn toy(
+    host: ahjo_app_kit::Host,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> ahjo_app_kit::Mounted {
+    ahjo_app_kit::mount(host, window, cx, |_, _, _| Toy)
+}
+
+/// `ahjo plugin <args> --json` against `url`, run while the app runs.
+fn ahjo(cx: &mut VisualTestContext, url: &str, args: &[&str]) -> (i32, Value) {
+    let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    args.extend(["--json".into(), "--node".into(), url.into()]);
+    let running = std::thread::spawn(move || {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(async move {
+                let mut out = Vec::new();
+                let code = ahjo_node_kit::cli::run("plugin", &args, &mut out)
+                    .await
+                    .expect("the command runs");
+                (code, serde_json::from_slice(&out).unwrap_or(Value::Null))
+            })
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !running.is_finished() {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "ahjo plugin did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    running.join().unwrap()
+}
+
+#[gpui::test]
+fn a_plugin_shows_in_the_panel_and_one_that_does_not_answer_says_so(cx: &mut TestAppContext) {
+    let alive = TcpListener::bind("127.0.0.1:0").unwrap();
+    let alive_page = format!("http://127.0.0.1:{}/", alive.local_addr().unwrap().port());
+    let silent_page = {
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://127.0.0.1:{}/", gone.local_addr().unwrap().port())
+    };
+    let config =
+        format!("[plugins.alpha]\npage = {alive_page:?}\n[plugins.beta]\npage = {silent_page:?}\n");
+    let running = serve(move || async move {
+        Started::new(
+            Node::start(&[ahjo_plugins::LISTING], &config)
+                .await
+                .unwrap(),
+            (),
+        )
+    });
+    // Selectors live as long as the test.
+    let opened_alpha: &'static str =
+        format!("empty-alpha opened in the browser: {alive_page}").leak();
+    let beta_silent: &'static str = format!("empty-beta does not answer at {silent_page}.").leak();
+    let settings = fresh_dir("plugins-panel-settings");
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        ahjo_app_shell::start(
+            &[toy, ahjo_plugins_app::build],
+            Some(running.url.clone()),
+            Some(settings.join("app.json")),
+            window,
+            cx,
+        )
+    });
+    until(cx, "node link", |cx| {
+        shell.read_with(cx, |s, cx| {
+            s.hub().read(cx).fleet.here().state == LinkState::Open
+        })
+    });
+    assert!(
+        cx.debug_bounds("tab-plugins").is_none(),
+        "plugins have no tab"
+    );
+
+    // Alt+U shows the first plugin beside the page, its program reached.
+    cx.simulate_keystrokes("alt-u");
+    until(cx, "alpha in the panel", |cx| {
+        cx.debug_bounds("panel-right").is_some() && cx.debug_bounds(opened_alpha).is_some()
+    });
+    assert_eq!(shell.read_with(cx, |s, _| s.shown_page()), Some("sessions"));
+
+    // The head switches to the other, whose program does not answer.
+    click(cx, "plugin-beta");
+    until(cx, "beta does not answer", |cx| {
+        cx.debug_bounds(beta_silent).is_some()
+    });
+
+    // Alt+U puts it away; an agent's plugin open brings one back.
+    cx.simulate_keystrokes("alt-u");
+    until(cx, "the panel put away", |cx| {
+        cx.debug_bounds("panel-right").is_none()
+    });
+    let (code, opened) = ahjo(cx, &running.url, &["open", "Alpha"]);
+    assert_eq!(code, 0, "{opened}");
+    assert_eq!(opened["plugin"]["name"], "alpha");
+    until(cx, "alpha again", |cx| {
+        cx.debug_bounds("panel-right").is_some() && cx.debug_bounds(opened_alpha).is_some()
+    });
+    drop(alive);
+    drop(running);
+    let _ = std::fs::remove_dir_all(settings);
+}
