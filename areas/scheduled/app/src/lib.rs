@@ -11,8 +11,14 @@
 //!
 //! Prompts are read when shown and after a node's change event; timers
 //! as the page opens, as the week moves and on Refresh (they send no
-//! event). Now moves every 30 s while the page is shown, and nothing
-//! ticks while it is not.
+//! event), and once more when a start they listed as coming has passed
+//! (by a short grace, for the journal to record it). What was read is
+//! gathered into the page's operations when it lands, the week moves or
+//! now does; drawing reads them and gathers nothing. Now moves every
+//! 30 s while the page is shown in the active window, and nothing ticks
+//! otherwise; coming forward moves it at once. A node out of reach shows
+//! nothing as current: its prompts and timers are forgotten, and answers
+//! already on their way are dropped.
 //!
 //! The sessions to send to come from the Sessions page's published read model.
 

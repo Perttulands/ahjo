@@ -87,9 +87,9 @@ impl PanelView for Inspector {
 
 impl ScheduledPage {
     /// The chosen operation, as the week shown has it.
-    fn inspected(&self) -> Option<(OperationKey, Ops)> {
+    fn inspected(&self) -> Option<(OperationKey, std::rc::Rc<Ops>)> {
         let key = self.chosen.clone()?;
-        let ops = self.ops();
+        let ops = self.ops.clone();
         ops.operation(&key)?;
         Some((key, ops))
     }

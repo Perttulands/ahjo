@@ -61,7 +61,7 @@ impl Render for ScheduledPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         self.keys_to_list(window, cx);
-        let ops = self.ops();
+        let ops = self.ops.clone();
         let query = self.fields.search.read(cx).text.clone();
         let shown: BTreeSet<OperationKey> = ops
             .shown(&query, &self.kinds)

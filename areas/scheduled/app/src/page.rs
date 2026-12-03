@@ -4,6 +4,7 @@
 //! [`crate::inspector`], the editor in [`crate::editor`].
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use ahjo_app_kit::hub::now_ms;
@@ -22,7 +23,10 @@ use ahjo_scheduled_contract::commands::{
 };
 use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
-use gpui::{App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Window};
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Task,
+    Window,
+};
 use jiff::civil::Date;
 use jiff::{Timestamp, Zoned};
 
@@ -32,8 +36,13 @@ use crate::ops::{Kind, OperationKey, Ops, Read};
 use crate::state::{Reading, Scheduled};
 use ahjo_scheduled_contract::USER;
 
-/// How often now moves on the calendar and the countdowns with it.
-const TICK: Duration = Duration::from_secs(30);
+/// How often now moves on the calendar and the countdowns with it, while
+/// the page is shown in the active window.
+pub const TICK: Duration = Duration::from_secs(30);
+/// How long after a timer's next start it is read again: systemd's next
+/// already holds its randomized delay, so this is only the moment the
+/// journal takes to record the start.
+pub const GRACE: Duration = Duration::from_secs(10);
 /// A press on the week means a slot of this many minutes.
 pub(crate) const STEP: u32 = 30;
 
@@ -97,8 +106,11 @@ pub struct ScheduledPage {
     sessions: Option<Entity<SessionList>>,
     /// The page is on show.
     shown: bool,
-    /// The countdown clock runs (only while the page is shown).
-    ticking: bool,
+    /// The clock that moves now, while the page is shown in the active
+    /// window; dropped, it stops.
+    tick: Option<Task<()>>,
+    /// The window coming forward or going back starts or stops the clock.
+    _activation: Subscription,
     /// The keyboard's place while no form is open: the page's keys.
     pub(crate) focus: FocusHandle,
     /// Itself, for its keys as the keys panel runs them.
@@ -122,6 +134,12 @@ pub struct ScheduledPage {
     pub(crate) inspector: Option<Entity<Inspector>>,
     /// Each node's timers for the week shown.
     pub(crate) timers: BTreeMap<String, Reading<Vec<HostTimer>>>,
+    /// Each node's latest timer start that has passed and was read again
+    /// for: a start still listed as passed is not read for twice.
+    timers_reread: BTreeMap<String, u64>,
+    /// Every operation in the week shown, gathered from what was read when
+    /// it, the week or now changed; views draw from it.
+    pub(crate) ops: Rc<Ops>,
 }
 
 impl Page for ScheduledPage {
@@ -149,6 +167,9 @@ impl Page for ScheduledPage {
 
     /// A node that came into reach while the page shows is read at once;
     /// one that came while it was behind is read when it comes forward.
+    /// A node out of reach (lost, refused, connecting, or no longer
+    /// followed) shows nothing as current: its prompts and timers are
+    /// forgotten, and answers already on their way are dropped.
     fn link(
         &mut self,
         node: &NodeId,
@@ -156,17 +177,22 @@ impl Page for ScheduledPage {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.shown && state == Some(LinkState::Open) {
+        if state != Some(LinkState::Open) {
+            self.forget(node.as_str(), cx);
+            return;
+        }
+        if self.shown {
             self.read(node.as_str(), cx);
             self.read_others(node.as_str(), cx);
         }
     }
 
-    fn shown(&mut self, shown: bool, _: &mut Window, cx: &mut Context<Self>) {
+    fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
         if shown {
             self.read_all(cx);
         }
+        self.clock(window.is_window_active(), cx);
     }
 
     /// The page's keys, so the keys panel lists them.
@@ -251,13 +277,17 @@ impl ScheduledPage {
         }
         let calendar = Calendar::new();
         calendar.reveal(now_fraction());
+        let activation = cx.observe_window_activation(window, |page, window, cx| {
+            page.clock(window.is_window_active(), cx)
+        });
         ScheduledPage {
             host,
             state: Scheduled::default(),
             fields,
             sessions,
             shown: false,
-            ticking: false,
+            tick: None,
+            _activation: activation,
             focus: cx.focus_handle(),
             me: cx.weak_entity(),
             look: Look::Week,
@@ -271,6 +301,8 @@ impl ScheduledPage {
             held: None,
             inspector: None,
             timers: BTreeMap::new(),
+            timers_reread: BTreeMap::new(),
+            ops: Rc::default(),
         }
     }
 
@@ -279,8 +311,10 @@ impl ScheduledPage {
         Days::new(self.first, 7, local())
     }
 
-    /// Every operation and its occurrences in the week shown, as last read.
-    pub(crate) fn ops(&self) -> Ops {
+    /// Gathers every operation and its occurrences in the week shown, as
+    /// last read, for the views to draw: after a reading lands or is
+    /// forgotten, the week moves, or now does.
+    fn gather(&mut self) {
         let days = self.days();
         let mut read = Read::default();
         for (node, n) in &self.state.nodes {
@@ -293,19 +327,35 @@ impl ScheduledPage {
                 read.timers.push((node.as_str(), t));
             }
         }
-        Ops::gather(&read, crate::ops::Window::new(days, Timestamp::now()))
+        let ops = Ops::gather(&read, crate::ops::Window::new(days, Timestamp::now()));
+        self.ops = Rc::new(ops);
     }
 
     /// Back to this week, now in view.
     pub(crate) fn today(&mut self, cx: &mut Context<Self>) {
         self.first = this_week().first;
         self.calendar.reveal(now_fraction());
+        self.gather();
         self.read_all(cx);
     }
 
     pub(crate) fn step_week(&mut self, by: i64, cx: &mut Context<Self>) {
         self.first = self.days().shifted(by).first;
+        self.gather();
         self.read_all(cx);
+    }
+
+    /// Forgets what a node out of reach gave the page.
+    fn forget(&mut self, node: &str, cx: &mut Context<Self>) {
+        if let Some(n) = self.state.nodes.get_mut(node) {
+            n.forget();
+        }
+        if let Some(r) = self.timers.get_mut(node) {
+            r.forget();
+        }
+        self.timers_reread.remove(node);
+        self.gather();
+        cx.notify();
     }
 
     pub(crate) fn flip_look(&mut self, cx: &mut Context<Self>) {
@@ -410,13 +460,13 @@ impl ScheduledPage {
             self.read(node.id.as_str(), cx);
             self.read_others(node.id.as_str(), cx);
         }
-        self.tick(cx);
         cx.notify();
     }
 
     /// Reads a node's timers in the week shown. They do not tell the page
-    /// when they change: they are read as the page opens, as the week moves
-    /// and on Refresh.
+    /// when they change: they are read as the page opens, as the week moves,
+    /// on Refresh, and once after a start they listed as coming has passed
+    /// ([`Self::reread_passed`]).
     pub(crate) fn read_others(&mut self, node: &str, cx: &mut Context<Self>) {
         let (from, until) = self.days().span();
         let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
@@ -432,10 +482,10 @@ impl ScheduledPage {
             move |page, answer, cx| {
                 // Only the last read's answer is taken: one for a week no
                 // longer shown, or overtaken by a newer read, is dropped.
-                let r = page.timers.entry(at).or_default();
-                if !r.latest(stamp) {
+                // So is one asked before the node went out of reach.
+                let Some(r) = page.timers.get_mut(&at).filter(|r| r.latest(stamp)) else {
                     return;
-                }
+                };
                 match answer {
                     Ok(Some(listed)) => {
                         r.notes = listed.errors;
@@ -444,6 +494,7 @@ impl ScheduledPage {
                     Ok(None) => r.done(Ok(vec![])),
                     Err(e) => r.done(Err(e)),
                 }
+                page.gather();
                 cx.notify();
             },
             cx,
@@ -477,13 +528,16 @@ impl ScheduledPage {
             n.reread = true;
             return;
         }
-        n.reading = true;
+        let stamp = n.ask();
         let at = node.to_string();
         self.call(
             node,
             ScheduledList { full: Some(true) },
             move |page, answer, cx| {
-                let n = page.state.nodes.entry(at.clone()).or_default();
+                // One asked before the node went out of reach is dropped.
+                let Some(n) = page.state.nodes.get_mut(&at).filter(|n| n.latest(stamp)) else {
+                    return;
+                };
                 if std::mem::take(&mut n.reread) {
                     n.reading = false;
                     page.read(&at, cx);
@@ -507,6 +561,7 @@ impl ScheduledPage {
                 });
                 let ok = answer.is_ok();
                 page.state.nodes.entry(at).or_default().listed(answer);
+                page.gather();
                 let after = page
                     .state
                     .selected_prompt()
@@ -520,30 +575,67 @@ impl ScheduledPage {
         );
     }
 
-    /// The countdowns move every 30 s while the page is shown.
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.ticking {
+    /// Now moves every [`TICK`] while the page is shown in the active
+    /// window, and nothing runs otherwise. Coming forward moves it at once.
+    fn clock(&mut self, active: bool, cx: &mut Context<Self>) {
+        if !(self.shown && active) {
+            self.tick = None;
             return;
         }
-        self.ticking = true;
-        cx.spawn(async move |this, cx| {
+        if self.tick.is_some() {
+            return;
+        }
+        self.now_moved(cx);
+        self.tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
-                let go_on = this
-                    .update(cx, |page, cx| {
-                        if !page.shown {
-                            page.ticking = false;
-                        }
-                        cx.notify();
-                        page.shown
-                    })
-                    .unwrap_or(false);
-                if !go_on {
+                if this.update(cx, |page, cx| page.now_moved(cx)).is_err() {
                     break;
                 }
             }
-        })
-        .detach();
+        }));
+    }
+
+    /// Now has moved: the operations are gathered again, and a node whose
+    /// timer has started since it was read is read again.
+    fn now_moved(&mut self, cx: &mut Context<Self>) {
+        self.gather();
+        self.reread_passed(cx);
+        cx.notify();
+    }
+
+    /// While the week shown holds now, reads a node's timers again, once,
+    /// when a start they listed as coming has passed by [`GRACE`]: the start
+    /// is then in the journal and the next one is systemd's to say. A start
+    /// still listed as passed after that read is not read for again.
+    fn reread_passed(&mut self, cx: &mut Context<Self>) {
+        let now = Timestamp::now();
+        let (from, until) = self.days().span();
+        if now < from || now >= until {
+            return;
+        }
+        let due = now.as_millisecond().max(0) as u64;
+        let grace = GRACE.as_millis() as u64;
+        let passed: Vec<(String, u64)> = self
+            .timers
+            .iter()
+            .filter(|(_, r)| !r.reading)
+            .filter_map(|(node, r)| {
+                let latest = r
+                    .value
+                    .iter()
+                    .flatten()
+                    .filter_map(|t| t.next)
+                    .filter(|next| next + grace <= due)
+                    .max()?;
+                let read_for = self.timers_reread.get(node).copied().unwrap_or(0);
+                (latest > read_for).then(|| (node.clone(), latest))
+            })
+            .collect();
+        for (node, latest) in passed {
+            self.timers_reread.insert(node.clone(), latest);
+            self.read_others(&node, cx);
+        }
     }
 
     /// Fills the fields from the form just opened.
@@ -890,6 +982,7 @@ impl ScheduledPage {
                             .put(saved.scheduled_prompt);
                         page.state.error = None;
                         page.state.notice = Some(format!("Moved: {when}."));
+                        page.gather();
                         page.read(&at, cx);
                     }
                     Err(e) => page.state.error = Some(format!("Not moved: {e}")),
@@ -942,6 +1035,7 @@ impl ScheduledPage {
                         Some(id) => page.host.close_popup(id, cx),
                         None => page.state.form = None,
                     }
+                    page.gather();
                     page.read(&at, cx);
                     page.choose(chosen, cx);
                     page.state.notice = Some(notice.into());
@@ -1021,6 +1115,7 @@ impl ScheduledPage {
                         _ => "Prompt resumed.".into(),
                     });
                     sc.nodes.entry(at.clone()).or_default().put(prompt);
+                    page.gather();
                     page.read(&at, cx);
                 }
                 // Why it is held is said beside the prompt (the hold is
@@ -1112,6 +1207,7 @@ impl ScheduledPage {
                         if let Some(list) = sc.nodes.get_mut(&at).and_then(|n| n.list.as_mut()) {
                             list.retain(|t| t.id != gone);
                         }
+                        page.gather();
                         page.read(&at, cx);
                     }
                     Err(e) => sc.error = Some(e),
