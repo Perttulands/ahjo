@@ -61,6 +61,13 @@ pub trait Area: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// The MCP server whose own tools a tool set may forward in place of
+    /// this area's commands ([`crate::mcp::ToolSet::forward`]), as the
+    /// brain area names the brain's bridge.
+    fn upstream(&self) -> Option<Arc<crate::mcp::Upstream>> {
+        None
+    }
+
     /// Its side of one client's socket, for frames of its listed kinds;
     /// `None` for an area with no frames.
     fn channel(&self, _client: Client) -> Option<Box<dyn Channel>> {

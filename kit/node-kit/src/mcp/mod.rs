@@ -12,6 +12,7 @@ mod once;
 mod rpc;
 mod sets;
 mod stdio;
+mod upstream;
 
 use ahjo_core::{Error, NodeId};
 use axum::Router;
@@ -23,6 +24,7 @@ pub use calls::Commands;
 pub use http::PATH;
 pub use sets::{SET_TOOLS, ToolSet, Vocabulary, check};
 pub use stdio::stdio;
+pub use upstream::Upstream;
 
 /// Which door a command call came in by: MCP, which agents and the `ahjo`
 /// command line use, or the app's `/api/call`. A command that holds agents
@@ -79,6 +81,8 @@ pub const NODE: &str = crate::config::NODE;
 pub(crate) struct Group {
     pub name: &'static str,
     pub commands: Vec<Command>,
+    /// The MCP server whose tools a set may forward in its place.
+    pub upstream: Option<std::sync::Arc<Upstream>>,
 }
 
 /// A tool set as served: its tools, found among the groups, and its own.
@@ -87,6 +91,10 @@ struct Set {
     instructions: &'static str,
     output_schemas: bool,
     tools: Vec<Command>,
+    /// The areas it leaves ([`ToolSet::leaves`]).
+    leaves: Vec<&'static str>,
+    /// The server whose tools it lists after its own and calls through.
+    forward: Option<std::sync::Arc<Upstream>>,
 }
 
 /// The tools: every built area's commands, by area, and the tool sets.
@@ -114,26 +122,51 @@ impl Mcp {
         off: Vec<&'static str>,
         sets: &[ToolSet],
     ) -> Mcp {
-        let every: std::sync::Arc<[Command]> = groups
-            .iter()
-            .flat_map(|g| g.commands.iter().cloned())
-            .collect();
         let once = std::sync::Arc::new(once::Once::default());
         let sets = sets
             .iter()
-            .map(|set| Set {
-                name: set.name,
-                instructions: set.instructions,
-                output_schemas: set.output_schemas,
-                // A command of an area turned off is not there to serve.
-                tools: set
-                    .tools
+            .map(|set| {
+                // What its relays reach: every command but those of the
+                // areas it leaves.
+                let reached: std::sync::Arc<[Command]> = groups
                     .iter()
-                    .filter_map(|&tool| {
-                        sets::own(tool, &every, &node, set.vocabulary, &once)
-                            .or_else(|| every.iter().find(|c| c.name == tool).cloned())
-                    })
-                    .collect(),
+                    .filter(|g| !set.leaves(g.name))
+                    .flat_map(|g| g.commands.iter().cloned())
+                    .collect();
+                let forward = set.forward.and_then(|area| {
+                    let upstream = groups
+                        .iter()
+                        .find(|g| g.name == area)
+                        .and_then(|g| g.upstream.clone());
+                    if upstream.is_none() {
+                        eprintln!(
+                            "ahjo: the tool set {} forwards {area}'s MCP server, which this \
+                             node does not have (the area is off or names none)",
+                            set.name
+                        );
+                    }
+                    upstream
+                });
+                Set {
+                    name: set.name,
+                    instructions: set.instructions,
+                    output_schemas: set.output_schemas,
+                    // A command of an area turned off is not there to serve.
+                    tools: set
+                        .tools
+                        .iter()
+                        .filter_map(|&tool| {
+                            sets::own(tool, &reached, &node, set.vocabulary, &once)
+                                .or_else(|| reached.iter().find(|c| c.name == tool).cloned())
+                        })
+                        .collect(),
+                    leaves: groups
+                        .iter()
+                        .map(|g| g.name)
+                        .filter(|&name| set.leaves(name))
+                        .collect(),
+                    forward,
+                }
             })
             .collect();
         Mcp {
@@ -207,14 +240,42 @@ impl Mcp {
     /// not listed, since no other node is reached yet.
     /// Output schemas come with a set that serves them, or when the
     /// request's `_meta` asks for them ([`OUTPUTS`]).
-    fn list(&self, reach: &Reach, asked: bool) -> Value {
+    /// A set that forwards another server lists that server's tools after
+    /// its own, as the server lists them; one whose name a tool of the set
+    /// already has is left out, and logged.
+    async fn list(&self, reach: &Reach, asked: bool) -> Value {
         let outputs = asked
             || match reach {
                 Reach::Set(at) => self.sets[*at].output_schemas,
                 Reach::Groups(_) => false,
             };
-        let tools: Vec<Value> = self.commands(reach).map(|c| tool(c, outputs)).collect();
+        let mut tools: Vec<Value> = self.commands(reach).map(|c| tool(c, outputs)).collect();
+        if let Some(upstream) = self.forward(reach) {
+            match upstream.tools().await {
+                Ok(theirs) => {
+                    for theirs in theirs {
+                        let name = &theirs["name"];
+                        if tools.iter().any(|t| t["name"] == *name) {
+                            eprintln!(
+                                "ahjo: a forwarded tool {name} has the name of one of Ahjo's; it is left out"
+                            );
+                        } else {
+                            tools.push(theirs);
+                        }
+                    }
+                }
+                Err(error) => eprintln!("ahjo: {error}; its tools are not listed"),
+            }
+        }
         json!({ "tools": tools })
+    }
+
+    /// The server whose tools the set `reach` forwards, if it does.
+    fn forward(&self, reach: &Reach) -> Option<&Upstream> {
+        match reach {
+            Reach::Set(at) => self.sets[*at].forward.as_deref(),
+            Reach::Groups(_) => None,
+        }
     }
 
     fn command<'a>(&'a self, reach: &'a Reach, name: &str) -> Option<&'a Command> {
@@ -275,6 +336,10 @@ impl Mcp {
             .find(|g| g.commands.iter().any(|c| c.name == tool))
             .map(|g| g.name);
         match (reach, server) {
+            // The set leaves that area: its tools are another server's.
+            (Reach::Set(at), Some(server)) if self.sets[*at].leaves.contains(&server) => {
+                String::new()
+            }
             (Reach::Set(at), Some(_)) if self.sets[*at].reaches_every() => {
                 "; run it here with swarm_read or swarm_change".to_owned()
             }

@@ -41,6 +41,23 @@ pub struct ToolSet {
     pub output_schemas: bool,
     /// What `swarm_search` knows people call the commands' words.
     pub vocabulary: Vocabulary,
+    /// Areas the set does not reach: it names none of their commands, and
+    /// `swarm_search`, `swarm_read` and `swarm_change` do not find or run
+    /// them. Their tools are another server's, as the brain's are.
+    pub leaves: &'static [&'static str],
+    /// An area whose upstream MCP server ([`super::Upstream`], from
+    /// [`crate::Area::upstream`]) the set forwards: it lists that server's
+    /// tools after its own, as the server lists them, and calls them
+    /// through it. The set leaves the area's own commands.
+    pub forward: Option<&'static str>,
+}
+
+impl ToolSet {
+    /// Whether the set leaves the area `name` ([`ToolSet::leaves`],
+    /// [`ToolSet::forward`]).
+    pub fn leaves(&self, name: &str) -> bool {
+        self.leaves.contains(&name) || self.forward == Some(name)
+    }
 }
 
 pub const SEARCH: &str = "swarm_search";
@@ -57,7 +74,8 @@ pub const SET_TOOLS: &[&str] = &[SEARCH, READ, CHANGE];
 pub type Vocabulary = &'static [(&'static str, &'static str)];
 
 /// Refuses sets that share a name with each other, an area or the node's
-/// own server, that name a tool no listing has, or name one twice.
+/// own server, that leave an area no listing has or name a command of one
+/// they leave, that name a tool no listing has, or name one twice.
 pub fn check(sets: &[ToolSet], areas: &[Listing]) -> Result<(), Error> {
     let conflict = |message: String| Error::new("area_conflict", message);
     for (i, set) in sets.iter().enumerate() {
@@ -70,7 +88,24 @@ pub fn check(sets: &[ToolSet], areas: &[Listing]) -> Result<(), Error> {
                 set.name
             )));
         }
+        for area in set.leaves.iter().chain(&set.forward) {
+            if !areas.iter().any(|a| a.name == *area) {
+                return Err(conflict(format!(
+                    "the tool set {} leaves {area}, which is no area",
+                    set.name
+                )));
+            }
+        }
         for (at, tool) in set.tools.iter().enumerate() {
+            if let Some(left) = areas
+                .iter()
+                .find(|a| set.leaves(a.name) && a.commands.contains(tool))
+            {
+                return Err(conflict(format!(
+                    "the tool set {} names {tool}, but leaves {}",
+                    set.name, left.name
+                )));
+            }
             let known = SET_TOOLS.contains(tool)
                 || crate::own::COMMANDS.contains(tool)
                 || areas.iter().any(|a| a.commands.contains(tool));
@@ -98,7 +133,7 @@ struct SearchCommands {
     query: Option<String>,
     /// Only commands that read (run with swarm_read) or that change something (swarm_change).
     effect: Option<SearchEffect>,
-    /// Only one area's commands, by its noun, e.g. issue, session, file, brain, relay, run, scheduled, service.
+    /// Only one area's commands, by its noun, e.g. issue, session, file, relay, run, scheduled, service.
     area: Option<String>,
     /// Full adds each match's input schema. Defaults to brief, which gives a one-line argument summary.
     detail: Option<SearchDetail>,

@@ -994,6 +994,8 @@ const HOME: ToolSet = ToolSet {
     tools: &["clock_read", "swarm_search", "swarm_read", "swarm_change"],
     instructions: "The home: read the clock, find the rest.",
     vocabulary: &[],
+    leaves: &[],
+    forward: None,
 };
 
 /// One `tools/call` on `path`: the tool's answer, or its error's code.
@@ -1566,6 +1568,8 @@ const HOME_CAMERA: ToolSet = ToolSet {
     tools: &["swarm_read"],
     instructions: "The home.",
     vocabulary: &[],
+    leaves: &[],
+    forward: None,
 };
 
 /// A command knows which door its call came in by, on a blocking thread
@@ -1606,6 +1610,8 @@ async fn a_command_knows_its_calls_transport() {
         tools: &["swarm_change"],
         instructions: "Doors.",
         vocabulary: &[],
+        leaves: &[],
+        forward: None,
     };
     let node = start_with(&[listed("door", &[], &["door_mark"], &door)], &[SET], "")
         .await

@@ -20,12 +20,17 @@ const BLESS: &str = "AHJO_BLESS_EFFECTS";
 /// A node of the test's own with its own tmux server and one files root,
 /// its scratch folder; `None` where there is no tmux.
 fn fresh_node(label: &str) -> Option<(Server, Node)> {
+    fresh_node_with(label, "")
+}
+
+/// As [`fresh_node`], with `more` config after its own.
+fn fresh_node_with(label: &str, more: &str) -> Option<(Server, Node)> {
     let tmux = Server::start_in(label)?;
     let config = tmux.dir().join("config.toml");
     std::fs::write(
         &config,
         format!(
-            "[terminals]\nsocket = {:?}\n[files]\nroots = [{:?}]\n",
+            "[terminals]\nsocket = {:?}\n[files]\nroots = [{:?}]\n{more}",
             tmux.socket_path(),
             tmux.dir()
         ),
@@ -334,4 +339,209 @@ async fn a_failed_call_is_a_tool_error_and_an_unknown_tool_a_protocol_error() {
             "{path}: {answer}"
         );
     }
+}
+
+/// A stand-in for the brain's MCP bridge: it lists [`bridge_tools`],
+/// answers `search` with a result built from its arguments and refuses
+/// `edit_page` with a JSON-RPC error of its own, as the bridge does. Each
+/// message it took is sent on.
+async fn fake_bridge() -> (
+    SocketAddr,
+    tokio::task::JoinHandle<()>,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (took, taken) = tokio::sync::mpsc::unbounded_channel();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let took = took.clone();
+            tokio::spawn(async move {
+                let mut read = Vec::new();
+                let mut buffer = [0u8; 4096];
+                let message: Value = loop {
+                    let n = stream.read(&mut buffer).await.unwrap();
+                    assert!(n > 0, "the request ended early");
+                    read.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&read).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    assert!(head.starts_with("POST /mcp "), "{head}");
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (name, value) = l.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse().unwrap())
+                        })
+                        .unwrap();
+                    if body.len() >= length {
+                        break serde_json::from_str(body).unwrap();
+                    }
+                };
+                let params = &message["params"];
+                let result = match (message["method"].as_str().unwrap(), params["name"].as_str()) {
+                    ("tools/list", _) => json!({ "result": { "tools": bridge_tools() } }),
+                    ("tools/call", Some("search")) => {
+                        let found = json!({ "results": [{ "slug": "kept", "query": params["arguments"]["query"] }] });
+                        json!({ "result": {
+                            "content": [{ "type": "text", "text": found.to_string() }],
+                            "structuredContent": found,
+                        } })
+                    }
+                    ("tools/call", Some("edit_page")) => json!({ "error": {
+                        "code": -32000,
+                        "message": "the page changed since base",
+                        "data": { "error": "the page changed since base", "current": "abc123" },
+                    } }),
+                    _ => json!({ "error": { "code": -32601, "message": "not here" } }),
+                };
+                took.send(message.clone()).unwrap();
+                let mut answer = json!({ "jsonrpc": "2.0", "id": message["id"] });
+                answer
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(result.as_object().unwrap().clone());
+                let body = answer.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    (address, serving, taken)
+}
+
+/// The tools the stand-in bridge lists, shaped as the brain's are.
+fn bridge_tools() -> Value {
+    json!([
+        {
+            "name": "search",
+            "title": "Search",
+            "description": "Search the company brain.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["query"],
+                "properties": { "query": { "type": "string", "description": "What to find." } },
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "edit_page",
+            "title": "Edit Page",
+            "description": "Fix a brain page.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["slug", "base"],
+                "properties": { "slug": { "type": "string" }, "base": { "type": "string" } },
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false },
+        },
+    ])
+}
+
+/// The assistant set's brain is the brain's own (ctx-rxi): it lists the
+/// bridge's tools as the bridge lists them, after its own, and none of the
+/// brain area's commands, which its relays do not run either; a call
+/// reaches the bridge with its arguments as given and comes back as the
+/// bridge answered, its JSON-RPC error included. When the bridge stops
+/// answering, the set keeps its tools and a call says so as the tool's
+/// error; a set whose bridge never answered says so too. ChatGPT's set,
+/// which has the brain's connector of its own, holds no brain tool.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_set_forwards_the_brains_own_tools() {
+    let (bridge, serving, mut taken) = fake_bridge().await;
+    let config = format!("[brain]\nbridge = \"http://{bridge}/mcp\"\n");
+    let Some((_tmux, node)) = fresh_node_with("ahjo-forward", &config) else {
+        return;
+    };
+    let address = node.address;
+
+    let listed = rpc(address, "/mcp/assistant", "tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let ahjo = ahjo::ASSISTANT.tools.len();
+    assert_eq!(Value::from(tools[ahjo..].to_vec()), bridge_tools());
+    for set in ["/mcp/assistant", "/mcp/chatgpt"] {
+        for tool in list(address, set).await {
+            let name = tool["name"].as_str().unwrap();
+            assert!(!name.starts_with("brain_"), "{set} lists {name}");
+        }
+    }
+    let chatgpt = list(address, "/mcp/chatgpt").await;
+    assert!(!chatgpt.iter().any(|t| t["name"] == "search"));
+
+    let found = call(
+        address,
+        "/mcp/assistant",
+        "search",
+        json!({ "query": "lake ice" }),
+    )
+    .await;
+    assert_eq!(
+        found["structuredContent"]["results"][0]["query"], "lake ice",
+        "{found}"
+    );
+    assert_eq!(found["content"][0]["type"], "text");
+    let mut forwarded = None;
+    while let Ok(message) = taken.try_recv() {
+        if message["method"] == "tools/call" {
+            forwarded = Some(message);
+        }
+    }
+    assert_eq!(
+        forwarded.unwrap()["params"],
+        json!({ "name": "search", "arguments": { "query": "lake ice" } })
+    );
+
+    let params = json!({ "name": "edit_page", "arguments": { "slug": "x", "base": "old" } });
+    let refused = rpc(address, "/mcp/assistant", "tools/call", params).await;
+    assert_eq!(
+        refused["error"],
+        json!({
+            "code": -32000,
+            "message": "the page changed since base",
+            "data": { "error": "the page changed since base", "current": "abc123" },
+        })
+    );
+
+    for set in ["/mcp/assistant", "/mcp/chatgpt"] {
+        let read = json!({ "command": "brain_search", "arguments": { "query": "lake" } });
+        let refused = error_of(&call(address, set, "swarm_read", read).await);
+        assert_eq!(refused["code"], "unknown_command", "{set}: {refused}");
+        let params = json!({ "name": "brain_search", "arguments": { "query": "lake" } });
+        let answer = rpc(address, set, "tools/call", params).await;
+        assert_eq!(answer["error"]["code"], -32602, "{set}: {answer}");
+    }
+
+    serving.abort();
+    let _ = serving.await;
+    let kept = rpc(address, "/mcp/assistant", "tools/list", json!({})).await;
+    assert_eq!(kept["result"]["tools"], listed["result"]["tools"]);
+    let failed =
+        error_of(&call(address, "/mcp/assistant", "search", json!({ "query": "x" })).await);
+    assert_eq!(failed["code"], "unreachable", "{failed}");
+    let message = failed["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!(
+            "the brain's MCP bridge at http://{bridge}/mcp did not answer"
+        )),
+        "{message}"
+    );
+
+    // A bridge that never answered: no tools of its to list, and a call
+    // that may be one of them says the bridge did not answer.
+    let config = format!("[brain]\nbridge = \"http://{bridge}/mcp\"\n");
+    let Some((_tmux, never)) = fresh_node_with("ahjo-forward-never", &config) else {
+        return;
+    };
+    let tools = list(never.address, "/mcp/assistant").await;
+    assert_eq!(tools.len(), ahjo::ASSISTANT.tools.len());
+    let failed = error_of(&call(never.address, "/mcp/assistant", "search", json!({})).await);
+    assert_eq!(failed["code"], "unreachable", "{failed}");
 }

@@ -201,6 +201,7 @@ pub async fn start_with_config_commit(
     groups.push(Group {
         name: mcp::NODE,
         commands: own::commands(&own),
+        upstream: None,
     });
     let here = format!("{} · {}", node.device, node.environment.name());
     events.record(
@@ -335,6 +336,7 @@ fn groups(areas: &[(Listing, Arc<dyn Area>)]) -> Result<Vec<Group>, Error> {
         all.push(Group {
             name: listed.name,
             commands,
+            upstream: area.upstream(),
         });
     }
     Ok(all)

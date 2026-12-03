@@ -25,12 +25,15 @@ pub const AREAS: &[Listing] = &[
 pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, ASSISTANT];
 
 /// ChatGPT's: launching a coding agent with a brief and following it, the issues and the host, the images agents leave (screenshots, renders), and the rest of Swarm through `swarm_search`.
-/// The brain is left to Context Citadel's own connector, so ChatGPT has one
-/// brain interface, not two.
+/// The brain is left to the brain's own connector, so ChatGPT has one
+/// brain interface, not two: no brain command is in the set or reached
+/// through its relays.
 pub const CHATGPT: ToolSet = ToolSet {
     name: "chatgpt",
     output_schemas: true,
     vocabulary: WORDS,
+    leaves: &["brain"],
+    forward: None,
     tools: &[
         "overview_show",
         "project_search",
@@ -59,7 +62,7 @@ pub const CHATGPT: ToolSet = ToolSet {
         each item names what to act on. To hand work to an agent: \
         project_search, then session_launch with a brief that stands on its own; follow with \
         session_show (wait long-polls). swarm_search finds any other command from your own \
-        words. The brain is the Context Citadel app, not this one.\n\n\
+        words. The company brain is its own app, not this one.\n\n\
         Every tool runs as the user, with the user's access; the user sees the same sessions \
         in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
         if it only reads, swarm_change if it changes something. A change that takes \
@@ -71,12 +74,17 @@ pub const CHATGPT: ToolSet = ToolSet {
 };
 
 /// A remote assistant's (Grok, Claude): ChatGPT's set plus the brain, since
-/// these clients reach the node through one connector. Published as
+/// these clients reach the node through one connector. The brain's tools
+/// are the brain's own, forwarded from its MCP bridge (`[brain] bridge`) as
+/// it serves them to every client, so a client sees one brain interface
+/// whichever connector it uses (ctx-rxi). Published as
 /// `ahjo.perttuland.dev/mcp/assistant` behind Cloudflare Access (srv-nzg1.3).
 pub const ASSISTANT: ToolSet = ToolSet {
     name: "assistant",
     output_schemas: false,
     vocabulary: WORDS,
+    leaves: &[],
+    forward: Some("brain"),
     tools: &[
         "overview_show",
         "project_search",
@@ -95,12 +103,6 @@ pub const ASSISTANT: ToolSet = ToolSet {
         "file_read",
         "file_list_images",
         "file_read_image",
-        "brain_search",
-        "brain_read",
-        "brain_list_collections",
-        "brain_list_collection",
-        "brain_write",
-        "brain_delete",
         "swarm_search",
         "swarm_read",
         "swarm_change",
@@ -115,11 +117,12 @@ pub const ASSISTANT: ToolSet = ToolSet {
         in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
         if it only reads, swarm_change if it changes something. A change that takes \
         idempotency_key is safe to retry with the same key. An error says its code and what \
-        to do next: base_required means read first and pass its version as base; \
+        to do next: base_required means file_read first and pass its version as base; \
         guard_paused means a guard stopped the write, so tell the user its reason before \
-        repeating it. brain_search and brain_read find what we already know; brain_write \
-        saves a page. To see a screenshot or render an agent made, file_list_images in the \
-        folder it saved to, then file_read_image.",
+        repeating it. To see a screenshot or render an agent made, file_list_images in the \
+        folder it saved to, then file_read_image.\n\n\
+        The brain's tools (search, show, map, edit_page, write_page and the rest) are the \
+        company brain's own, as it serves them to every client.",
 };
 
 /// The words people use for what Swarm's command names say, so that
@@ -156,12 +159,6 @@ pub const WORDS: Vocabulary = &[
     ("orchestration", "relay"),
     ("execution", "run"),
     ("gate", "run"),
-    ("knowledge", "brain"),
-    ("wiki", "brain"),
-    ("note", "brain"),
-    ("library", "brain"),
-    ("citadel", "brain"),
-    ("research", "brain"),
     ("folder", "file"),
     ("directory", "file"),
     ("path", "file"),

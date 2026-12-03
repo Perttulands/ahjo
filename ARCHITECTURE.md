@@ -24,6 +24,11 @@ writes it. Ahjo Brain and the brain area are its clients. They read the brain's
 files and send every change to the brain service, and keep no knowledge rules
 of their own (AH39).
 
+Every MCP client sees one brain interface, the brain's own tools: ChatGPT
+through the brain's own connector, Grok and Claude through Swarm's
+`assistant` tool set, which forwards the tools of the brain's MCP bridge as
+the bridge lists them and defines no brain tool of its own (ctx-rxi).
+
 - Brain reads the brain's files directly.
 - Brain writes a page only through the brain service's write route. That route
   is the brain's one writer: it runs `brain check` and then commits.
@@ -94,7 +99,9 @@ relays and overview. Fleet is planned as an area after the first release.
   ones for a change: it checks the base the editor read, refuses a removal
   while a page links to it, and refuses a page outside its collections, as
   the Brain app already lives with; the node passes its reason on. Without a
-  brain service (`[brain].citadel`) the node only reads.
+  brain service (`[brain].citadel`) the node only reads. `[brain].bridge`
+  names the brain's MCP bridge, whose tools the `assistant` set forwards;
+  the brain area's own commands are in no tool set.
 - **Terminals.** The terminals area launches sessions and carries agent events.
   Every delivery into a pane (Send, `session send`, `session reply`, a
   launch's brief, and what other areas deliver through `Sessions`) passes
@@ -300,6 +307,15 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   - `swarm_read` runs a command that reads. It never needs confirming.
   - `swarm_change` runs a command that changes something. It always needs
     confirming.
+
+  A set may leave an area (`leaves`): it names none of the area's commands
+  and its relays neither find nor run them, because another server has the
+  tools. It may also forward an area's upstream MCP server (`forward`, the
+  server an area names with `Area::upstream`): it lists that server's tools
+  after its own, unchanged, and passes their calls and answers, errors
+  included, through as they are. When the server does not answer, the set
+  keeps listing what it listed last and a call says so as the tool's error.
+  Both sets leave the brain area; `assistant` forwards the brain's bridge.
 
   `swarm_read` and `swarm_change` go through the same call and the same `node`
   check as `tools/call`. With them, a client carries about a dozen tools'

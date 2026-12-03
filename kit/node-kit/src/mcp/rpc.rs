@@ -8,7 +8,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Mcp, Reach, call_log};
+use super::{Mcp, Reach, call_log, upstream};
 use ahjo_core::Error;
 
 /// The revisions an older client negotiates with `initialize`, newest
@@ -109,7 +109,9 @@ pub(super) async fn answer(
         let answer = match method {
             "initialize" => Ok(initialize(params, &mcp.instructions(reach))),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(mcp.list(reach, params["_meta"][super::OUTPUTS] == true)),
+            "tools/list" => Ok(mcp
+                .list(reach, params["_meta"][super::OUTPUTS] == true)
+                .await),
             "tools/call" => call(mcp, reach, caller, params).await,
             _ => Err(Failed::new(METHOD_NOT_FOUND, format!("no method {method}"))),
         };
@@ -123,7 +125,9 @@ pub(super) async fn answer(
         Ok(()) => match method {
             "server/discover" => Ok(discover(&mcp.instructions(reach))),
             "tools/list" => {
-                let mut listed = mcp.list(reach, params["_meta"][super::OUTPUTS] == true);
+                let mut listed = mcp
+                    .list(reach, params["_meta"][super::OUTPUTS] == true)
+                    .await;
                 listed["ttlMs"] = json!(LIST_TTL_MS);
                 listed["cacheScope"] = json!("private");
                 Ok(listed)
@@ -259,6 +263,9 @@ async fn call(mcp: &Mcp, reach: &Reach, caller: &Caller, params: &Value) -> Answ
         .and_then(Value::as_str)
         .ok_or_else(|| Failed::new(INVALID_PARAMS, "name is required"))?;
     let Some(command) = mcp.command(reach, name) else {
+        if let Some(answer) = forward(mcp, reach, caller, name, params).await {
+            return answer;
+        }
         // An unknown name could be anything, so the log doesn't echo it.
         call_log::record(caller, "<unknown>", mcp.node.as_str(), "unknown");
         let elsewhere = mcp.elsewhere(reach, name);
@@ -274,6 +281,47 @@ async fn call(mcp: &Mcp, reach: &Reach, caller: &Caller, params: &Value) -> Answ
         .map(str::to_owned);
     let outcome = mcp.invoke(caller, command, args).await;
     Ok(content(outcome, image.as_deref()))
+}
+
+/// A call of `name` that the set `reach` forwards, if it is one of the
+/// forwarded server's tools: the server's own result, or its own JSON-RPC
+/// error. When the server does not answer, and has never listed its tools,
+/// that is the tool's error.
+async fn forward(
+    mcp: &Mcp,
+    reach: &Reach,
+    caller: &Caller,
+    name: &str,
+    params: &Value,
+) -> Option<Answer> {
+    let upstream = mcp.forward(reach)?;
+    // Only a name the server listed is logged; any other could be anything.
+    let (logged, outcome) = match upstream.tools().await {
+        Ok(tools) if !tools.iter().any(|t| t["name"] == name) => return None,
+        Ok(_) => {
+            let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+            (name, upstream.call(name, arguments).await)
+        }
+        Err(error) => ("<unknown>", Err(error)),
+    };
+    let answered = match &outcome {
+        Ok(upstream::Answer::Result(result)) if result["isError"] != true => "ok",
+        _ => "failed",
+    };
+    call_log::record(caller, logged, mcp.node.as_str(), answered);
+    Some(match outcome {
+        Ok(upstream::Answer::Result(result)) => Ok(result),
+        Ok(upstream::Answer::Refused {
+            code,
+            message,
+            data,
+        }) => Err(Failed {
+            code,
+            message,
+            data,
+        }),
+        Err(error) => Ok(content(Err(error), None)),
+    })
 }
 
 /// A tool's outcome as JSON text, plus the matching structured value when
