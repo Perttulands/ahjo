@@ -1,0 +1,462 @@
+//! What a right click opens, on everything in the Desk: a menu beside the
+//! pointer of what can be done to the thing under it, each act with the
+//! key that does it too. On the surface a right click is also the way to
+//! say something about a spot without picking a tool first: "Note here"
+//! pins it and opens the note there.
+
+use crate::app::{Aim, DeskApp, Key};
+use crate::marks::{self, Tool};
+use crate::model::{Form, MediaKind};
+use crate::paper;
+use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::widgets::field::TextField;
+use gpui::{App, ClipboardItem, Context, Entity, Focusable, MouseDownEvent, Pixels, Point, Window};
+
+/// What owns the Desk's right-click menus on its frame.
+const CONTEXT: &str = "desk-context";
+
+/// The thing a right click was on.
+#[derive(Clone)]
+pub enum Target {
+    /// The picture or clip in front: the spot on it (0 to 1 across), if
+    /// the click was on it, and the mark there.
+    Surface {
+        at: Option<[f64; 2]>,
+        mark: Option<String>,
+    },
+    /// The document, at its character.
+    Paper(usize),
+    /// A published page, shown here or in the browser.
+    Page,
+    /// One of his marks, in the list of them.
+    Mark(String),
+    /// An option's card: a grill's question's, or the ask's.
+    Choice {
+        question: Option<usize>,
+        option: usize,
+    },
+    /// An item in the film strip.
+    Item(usize),
+    /// An ask in the list.
+    Ask(Key),
+    /// A field he writes in.
+    Field(Entity<TextField>),
+    /// Words shown in the conversation: an agent's, his, a comment.
+    Words(String),
+}
+
+impl DeskApp {
+    /// What `.on_mouse_down(MouseButton::Right, …)` takes: the menu for
+    /// `target` beside the pointer.
+    pub fn on_right(
+        target: Target,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            app.context_menu(target.clone(), e.position, window, cx);
+        })
+    }
+
+    /// Opens the menu for `target` at `at`.
+    pub fn context_menu(
+        &mut self,
+        target: Target,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = match target {
+            Target::Surface { at: spot, mark } => self.surface_rows(spot, mark, cx),
+            Target::Paper(at) => self.paper_rows(at, cx),
+            Target::Page => self.page_rows(cx),
+            Target::Mark(id) => self.mark_rows_menu(&id, cx),
+            Target::Choice { question, option } => self.choice_rows(question, option, cx),
+            Target::Item(i) => self.item_rows(i, cx),
+            Target::Ask(key) => self.ask_rows(key, cx),
+            Target::Field(f) => {
+                // The field takes the keyboard, so the menu gives it back.
+                f.update(cx, |f, cx| window.focus(&f.focus_handle(cx), cx));
+                TextField::edit_rows(&f, cx)
+            }
+            Target::Words(words) => vec![copy_row("Copy these words", words)],
+        };
+        if rows.is_empty() {
+            return;
+        }
+        self.frame
+            .update(cx, |f, cx| f.menu(CONTEXT, rows, at, false, cx));
+    }
+
+    /// A right-click menu is open.
+    pub fn context_open(&self, cx: &App) -> bool {
+        self.frame.read(cx).stack.iter().any(|s| {
+            matches!(s, ahjo_app_kit::frame::Surface::Popup(p) if p.name().starts_with(CONTEXT))
+        })
+    }
+
+    /// The picture or clip in front: the mark under the pointer, a note
+    /// pinned where it was, the tools, and how it is shown.
+    fn surface_rows(
+        &mut self,
+        spot: Option<[f64; 2]>,
+        mark: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuRow> {
+        let me = cx.weak_entity();
+        let act = Act(me.clone());
+        let fixed = self.read_only();
+        let mut rows = vec![];
+        if let Some(id) = &mark
+            && let Some((n, m)) = self.numbered().into_iter().find(|(_, m)| &m.id == id)
+        {
+            rows.extend(self.one_mark_rows(n, &m.id, fixed, &act));
+            rows.push(MenuRow::rule());
+        }
+        let item = self.shown_item();
+        let markable = item
+            .as_ref()
+            .is_some_and(|i| matches!(i.kind(), Some(MediaKind::Image | MediaKind::Video)));
+        if !fixed && markable {
+            if let (Some(p), Some(item)) = (spot, &item) {
+                let media = item.media.id.clone();
+                rows.push(MenuRow::new(
+                    "Note here",
+                    act.run(move |app, cx| app.note_at(&media, p, cx)),
+                ));
+            }
+            rows.push(
+                MenuRow::new("Note on the whole of it", act.run(|app, cx| app.note(cx))).chord("N"),
+            );
+            rows.push(MenuRow::rule());
+            for tool in [Tool::Look].into_iter().chain(Tool::DRAW) {
+                rows.push(
+                    MenuRow::new(tool.name(), act.run(move |app, cx| app.set_tool(tool, cx)))
+                        .chord(tool.key())
+                        .checked(self.tool == tool),
+                );
+            }
+        }
+        if markable {
+            rows.push(MenuRow::rule());
+            rows.push(
+                MenuRow::new("Fit", act.run(|app, cx| app.fit(cx)))
+                    .chord("Z")
+                    .checked(self.view.fit),
+            );
+            rows.push(
+                MenuRow::new("Actual size", act.run(|app, cx| app.actual_size(cx))).chord("0"),
+            );
+            if self.items().len() > 1 {
+                rows.push(
+                    MenuRow::new("Side by side", act.run(|app, cx| app.toggle_side(cx)))
+                        .chord("C")
+                        .checked(self.view.side),
+                );
+            }
+            rows.push(
+                MenuRow::new(
+                    if self.full {
+                        "Back beside the answer"
+                    } else {
+                        "Alone in the window"
+                    },
+                    act.run(|app, cx| app.toggle_full(cx)),
+                )
+                .chord("F11"),
+            );
+        }
+        rows.extend(self.media_rows(item.as_ref(), cx));
+        rows
+    }
+
+    /// What is done to one mark: write on it, take it away.
+    fn one_mark_rows(&self, n: usize, id: &str, fixed: bool, act: &Act) -> Vec<MenuRow> {
+        let (write, gone) = (id.to_string(), id.to_string());
+        let mut rows = vec![MenuRow::new(
+            if fixed {
+                format!("Show mark {n}")
+            } else {
+                format!("Write on mark {n}")
+            },
+            act.run(move |app, cx| app.open_mark(&write, cx)),
+        )];
+        if !fixed {
+            rows.push(
+                MenuRow::new(
+                    format!("Remove mark {n}"),
+                    act.run(move |app, cx| app.delete_mark(&gone, cx)),
+                )
+                .chord("Del"),
+            );
+        }
+        rows
+    }
+
+    /// Open in the browser and copy the address, for the shown media.
+    fn media_rows(&self, item: Option<&crate::app::Item>, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let Some(url) = item.and_then(|i| self.page_url(i)) else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        vec![
+            MenuRow::rule(),
+            MenuRow::new("Open in the browser", act.run(|app, cx| app.open_media(cx))),
+            copy_row("Copy its address", url),
+        ]
+    }
+
+    /// The document at character `at`: the passage there chosen (or his
+    /// mark there), and the pens for it.
+    fn paper_rows(&mut self, at: usize, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let Some(paper) = self.paper() else {
+            return vec![];
+        };
+        // A right click inside what is chosen keeps it: he chose it to
+        // mark it.
+        let inside = self
+            .grading
+            .chosen
+            .as_ref()
+            .is_some_and(|r| r.contains(&at));
+        if !inside {
+            self.press_text(at, cx);
+            self.release_text(cx);
+        }
+        let Some(r) = self.grading.chosen.clone() else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        let mut rows = vec![];
+        if !self.read_only() {
+            for kind in paper::TEXT_MARKS {
+                rows.push(
+                    MenuRow::new(
+                        paper::pen_name(kind),
+                        act.run(move |app, cx| app.use_pen(kind, cx)),
+                    )
+                    .chord(paper::pen_key(kind)),
+                );
+            }
+            if self.grading.mark.is_some() {
+                rows.push(
+                    MenuRow::new("Remove the mark", act.run(|app, cx| app.remove_chosen(cx)))
+                        .chord("Del"),
+                );
+            }
+            rows.push(MenuRow::rule());
+        }
+        rows.push(copy_row("Copy the passage", paper::quote(&paper.text, &r)));
+        rows
+    }
+
+    /// A page: mark it in Comment mode, open it in the browser.
+    fn page_rows(&mut self, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let act = Act(cx.weak_entity());
+        let item = self.shown_item();
+        let mut rows = vec![];
+        if !self.read_only() {
+            if ahjo_app_kit::web_view::SHOWS_INSIDE {
+                rows.push(
+                    MenuRow::new(
+                        "Comment on an element",
+                        act.run(|app, cx| app.set_tool(Tool::Pin, cx)),
+                    )
+                    .chord("P")
+                    .checked(self.page_comment),
+                );
+                rows.push(
+                    MenuRow::new("Browse", act.run(|app, cx| app.set_tool(Tool::Look, cx)))
+                        .chord("V")
+                        .checked(!self.page_comment),
+                );
+            }
+            rows.push(
+                MenuRow::new("Note on the whole page", act.run(|app, cx| app.note(cx))).chord("N"),
+            );
+        }
+        rows.extend(self.media_rows(item.as_ref(), cx));
+        rows
+    }
+
+    /// A mark in the list of his marks.
+    fn mark_rows_menu(&mut self, id: &str, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let Some((n, m)) = self.numbered().into_iter().find(|(_, m)| m.id == id) else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        let mut rows = self.one_mark_rows(n, &m.id, self.read_only(), &act);
+        if !m.text.trim().is_empty() {
+            rows.push(MenuRow::rule());
+            rows.push(copy_row("Copy its words", m.text.trim().to_string()));
+        }
+        rows
+    }
+
+    /// An option's card: choose it, look at it, say something on it.
+    fn choice_rows(
+        &mut self,
+        question: Option<usize>,
+        option: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuRow> {
+        let Some(ask) = self.current_ask().cloned() else {
+            return vec![];
+        };
+        let (options, picked) = match (ask.form(), question) {
+            (Form::Grill, Some(q)) => {
+                let Some(qu) = ask.questions.get(q) else {
+                    return vec![];
+                };
+                let said = self.said(qu);
+                (qu.options.clone(), said.pick == Some(option))
+            }
+            _ => (ask.options.clone(), self.draft().pick == Some(option)),
+        };
+        let Some(o) = options.get(option) else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        let mut rows = vec![];
+        if !self.read_only() {
+            rows.push(MenuRow::new(
+                if picked { "Choose none" } else { "Choose this" },
+                act.run(move |app, cx| {
+                    if question.is_some() {
+                        app.goto_question(question, cx);
+                    }
+                    app.pick(option, cx);
+                }),
+            ));
+        }
+        if let Some(i) = self.items().iter().position(|it| it.option == Some(option)) {
+            rows.push(MenuRow::new(
+                "Show its picture",
+                act.run(move |app, cx| app.show_item(i, cx)),
+            ));
+            if !self.read_only() {
+                rows.push(MenuRow::new(
+                    "Note on its picture",
+                    act.run(move |app, cx| {
+                        app.show_item(i, cx);
+                        app.note(cx);
+                    }),
+                ));
+            }
+        }
+        rows.push(MenuRow::rule());
+        rows.push(copy_row("Copy its name", o.name.clone()));
+        if !o.why.trim().is_empty() {
+            rows.push(copy_row("Copy its reason", o.why.trim().to_string()));
+        }
+        rows
+    }
+
+    /// An item in the film strip.
+    fn item_rows(&mut self, i: usize, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let items = self.items();
+        let Some(item) = items.get(i).cloned() else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        let mut rows = vec![MenuRow::new(
+            "Show it",
+            act.run(move |app, cx| app.show_item(i, cx)),
+        )];
+        let markable = matches!(
+            item.kind(),
+            Some(MediaKind::Image | MediaKind::Video | MediaKind::Page)
+        );
+        if markable && !self.read_only() {
+            rows.push(MenuRow::new(
+                "Note on the whole of it",
+                act.run(move |app, cx| {
+                    app.show_item(i, cx);
+                    app.note(cx);
+                }),
+            ));
+        }
+        if items.len() > 1 && !item.doc {
+            rows.push(
+                MenuRow::new(
+                    "Side by side",
+                    act.run(move |app, cx| {
+                        app.show_item(i, cx);
+                        if !app.view.side {
+                            app.toggle_side(cx);
+                        }
+                    }),
+                )
+                .chord("C"),
+            );
+        }
+        rows.extend(self.media_rows(Some(&item), cx));
+        rows
+    }
+
+    /// An ask in the list.
+    fn ask_rows(&mut self, key: Key, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let Some(ask) = self.ask(&key).cloned() else {
+            return vec![];
+        };
+        let act = Act(cx.weak_entity());
+        let open = key.clone();
+        let web = format!("{}/#{}", self.desks[key.0].place.url, key.1);
+        vec![
+            MenuRow::new(
+                "Open it",
+                act.run(move |app, cx| app.open(Some(open.clone()), cx)),
+            ),
+            MenuRow::new("Open on the web desk", move |_, cx| cx.open_url(&web)),
+            MenuRow::rule(),
+            copy_row("Copy its id", ask.id.clone()),
+            copy_row("Copy its title", ask.title.clone()),
+        ]
+    }
+
+    /// A note pinned at `p` on `media`, open to write beside the pin.
+    pub fn note_at(&mut self, media: &str, p: [f64; 2], cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        if let Some((_, player)) = self.player.as_mut()
+            && player.playing
+        {
+            player.pause();
+        }
+        let at = self.clip_at();
+        if let Some(mark) = marks::drawn(String::new(), Tool::Pin, media, &[p], at) {
+            self.add_mark(mark, cx);
+        }
+    }
+
+    /// A mark chosen to write on: where it is shown, its note open there.
+    pub fn open_mark(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.select_mark(Some(id.to_string()), true, cx);
+        if !self.read_only() {
+            self.aim(Aim::MarkNote, cx);
+        }
+    }
+}
+
+/// A row's act on the app, through its weak handle.
+struct Act(gpui::WeakEntity<DeskApp>);
+
+impl Act {
+    fn run(
+        &self,
+        f: impl Fn(&mut DeskApp, &mut Context<DeskApp>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let me = self.0.clone();
+        move |_, cx| {
+            let _ = me.update(cx, |app, cx| f(app, cx));
+        }
+    }
+}
+
+/// A row that puts `words` on the clipboard.
+fn copy_row(label: &str, words: String) -> MenuRow {
+    MenuRow::new(label, move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))
+    })
+}

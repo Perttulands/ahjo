@@ -74,6 +74,14 @@ impl TextHistory {
         *self = Self::default();
     }
 
+    /// Whether there is a step to undo, or to redo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// The state before the last step, given the one now; `None` with
     /// nothing to undo.
     pub fn undo(&mut self, now: TextState) -> Option<TextState> {

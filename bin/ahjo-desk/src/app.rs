@@ -281,6 +281,9 @@ pub struct DeskApp {
     /// Where each surface panel was laid out, where its picture was drawn
     /// in it, and the clip's track.
     pub rooms: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// Where the pictures' surface was drawn last frame, in the window:
+    /// what a mark's card is placed inside.
+    pub stage_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub drawn_at: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     /// The shape (width over height) of the picture in front, as last
     /// shown: how the pictures compared at once are laid out.
@@ -475,6 +478,7 @@ impl DeskApp {
             sending: false,
             live: Arc::new(AtomicU64::new(0)),
             rooms: Rc::new(RefCell::new(vec![])),
+            stage_at: Rc::new(Cell::new(None)),
             drawn_at: Rc::new(RefCell::new(vec![])),
             last_shape: Rc::new(Cell::new(16. / 9.)),
             track: Rc::new(RefCell::new(None)),
@@ -1359,6 +1363,29 @@ impl DeskApp {
         self.show_item(i, cx);
     }
 
+    /// The pictures side by side, or the one in front alone.
+    pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
+        self.view.side = !self.view.side && self.items().len() > 1;
+        cx.notify();
+    }
+
+    /// The picture fitted to its room.
+    pub fn fit(&mut self, cx: &mut Context<Self>) {
+        self.view.fit = true;
+        self.view.scale = 1.;
+        self.view.pan = (0., 0.);
+        cx.notify();
+    }
+
+    /// The picture at its own size, one of its pixels to one of the
+    /// screen's.
+    pub fn actual_size(&mut self, cx: &mut Context<Self>) {
+        self.view.fit = false;
+        self.view.scale = 1.;
+        self.view.pan = (0., 0.);
+        cx.notify();
+    }
+
     /// Swaps the shown item with the one beside it: the quickest way to see
     /// what changed between two.
     pub fn flip(&mut self, cx: &mut Context<Self>) {
@@ -1567,13 +1594,12 @@ impl DeskApp {
                 }
                 cx.notify();
             }
-            // Enter: the mark is said; back to his words, or, the surface
-            // alone, back to it.
-            FieldEvent::Submit if self.full => {
+            // Enter: the mark is said and its card closes; back to his
+            // words, or, the surface alone, back to it.
+            FieldEvent::Submit => {
                 self.select_mark(None, false, cx);
-                self.aim(Aim::Surface, cx);
+                self.aim(if self.full { Aim::Surface } else { Aim::Words }, cx);
             }
-            FieldEvent::Submit => self.aim(Aim::Words, cx),
             FieldEvent::SubmitAlt => self.send(Verdict::Send, cx),
             _ => {}
         }
@@ -2513,7 +2539,14 @@ impl DeskApp {
         }
         if self.typing(window, cx) {
             if key == "escape" {
-                self.lift_pen(cx);
+                if self.mark_note.read(cx).is_focused(window) {
+                    // The mark is said; its card closes, the keys go back
+                    // to the surface.
+                    self.select_mark(None, false, cx);
+                    self.aim(Aim::Surface, cx);
+                } else {
+                    self.lift_pen(cx);
+                }
             }
             return;
         }
@@ -2554,22 +2587,10 @@ impl DeskApp {
             "n" => self.note(cx),
             "r" => self.refresh_all(cx),
             "o" => self.open_on_web(cx),
-            "c" => {
-                self.view.side = !self.view.side && self.items().len() > 1;
-                cx.notify();
-            }
+            "c" => self.toggle_side(cx),
             "f" => self.flip(cx),
-            "z" => {
-                self.view.fit = true;
-                self.view.pan = (0., 0.);
-                cx.notify();
-            }
-            "0" => {
-                self.view.fit = false;
-                self.view.scale = 1.;
-                self.view.pan = (0., 0.);
-                cx.notify();
-            }
+            "z" => self.fit(cx),
+            "0" => self.actual_size(cx),
             "=" | "+" | "-" => {
                 if let Some(n) = self.natural_of_shown(cx) {
                     self.zoom_at(

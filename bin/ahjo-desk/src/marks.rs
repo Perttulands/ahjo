@@ -177,6 +177,53 @@ pub fn what(m: &Mark, doc: Option<&str>) -> String {
     w
 }
 
+/// The mark under `p` among `marks`, the last drawn first: within `reach`
+/// pixels of a pin, a line or a box's edge, or, with `inside`, anywhere in
+/// a box, on media drawn `size` pixels across. A note on the whole is
+/// under nothing: N reaches it.
+pub fn under(
+    marks: &[Mark],
+    p: [f64; 2],
+    size: (f64, f64),
+    reach: f64,
+    inside: bool,
+) -> Option<&Mark> {
+    let px = |q: [f64; 2]| (q[0] * size.0, q[1] * size.1);
+    let at = px(p);
+    let near = |a: (f64, f64), b: (f64, f64)| segment_distance(at, a, b) <= reach;
+    marks.iter().rev().find(|m| {
+        if is_whole(m) || m.on_text() {
+            return false;
+        }
+        let pts: Vec<(f64, f64)> = m.points.iter().map(|q| px(*q)).collect();
+        match (m.kind.as_str(), pts.as_slice()) {
+            ("box" | "region", [a, b, ..]) => {
+                let (l, r) = (a.0.min(b.0), a.0.max(b.0));
+                let (t, btm) = (a.1.min(b.1), a.1.max(b.1));
+                let around = (l - reach..=r + reach).contains(&at.0)
+                    && (t - reach..=btm + reach).contains(&at.1);
+                let within = (l + reach..=r - reach).contains(&at.0)
+                    && (t + reach..=btm - reach).contains(&at.1);
+                around && (inside || !within)
+            }
+            (_, [a]) => near(*a, *a),
+            (_, pts) => pts.windows(2).any(|w| near(w[0], w[1])),
+        }
+    })
+}
+
+/// How far `p` is from the segment `a`–`b`.
+fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx * dx + dy * dy;
+    let t = if len == 0. {
+        0.
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len).clamp(0., 1.)
+    };
+    (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
+}
+
 fn clip(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n {
@@ -266,6 +313,45 @@ mod tests {
         assert_eq!(what(&p, None), "On “Choose your path”");
         let t = text_note("d3", 4, 9);
         assert_eq!(what(&t, Some("The clearing")), "“clear”");
+    }
+
+    #[test]
+    fn the_mark_under_the_pointer_is_the_last_drawn_one_it_touches() {
+        let pin = drawn("d1".into(), Tool::Pin, "m1", &[[0.5, 0.5]], None).unwrap();
+        let b = drawn(
+            "d2".into(),
+            Tool::Box,
+            "m1",
+            &[[0.4, 0.4], [0.6, 0.6]],
+            None,
+        )
+        .unwrap();
+        let line = drawn(
+            "d3".into(),
+            Tool::Arrow,
+            "m1",
+            &[[0., 0.9], [1., 0.9]],
+            None,
+        )
+        .unwrap();
+        let note = whole("d4".into(), "m1", None);
+        let marks = [pin, b, line, note];
+        let id = |p| under(&marks, p, (1000., 1000.), 10., true).map(|m| m.id.as_str());
+        let edge = |p| under(&marks, p, (1000., 1000.), 10., false).map(|m| m.id.as_str());
+        // Inside the box the box, drawn after the pin, is the one.
+        assert_eq!(id([0.5, 0.5]), Some("d2"));
+        assert_eq!(id([0.605, 0.5]), Some("d2"), "its edge, a little outside");
+        assert_eq!(id([0.3, 0.905]), Some("d3"), "along the arrow");
+        assert_eq!(
+            id([0.3, 0.3]),
+            None,
+            "the note on the whole is under nothing"
+        );
+        // Without `inside`, a press inside the box reaches what is under
+        // it: the pin, or nothing, so the picture can be dragged there.
+        assert_eq!(edge([0.5, 0.505]), Some("d1"));
+        assert_eq!(edge([0.45, 0.45]), None);
+        assert_eq!(edge([0.4, 0.45]), Some("d2"), "on its edge");
     }
 
     fn text_note(id: &str, start: usize, end: usize) -> Mark {

@@ -8,16 +8,17 @@
 //! kicker, and no thin bar at an edge.
 
 use crate::answer::{Said, Verdict};
-use crate::app::{Aim, DeskApp};
+use crate::app::DeskApp;
 use crate::marks;
+use crate::menus::Target;
 use crate::model::{self, Ask, Choice, Form, Question};
 use crate::tokens::{self, GAP_SMALL, META};
 use crate::views::{button, check_block, chip, number};
 use ahjo_app_kit::theme::{Theme, alpha, rgb, ty};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, SharedString,
-    Stateful, StyledText, Window, div, prelude::*, px, relative,
+    AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, MouseButton,
+    SharedString, Stateful, StyledText, Window, div, prelude::*, px, relative,
 };
 
 /// Who asked, as the recommendation is signed.
@@ -164,7 +165,16 @@ impl DeskApp {
             let reason = (rec == Some(i))
                 .then(|| card_reason(&ask.recommend, &o.name, &o.why, &by))
                 .flatten();
-            let card = option_card(t, &ask.options, i, o, reason, on, now);
+            let card = option_card(t, &ask.options, i, o, reason, on, now).on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(
+                    Target::Choice {
+                        question: None,
+                        option: i,
+                    },
+                    cx,
+                ),
+            );
             list = list.child(if now {
                 card.id(("option", i))
                     .cursor_pointer()
@@ -298,7 +308,16 @@ impl DeskApp {
             let reason = (rec == Some(k))
                 .then(|| card_reason(&q.recommend, &o.name, &o.why, &by))
                 .flatten();
-            let card = option_card(t, &q.options, k, o, reason, on, now);
+            let card = option_card(t, &q.options, k, o, reason, on, now).on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(
+                    Target::Choice {
+                        question: Some(i),
+                        option: k,
+                    },
+                    cx,
+                ),
+            );
             cards = cards.child(if now {
                 card.id(SharedString::from(format!("q{i}-o{k}")))
                     .cursor_pointer()
@@ -323,7 +342,13 @@ impl DeskApp {
                     .id(("words", i))
                     .debug_selector(move || format!("words-{i}"));
                 Some(if active {
-                    field.child(self.words.clone()).into_any_element()
+                    field
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            DeskApp::on_right(Target::Field(self.words.clone()), cx),
+                        )
+                        .child(self.words.clone())
+                        .into_any_element()
                 } else {
                     field
                         .cursor_text()
@@ -533,6 +558,10 @@ impl DeskApp {
             div()
                 .px(px(tokens::CARD_PAD_X))
                 .pt(px(tokens::FIELD_PAD_Y + 2.))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    DeskApp::on_right(Target::Field(self.words.clone()), cx),
+                )
                 .child(self.words.clone())
                 .into_any_element()
         };
@@ -636,7 +665,8 @@ fn quiet(t: &Theme, id: impl Into<gpui::ElementId>, words: &'static str) -> Stat
 
 impl DeskApp {
     /// His marks, at the head of his answer: each its number as the
-    /// picture draws it and his words on it; the one chosen open to write.
+    /// picture draws it and his words on it. They are written beside the
+    /// mark: a click goes there and opens its note.
     fn mark_rows(&mut self, t: &Theme, ask: &Ask, cx: &mut Context<Self>) -> Option<Div> {
         // Marks on the document's words are on the paper, not listed.
         let mut numbered = self.numbered();
@@ -665,9 +695,7 @@ impl DeskApp {
             let what = format!("{place}{}", marks::what(&m, doc));
             let id = m.id.clone();
             let gone = m.id.clone();
-            let words: AnyElement = if on {
-                div().child(self.mark_note.clone()).into_any_element()
-            } else if m.text.trim().is_empty() {
+            let words: AnyElement = if m.text.trim().is_empty() {
                 reading(t).text_color(t.dim).child(what).into_any_element()
             } else {
                 reading(t)
@@ -704,10 +732,13 @@ impl DeskApp {
                             },
                         )))
                     })
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.select_mark(Some(id.clone()), true, cx);
-                        app.aim(Aim::MarkNote, cx);
-                    })),
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        DeskApp::on_right(Target::Mark(m.id.clone()), cx),
+                    )
+                    .on_click(
+                        cx.listener(move |app, _: &ClickEvent, _, cx| app.open_mark(&id, cx)),
+                    ),
             );
         }
         Some(rows)

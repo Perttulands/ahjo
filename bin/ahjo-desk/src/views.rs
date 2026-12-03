@@ -10,9 +10,10 @@
 //! aid: he can lean to one, but his words are the answer.
 
 use crate::answer::Gist;
-use crate::app::{Aim, DeskApp, Grip, List, Reach, Reached};
+use crate::app::{DeskApp, Grip, List, Reach, Reached};
 use crate::icons::Icon;
 use crate::marks;
+use crate::menus::Target;
 use crate::model::{self, Ask, Form, MediaKind};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use ahjo_app_kit::frame::{self, Cover};
@@ -21,8 +22,8 @@ use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, theme, ty};
 use ahjo_app_kit::widgets::kit::{self, GripEdge, Kind, Phase};
 use ahjo_app_kit::widgets::pane;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ObjectFit, Render,
-    SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, ObjectFit,
+    Render, SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, relative,
 };
 use std::rc::Rc;
 
@@ -512,6 +513,10 @@ impl DeskApp {
                             .truncate()
                             .child(meta.join(" · ")),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        DeskApp::on_right(Target::Ask(key.clone()), cx),
+                    )
                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                         app.open(Some(key.clone()), cx)
                     })),
@@ -728,8 +733,12 @@ impl DeskApp {
                 round()
                     .pb(px(tokens::BETWEEN_TURNS - tokens::COLUMN_TOP))
                     .child(self.agent_turn(t, past, false, window, cx))
-                    .children(past.answer.as_ref().map(|_| his_turn(t, past, pics)))
-                    .children(past.comments.iter().map(|c| comment(t, c))),
+                    .children(
+                        past.answer
+                            .as_ref()
+                            .map(|_| self.said_turn(t, past, pics, cx)),
+                    )
+                    .children(past.comments.iter().map(|c| self.comment_turn(t, c, cx))),
             );
         }
         let open = ask.is_open();
@@ -737,8 +746,8 @@ impl DeskApp {
         rounds.push(
             round()
                 .child(self.agent_turn(t, ask, open, window, cx))
-                .children(ask.comments.iter().map(|c| comment(t, c)))
-                .children((!open).then(|| his_turn(t, ask, pics))),
+                .children(ask.comments.iter().map(|c| self.comment_turn(t, c, cx)))
+                .children((!open).then(|| self.said_turn(t, ask, pics, cx))),
         );
         let folded = self.config.fold_list;
         let head = div()
@@ -969,7 +978,16 @@ impl DeskApp {
                 }
             }
         }
-        turn
+        let words = [round.title.trim(), round.question.trim()]
+            .iter()
+            .filter(|w| !w.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        turn.on_mouse_down(
+            MouseButton::Right,
+            DeskApp::on_right(Target::Words(words), cx),
+        )
     }
 
     // ---- His marks ----
@@ -1042,9 +1060,7 @@ impl DeskApp {
                             )
                         }),
                 )
-                .child(if on && !fixed {
-                    div().child(self.mark_note.clone()).into_any_element()
-                } else if m.text.trim().is_empty() {
+                .child(if m.text.trim().is_empty() {
                     div()
                         .text_color(t.dim)
                         .text_size(px(META))
@@ -1053,12 +1069,11 @@ impl DeskApp {
                 } else {
                     prose(t, &m.text, false).line_clamp(2).into_any_element()
                 })
-                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.select_mark(Some(id.clone()), true, cx);
-                    if !app.read_only() {
-                        app.aim(Aim::MarkNote, cx);
-                    }
-                }));
+                .on_mouse_down(
+                    MouseButton::Right,
+                    DeskApp::on_right(Target::Mark(m.id.clone()), cx),
+                )
+                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.open_mark(&id, cx)));
             rows = rows.child(row);
         }
         div()
@@ -1087,6 +1102,39 @@ impl DeskApp {
     }
 
     // ---- His words ----
+
+    /// His turn, its words copied by a right click.
+    fn said_turn(
+        &self,
+        t: &Theme,
+        round: &Ask,
+        pictures: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let words = round
+            .answer
+            .as_ref()
+            .map(|a| a.comment.trim().to_string())
+            .unwrap_or_default();
+        div()
+            .on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(Target::Words(words), cx),
+            )
+            .child(his_turn(t, round, pictures))
+            .into_any_element()
+    }
+
+    /// A comment between rounds, its words copied by a right click.
+    fn comment_turn(&self, t: &Theme, c: &model::Comment, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(Target::Words(c.text.trim().to_string()), cx),
+            )
+            .child(comment(t, c))
+            .into_any_element()
+    }
 
     fn composer(
         &mut self,

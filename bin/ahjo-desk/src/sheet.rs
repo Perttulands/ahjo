@@ -8,6 +8,7 @@
 
 use crate::app::{Aim, DeskApp};
 use crate::marks;
+use crate::menus::Target;
 use crate::model::{Ask, Mark};
 use crate::paper::{self, Extra, Followed, Kind as Block, Level, Piece, Rect, Shown, Style};
 use crate::tokens::{self, paper as P};
@@ -316,6 +317,14 @@ impl DeskApp {
         let width = self.paper_width.clone();
         let wide = width.get() >= P::WIDE;
         let mut body = div().flex().flex_col();
+        // The pens stand under the block the chosen passage ends in.
+        let mut tray = self.paper_tray(t, cx);
+        let tray_after = self.grading.chosen.as_ref().and_then(|r| {
+            let last = r.end.saturating_sub(1).max(r.start);
+            shown
+                .iter()
+                .position(|s| (s.block.start..=s.block.end).contains(&last))
+        });
         for (i, s) in shown.iter().enumerate() {
             for (_, words) in gone_blocks.iter().filter(|(at, _)| *at == i) {
                 body = body.child(gone_block(&k, words));
@@ -366,10 +375,18 @@ impl DeskApp {
                             .children(notes),
                     ),
             );
+            if tray_after == Some(i) {
+                body = body.children(
+                    tray.take()
+                        .map(|tray| div().mb(px(P::BLOCK_GAP)).child(tray)),
+                );
+            }
         }
+        body = body.children(tray);
         for (_, words) in gone_blocks.iter().filter(|(at, _)| *at >= shown.len()) {
             body = body.child(gone_block(&k, words));
         }
+        let whole: String = paper.text.iter().collect();
         let this = cx.entity().downgrade();
         let release = move |_: &MouseUpEvent, _: &mut Window, cx: &mut gpui::App| {
             let _ = this.update(cx, |app, cx| app.release_text(cx));
@@ -402,6 +419,10 @@ impl DeskApp {
                             app.close_paper(cx);
                         }
                     }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    DeskApp::on_right(Target::Words(whole), cx),
                 )
                 .on_mouse_up(MouseButton::Left, release.clone())
                 .on_mouse_up_out(MouseButton::Left, release)
@@ -668,9 +689,8 @@ impl DeskApp {
             )
     }
 
-    /// The pens for the passage he chose, or the pen he writes with: at
-    /// the foot of the room, so they are in reach wherever the passage is
-    /// (a long table's cell, a passage scrolled half away).
+    /// The pens for the passage he chose, or the pen he writes with:
+    /// under the block the passage ends in, where his eyes are.
     pub fn paper_tray(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let g = &self.grading;
         if self.read_only() || g.press.is_some() {
@@ -702,6 +722,9 @@ impl DeskApp {
                 .border_color(rgb(P::EDGE))
                 .bg(k.paper)
                 .shadow_lg()
+                .cursor_default()
+                // A press on the pens is not a press on the paper.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .font_family(t.ty.reading)
@@ -749,6 +772,10 @@ impl DeskApp {
                         .min_w(px(200.))
                         .border_b_1()
                         .border_color(k.grade)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            DeskApp::on_right(Target::Field(self.pen.clone()), cx),
+                        )
                         .child(self.pen.clone()),
                 )
                 .child(
@@ -1103,7 +1130,8 @@ fn piece(
         .filter(|s| p.bytes_of(&s.range).is_some())
         .cloned()
         .collect();
-    let (down, moved) = (
+    let (down, moved, right) = (
+        (layout.clone(), piece.clone()),
         (layout.clone(), piece.clone()),
         (layout.clone(), piece.clone()),
     );
@@ -1116,6 +1144,17 @@ fn piece(
                 cx.stop_propagation();
                 if let Some(at) = source_under(&down.0, &down.1, e.position) {
                     app.press_text(at, cx);
+                }
+            }),
+        )
+        // A right click takes the passage there, or his mark there, and
+        // offers the pens for it.
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if let Some(at) = source_under(&right.0, &right.1, e.position) {
+                    app.context_menu(Target::Paper(at), e.position, window, cx);
                 }
             }),
         )

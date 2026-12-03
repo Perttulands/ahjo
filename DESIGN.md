@@ -198,6 +198,11 @@ before it is sent.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one.
 - The user answers in their own words and with marks.
+- A right click on anything opens what can be done to it, so the user says
+  something about a spot without picking a tool first.
+- A mark's words are written where the mark is: in a card beside it on a
+  picture or clip, under the passage on a document, under a page. The answer
+  only lists the marks; a click goes to one.
 
 **Brain**: a really good editor over what we know, and the place to write a
 user's note.

@@ -686,7 +686,7 @@ means `widgets::pane`.
 | Long list | a scrolling list of rows of equal height, rendered as they come into view | `pane::long_list` |
 | Calendar | timed things on a week of days and hours: each placed in its day and time, side by side where they overlap, the too frequent in a band under the heads, now drawn across today, the past veiled, a press on an empty time answered with that slot, and a thing the page lets move dragged to another time, outlined where it would land and answered with its key and the slot it is dropped on | `widgets::calendar::Calendar`, `calendar::Frame`, `calendar::Item`, `calendar::Moving` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
-| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb | `widgets::field::TextField` (`widgets::undo`) |
+| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb. A right click on it opens `TextField::edit_rows` (Cut, Copy, Paste, Select all, Undo, Redo) as a menu where it was clicked | `widgets::field::TextField` (`widgets::undo`) |
 | Code | a file's text: line numbers, syntax colours, find, and edits when asked | `widgets::code::Code` |
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |

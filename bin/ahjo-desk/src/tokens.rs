@@ -57,8 +57,13 @@ pub const LIST_THUMBS: f32 = 280.;
 pub const LIST_PAD: f32 = 6.;
 /// The settings menu.
 pub const MENU_W: f32 = 300.;
-/// A mark's words written over the surface, with it alone in the window.
-pub const NOTE_CARD: f32 = 640.;
+/// A mark's words, written in a card beside the mark.
+pub const NOTE_CARD: f32 = 380.;
+/// About how tall it stands with a line or two written: enough to tell
+/// whether it fits under the mark.
+pub const NOTE_CARD_H: f32 = 120.;
+/// A press this near a mark (in pixels) is on it.
+pub const MARK_REACH: f32 = 10.;
 /// How wide the conversation stands when there is nothing to look at, and
 /// how wide the document reads.
 pub const READING: f32 = 820.;
@@ -269,8 +274,6 @@ pub mod paper {
     pub const WIDTH: f32 = 960.;
     /// A sheet at least this wide writes notes in its margin.
     pub const WIDE: f32 = 820.;
-    /// Room kept under the sheet's end while the pens stand over it.
-    pub const TRAY_ROOM: f32 = 120.;
     /// How thick the hand's strokes are: a line, a tick, the old round's.
     pub const STROKE: f32 = 2.1;
     pub const TICK: f32 = 2.8;

@@ -289,6 +289,61 @@ impl TextField {
             .map(|p| Bounds::new(p, sz(CARET, lh)))
     }
 
+    /// What a right click on the field offers: Cut, Copy and Paste,
+    /// Select all, Undo and Redo, each refused with its reason when it
+    /// would do nothing. The page opens them where the click was, the
+    /// field taking the keyboard first, so the menu gives it back.
+    pub fn edit_rows(field: &Entity<TextField>, cx: &App) -> Vec<crate::menu::MenuRow> {
+        use crate::menu::MenuRow;
+        let f = field.read(cx);
+        let chosen = !f.selected.is_empty();
+        let row =
+            |label: &str,
+             chord: &str,
+             run: fn(&mut TextField, &mut Window, &mut Context<TextField>)| {
+                let field = field.clone();
+                MenuRow::new(label, move |window, cx| {
+                    field.update(cx, |f, cx| {
+                        window.focus(&f.focus, cx);
+                        run(f, window, cx);
+                    });
+                })
+                .chord(chord)
+            };
+        let need = |r: MenuRow, ok: bool, why: &str| if ok { r } else { r.refused(why) };
+        vec![
+            need(
+                row("Cut", "Ctrl X", |f, w, cx| f.cut(&Cut, w, cx)),
+                chosen,
+                "Nothing is selected",
+            ),
+            need(
+                row("Copy", "Ctrl C", |f, w, cx| f.copy(&Copy, w, cx)),
+                chosen,
+                "Nothing is selected",
+            ),
+            row("Paste", "Ctrl V", |f, w, cx| f.paste(&Paste, w, cx)),
+            need(
+                row("Select all", "Ctrl A", |f, w, cx| {
+                    f.select_all(&SelectAll, w, cx)
+                }),
+                !f.text.is_empty(),
+                "The field is empty",
+            ),
+            MenuRow::rule(),
+            need(
+                row("Undo", "Ctrl Z", |f, w, cx| f.undo(&Undo, w, cx)),
+                f.history.can_undo(),
+                "Nothing to undo",
+            ),
+            need(
+                row("Redo", "Ctrl Y", |f, w, cx| f.redo(&Redo, w, cx)),
+                f.history.can_redo(),
+                "Nothing to redo",
+            ),
+        ]
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }

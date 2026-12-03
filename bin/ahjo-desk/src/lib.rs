@@ -12,6 +12,7 @@ pub mod app;
 pub mod desk;
 pub mod icons;
 pub mod marks;
+pub mod menus;
 pub mod model;
 pub mod page;
 pub mod panel;

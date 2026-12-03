@@ -8,9 +8,10 @@
 //! click in Comment mode marks its element; the document is a paper he
 //! grades (`sheet`).
 
-use crate::app::{DeskApp, Drawing, Item, Pic, fit_scale};
+use crate::app::{DeskApp, Drawing, Item, Pic, View, fit_scale};
 use crate::icons::Icon;
 use crate::marks::{self, Tool};
+use crate::menus::Target;
 use crate::model::{Ask, Mark, MediaKind};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use crate::views::{button, icon_button};
@@ -115,13 +116,12 @@ impl DeskApp {
             self.pictures_surface(&t, &ask, key.0, &items, at, rec, window, cx)
         };
         let video = shown_item.kind() == Some(MediaKind::Video);
-        // Alone in the window the answer is not beside it: a mark's words
-        // are written over the surface, under the mark.
-        let card = if self.full {
-            self.note_card(&t, &shown_item, cx)
-        } else {
-            None
-        };
+        // A page's marks stand inside the page, where nothing of the
+        // app's can be drawn over it: its note is written under it. A
+        // picture's is written beside the mark (`pictures_surface`).
+        let page_note = (shown_item.kind() == Some(MediaKind::Page))
+            .then(|| self.note_card(&t, &shown_item, cx))
+            .flatten();
         div()
             .size_full()
             .flex()
@@ -154,9 +154,16 @@ impl DeskApp {
                                         cx.notify();
                                     })),
                             )
-                    }))
-                    .children(card),
+                    })),
             )
+            .children(page_note.map(|card| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .p(px(GAP_SMALL))
+                    .child(card)
+            }))
             .when(video, |d| d.child(self.transport(&t, &shown_item, cx)))
             .children(self.film(&t, &ask, key.0, &items, &slots, rec, cx))
             .into_any_element()
@@ -318,8 +325,9 @@ impl DeskApp {
             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.note(cx)))
     }
 
-    /// The selected mark's words, over the foot of the surface: how a
-    /// note is written with the surface alone in the window.
+    /// The selected mark's words in a card of their own: its number, what
+    /// it is, Remove and Done, and the field. The caller stands it beside
+    /// the mark.
     fn note_card(&mut self, t: &Theme, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.read_only() {
             return None;
@@ -331,21 +339,15 @@ impl DeskApp {
         }
         let ink = rgb(tokens::ink(m.color.as_deref()));
         let gone = m.id.clone();
+        let field = self.mark_note.clone();
         Some(
             div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(GAP))
-                .flex()
-                .justify_center()
-                .px(px(GAP))
                 .child(
                     div()
                         .id("note-card")
+                        .debug_selector(|| "note-card".into())
                         .occlude()
-                        .w_full()
-                        .max_w(px(tokens::NOTE_CARD))
+                        .w(px(tokens::NOTE_CARD))
                         .flex()
                         .flex_col()
                         .gap(px(GAP_SMALL))
@@ -356,6 +358,8 @@ impl DeskApp {
                         .bg(alpha(t.surface, 0.97))
                         .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
                         .child(
                             div()
                                 .flex()
@@ -384,14 +388,14 @@ impl DeskApp {
                                         app.delete_mark(&gone, cx)
                                     }),
                                 ))
-                                .child(
-                                    button(t, "note-done", "Done", Kind::Plain)
-                                        .tooltip(kit::tip("Enter"))
-                                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                            app.select_mark(None, false, cx);
-                                            app.aim(crate::app::Aim::Surface, cx);
-                                        })),
-                                ),
+                                // His words are the mark's as he types:
+                                // closing keeps them.
+                                .child(kit::close(t, "note-close", Some("Enter")).on_click(
+                                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        app.select_mark(None, false, cx);
+                                        app.aim(crate::app::Aim::Surface, cx);
+                                    }),
+                                )),
                         )
                         .child(
                             div()
@@ -401,11 +405,78 @@ impl DeskApp {
                                 .border_1()
                                 .border_color(t.divider)
                                 .rounded(px(tokens::RADIUS))
-                                .child(self.mark_note.clone()),
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    DeskApp::on_right(Target::Field(field.clone()), cx),
+                                )
+                                .child(field),
                         ),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Where the selected mark's number stands on the picture in front,
+    /// in the window, as `paint_ink` draws it: what its card stands
+    /// beside. Worked out from the room the picture had last frame and the
+    /// view now, so the card keeps to its mark as the picture moves.
+    fn selected_badge(&self, natural: (f32, f32), window: &Window) -> Option<Bounds<Pixels>> {
+        let id = self.selected.as_ref()?;
+        let m = self.marks().into_iter().find(|m| &m.id == id)?;
+        let room = *self.rooms.borrow().first()?;
+        let to = placed(room, natural, self.view, window.scale_factor());
+        let size = gpui::size(px(tokens::BADGE), px(tokens::BADGE));
+        if marks::is_whole(&m) {
+            let x = to.origin.x + to.size.width - px(GAP + tokens::BADGE + tokens::PIN);
+            let y = to.origin.y + px(GAP);
+            return Some(Bounds::new(point(x, y), size));
+        }
+        let p = m.points.first()?;
+        let at = point(
+            to.origin.x + to.size.width * p[0] as f32,
+            to.origin.y + to.size.height * p[1] as f32,
+        );
+        // Kept inside the room: a mark zoomed out of sight keeps its card
+        // at the room's edge.
+        let x = (at.x + px(tokens::PIN)).clamp(room.origin.x, room.right() - size.width);
+        let y = (at.y - px(tokens::BADGE + tokens::PIN / 2.))
+            .clamp(room.origin.y, room.bottom() - size.height);
+        Some(Bounds::new(point(x, y), size))
+    }
+
+    /// Whether the picture in front has been drawn, and so can be marked.
+    pub fn picture_shown(&self) -> bool {
+        self.drawn_at.borrow().first().is_some_and(Option::is_some)
+    }
+
+    /// The mark of the picture in front under `p` in the window: near a
+    /// pin, a line or a box's edge, or with `inside` anywhere in a box.
+    fn mark_under(&self, p: Point<Pixels>, inside: bool) -> Option<String> {
+        let b = (*self.drawn_at.borrow().first()?)?;
+        let item = self.shown_item()?;
+        let (w, h) = (
+            f32::from(b.size.width).max(1.),
+            f32::from(b.size.height).max(1.),
+        );
+        let at = [
+            f64::from(f32::from(p.x - b.origin.x) / w),
+            f64::from(f32::from(p.y - b.origin.y) / h),
+        ];
+        let frame = self.player.as_ref().map(|(_, p)| p.at);
+        let video = item.kind() == Some(MediaKind::Video);
+        let shown: Vec<Mark> = self
+            .marks()
+            .into_iter()
+            .filter(|m| marks::shows_on(m, &item.media.id, if video { frame } else { None }))
+            .collect();
+        marks::under(
+            &shown,
+            at,
+            (f64::from(w), f64::from(h)),
+            f64::from(tokens::MARK_REACH),
+            inside,
+        )
+        .map(|m| m.id.clone())
     }
 
     /// The room the pictures had last frame (all their panels together),
@@ -523,8 +594,22 @@ impl DeskApp {
             .filter(|_| !self.view.fit)
             .map(|n| format!("{}%", (self.scale_now(n, window) * 100.).round()));
         let drawing = self.tool != Tool::Look && shown_natural.is_some();
+        // The selected mark's note, written in place beside it: on the
+        // surface, following the mark as the picture moves.
+        let card = match (shown_natural, items.get(at), self.stage_at.get()) {
+            (Some(n), Some(item), Some(room)) => self
+                .selected_badge(n, window)
+                .zip(self.note_card(t, item, cx))
+                .map(|(spot, card)| {
+                    let at = beside_in(room, spot);
+                    div().absolute().left(at.x).top(at.y).child(card)
+                }),
+            _ => None,
+        };
+        let stage_at = self.stage_at.clone();
         let stage = div()
             .id("stage")
+            .debug_selector(|| "stage".into())
             .relative()
             .size_full()
             .flex()
@@ -540,6 +625,11 @@ impl DeskApp {
                     d.cursor_grab()
                 }
             })
+            .child(
+                canvas(move |b, _, _| stage_at.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .children(rows)
             // The wheel here zooms the pictures, Ctrl or not; the app's zoom
             // leaves it to them.
@@ -572,6 +662,15 @@ impl DeskApp {
                         }
                         return;
                     }
+                    // A click on a mark opens its note beside it; one
+                    // anywhere else puts the open note away.
+                    if e.click_count == 1 {
+                        match app.mark_under(e.position, false) {
+                            Some(id) => return app.open_mark(&id, cx),
+                            None if app.selected.is_some() => app.select_mark(None, false, cx),
+                            None => {}
+                        }
+                    }
                     if e.click_count == 2 {
                         if app.view.fit {
                             let s = app.scale_now(natural, window);
@@ -584,6 +683,20 @@ impl DeskApp {
                         return;
                     }
                     app.held = Some((e.position, app.view.pan));
+                }),
+            )
+            // A right click: what can be done here, on the mark under it
+            // and at the spot.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+                    window.focus(&app.focus, cx);
+                    app.drawing = None;
+                    let target = Target::Surface {
+                        at: app.on_picture(e.position, false),
+                        mark: app.mark_under(e.position, true),
+                    };
+                    app.context_menu(target, e.position, window, cx);
                 }),
             )
             // The middle button moves the picture whatever the tool.
@@ -638,7 +751,8 @@ impl DeskApp {
                     app.held = None;
                     cx.notify();
                 }),
-            );
+            )
+            .children(card);
         (stage.into_any_element(), zoom, slots)
     }
 
@@ -691,19 +805,7 @@ impl DeskApp {
                     if let Some(r) = rooms.borrow_mut().get_mut(slot) {
                         *r = b;
                     }
-                    let sf = window.scale_factor();
-                    let s = if view.fit {
-                        fit_scale(b, natural, sf)
-                    } else {
-                        view.scale
-                    };
-                    let pan = if view.fit { (0., 0.) } else { view.pan };
-                    let (w, h) = (natural.0 * s / sf, natural.1 * s / sf);
-                    let c = b.center();
-                    let to = Bounds::new(
-                        point(c.x + px(pan.0 - w / 2.), c.y + px(pan.1 - h / 2.)),
-                        gpui::size(px(w), px(h)),
-                    );
+                    let to = placed(b, natural, view, window.scale_factor());
                     if let Some(d) = drawn_at.borrow_mut().get_mut(slot) {
                         *d = Some(to);
                     }
@@ -779,28 +881,7 @@ impl DeskApp {
             .px(px(tokens::PAD))
             .pt(px(tokens::PAD))
             .child(sheet);
-        let tray = self.paper_tray(t, cx);
-        let lift = if tray.is_some() {
-            tokens::paper::TRAY_ROOM
-        } else {
-            0.
-        };
-        div()
-            .size_full()
-            .relative()
-            .child(room.pb(px(lift)))
-            .children(tray.map(|tray| {
-                div()
-                    .absolute()
-                    .bottom(px(tokens::PAD))
-                    .left_0()
-                    .right_0()
-                    .px(px(tokens::PAD * 2.))
-                    .flex()
-                    .justify_center()
-                    .child(tray)
-            }))
-            .into_any_element()
+        div().size_full().child(room).into_any_element()
     }
 
     /// The page the agent made: inside the window where the system has a
@@ -836,6 +917,7 @@ impl DeskApp {
     fn page_outside(&self, t: &Theme, why: String, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
+            .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Page, cx))
             .flex()
             .flex_col()
             .items_center()
@@ -1111,6 +1193,7 @@ impl DeskApp {
                     } else {
                         item.media.caption.clone()
                     }))
+                    .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.show_item(i, cx))),
             );
         }
@@ -1165,6 +1248,47 @@ impl DeskApp {
 }
 
 /// A tool's icon.
+/// Where a mark's card stands inside `room` (both in the window), placed
+/// as a popup is beside what was clicked (`popup::beside`): under `spot`,
+/// hung from its left edge in the room's left half and from its right edge
+/// in the right half, above it when there is no room below, and kept
+/// inside the room. Answered from the room's corner.
+fn beside_in(room: Bounds<Pixels>, spot: Bounds<Pixels>) -> Point<Pixels> {
+    let (w, h) = (px(tokens::NOTE_CARD), px(tokens::NOTE_CARD_H));
+    let edge = px(GAP);
+    let x = if spot.center().x > room.center().x {
+        spot.right() - w
+    } else {
+        spot.left()
+    };
+    let below = spot.bottom() + px(GAP_SMALL);
+    let y = if below + h > room.bottom() - edge {
+        spot.top() - px(GAP_SMALL) - h
+    } else {
+        below
+    };
+    let x = x.min(room.right() - w - edge).max(room.left() + edge);
+    let y = y.min(room.bottom() - h - edge).max(room.top() + edge);
+    point(x - room.left(), y - room.top())
+}
+
+/// Where a picture `natural` pixels big is drawn in `room` as `view`
+/// shows it: fitted, or at its scale and moved by its pan.
+fn placed(room: Bounds<Pixels>, natural: (f32, f32), view: View, sf: f32) -> Bounds<Pixels> {
+    let s = if view.fit {
+        fit_scale(room, natural, sf)
+    } else {
+        view.scale
+    };
+    let pan = if view.fit { (0., 0.) } else { view.pan };
+    let (w, h) = (natural.0 * s / sf, natural.1 * s / sf);
+    let c = room.center();
+    Bounds::new(
+        point(c.x + px(pan.0 - w / 2.), c.y + px(pan.1 - h / 2.)),
+        gpui::size(px(w), px(h)),
+    )
+}
+
 fn tool_icon(tool: Tool) -> Icon {
     match tool {
         Tool::Look => Icon::Look,

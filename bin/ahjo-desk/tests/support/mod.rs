@@ -76,6 +76,16 @@ fn serve(mut stream: std::net::TcpStream, state: &Mutex<State>) {
     }
     let mut body = vec![0; length];
     let _ = reader.read_exact(&mut body);
+    // Every picture, and its thumbnail, is the same plain one.
+    if method == "GET" && (path.starts_with("/media/") || path.starts_with("/thumb/")) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            SLATE.len()
+        );
+        let _ = stream.write_all(SLATE);
+        return;
+    }
     let (status, reply) = route(&method, &path, &body, state);
     let bytes = reply.to_string();
     let _ = write!(
@@ -121,6 +131,28 @@ fn route(method: &str, path: &str, body: &[u8], state: &Mutex<State>) -> (&'stat
         }
         _ => ("404 Not Found", json!({"error": "not found"})),
     }
+}
+
+/// The picture every media path serves: 160 by 100, one grey.
+const SLATE: &[u8] = include_bytes!("../fixtures/slate.png");
+
+/// An ask about one picture, with two options.
+pub fn picture_ask(id: &str) -> Value {
+    json!({
+        "id": id, "bead": "ahjo-test", "kind": "look", "title": format!("{id} to look at"),
+        "question": "Which way?", "status": "open", "round": 1, "revision": 1,
+        "media": [{"id": "m1", "path": "slate.png", "caption": ""}],
+        "options": [{"name": "Moss", "why": "Quiet"}, {"name": "Ember", "why": "Warm"}],
+        "recommend": "Moss", "comments": [], "marks": [], "answer": null,
+        "created_at": "2026-11-23T09:00:00+00:00", "updated_at": "2026-11-23T09:00:00+00:00",
+    })
+}
+
+/// A press of the right button at `at`.
+pub fn right_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
 }
 
 /// A document ask as the desk keeps one.
