@@ -421,28 +421,73 @@ async fn citadel_writes(root: &Path, asked: Asked) -> String {
                 format!("{rel} has an uncommitted change by another writer; try again shortly"),
             );
         }
-        if let Some(base) = body.get("base").and_then(Value::as_str) {
-            let newest = run(&["log", "-1", "--format=%H", "--", rel]).stdout;
-            if String::from_utf8_lossy(&newest).trim() != base {
-                return refuse(
-                    409,
-                    format!("{rel} changed since the base revision; read it again before writing"),
-                );
-            }
-        }
+        let newest = String::from_utf8(run(&["log", "-1", "--format=%H", "--", rel]).stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
         let file = root.join(rel);
         let before = std::fs::read_to_string(&file).ok();
+        // Citadel's guards, as context-citadel's lib/library.js holds them
+        // (ctx-1hm): text the page holds is no change; then one of new,
+        // base and replace, or base_required naming the newest commit.
+        let base = body.get("base").and_then(Value::as_str);
+        let flag = |name: &str| body.get(name).and_then(Value::as_bool) == Some(true);
+        let content = body["content"].as_str();
+        if !removing && before.is_some() && before.as_deref() == content {
+            return (StatusCode::OK, json!({ "path": rel, "committed": false }));
+        }
+        let required = |what: &str| {
+            (
+                StatusCode::PRECONDITION_REQUIRED,
+                json!({ "error": format!("{what} {rel} needs base: now {newest}"),
+                        "code": "base_required" }),
+            )
+        };
+        if removing && base.is_none() && !run(&["ls-files", "--", rel]).stdout.is_empty() {
+            return required("removing");
+        }
+        if !removing {
+            if [flag("new"), flag("replace"), base.is_some()]
+                .iter()
+                .filter(|given| **given)
+                .count()
+                > 1
+            {
+                return refuse(400, "pass one of new, base and replace".to_owned());
+            }
+            let absent = || refuse(404, format!("no page {rel}: write with new: true"));
+            if flag("new") {
+                if before.is_some() {
+                    return refuse(
+                        409,
+                        format!("{rel} exists, its newest commit {newest}: base or replace: true"),
+                    );
+                }
+            } else if base.is_some() {
+                if before.is_none() && base != Some(newest.as_str()) {
+                    return absent();
+                }
+            } else if before.is_none() {
+                return absent();
+            } else if !flag("replace") {
+                return required("writing");
+            }
+        }
+        if let Some(base) = base
+            && newest != base
+        {
+            return refuse(
+                409,
+                format!("{rel} changed since the base revision; its newest commit is now {newest}"),
+            );
+        }
         if removing {
             if run(&["ls-files", "--", rel]).stdout.is_empty() {
                 return refuse(404, format!("{rel} is not a page in the brain"));
             }
             run(&["rm", "-q", "--", rel]);
         } else {
-            let content = body["content"].as_str().unwrap();
-            if before.as_deref() == Some(content) {
-                return (StatusCode::OK, json!({ "path": rel, "committed": false }));
-            }
-            std::fs::write(&file, content).unwrap();
+            std::fs::write(&file, content.unwrap()).unwrap();
             run(&["add", "--", rel]);
         }
         let identity = [
@@ -872,7 +917,7 @@ async fn an_edit_is_one_commit_through_citadel() {
     assert_eq!(
         asked.lock().unwrap()[0],
         json!({ "route": "write", "path": "knowledge/upscaling.md", "content": text,
-                "message": "Say the overlap", "root": named(&corpus.0) })
+                "message": "Say the overlap", "replace": true, "root": named(&corpus.0) })
     );
     let log = git(
         &corpus.0,
@@ -972,7 +1017,7 @@ async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit()
         (&json!(tiles), &json!(true))
     );
     assert_eq!(created["commit"]["hash"], newest(tiles));
-    assert_eq!(asked.lock().unwrap().last().unwrap()["base"], "");
+    assert_eq!(asked.lock().unwrap().last().unwrap()["new"], true);
     // Its retry finds it written and changes nothing.
     let (status, again) = request(addr, "brain_write", create).await;
     assert_eq!(status, 200, "{again}");
@@ -1033,7 +1078,7 @@ async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit()
         "{replaced}"
     );
     assert_eq!(replaced["commit"]["hash"], newest(tiles));
-    assert!(asked.lock().unwrap().last().unwrap().get("base").is_none());
+    assert_eq!(asked.lock().unwrap().last().unwrap()["replace"], true);
 
     // A page that is not there is changed by nothing but new.
     for guard in [

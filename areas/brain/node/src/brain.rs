@@ -26,8 +26,6 @@ pub use ahjo_brain_contract::{
 
 pub use refusal::Refusal;
 
-use ahjo_brain_contract::BASE_REQUIRED;
-
 /// What a write may change.
 #[derive(Debug, PartialEq)]
 pub enum Guard {
@@ -116,11 +114,12 @@ impl Brain {
     }
 
     /// Has Citadel write the page at `path` and commit it, with `summary` as
-    /// its message (`Edit <path>` when empty), as `guard` allows: a new page
-    /// only where there is none, a change only from the page's newest commit
-    /// (`Guard::Base`) or over whatever it holds (`Guard::Replace`). Text the
-    /// page already holds is no change, whatever the guard, so a retry of a
-    /// write that landed answers that nothing changed.
+    /// its message (`Edit <path>` when empty), as `guard` allows. Citadel
+    /// holds the guards (ctx-1hm): a new page only where there is none, a
+    /// change only from the page's newest commit (`Guard::Base`) or over
+    /// whatever it holds (`Guard::Replace`), otherwise base_required naming
+    /// that commit; text the page already holds is no change, whatever the
+    /// guard, so a retry of a write that landed answers that nothing changed.
     pub async fn save(
         &self,
         path: &str,
@@ -138,56 +137,15 @@ impl Brain {
             "" => format!("Edit {path}"),
             given => given.to_owned(),
         };
+        let owned = path.to_owned();
+        // A page in the corpus, whether or not it is there yet.
+        blocking(corpus.clone(), move |c| c.exists(&owned)).await?;
         let one = self.saving.clone().lock_owned().await;
         let (path, text) = (path.to_owned(), text.to_owned());
         finished(async move {
             let _one = one;
             let root = corpus.root().to_owned();
-            let owned = path.clone();
-            let exists = blocking(corpus.clone(), move |c| c.exists(&owned)).await?;
-            let same =
-                exists && std::fs::read_to_string(root.join(&path)).is_ok_and(|held| held == text);
-            let base = match (same, exists, guard) {
-                // Citadel answers committed false, or that someone else's
-                // change is there; a base would refuse a retry of a write
-                // that landed.
-                (true, _, _) => None,
-                (false, true, Guard::New) => {
-                    let newest = newest(&root, &path).await?;
-                    return Err(Refusal::new(
-                        StatusCode::CONFLICT,
-                        format!(
-                            "{path} exists, its newest commit {newest}: to change it, \
-                             brain_read it and write with that base, or with replace: true"
-                        ),
-                    ));
-                }
-                (false, false, Guard::New) => Some(newest(&root, &path).await?),
-                (false, false, _) => {
-                    return Err(Refusal::new(
-                        StatusCode::NOT_FOUND,
-                        format!("No page {path}: to create it, write with new: true"),
-                    ));
-                }
-                (false, true, Guard::Base(base)) => Some(base),
-                (false, true, Guard::Replace) => None,
-                (false, true, Guard::None) => {
-                    let newest = newest(&root, &path).await?;
-                    return Err(Refusal::coded(
-                        StatusCode::PRECONDITION_REQUIRED,
-                        BASE_REQUIRED,
-                        format!(
-                            "{path} exists, its newest commit {newest}: write with base \
-                             {newest} if your text comes from that version, or with \
-                             replace: true to overwrite it"
-                        ),
-                    ));
-                }
-            };
-            let changed = citadel
-                .write(&root, &path, &text, &message, base.as_deref())
-                .await;
-            let changed = moved_since(changed, &root, &path, base.as_deref()).await?;
+            let changed = citadel.write(&root, &path, &text, &message, &guard).await?;
             let commit = latest(&root, &path).await?.unwrap_or_default();
             Ok(Saved {
                 path: changed.path,
@@ -200,8 +158,9 @@ impl Brain {
 
     /// Has Citadel remove the page at `path` and commit the removal alone,
     /// with `summary` as its message, from `base`, the page's newest commit
-    /// as the caller read it. Citadel refuses it while another page links
-    /// to it (its brain check), and the refusal says which.
+    /// as the caller read it; without one Citadel answers base_required,
+    /// naming it. Citadel refuses it while another page links to it (its
+    /// brain check), and the refusal says which.
     pub async fn delete(
         &self,
         path: &str,
@@ -225,19 +184,9 @@ impl Brain {
         );
         finished(async move {
             let _one = one;
-            let Some(base) = base else {
-                let newest = newest(&root, &path).await?;
-                return Err(Refusal::coded(
-                    StatusCode::PRECONDITION_REQUIRED,
-                    BASE_REQUIRED,
-                    format!(
-                        "Removing {path} needs base, its newest commit as you read it: \
-                         now {newest}"
-                    ),
-                ));
-            };
-            let changed = citadel.delete(&root, &path, &message, Some(&base)).await;
-            let changed = moved_since(changed, &root, &path, Some(&base)).await?;
+            let changed = citadel
+                .delete(&root, &path, &message, base.as_deref())
+                .await?;
             let commit = latest(&root, &path).await?.ok_or_else(|| {
                 let why = format!("git has no commit removing {path}");
                 Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why)
@@ -341,39 +290,6 @@ async fn finished<T: Send + 'static>(
     tokio::spawn(write)
         .await
         .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-}
-
-/// The newest commit naming `path`, as Citadel reads a base.
-async fn newest(root: &Path, path: &str) -> Result<String, Refusal> {
-    history::newest(root, path)
-        .await
-        .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error))
-}
-
-/// Citadel's answer, a refusal for a base that is no longer the page's
-/// newest commit naming the one that is.
-async fn moved_since(
-    changed: Result<citadel::Changed, Refusal>,
-    root: &Path,
-    path: &str,
-    base: Option<&str>,
-) -> Result<citadel::Changed, Refusal> {
-    match changed {
-        Err(mut refusal)
-            if base.is_some()
-                && refusal.status == StatusCode::CONFLICT
-                && refusal.message.contains("changed since the base") =>
-        {
-            if let Ok(now) = history::newest(root, path).await {
-                refusal.message = format!(
-                    "{}. Its newest commit is now {now}: brain_read it, and write from that base",
-                    refusal.message.trim_end_matches('.')
-                );
-            }
-            Err(refusal)
-        }
-        other => other,
-    }
 }
 
 /// The newest commit to the page at `path`, as git now reads it.
