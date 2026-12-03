@@ -944,6 +944,11 @@ signals only the node, and a tmux server the node started keeps running.
   set for the Grok and Claude connectors behind Cloudflare Access. The node
   must list that hostname in `[node] names`.
 
+A remote tool set runs every command as the user, as VISION's "No permissions
+inside Swarm" says. Its guards are at the edges: the tunnel or Access decides
+who reaches the node, and the client asks the user before any tool not marked
+read-only. The node adds no scopes or checks (AH44, ahjo-5va).
+
 The `change-ahjo` skill has the steps.
 
 `bin/ahjo/tests/install.rs` runs install, upgrade and uninstall against a
