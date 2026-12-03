@@ -425,7 +425,8 @@ one entity that implements `app-kit`'s `Page`. The `Page` declares:
 
 - an id and a title;
 - whether it has a tab. A page without a tab is never shown itself. It works
-  only through its chords and what it lends to the side column.
+  only through its chords, what it lends to the side column and what it
+  reveals beside, in the panel.
 - the node area it needs. Its tab hides while that area is off on every node.
 - its frame kinds;
 - the channels it turns on while shown;

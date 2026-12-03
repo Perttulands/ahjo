@@ -41,7 +41,8 @@ pub struct AppView {
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewOpen {
-    /// sessions, files, harness, agents, issue, relays, scheduled, host or settings.
+    /// sessions, files, harness, agents, issue, relays, scheduled, host or settings;
+    /// plugins, with plugin, shows a plugin beside the page shown.
     pub page: String,
     /// A file path to reveal.
     pub path: Option<String>,

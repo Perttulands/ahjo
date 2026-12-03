@@ -660,6 +660,25 @@ fn the_session_in_focus_follows_the_keyboard(cx: &mut TestAppContext) {
     until(cx, "alpha in focus again", |cx| {
         focused(cx).as_deref() == Some("alpha")
     });
+    // The second window shows beta; the keyboard moves between the two.
+    let page = PAGE.with(|p| p.borrow().clone()).expect("the page");
+    let beta = Key {
+        node: running.node.clone(),
+        user: String::new(),
+        name: "beta".into(),
+    };
+    cx.update(|window, cx| page.update(cx, |p, cx| p.attach(beta, 1, window, cx)));
+    until(cx, "beta, attached in the second window, in focus", |cx| {
+        focused(cx).as_deref() == Some("beta")
+    });
+    cx.simulate_keystrokes("alt-w");
+    until(cx, "alpha in focus by the keyboard", |cx| {
+        focused(cx).as_deref() == Some("alpha")
+    });
+    cx.simulate_keystrokes("alt-w");
+    until(cx, "beta in focus by the keyboard", |cx| {
+        focused(cx).as_deref() == Some("beta")
+    });
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }
 

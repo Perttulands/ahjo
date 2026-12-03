@@ -9,7 +9,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: try-windows [<commit>] [--page <page>]... [--step <step>]... [--app swarm|desk|brain]... [--out <dir>]
+usage: try-windows [<commit>] [--page <page>]... [--step <step>]... [--app swarm|desk|brain]... [--config <toml>]... [--out <dir>]
 
   <commit>  any commit /srv/ahjo knows (default origin/main, fetched first)
   --page    a Swarm page to capture, as `ahjo view open` takes it: the page
@@ -62,6 +62,8 @@ usage: try-windows [<commit>] [--page <page>]... [--step <step>]... [--app swarm
             part.stl and missing/scene.gltf (its .bin not there); the
             session 'models' prints their paths.
   --app     which apps to start (default all three)
+  --config  a table added to the scratch node's config.toml, such as
+            --config $'[plugins.totem]\npage = "http://127.0.0.1:8417/attach"'
   --out     where the screenshots go (default
             ~/.cache/ahjo-dev/try-shots/<commit>-<time>)
 
@@ -70,11 +72,12 @@ logs, the node's log and what eval steps read.
 EOF
 }
 
-commit=origin/main pages=() walk=() apps=() out=""
+commit=origin/main pages=() walk=() apps=() extra=() out=""
 while [ $# -gt 0 ]; do
   case $1 in
     --page) pages+=("$2"); shift 2 ;;
     --step) walk+=("$2"); shift 2 ;;
+    --config) extra+=("$2"); shift 2 ;;
     --app) apps+=("$2"); shift 2 ;;
     --out) out=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -303,6 +306,7 @@ roots = ["$S/files"]
 [brain]
 corpus = "$S/brain"
 EOF
+for lines in "${extra[@]}"; do printf '%s\n' "$lines" >> "$S/xdg/ahjo/config.toml"; done
 HOME=$S "$TMUX_BIN" -S "$S/tmux.sock" new-session -d -s build -c "$S/files" \
   "for i in \$(seq 1 40); do echo \"   Compiling ahjo-crate-\$i v0.0.1\"; done; exec bash --norc"
 HOME=$S "$TMUX_BIN" -S "$S/tmux.sock" new-session -d -s agent -c "$S/files" \

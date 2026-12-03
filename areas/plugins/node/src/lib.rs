@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 use ahjo_core::{Error, commands::ViewOpen};
 use ahjo_node_kit::{Area, Built, Command, Commands, Effect, Listing, Setup};
-use ahjo_plugins_contract::{AREA, Plugin, PluginList, PluginOpen, PluginOpened, PluginsListed};
+use ahjo_plugins_contract::{
+    AREA, Plugin, PluginList, PluginOpen, PluginOpened, PluginsListed, find, host,
+};
 use serde::Deserialize;
 
 pub const LISTING: Listing = Listing {
@@ -60,12 +62,8 @@ fn checked(name: String, page: String) -> Result<Plugin, Error> {
             "a plugin's name is letters, digits, - and _".to_string()
         ));
     }
-    let host = page
-        .strip_prefix("http://")
-        .or_else(|| page.strip_prefix("https://"))
-        .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
-    match host {
-        Some(host) if !host.is_empty() => Ok(Plugin { name, page }),
+    match host(&page) {
+        Some((_, host)) if !host.is_empty() => Ok(Plugin { name, page }),
         _ => Err(bad(format!(
             "page is the http or https address of the page the plugin serves, not {page:?}"
         ))),
@@ -114,74 +112,9 @@ async fn open(commands: &Commands, plugin: Plugin) -> Result<PluginOpened, Error
     })
 }
 
-/// The plugin a name means: its own name in any case, or else the one
-/// plugin whose name starts with it, or else the one that holds it.
-pub fn find<'a>(plugins: &'a [Plugin], name: &str) -> Result<&'a Plugin, Error> {
-    let wanted = name.trim().to_lowercase();
-    let named = |test: &dyn Fn(&str) -> bool| -> Vec<&'a Plugin> {
-        plugins
-            .iter()
-            .filter(|p| test(&p.name.to_lowercase()))
-            .collect()
-    };
-    if plugins.is_empty() {
-        return Err(Error::new(
-            "no_plugins",
-            "The node's config names no plugin: add [plugins.<name>] with page = \"<address>\" \
-             to its config.toml (ahjo config show says where) and restart it.",
-        ));
-    }
-    if !wanted.is_empty() {
-        for matching in [
-            named(&|n| n == wanted),
-            named(&|n| n.starts_with(&wanted)),
-            named(&|n| n.contains(&wanted)),
-        ] {
-            match matching.as_slice() {
-                [one] => return Ok(one),
-                [] => continue,
-                several => {
-                    let names: Vec<&str> = several.iter().map(|p| p.name.as_str()).collect();
-                    return Err(Error::new(
-                        "ambiguous",
-                        format!(
-                            "{name} could be {}; give more of the name",
-                            names.join(" or ")
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    let names: Vec<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
-    Err(Error::new(
-        "unknown_plugin",
-        format!("No plugin {name:?}; the plugins are {}.", names.join(", ")),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn plugin(name: &str) -> Plugin {
-        Plugin {
-            name: name.into(),
-            page: "http://127.0.0.1:1/".into(),
-        }
-    }
-
-    #[test]
-    fn a_natural_name_finds_its_plugin() {
-        let plugins = [plugin("totem"), plugin("gallery"), plugin("korpi-tools")];
-        assert_eq!(find(&plugins, "Totem").unwrap().name, "totem");
-        assert_eq!(find(&plugins, "gal").unwrap().name, "gallery");
-        assert_eq!(find(&plugins, "tools").unwrap().name, "korpi-tools");
-        assert_eq!(find(&plugins, "desk").unwrap_err().code, "unknown_plugin");
-        let two = [plugin("korpi-map"), plugin("korpi-tools")];
-        assert_eq!(find(&two, "korpi").unwrap_err().code, "ambiguous");
-        assert_eq!(find(&[], "totem").unwrap_err().code, "no_plugins");
-    }
 
     #[test]
     fn a_page_is_an_http_address() {

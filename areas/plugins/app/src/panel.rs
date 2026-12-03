@@ -157,11 +157,23 @@ impl Panel {
             }
             None => return,
         };
-        let wanted = name.or_else(|| self.shown.as_ref().map(|(n, _)| n.clone()));
-        let plugin = wanted
-            .and_then(|w| plugins.iter().find(|p| p.name == w))
-            .or_else(|| plugins.first())
-            .cloned();
+        // A name asked for is found as plugin open finds it, and one not
+        // there is said; else the one shown last, or the first by name.
+        let plugin = match name {
+            Some(name) => match ahjo_plugins_contract::find(plugins, &name) {
+                Ok(found) => Some(found.clone()),
+                Err(e) => {
+                    self.host.report(Status::failure(e.message), cx);
+                    return;
+                }
+            },
+            None => self
+                .shown
+                .as_ref()
+                .and_then(|(shown, _)| plugins.iter().find(|p| &p.name == shown))
+                .or_else(|| plugins.first())
+                .cloned(),
+        };
         let Some(plugin) = plugin else {
             self.host.report(
                 Status::failure(
@@ -297,11 +309,9 @@ impl Panel {
 
 /// Whether something takes a connection at `page`'s host and port.
 fn answers(page: &str) -> bool {
-    let (secure, rest) = match page.strip_prefix("https://") {
-        Some(rest) => (true, rest),
-        None => (false, page.strip_prefix("http://").unwrap_or(page)),
+    let Some((secure, host)) = ahjo_plugins_contract::host(page) else {
+        return false;
     };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
     let with_port = if host
         .rsplit_once(':')

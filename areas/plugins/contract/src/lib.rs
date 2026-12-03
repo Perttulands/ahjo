@@ -45,8 +45,91 @@ pub struct PluginOpened {
     pub page: Option<String>,
 }
 
+/// The plugin a name means: its own name in any case, or else the one
+/// plugin whose name starts with it, or else the one that holds it.
+pub fn find<'a>(plugins: &'a [Plugin], name: &str) -> Result<&'a Plugin, ahjo_core::Error> {
+    let wanted = name.trim().to_lowercase();
+    let named = |test: &dyn Fn(&str) -> bool| -> Vec<&'a Plugin> {
+        plugins
+            .iter()
+            .filter(|p| test(&p.name.to_lowercase()))
+            .collect()
+    };
+    if plugins.is_empty() {
+        return Err(ahjo_core::Error::new(
+            "no_plugins",
+            "The node's config names no plugin: add [plugins.<name>] with page = \"<address>\" \
+             to its config.toml (ahjo config show says where) and restart it.",
+        ));
+    }
+    if !wanted.is_empty() {
+        for matching in [
+            named(&|n| n == wanted),
+            named(&|n| n.starts_with(&wanted)),
+            named(&|n| n.contains(&wanted)),
+        ] {
+            match matching.as_slice() {
+                [one] => return Ok(one),
+                [] => continue,
+                several => {
+                    let names: Vec<&str> = several.iter().map(|p| p.name.as_str()).collect();
+                    return Err(ahjo_core::Error::new(
+                        "ambiguous",
+                        format!(
+                            "{name} could be {}; give more of the name",
+                            names.join(" or ")
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    let names: Vec<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
+    Err(ahjo_core::Error::new(
+        "unknown_plugin",
+        format!("No plugin {name:?}; the plugins are {}.", names.join(", ")),
+    ))
+}
+
+/// The host of a page's http or https address, with whether it is https;
+/// `None` for any other address.
+pub fn host(page: &str) -> Option<(bool, &str)> {
+    let (secure, rest) = match page.strip_prefix("https://") {
+        Some(rest) => (true, rest),
+        None => (false, page.strip_prefix("http://")?),
+    };
+    Some((
+        secure,
+        rest.split(['/', '?', '#']).next().unwrap_or_default(),
+    ))
+}
+
 ahjo_core::typed_commands! {
     names NAMES;
     PluginList => "plugin_list", PluginsListed;
     PluginOpen => "plugin_open", PluginOpened;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plugin(name: &str) -> Plugin {
+        Plugin {
+            name: name.into(),
+            page: "http://127.0.0.1:1/".into(),
+        }
+    }
+
+    #[test]
+    fn a_natural_name_finds_its_plugin() {
+        let plugins = [plugin("totem"), plugin("gallery"), plugin("korpi-tools")];
+        assert_eq!(find(&plugins, "Totem").unwrap().name, "totem");
+        assert_eq!(find(&plugins, "gal").unwrap().name, "gallery");
+        assert_eq!(find(&plugins, "tools").unwrap().name, "korpi-tools");
+        assert_eq!(find(&plugins, "desk").unwrap_err().code, "unknown_plugin");
+        let two = [plugin("korpi-map"), plugin("korpi-tools")];
+        assert_eq!(find(&two, "korpi").unwrap_err().code, "ambiguous");
+        assert_eq!(find(&[], "totem").unwrap_err().code, "no_plugins");
+    }
 }

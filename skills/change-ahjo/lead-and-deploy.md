@@ -50,7 +50,8 @@ node on a free port from 7350 with its own tmux server (sessions `shell`,
 Brain on the user's desktop with settings, logs and caches in a scratch
 `%APPDATA%` and `%LOCALAPPDATA%` (their theme and size are copied, nothing of
 theirs is written). Each `--page` is what `ahjo view open` takes, a `--path`
-relative to the scratch files; `--app` limits the apps. The screenshots,
+relative to the scratch files; `--app` limits the apps, and `--config` adds a table to the scratch
+node's `config.toml`, such as a `[plugins.<name>]` to try a plugin. The screenshots,
 `swarm-<page>.png`, `desk.png` and `brain.png`, go to the folder it prints,
 with the build and node logs. It stops only what it started, by process
 id, on any exit. A try takes about a minute when the try builds are warm;

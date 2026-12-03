@@ -14,7 +14,7 @@ in ahjo-k5m4 on 2026-12-03.
 
   ```toml
   [plugins.totem]
-  page = "http://127.0.0.1:8417/"
+  page = "http://127.0.0.1:8417/attach"
   ```
 
   The address is as the app's computer reaches it: on Windows, Windows'
@@ -25,14 +25,15 @@ in ahjo-k5m4 on 2026-12-03.
   the Desk or a game's tools as well as Totem.
 - **It adds one thing: its page, in the panel.** The plugin's page stands in
   the window's one panel (ADR 0001), beside whatever page shows, not as a
-  page or tab of its own. One plugin shows at a time; with more than one,
-  the panel's head switches between them. On Windows the page runs in the
+  page or tab of its own. One plugin shows at a time: the one asked for, else the
+  one shown last, else the first by name; with more than one, the panel's
+  head switches between them. On Windows the page runs in the
   kit's web view, loaded from the plugin's own address. On Linux it opens in
   the system's browser, once each time the user opens it, as a web page in
   Files does there (ADR 0006).
 - **Swarm tells the page one fact: the session in focus.** When the page
   loads and whenever the focused terminal window shows another session, the
-  page hears the session's node and name. Nothing else passes either way.
+  page hears the session's node, tmux id and name. Nothing else passes either way.
 - **Every capability has a command.** `ahjo plugin list` says what the
   config names; `ahjo plugin open <name>` shows one in the open app's panel.
   Alt+U opens or puts away the panel's plugin from any page.
@@ -53,7 +54,8 @@ On Windows the page is told the fact in the page itself, by a script the
 app runs there:
 
 - `window.ahjo.session` is `{ node, id, name }`, or `null` while no
-  terminal window shows a session. `name` is what the `ahjo session`
+  terminal window shows a session; it is unset until the first
+  `ahjo-session` event, which comes once the page has loaded. `name` is what the `ahjo session`
   commands take (`user/name` on another user's tmux server) and lasts
   across a tmux restart; `id` is tmux's (`$3`), which does not, or `null`
   before the node has listed the session;
