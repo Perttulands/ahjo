@@ -72,6 +72,12 @@ impl Bd {
         serde_json::from_str(&json).context("bd's answer is not a list of links")
     }
 
+    /// A Bead's comments in the order bd keeps them, oldest first.
+    pub async fn comments(&self, folder: &str, id: &str) -> Result<Vec<Comment>> {
+        let json = self.run(folder, &["comments", id]).await?;
+        serde_json::from_str(&json).context("bd's answer is not a list of comments")
+    }
+
     /// The prefix the store gives its Beads' ids.
     pub async fn prefix(&self, folder: &str) -> Result<String> {
         let json = self.run(folder, &["config", "get", "issue_prefix"]).await?;
@@ -144,6 +150,15 @@ pub struct Link {
     pub depends_on_id: String,
     #[serde(rename = "type")]
     pub kind: String,
+}
+
+/// One comment as `bd comments` gives it.
+#[derive(Debug, serde::Deserialize)]
+pub struct Comment {
+    #[serde(default)]
+    pub author: String,
+    pub created_at: String,
+    pub text: String,
 }
 
 pub use ahjo_issue_contract::issue_ref::store::marker;

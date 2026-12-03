@@ -4,7 +4,7 @@
 //! carries a code of the contract's with the safe next step.
 
 use ahjo_core::Error;
-use ahjo_issue_contract::commands::{EditIssue, IssueLinkKind};
+use ahjo_issue_contract::commands::{EditIssue, IssueComment, IssueLinkKind, SHOWN_COMMENTS};
 use ahjo_issue_contract::issue_ref::IssueRef;
 use ahjo_issue_contract::{
     BAD_REQUEST, CLAIMED, CYCLE, INVALID_REFERENCE, INVALID_VALUE, LINK_CONFLICT, NO_STORE,
@@ -14,6 +14,9 @@ use ahjo_issue_contract::{
 use super::item::Item;
 use super::poller::Issues;
 use super::{MissingItem, NoStore};
+
+/// What a GitHub issue takes instead of a Bead-only change.
+const GITHUB_EDITS: &str = "issue_edit changes its assignee, labels and state";
 
 /// A Bead placed in one of this node's stores.
 struct Bead {
@@ -255,7 +258,7 @@ impl Issues {
 
     /// Claims a Bead for `assignee`, or for the node's user as bd names them.
     pub async fn claim(&self, written: &str, assignee: Option<&str>) -> Result<Item, Error> {
-        let bead = self.bead(written, "claimed").await?;
+        let bead = self.bead(written, "claimed", GITHUB_EDITS).await?;
         let mut args = vec!["update".to_owned(), bead.id.clone(), "--claim".to_owned()];
         match assignee {
             Some("") => {
@@ -278,7 +281,7 @@ impl Issues {
 
     /// Unassigns a Bead, and opens it again if it was in progress.
     pub async fn release(&self, written: &str) -> Result<Item, Error> {
-        let bead = self.bead(written, "released").await?;
+        let bead = self.bead(written, "released", GITHUB_EDITS).await?;
         let current = self.read(&bead.reference).await?;
         let mut args = vec![
             "update".to_owned(),
@@ -297,9 +300,74 @@ impl Issues {
         self.read(&bead.reference).await
     }
 
+    /// Adds a comment to a Bead, by `author` or by the node's user as bd
+    /// names them.
+    pub async fn comment(
+        &self,
+        written: &str,
+        text: &str,
+        author: Option<&str>,
+    ) -> Result<Item, Error> {
+        if text.trim().is_empty() {
+            return Err(Error::new(
+                BAD_REQUEST,
+                "text is empty; give the comment's words",
+            ));
+        }
+        let bead = self
+            .bead(
+                written,
+                "commented on",
+                "comment on it on its page, or with gh issue comment",
+            )
+            .await?;
+        let mut args = vec!["comments".to_owned(), "add".to_owned(), bead.id.clone()];
+        match author {
+            Some("") => {
+                return Err(Error::new(
+                    BAD_REQUEST,
+                    "author is who writes it; leave it out to write as the node's user",
+                ));
+            }
+            Some(name) => args.push(format!("--author={name}")),
+            None => {}
+        }
+        // The text after "--", so one that starts with a dash is not a flag.
+        args.extend(["--".to_owned(), text.to_owned()]);
+        self.0
+            .bd
+            .write(&bead.folder, &args)
+            .await
+            .map_err(refused)?;
+        // A comment changes nothing the list shows, so the snapshot stands.
+        self.read(&bead.reference).await
+    }
+
+    /// A Bead's latest comments, at most [`SHOWN_COMMENTS`] with the newest
+    /// last, and how many earlier ones there are; none for a GitHub issue.
+    pub async fn comments(&self, item: &Item) -> Result<(Vec<IssueComment>, usize), Error> {
+        let Ok(IssueRef::Bead { folder, id, .. }) =
+            ahjo_issue_contract::issue_ref::parse_resolved(&item.reference)
+        else {
+            return Ok((Vec::new(), 0));
+        };
+        let all = self.0.bd.comments(&folder, &id).await.map_err(refused)?;
+        let earlier = all.len().saturating_sub(SHOWN_COMMENTS);
+        let shown = all
+            .into_iter()
+            .skip(earlier)
+            .map(|c| IssueComment {
+                author: c.author,
+                created: c.created_at,
+                text: c.text,
+            })
+            .collect();
+        Ok((shown, earlier))
+    }
+
     /// Links `written` to `to` as `kind` says, read "ref <kind> to".
     pub async fn link(&self, written: &str, to: &str, kind: IssueLinkKind) -> Result<Item, Error> {
-        let bead = self.bead(written, "linked").await?;
+        let bead = self.bead(written, "linked", GITHUB_EDITS).await?;
         let to = self
             .same_store(&bead.folder, &bead.id, to, "a link")
             .await?;
@@ -334,7 +402,7 @@ impl Issues {
         to: &str,
         kind: IssueLinkKind,
     ) -> Result<Item, Error> {
-        let bead = self.bead(written, "unlinked").await?;
+        let bead = self.bead(written, "unlinked", GITHUB_EDITS).await?;
         let to = self
             .same_store(&bead.folder, &bead.id, to, "a link")
             .await?;
@@ -396,16 +464,14 @@ impl Issues {
     }
 
     /// The Bead `written` names, which must exist; a GitHub issue is refused
-    /// as not_supported, saying it cannot be `done` here.
-    async fn bead(&self, written: &str, done: &str) -> Result<Bead, Error> {
+    /// as not_supported, saying it cannot be `done` here and what to do
+    /// `next`.
+    async fn bead(&self, written: &str, done: &str, next: &str) -> Result<Bead, Error> {
         let reference = self.place(written).await?;
         let IssueRef::Bead { folder, id, .. } = &reference else {
             return Err(Error::new(
                 NOT_SUPPORTED,
-                format!(
-                    "{reference} is a GitHub issue, which Ahjo has not {done}; \
-                     issue_edit changes its assignee, labels and state"
-                ),
+                format!("{reference} is a GitHub issue, which Ahjo has not {done}; {next}"),
             ));
         };
         self.read(&reference).await?;

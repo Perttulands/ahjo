@@ -268,6 +268,8 @@ pub const WORDS: Vocabulary = &[
     ("relate", "link"),
     ("supersede", "link"),
     ("duplicate", "link"),
+    ("note", "comment"),
+    ("remark", "comment"),
     ("take", "claim"),
     ("pick up", "claim"),
     ("grab", "claim"),

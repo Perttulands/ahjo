@@ -92,6 +92,26 @@ pub struct IssueShown {
     pub item: Item,
     pub line: String,
     pub family: Vec<Item>,
+    /// A Bead's latest comments, oldest first and the newest last, at most
+    /// 20 of them. A GitHub issue's are on its page (item.url).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<IssueComment>,
+    /// How many earlier comments there are beyond those shown.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub earlier_comments: usize,
+}
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+/// The most comments issue_show answers with, the latest ones.
+pub const SHOWN_COMMENTS: usize = 20;
+/// One comment on a Bead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssueComment {
+    pub author: String,
+    /// When it was written, as the store gives it (RFC 3339).
+    pub created: String,
+    pub text: String,
 }
 /// File an issue in a configured project.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -191,6 +211,22 @@ pub struct ReleaseIssue {
     #[serde(rename = "ref")]
     pub reference: String,
 }
+/// Add a comment to a Bead, such as a progress note, leaving its
+/// description as it is; a repeated call adds it again. Answers the item,
+/// its family and its latest comments as issue_show does.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommentIssue {
+    /// The Bead: its id as issue_list shows it.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The comment, Markdown, any length.
+    pub text: String,
+    /// Who writes it, such as your session's name; the node's user as bd
+    /// names them when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+}
 /// Link two Beads in one store, read as "ref <type> to": supersedes and
 /// duplicates also close the replaced item. Answers ref and its family as
 /// issue_show does, the link in it.
@@ -275,6 +311,7 @@ ahjo_core::typed_commands! {
     EditIssue => "issue_edit", IssueShown, timeout Duration::from_secs(185);
     ClaimIssue => "issue_claim", IssueShown, timeout Duration::from_secs(95);
     ReleaseIssue => "issue_release", IssueShown, timeout Duration::from_secs(95);
+    CommentIssue => "issue_comment", IssueShown, timeout Duration::from_secs(95);
     LinkIssue => "issue_link", IssueShown, timeout Duration::from_secs(95);
     UnlinkIssue => "issue_unlink", IssueShown, timeout Duration::from_secs(95);
     ReadSnapshot => "issue_read_snapshot", SnapshotTextRead, timeout Duration::from_secs(30);

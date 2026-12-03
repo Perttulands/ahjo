@@ -555,6 +555,8 @@ const VERBS: &[&str] = &[
     "change",
     // An issue's holder: issue_claim takes it, issue_release gives it back.
     "claim",
+    // Adds a comment to a Bead (issue_comment).
+    "comment",
     "copy",
     "diff",
     "export",

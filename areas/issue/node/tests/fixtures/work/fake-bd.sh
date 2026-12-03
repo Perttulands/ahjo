@@ -3,7 +3,8 @@
 # project's .beads folder, as real bd answers, so tests read the store
 # itself. Each Bead is a folder of one file per field; .beads/links holds
 # one link a line as `from to type`; .beads/calls records every call's
-# arguments, one a line. It refuses as bd does: a missing Bead, an unknown
+# arguments, one a line; a Bead's comments are numbered folders under
+# its comments folder, each holding author and text. It refuses as bd does: a missing Bead, an unknown
 # status, a cycle, a pair already linked another way, a claim on a Bead
 # someone else holds or a closed one.
 set -eu
@@ -228,6 +229,35 @@ case "$1" in
         ;;
       *) printf 'unexpected bd command: %s\n' "$*" >&2; exit 1 ;;
     esac
+    ;;
+  comments)
+    if [ "$2" = add ]; then
+      id=$3
+      need "$id"
+      shift 3
+      author=node-user
+      case "$1" in --author=*) author=${1#--author=}; shift ;; esac
+      [ "$1" = -- ] || { printf 'unexpected comments argument: %s\n' "$1" >&2; exit 1; }
+      [ -n "$2" ] || { printf '{"error":"comment text cannot be empty"}\n'; exit 1; }
+      count=$(ls ".beads/$id/comments" 2>/dev/null | wc -l)
+      comment=".beads/$id/comments/$((count + 1))"
+      mkdir -p "$comment"
+      printf '%s' "$author" > "$comment/author"
+      printf '%s' "$2" > "$comment/text"
+      printf '{"issue_id":"%s","author":"%s","text":"%s","created_at":"2026-11-02T00:00:00Z"}\n' "$id" "$author" "$2"
+    else
+      need "$2"
+      printf '['
+      sep=''
+      n=1
+      while [ -d ".beads/$2/comments/$n" ]; do
+        printf '%s{"issue_id":"%s","author":"%s","text":"%s","created_at":"2026-11-02T00:%02d:00Z"}' \
+          "$sep" "$2" "$(cat ".beads/$2/comments/$n/author")" "$(cat ".beads/$2/comments/$n/text")" "$n"
+        sep=,
+        n=$((n + 1))
+      done
+      printf ']\n'
+    fi
     ;;
   *) printf 'unexpected bd command: %s\n' "$*" >&2; exit 1 ;;
 esac

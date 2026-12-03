@@ -2,9 +2,9 @@
   "sets": {
     "chatgpt": {
       "tools": 20,
-      "list_bytes": 51314,
+      "list_bytes": 51892,
       "instructions_bytes": 1114,
-      "tokens_estimate": 13107
+      "tokens_estimate": 13251
     },
     "assistant": {
       "tools": 26,
@@ -15,10 +15,10 @@
   },
   "discovery": {
     "tuned": {
-      "queries": 51,
+      "queries": 52,
       "recall_at_1": 0.96,
       "recall_at_3": 1.0,
-      "precision_at_3": 0.73,
+      "precision_at_3": 0.72,
       "mean_answer_bytes": 827
     },
     "held_out": {
@@ -26,7 +26,7 @@
       "recall_at_1": 0.86,
       "recall_at_3": 1.0,
       "precision_at_3": 0.62,
-      "mean_answer_bytes": 914
+      "mean_answer_bytes": 926
     }
   }
 }

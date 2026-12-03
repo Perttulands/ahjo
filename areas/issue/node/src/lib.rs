@@ -202,7 +202,7 @@ impl Area for WorkArea {
             async move {
                 let reference = work.place(&args.reference).await?;
                 let item = work.read(&reference).await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
@@ -210,7 +210,7 @@ impl Area for WorkArea {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let item = work.edit(&args).await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
@@ -220,7 +220,7 @@ impl Area for WorkArea {
                 let item = work
                     .claim(&args.reference, args.assignee.as_deref())
                     .await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
@@ -228,7 +228,17 @@ impl Area for WorkArea {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let item = work.release(&args.reference).await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let comment = Command::for_request(Effect::Writes, move |args: CommentIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work
+                    .comment(&args.reference, &args.text, args.author.as_deref())
+                    .await?;
+                shown(&work, node, item).await
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
@@ -236,7 +246,7 @@ impl Area for WorkArea {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let item = work.link(&args.reference, &args.to, args.kind).await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
             }
         });
         let (work, node) = (self.work.clone(), self.node.to_string());
@@ -244,7 +254,7 @@ impl Area for WorkArea {
             let (work, node) = (work.clone(), node.clone());
             async move {
                 let item = work.unlink(&args.reference, &args.to, args.kind).await?;
-                Ok(shown(&work, node, item).await)
+                shown(&work, node, item).await
             }
         });
         let work = self.work.clone();
@@ -288,12 +298,12 @@ impl Area for WorkArea {
             }
         });
         // Tracker reads and writes may reach GitHub; the snapshot search
-        // reads only what the node holds, and a Bead's owner and links are
-        // in its store alone.
+        // reads only what the node holds, and a Bead's owner, comments and
+        // links are in its store alone.
         [list, search, show, create, edit, text]
             .into_iter()
             .map(Command::open_world)
-            .chain([snapshot_search, claim, release, link, unlink])
+            .chain([snapshot_search, claim, release, comment, link, unlink])
             .collect()
     }
     fn channel(&self, _: Client) -> Option<Box<dyn Channel>> {
@@ -301,16 +311,19 @@ impl Area for WorkArea {
     }
 }
 /// What `issue_show` answers for `item`: also the line that names it to an
-/// agent and the items its family names.
-async fn shown(work: &Issues, node: String, item: Item) -> IssueShown {
+/// agent, the items its family names and a Bead's latest comments.
+async fn shown(work: &Issues, node: String, item: Item) -> Result<IssueShown, Error> {
+    let (comments, earlier_comments) = work.comments(&item).await?;
     let line = work.reference_line(&item).await;
     let family = work.family(&item);
-    IssueShown {
+    Ok(IssueShown {
         node,
         item,
         line,
         family,
-    }
+        comments,
+        earlier_comments,
+    })
 }
 struct Socket(issues::Channel);
 impl Channel for Socket {

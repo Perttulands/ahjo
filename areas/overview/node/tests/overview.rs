@@ -94,7 +94,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
     let bd = store.join("fake-bd");
     ahjo_testkit::tmux::write_script(
         &bd,
-        "#!/bin/sh\ncase \"$2\" in config) printf '{\"value\":\"tst\"}';; list) cat .beads/list.json;; *) exit 1;; esac\n",
+        "#!/bin/sh\ncase \"$2\" in config) printf '{\"value\":\"tst\"}';; list) cat .beads/list.json;; comments) printf '[]';; *) exit 1;; esac\n",
     );
     BD.set(bd.display().to_string()).unwrap();
     let config = format!(

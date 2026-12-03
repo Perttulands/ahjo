@@ -63,6 +63,7 @@ issue_read_snapshot reads open-world
 issue_search_snapshot reads
 issue_claim sets
 issue_release sets
+issue_comment writes
 issue_link sets
 issue_unlink sets
 brain_search reads

@@ -1,5 +1,5 @@
 //! Maintaining Beads through the issue commands alone: partial edits,
-//! ownership, links and bounded reads, against a fake bd that keeps its
+//! ownership, links, comments and bounded reads, against a fake bd that keeps its
 //! store as files the tests read directly.
 #![cfg(unix)]
 use ahjo_node_kit::{Built, Listing, Setup};
@@ -64,7 +64,10 @@ fn writes(dir: &Path) -> Vec<String> {
     calls(dir)
         .into_iter()
         .filter(|c| {
-            !c.starts_with("list") && !c.starts_with("config") && !c.starts_with("dep list")
+            !c.starts_with("list")
+                && !c.starts_with("config")
+                && !c.starts_with("dep list")
+                && (!c.starts_with("comments ") || c.starts_with("comments add"))
         })
         .collect()
 }
@@ -200,6 +203,90 @@ async fn refusals_name_what_was_wrong() {
         .unwrap_err();
     assert_eq!(error.code, "no_store", "{}", error.message);
     assert!(error.message.contains("bd init"), "{}", error.message);
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comments_are_added_and_read_back_newest_last() {
+    let (node, dir) = start("issue-comment", "cm", 1).await;
+    calls(&dir);
+    let shown = node
+        .call(
+            "issue_comment",
+            json!({"ref": "cm-1", "text": "Reproduced on flight 12 logs; starting on it.", "author": "agent-a"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        writes(&dir),
+        ["comments add cm-1 --author=agent-a -- Reproduced on flight 12 logs; starting on it."]
+    );
+    assert_eq!(
+        stored(&dir, "cm-1", "comments/1/text"),
+        "Reproduced on flight 12 logs; starting on it."
+    );
+    assert_eq!(stored(&dir, "cm-1", "comments/1/author"), "agent-a");
+    assert_eq!(stored(&dir, "cm-1", "description"), "D1", "left as it was");
+    assert_eq!(shown["item"]["id"], "cm-1", "{shown}");
+    assert_eq!(
+        shown["comments"],
+        json!([{"author": "agent-a", "created": "2026-11-02T00:01:00Z",
+                "text": "Reproduced on flight 12 logs; starting on it."}])
+    );
+    assert!(shown.get("earlier_comments").is_none(), "{shown}");
+
+    // Text that starts with a dash is the comment, not a flag; without an
+    // author it is the node's user's.
+    node.call(
+        "issue_comment",
+        json!({"ref": "cm-1", "text": "--status=closed"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored(&dir, "cm-1", "comments/2/text"), "--status=closed");
+    assert_eq!(stored(&dir, "cm-1", "comments/2/author"), "node-user");
+    assert_eq!(stored(&dir, "cm-1", "status"), "open");
+
+    // A long thread answers its latest comments, the newest last, and says
+    // how many came before.
+    for n in 3..=23 {
+        node.call(
+            "issue_comment",
+            json!({"ref": "cm-1", "text": format!("C{n}")}),
+        )
+        .await
+        .unwrap();
+    }
+    let shown = node
+        .call("issue_show", json!({"ref": "cm-1"}))
+        .await
+        .unwrap();
+    let comments = shown["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 20, "{shown}");
+    assert_eq!(shown["earlier_comments"], 3);
+    assert_eq!(comments[0]["text"], "C4");
+    assert_eq!(comments[19]["text"], "C23");
+
+    // Refusals write nothing.
+    calls(&dir);
+    for (args, expected) in [
+        (json!({"ref": "cm-1", "text": "  "}), "bad_request"),
+        (
+            json!({"ref": "cm-1", "text": "x", "author": ""}),
+            "bad_request",
+        ),
+        (json!({"ref": "cm-404", "text": "x"}), "not_found"),
+        (json!({"ref": "zz-1", "text": "x"}), "invalid_reference"),
+        (json!({"ref": "o/r#3", "text": "x"}), "not_supported"),
+    ] {
+        assert_eq!(
+            code(&node, "issue_comment", args.clone()).await,
+            expected,
+            "{args}"
+        );
+    }
+    assert!(writes(&dir).is_empty());
     node.stop().await;
     std::fs::remove_dir_all(dir).unwrap();
 }

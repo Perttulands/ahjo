@@ -93,6 +93,7 @@ const TUNED: &[Query] = &[
     ("unassign the issue", &["issue_release", "issue_edit"]),
     ("mark a bead as blocked by another", &["issue_link"]),
     ("duplicate of another issue", &["issue_link"]),
+    ("add a note to a bead", &["issue_comment"]),
     ("what needs my attention", &["overview_show"]),
     ("what changed since I last looked", &["overview_show"]),
 ];
