@@ -114,25 +114,27 @@ pub fn save(roots: &Roots, path: &str, bytes: &[u8], base: Option<&str>) -> Resu
                     Err(other) => return Err(other),
                 }
             }
+            let place = roots.place_of(&file)?;
             // Check the file itself is writable, as an in-place save would,
             // not waiting for a pipe swapped in since.
             drop(super::roots::open_unwaiting(
                 fs::OpenOptions::new().write(true),
-                &file,
+                place.path(),
             )?);
-            replace(&file, |out| out.write_all(bytes), meta.permissions())?;
+            replace(place.path(), |out| out.write_all(bytes), meta.permissions())?;
             Ok(())
         }
         Err(FilesError::NotFound) if base.is_some() => Err(FilesError::Changed),
         Err(FilesError::NotFound) => {
-            let file = roots.entry(path)?;
+            let place = roots.place(path)?;
+            let file = place.path();
             let mut out = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(&file)?;
+                .open(file)?;
             if let Err(error) = out.write_all(bytes) {
                 drop(out);
-                let _ = fs::remove_file(&file);
+                let _ = fs::remove_file(file);
                 return Err(error.into());
             }
             Ok(())
@@ -146,17 +148,18 @@ pub fn save(roots: &Roots, path: &str, bytes: &[u8], base: Option<&str>) -> Resu
 /// name, so a name taken since the folder was listed is refused, not
 /// replaced, and nothing half-written is ever seen under the name.
 pub fn upload(roots: &Roots, path: &str, bytes: &[u8]) -> Result<(), FilesError> {
-    let file = roots.entry(path)?;
-    if fs::symlink_metadata(&file).is_ok() {
+    let place = roots.place(path)?;
+    let file = place.path();
+    if fs::symlink_metadata(file).is_ok() {
         return Err(FilesError::Exists);
     }
-    let (temp, mut out) = temporary(&file)?;
+    let (temp, mut out) = temporary(file)?;
     let result = out
         .write_all(bytes)
         .and_then(|()| out.sync_all())
         .and_then(|()| {
             drop(out);
-            rename_new(&temp, &file)
+            rename_new(&temp, file)
         });
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -208,20 +211,20 @@ fn replace(
 
 /// A new folder in an existing one; refused when the name is taken.
 pub fn create_folder(roots: &Roots, path: &str) -> Result<(), FilesError> {
-    Ok(fs::create_dir(roots.entry(path)?)?)
+    Ok(fs::create_dir(roots.place(path)?.path())?)
 }
 
 /// Renames or moves an entry within the roots, never onto another: the
 /// rename itself refuses an existing `to`, so one created after any check
 /// is not replaced.
 pub fn rename(roots: &Roots, from: &str, to: &str) -> Result<(), FilesError> {
-    let from = roots.entry(from)?;
-    let to = roots.entry(to)?;
-    fs::symlink_metadata(&from)?;
-    if fs::symlink_metadata(&to).is_ok() {
+    let from = roots.place(from)?;
+    let to = roots.place(to)?;
+    fs::symlink_metadata(from.path())?;
+    if fs::symlink_metadata(to.path()).is_ok() {
         return Err(FilesError::Exists);
     }
-    Ok(rename_new(&from, &to)?)
+    Ok(rename_new(from.path(), to.path())?)
 }
 
 /// Renames without replacing a destination created between checking and
@@ -275,8 +278,9 @@ pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Deletes an entry: a folder with everything in it, a link without its
 /// target.
 pub fn delete(roots: &Roots, path: &str) -> Result<(), FilesError> {
-    let entry = roots.entry(path)?;
-    if fs::symlink_metadata(&entry)?.is_dir() {
+    let place = roots.place(path)?;
+    let entry = place.path();
+    if fs::symlink_metadata(entry)?.is_dir() {
         Ok(fs::remove_dir_all(entry)?)
     } else {
         Ok(fs::remove_file(entry)?)

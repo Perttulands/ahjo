@@ -14,6 +14,12 @@
 //! under a root is refused rather than holding a worker. Where the system
 //! cannot say where a handle is, nothing is read. On Windows a folder is
 //! still listed by its resolved name: std's `read_dir` has no handle form.
+//!
+//! What Files writes (a save, an upload, a new folder, a rename or a
+//! delete) it writes into the folder the entry goes in, opened first and
+//! checked the same way (`place`): on Linux the entry is then named through
+//! that handle, so a folder on the way swapped for a link after the check
+//! is not followed. Elsewhere it is written by its resolved name.
 
 use std::fs;
 use std::io;
@@ -220,6 +226,47 @@ impl Roots {
         Ok((path, folder))
     }
 
+    /// Where a write to `path` lands, as `entry` resolves it: its folder
+    /// opened and checked.
+    pub fn place(&self, path: &str) -> Result<Place, FilesError> {
+        self.place_of(&self.entry(path)?)
+    }
+
+    /// Where a write to `resolved` lands: a path whose folder has every link
+    /// resolved under the roots, its folder opened and checked to be just
+    /// that.
+    pub fn place_of(&self, resolved: &Path) -> Result<Place, FilesError> {
+        let (Some(folder), Some(name)) = (resolved.parent(), resolved.file_name()) else {
+            return Err(FilesError::Root);
+        };
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::fs::OpenOptionsExt;
+            let opened = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+                .open(folder)?;
+            self.opened_within(&opened, folder, None)?;
+            let path = PathBuf::from(format!("/proc/self/fd/{}", opened.as_raw_fd())).join(name);
+            Ok(Place {
+                _folder: Some(opened),
+                path,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            if !folder.is_dir() {
+                return Err(FilesError::NotFolder);
+            }
+            Ok(Place {
+                _folder: None,
+                path: resolved.to_owned(),
+            })
+        }
+    }
+
     /// Refuses as outside an opened file whose real path is not under the
     /// roots (and `folder`, when given) or not the one that was resolved.
     fn opened_within(
@@ -270,6 +317,21 @@ impl Roots {
         self.roots
             .iter()
             .any(|(_, root)| canonical.starts_with(root))
+    }
+}
+
+/// Where a write lands: the entry's folder, opened while this lives, and
+/// the path to write by. On Linux that path goes through the folder's
+/// handle (`/proc/self/fd`), never through the folder's name again.
+pub struct Place {
+    _folder: Option<fs::File>,
+    path: PathBuf,
+}
+
+impl Place {
+    /// The entry, named through its opened folder.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 }
 
@@ -409,6 +471,49 @@ fn absolute(path: &str) -> Result<&Path, FilesError> {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+
+    /// A write's folder swapped for a link out of the roots: after the look
+    /// it is refused when opened; once opened, a write goes to the folder
+    /// that was checked, wherever it moved, never through the link.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_swapped_for_a_link_is_not_written_through() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        let outside = scratch.dir("outside");
+        fs::create_dir(root.join("dir")).unwrap();
+        fs::create_dir(outside.join("dir")).unwrap();
+        let roots = Roots::new(std::slice::from_ref(&root), None).unwrap();
+        let named = root.join("dir/new.txt");
+        let swap = || {
+            fs::rename(root.join("dir"), root.join("was")).unwrap();
+            std::os::unix::fs::symlink(outside.join("dir"), root.join("dir")).unwrap();
+        };
+        let unswap = || {
+            fs::remove_file(root.join("dir")).unwrap();
+            fs::rename(root.join("was"), root.join("dir")).unwrap();
+        };
+
+        let looked = roots.entry(named.to_str().unwrap()).unwrap();
+        swap();
+        assert!(matches!(roots.place_of(&looked), Err(FilesError::Outside)));
+        assert!(matches!(
+            roots.place(named.to_str().unwrap()),
+            Err(FilesError::Outside)
+        ));
+        unswap();
+
+        let place = roots.place(named.to_str().unwrap()).unwrap();
+        swap();
+        fs::write(place.path(), "mine").unwrap();
+        fs::create_dir(place.path().with_file_name("made")).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("was/new.txt")).unwrap(),
+            "mine"
+        );
+        assert!(root.join("was/made").is_dir());
+        assert_eq!(fs::read_dir(outside.join("dir")).unwrap().count(), 0);
+    }
 
     /// What `open` and `open_folder` do, with a link swapped in between the
     /// look and the open: the folder holding the file is replaced by a link
