@@ -115,6 +115,17 @@ One time a timer starts its service: a past one as the journal recorded it,
 with how it ended, or a coming one at a time systemd gives.
 _Avoid_: run (for this)
 
+## Operations
+
+**Operation**:
+Something a node does on its own at a time: a scheduled prompt, a timer, a
+relay run. The Operations page shows them on one calendar, each kind read
+from the area that runs it.
+
+**Occurrence**:
+One time an operation happened, is happening or will happen: a scheduled
+send, a timer's activation, a run.
+
 ## On screen
 
 **Panel**:

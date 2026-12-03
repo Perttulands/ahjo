@@ -1,31 +1,43 @@
-//! The page: what it reads from each node, what the form changes, and the
-//! requests that save, act and delete. Drawing is in [`crate::view`].
+//! The page: what it reads from each node (prompts, timers, runs), the
+//! week it shows, what the editor changes, and the requests that save, act
+//! and delete. Drawing is in [`crate::view`], the inspector in
+//! [`crate::inspector`], the editor in [`crate::editor`].
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ahjo_app_kit::hub::now_ms;
 use ahjo_app_kit::link::client::LinkState;
-use ahjo_app_kit::widgets::cursor;
+use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
+use ahjo_app_kit::widgets::calendar::{Calendar, Days};
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
 use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
+use ahjo_host_contract::HostTimer;
+use ahjo_host_contract::commands::TimerList;
+use ahjo_relays_contract::RunSummary;
+use ahjo_relays_contract::run_commands::RunList;
 use ahjo_scheduled_contract::commands::{
     ListedPrompt, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult,
     ScheduledResume, ScheduledSend,
 };
 use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
-use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Window,
-};
+use gpui::{App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Window};
+use jiff::civil::Date;
+use jiff::{Timestamp, Zoned};
 
-use crate::form::{Mode, PromptForm, Save};
-use crate::state::Scheduled;
+use crate::form::{Mode, PromptForm, Save, ScheduleForm, describe};
+use crate::inspector::Inspector;
+use crate::ops::{Kind, OperationKey, Ops, Read};
+use crate::state::{Reading, Scheduled};
 use ahjo_scheduled_contract::USER;
 
-/// How often the countdowns move: CHROTE's.
+/// How often now moves on the calendar and the countdowns with it.
 const TICK: Duration = Duration::from_secs(30);
+/// A press on the week means a slot of this many minutes.
+pub(crate) const STEP: u32 = 30;
 
 /// The page's text fields.
 pub(crate) struct Fields {
@@ -33,7 +45,11 @@ pub(crate) struct Fields {
     pub name: Entity<TextField>,
     pub every: Entity<TextField>,
     pub time: Entity<TextField>,
+    pub date: Entity<TextField>,
+    pub day: Entity<TextField>,
     pub cron: Entity<TextField>,
+    /// The page's search, over every operation's name, who and what.
+    pub search: Entity<TextField>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +58,18 @@ enum Field {
     Name,
     Every,
     Time,
+    Date,
+    Day,
     Cron,
+}
+
+/// How the page shows its week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The days side by side, each its hours.
+    Week,
+    /// The days one under another, each its times as a list.
+    Agenda,
 }
 
 /// A session a prompt may send to, as a node's terminals list it.
@@ -74,23 +101,34 @@ pub struct ScheduledPage {
     shown: bool,
     /// The countdown clock runs (only while the page is shown).
     ticking: bool,
-    /// The keyboard's place while no form is open: the list's keys.
+    /// The keyboard's place while no form is open: the page's keys.
     pub(crate) focus: FocusHandle,
-    /// The list's scroll, so the keys keep the chosen prompt in view.
-    pub(crate) scroll: ScrollHandle,
-    /// The chosen prompt moved by a key: the next draw scrolls to it.
-    pub(crate) reveal: bool,
-    /// The week as last worked out, and what it was worked out from.
-    pub(crate) week: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::week::Week>)>>,
-    /// The week's axis as last laid out, for where its words fit.
-    pub(crate) axis: crate::week::Measured,
     /// Itself, for its keys as the keys panel runs them.
-    me: gpui::WeakEntity<Self>,
+    pub(crate) me: gpui::WeakEntity<Self>,
+    pub(crate) look: Look,
+    /// The Monday of the week shown.
+    pub(crate) first: Date,
+    /// The kinds shown; the rest are filtered out.
+    pub(crate) kinds: Vec<Kind>,
+    /// The operation the inspector shows.
+    pub(crate) chosen: Option<OperationKey>,
+    pub(crate) calendar: Calendar,
+    /// What the head had no room for, as last drawn.
+    pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
+    /// The editor's popup while it is open, and the slot it was opened
+    /// from, drawn held on the week.
+    pub(crate) editor: Option<PopupId>,
+    pub(crate) held: Option<Zoned>,
+    pub(crate) inspector: Option<Entity<Inspector>>,
+    /// Each node's timers for the week shown, and its relays' runs.
+    pub(crate) timers: BTreeMap<String, Reading<Vec<HostTimer>>>,
+    pub(crate) runs: BTreeMap<String, Reading<Vec<RunSummary>>>,
 }
 
 impl Page for ScheduledPage {
     const ID: &'static str = crate::NAME;
-    const TITLE: &'static str = "Scheduled";
+    const TITLE: &'static str = "Operations";
+    /// The Scheduled page's key, kept: the hand already knows it.
     const KEY: Option<char> = Some('S');
     const AREA: Option<&'static str> = Some(crate::NAME);
     const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED];
@@ -121,6 +159,7 @@ impl Page for ScheduledPage {
     ) {
         if self.shown && state == Some(LinkState::Open) {
             self.read(node.as_str(), cx);
+            self.read_others(node.as_str(), cx);
         }
     }
 
@@ -131,16 +170,29 @@ impl Page for ScheduledPage {
         }
     }
 
-    /// The keys the list takes, so the keys panel lists them.
+    /// The page's keys, so the keys panel lists them.
     fn chords(&self, _: &App) -> Vec<ahjo_app_kit::chords::Chord> {
-        let (new, edit) = (self.me.clone(), self.me.clone());
+        use ahjo_app_kit::chords::Chord;
+        let me = |f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let me = self.me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |page, cx| f(page, window, cx));
+            }
+        };
         vec![
-            ahjo_app_kit::chords::Chord::on_page("N", "New scheduled prompt", move |window, cx| {
-                let _ = new.update(cx, |page, cx| page.new_prompt(window, cx));
-            }),
-            ahjo_app_kit::chords::Chord::on_page("Enter", "Edit the prompt", move |window, cx| {
-                let _ = edit.update(cx, |page, cx| page.edit_shown(window, cx));
-            }),
+            Chord::on_page(
+                "N",
+                "New scheduled prompt",
+                me(|p, w, cx| p.new_prompt(w, cx)),
+            ),
+            Chord::on_page("T", "This week", me(|p, _, cx| p.today(cx))),
+            Chord::on_page(
+                "Left",
+                "The week before",
+                me(|p, _, cx| p.step_week(-1, cx)),
+            ),
+            Chord::on_page("Right", "The week after", me(|p, _, cx| p.step_week(1, cx))),
+            Chord::on_page("A", "Week or agenda", me(|p, _, cx| p.flip_look(cx))),
         ]
     }
 }
@@ -160,6 +212,8 @@ impl ScheduledPage {
                         Field::Name => form.name = text,
                         Field::Every => form.schedule.every_value = text,
                         Field::Time => form.schedule.time = text,
+                        Field::Date => form.schedule.date = text,
+                        Field::Day => form.schedule.day_of_month = text.trim().parse().unwrap_or(0),
                         Field::Cron => form.schedule.cron = text,
                     });
                     cx.notify();
@@ -186,12 +240,18 @@ impl ScheduledPage {
             ),
             every: make(Field::Every, "30", false),
             time: make(Field::Time, "HH:MM", false),
+            date: make(Field::Date, "YYYY-MM-DD", false),
+            day: make(Field::Day, "1", false),
             cron: make(Field::Cron, "minute hour day month weekday", false),
+            search: cx.new(|cx| TextField::new(cx, "Search")),
         };
+        cx.observe(&fields.search, |_, _, cx| cx.notify()).detach();
         let sessions = host.model::<SessionList>(cx);
         if let Some(sessions) = &sessions {
             cx.observe(sessions, |_, _, cx| cx.notify()).detach();
         }
+        let calendar = Calendar::new();
+        calendar.reveal(now_fraction());
         ScheduledPage {
             host,
             state: Scheduled::default(),
@@ -200,12 +260,112 @@ impl ScheduledPage {
             shown: false,
             ticking: false,
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            reveal: false,
-            week: Default::default(),
-            axis: Default::default(),
             me: cx.weak_entity(),
+            look: Look::Week,
+            first: this_week().first,
+            kinds: Kind::ALL.to_vec(),
+            chosen: None,
+            calendar,
+            head_fold: Default::default(),
+            editor: None,
+            held: None,
+            inspector: None,
+            timers: BTreeMap::new(),
+            runs: BTreeMap::new(),
         }
+    }
+
+    /// The days shown, in this computer's zone.
+    pub(crate) fn days(&self) -> Days {
+        Days::new(self.first, 7, local())
+    }
+
+    /// Every operation and its occurrences in the week shown, as last read.
+    pub(crate) fn ops(&self) -> Ops {
+        let days = self.days();
+        let (from, until) = days.span();
+        let mut read = Read::default();
+        for (node, n) in &self.state.nodes {
+            for p in n.list.iter().flatten() {
+                read.prompts.push((node.as_str(), p));
+            }
+        }
+        for (node, r) in &self.timers {
+            for t in r.value.iter().flatten() {
+                read.timers.push((node.as_str(), t));
+            }
+        }
+        for (node, r) in &self.runs {
+            for run in r.value.iter().flatten() {
+                read.runs.push((node.as_str(), run));
+            }
+        }
+        Ops::gather(
+            &read,
+            crate::ops::Window {
+                from,
+                until,
+                now: Timestamp::now(),
+            },
+        )
+    }
+
+    /// Back to this week, now in view.
+    pub(crate) fn today(&mut self, cx: &mut Context<Self>) {
+        self.first = this_week().first;
+        self.calendar.reveal(now_fraction());
+        self.read_all(cx);
+    }
+
+    pub(crate) fn step_week(&mut self, by: i64, cx: &mut Context<Self>) {
+        self.first = self.days().shifted(by).first;
+        self.read_all(cx);
+    }
+
+    pub(crate) fn flip_look(&mut self, cx: &mut Context<Self>) {
+        self.look = match self.look {
+            Look::Week => Look::Agenda,
+            Look::Agenda => Look::Week,
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn flip_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        match self.kinds.iter().position(|k| *k == kind) {
+            Some(i) => {
+                self.kinds.remove(i);
+            }
+            None => self.kinds.push(kind),
+        }
+        cx.notify();
+    }
+
+    /// Shows an operation in the inspector, in the panel.
+    pub(crate) fn choose(&mut self, key: OperationKey, cx: &mut Context<Self>) {
+        if key.kind == Kind::Prompt {
+            self.state.selected = Some((key.node.clone(), key.id.clone()));
+        }
+        if self.chosen.as_ref() != Some(&key) {
+            self.state.notice = None;
+            self.state.error = None;
+        }
+        self.chosen = Some(key);
+        let page = cx.entity();
+        let inspector = self
+            .inspector
+            .get_or_insert_with(|| cx.new(|cx| Inspector::new(&page, cx)))
+            .clone();
+        self.host.show_panel(
+            ahjo_app_kit::panel::Panel::new(crate::inspector::PANEL, inspector).on_its_page(),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// The inspector was put away.
+    pub(crate) fn unchoose(&mut self, cx: &mut Context<Self>) {
+        self.chosen = None;
+        cx.notify();
     }
 
     /// A node's device and environment, for words.
@@ -235,12 +395,88 @@ impl ScheduledPage {
         .detach();
     }
 
-    /// Reads every live node's prompts (the page opened).
+    /// Runs `C` on `node` for a source the page shows beside the prompts:
+    /// a node that does not serve it (its area is off or absent) has none
+    /// of it, which is no error to show.
+    fn read_source<C: TypedCommand>(
+        &mut self,
+        node: &str,
+        input: C,
+        done: impl FnOnce(&mut Self, Result<Option<C::Output>, String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = self.host.call(NodeId(node.to_string()), input, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = match asked.await {
+                Ok(out) => Ok(Some(out)),
+                Err(e) if e.code == "unknown_command" => Ok(None),
+                Err(e) => Err(e.message),
+            };
+            let _ = this.update(cx, |page, cx| done(page, answer, cx));
+        })
+        .detach();
+    }
+
+    /// Reads every live node's prompts, timers and runs (the page opened,
+    /// the week moved, Refresh).
     pub(crate) fn read_all(&mut self, cx: &mut Context<Self>) {
         for node in self.host.nodes(cx) {
             self.read(node.id.as_str(), cx);
+            self.read_others(node.id.as_str(), cx);
         }
         self.tick(cx);
+        cx.notify();
+    }
+
+    /// Reads a node's timers in the week shown and its runs. Neither tells
+    /// the page when it changes: they are read as the page opens, as the
+    /// week moves and on Refresh.
+    pub(crate) fn read_others(&mut self, node: &str, cx: &mut Context<Self>) {
+        let (from, until) = self.days().span();
+        let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
+        let window = (ms(from), ms(until));
+        let stamp = self.timers.entry(node.to_string()).or_default().ask();
+        let at = node.to_string();
+        self.read_source(
+            node,
+            TimerList {
+                from: Some(window.0),
+                until: Some(window.1),
+            },
+            move |page, answer, cx| {
+                // Only the last read's answer is taken: one for a week no
+                // longer shown, or overtaken by a newer read, is dropped.
+                let r = page.timers.entry(at).or_default();
+                if !r.latest(stamp) {
+                    return;
+                }
+                match answer {
+                    Ok(Some(listed)) => {
+                        r.notes = listed.errors;
+                        r.done(Ok(listed.timers));
+                    }
+                    Ok(None) => r.done(Ok(vec![])),
+                    Err(e) => r.done(Err(e)),
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        let stamp = self.runs.entry(node.to_string()).or_default().ask();
+        let at = node.to_string();
+        self.read_source(
+            node,
+            RunList { relay: None },
+            move |page, answer, cx| {
+                let r = page.runs.entry(at).or_default();
+                if !r.latest(stamp) {
+                    return;
+                }
+                r.done(answer.map(|listed| listed.map(|l| l.runs).unwrap_or_default()));
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     /// The sessions on `node` a prompt may send to, by name.
@@ -350,6 +586,8 @@ impl ScheduledPage {
             (fields.name.clone(), f.name.clone()),
             (fields.every.clone(), f.schedule.every_value.clone()),
             (fields.time.clone(), f.schedule.time.clone()),
+            (fields.date.clone(), f.schedule.date.clone()),
+            (fields.day.clone(), f.schedule.day_of_month.to_string()),
             (fields.cron.clone(), f.schedule.cron.clone()),
         ];
         for (field, text) in pairs {
@@ -357,13 +595,93 @@ impl ScheduledPage {
         }
     }
 
-    /// Opens the form with the keyboard in its prompt.
-    pub(crate) fn open(&mut self, form: PromptForm, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.open(form, now_ms()) {
-            self.fill(cx);
-            field::focus(&self.fields.prompt, window, cx);
+    /// Opens the editor on `form` beside `spot`, with the keyboard in its
+    /// prompt; `held` is the slot it was opened from, drawn held on the
+    /// week while it is open. One editor at a time: an open one with
+    /// changes asks first.
+    pub(crate) fn open(
+        &mut self,
+        form: PromptForm,
+        spot: Spot,
+        held: Option<Zoned>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.may_leave(now_ms()) {
+            cx.notify();
+            return;
+        }
+        if let Some(old) = self.editor.take() {
+            // Its dismiss lets its form go.
+            self.host.close_popup(old, cx);
+        }
+        self.state.open(form, now_ms());
+        self.fill(cx);
+        self.held = held;
+        let view = popup::drawn(
+            &cx.entity(),
+            |p: &mut Self, w, cx| Some(p.editor(w, cx)),
+            cx,
+        );
+        let (asked, closed) = (cx.entity().downgrade(), cx.entity().downgrade());
+        self.editor = self.host.popup(
+            Popup::beside(spot, view)
+                .focus(self.fields.prompt.focus_handle(cx))
+                .outside(Outside::Keep)
+                .may_close(move |_, cx| {
+                    asked
+                        .update(cx, |p, cx| {
+                            let may = !p.state.busy && p.state.may_leave(now_ms());
+                            cx.notify();
+                            may
+                        })
+                        .unwrap_or(true)
+                })
+                .on_dismiss(move |window, cx| {
+                    let _ = closed.update(cx, |p, cx| p.editor_closed(window, cx));
+                }),
+            cx,
+        );
+        field::focus(&self.fields.prompt, window, cx);
+        cx.notify();
+    }
+
+    /// The editor is gone (saved, Cancel, Escape): its form with it.
+    fn editor_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.held = None;
+        self.state.form = None;
+        self.state.dirty = false;
+        self.state.discard_armed = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Cancel: closes the editor, asking first if it has changes.
+    pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.state.may_leave(now_ms()) {
+            cx.notify();
+            return;
+        }
+        match self.editor.take() {
+            Some(id) => self.host.close_popup(id, cx),
+            None => self.state.form = None,
         }
         cx.notify();
+    }
+
+    /// A press on an empty slot of the week: a new prompt there, sent once
+    /// at that time unless another preset is chosen.
+    pub(crate) fn new_at(
+        &mut self,
+        slot: Zoned,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut form = PromptForm::new(&self.new_node(cx), vec![]);
+        form.schedule = ScheduleForm::at_slot(&slot);
+        self.open(form, spot, Some(slot), window, cx);
     }
 
     /// Tab goes on to the form's next field: the prompt, the schedule's
@@ -375,12 +693,15 @@ impl ScheduledPage {
         let fields = &self.fields;
         let measure = match form.schedule.mode {
             Mode::Every => &fields.every,
-            Mode::Daily | Mode::Weekly => &fields.time,
+            Mode::Once => &fields.date,
+            Mode::Daily | Mode::Weekdays | Mode::Weekly | Mode::Monthly => &fields.time,
             Mode::Cron => &fields.cron,
         };
         let to = match from {
             Field::Prompt => measure,
-            Field::Every | Field::Time | Field::Cron => &fields.name,
+            Field::Date => &fields.time,
+            Field::Time if form.schedule.mode == Mode::Monthly => &fields.day,
+            Field::Every | Field::Time | Field::Day | Field::Cron => &fields.name,
             Field::Name => &fields.prompt,
         };
         field::focus(to, window, cx);
@@ -395,87 +716,46 @@ impl ScheduledPage {
     /// keyboard (the form was saved or left): the list takes it back.
     pub(crate) fn keys_to_list(&self, window: &mut Window, cx: &mut Context<Self>) {
         let f = &self.fields;
-        let held = [&f.prompt, &f.name, &f.every, &f.time, &f.cron]
-            .iter()
-            .any(|field| field.read(cx).is_focused(window));
+        let held = [
+            &f.prompt, &f.name, &f.every, &f.time, &f.date, &f.day, &f.cron,
+        ]
+        .iter()
+        .any(|field| field.read(cx).is_focused(window));
         if self.state.form.is_none() && held {
             window.focus(&self.focus, cx);
         }
     }
 
-    /// The list's keys: the arrows, Home and End choose a prompt, Enter
-    /// edits it, N starts a new one; Esc leaves the form.
+    /// The page's keys: N a new prompt, T this week, the arrows the
+    /// weeks before and after, A the week or the agenda.
     pub(crate) fn key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.modified() {
+        // Typed into the search, a letter or an arrow is the search's.
+        if event.keystroke.modifiers.modified()
+            || self.state.form.is_some()
+            || self.fields.search.read(cx).is_focused(window)
+        {
             return;
         }
-        let key = event.keystroke.key.as_str();
-        if self.state.form.is_some() {
-            if key != "escape" {
-                return;
-            }
-            self.state.close(now_ms());
-        } else {
-            let order = self.order(cx);
-            let at = self
-                .shown_prompt()
-                .and_then(|(n, t)| order.iter().find(|(on, id)| on == n && *id == t.id))
-                .cloned();
-            let step = match key {
-                "enter" => {
-                    if self.edit_shown(window, cx) {
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                "n" => {
-                    self.new_prompt(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                key => match cursor::Step::of_key(
-                    key,
-                    cursor::page_rows(self.scroll.bounds().size.height),
-                ) {
-                    Some(step) => step,
-                    None => return,
-                },
-            };
-            let Some(to) = cursor::step(&order, at.as_ref(), step) else {
-                return;
-            };
-            let to = &to;
-            if self.state.selected.as_ref() != Some(to) {
-                self.state.notice = None;
-                self.state.error = None;
-            }
-            self.state.selected = Some(to.clone());
-            self.reveal = true;
+        match event.keystroke.key.as_str() {
+            "n" => self.new_prompt(window, cx),
+            "t" => self.today(cx),
+            "left" => self.step_week(-1, cx),
+            "right" => self.step_week(1, cx),
+            "a" => self.flip_look(cx),
+            _ => return,
         }
         cx.stop_propagation();
-        cx.notify();
     }
 
-    /// Edit opens on the prompt on show; whether there was one.
-    pub(crate) fn edit_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((node, prompt)) = self.shown_prompt() else {
-            return false;
-        };
-        let form = PromptForm::edit(node, prompt);
-        self.open(form, window, cx);
-        true
-    }
-
-    /// New prompt: on the node of the selected prompt, or the first live node
-    /// (the serving node's).
-    pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let node = self
-            .state
+    /// The node a new prompt goes on: the chosen prompt's, else the first
+    /// live node (the serving node's).
+    fn new_node(&self, cx: &App) -> String {
+        self.state
             .selected
             .as_ref()
             .map(|(n, _)| n.clone())
@@ -485,8 +765,51 @@ impl ScheduledPage {
                     .first()
                     .map(|n| n.id.as_str().to_string())
             })
-            .unwrap_or_default();
-        self.open(PromptForm::new(&node, vec![]), window, cx);
+            .unwrap_or_default()
+    }
+
+    /// New prompt from the head's New or N: beside where the pointer is,
+    /// sent once tomorrow at nine unless another preset is chosen.
+    pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_prompt_at(Spot::here(window, cx), window, cx);
+    }
+
+    /// New prompt beside `spot` (the New pressed).
+    pub(crate) fn new_prompt_at(
+        &mut self,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self.new_node(cx);
+        let mut form = PromptForm::new(&node, vec![]);
+        // Once, at the next whole hour here: the nearest time that is not
+        // already gone.
+        let next = Zoned::now().with_time_zone(local()).round(
+            jiff::ZonedRound::new()
+                .smallest(jiff::Unit::Hour)
+                .mode(jiff::RoundMode::Ceil),
+        );
+        if let Ok(next) = next {
+            form.schedule = ScheduleForm::at_slot(&next);
+        } else {
+            form.schedule.mode = Mode::Once;
+        }
+        self.open(form, spot, None, window, cx);
+    }
+
+    /// The editor on a prompt, beside `spot`.
+    pub(crate) fn edit(
+        &mut self,
+        node: &str,
+        id: &str,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(prompt) = self.state.prompt(node, id).cloned() {
+            self.open(PromptForm::edit(node, &prompt), spot, None, window, cx);
+        }
     }
 
     /// Adds or removes a session as a target. A session of another node
@@ -524,6 +847,75 @@ impl ScheduledPage {
         cx.notify();
     }
 
+    /// Whether a prompt's send at `start` moves by dragging: it is coming,
+    /// and its schedule is a preset that has a time (not Every or Cron).
+    pub(crate) fn moves(&self, key: &OperationKey, start: Timestamp) -> bool {
+        key.kind == Kind::Prompt
+            && start > Timestamp::now()
+            && self.state.prompt(&key.node, &key.id).is_some_and(|p| {
+                !p.paused && ScheduleForm::of(&p.schedule).moved(start, start).is_some()
+            })
+    }
+
+    /// A prompt's send at `from` dropped at `to`: its schedule moves as its
+    /// preset reads ([`ScheduleForm::moved`]) through the node's edit, and
+    /// the prompt is shown. It is drawn where the node puts it; a refused
+    /// move stays put and its inspector says why.
+    pub(crate) fn move_send(
+        &mut self,
+        key: OperationKey,
+        from: Timestamp,
+        to: Zoned,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(prompt) = self.state.prompt(&key.node, &key.id) else {
+            return;
+        };
+        let mut form = PromptForm::edit(&key.node, prompt);
+        // The moved prompt is the one shown, so its inspector says how the
+        // move went.
+        self.choose(key.clone(), cx);
+        let Some(moved) = form.schedule.moved(from, to.timestamp()) else {
+            return;
+        };
+        if moved == form.schedule {
+            return;
+        }
+        form.schedule = moved;
+        if let Some(why) = form.error() {
+            self.state.error = Some(why.into());
+            cx.notify();
+            return;
+        }
+        let Save::Edit(edit) = form.save() else {
+            return;
+        };
+        let when = describe(&form.schedule.schedule());
+        let node = key.node.clone();
+        self.call(
+            &node,
+            edit,
+            move |page: &mut Self, answer: Result<ScheduledPromptResult, String>, cx| {
+                match answer {
+                    Ok(saved) => {
+                        let at = key.node.clone();
+                        page.state
+                            .nodes
+                            .entry(at.clone())
+                            .or_default()
+                            .put(saved.scheduled_prompt);
+                        page.state.error = None;
+                        page.state.notice = Some(format!("Moved: {when}."));
+                        page.read(&at, cx);
+                    }
+                    Err(e) => page.state.error = Some(format!("Not moved: {e}")),
+                }
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.state.form.clone() else {
             return;
@@ -551,15 +943,24 @@ impl ScheduledPage {
             sc.busy = false;
             match answer {
                 Ok(saved) => {
-                    sc.notice = Some(notice.into());
                     sc.selected = Some((at.clone(), saved.scheduled_prompt.id.clone()));
+                    sc.dirty = false;
+                    let chosen = OperationKey {
+                        node: at.clone(),
+                        kind: Kind::Prompt,
+                        id: saved.scheduled_prompt.id.clone(),
+                    };
                     sc.nodes
                         .entry(at.clone())
                         .or_default()
                         .put(saved.scheduled_prompt);
-                    sc.form = None;
-                    sc.dirty = false;
+                    match page.editor.take() {
+                        Some(id) => page.host.close_popup(id, cx),
+                        None => page.state.form = None,
+                    }
                     page.read(&at, cx);
+                    page.choose(chosen, cx);
+                    page.state.notice = Some(notice.into());
                 }
                 Err(e) => sc.error = Some(e),
             }
@@ -682,17 +1083,18 @@ impl ScheduledPage {
 
     /// Opens a form for a copy of the prompt, to change what should
     /// differ; the copy is saved, paused, only when the form is.
-    pub(crate) fn duplicate(&mut self, node: &str, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn duplicate(
+        &mut self,
+        node: &str,
+        id: &str,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(prompt) = self.state.prompt(node, id).cloned() else {
             return;
         };
-        if self
-            .state
-            .open(PromptForm::duplicate(node, &prompt), now_ms())
-        {
-            self.fill(cx);
-        }
-        cx.notify();
+        self.open(PromptForm::duplicate(node, &prompt), spot, None, window, cx);
     }
 
     /// Deletes the prompt; the menu that offers it has asked twice.
@@ -712,9 +1114,17 @@ impl ScheduledPage {
                     Ok(_) => {
                         sc.notice = Some("Prompt deleted.".into());
                         if sc.form.as_ref().and_then(|f| f.id.as_deref()) == Some(gone.as_str()) {
-                            sc.form = None;
                             sc.dirty = false;
+                            match page.editor.take() {
+                                Some(id) => page.host.close_popup(id, cx),
+                                None => page.state.form = None,
+                            }
                         }
+                        if page.chosen.as_ref().is_some_and(|k| k.id == gone) {
+                            page.chosen = None;
+                            page.host.close_panel(crate::inspector::PANEL, cx);
+                        }
+                        let sc = &mut page.state;
                         if let Some(list) = sc.nodes.get_mut(&at).and_then(|n| n.list.as_mut()) {
                             list.retain(|t| t.id != gone);
                         }
@@ -736,4 +1146,20 @@ pub enum Act {
     Send,
     Pause,
     Resume,
+}
+
+/// This computer's zone, which the week is drawn in.
+pub(crate) fn local() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get(&crate::form::local_zone())
+        .unwrap_or_else(|_| jiff::tz::TimeZone::system())
+}
+
+/// The week now is in.
+pub(crate) fn this_week() -> Days {
+    Days::week_of(Timestamp::now(), local())
+}
+
+/// How far through its day now is.
+fn now_fraction() -> f32 {
+    this_week().time_of_day(Timestamp::now())
 }

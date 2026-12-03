@@ -1,6 +1,7 @@
-//! The editor's model, CHROTE's (`scheduledSchedule.ts`): the API speaks
-//! interval and cron, the editor Every, Daily, Weekly and Cron; and the plain
-//! words a prompt is described in.
+//! The editor's model: the API speaks interval, cron and once, the editor
+//! its presets (Once, Daily, Weekdays, Weekly, Monthly, Every) and Cron as
+//! the way to say anything else; and the plain words a prompt is described
+//! in.
 
 use ahjo_scheduled_contract::commands::{ScheduledCopy, ScheduledCreate, ScheduledEdit};
 use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
@@ -16,16 +17,22 @@ pub fn interval_minutes(s: &Schedule) -> Option<f64> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    Every,
+    Once,
     Daily,
+    Weekdays,
     Weekly,
+    Monthly,
+    Every,
     Cron,
 }
 
-pub const MODES: [(Mode, &str); 4] = [
-    (Mode::Every, "Every"),
+pub const MODES: [(Mode, &str); 7] = [
+    (Mode::Once, "Once"),
     (Mode::Daily, "Daily"),
+    (Mode::Weekdays, "Weekdays"),
     (Mode::Weekly, "Weekly"),
+    (Mode::Monthly, "Monthly"),
+    (Mode::Every, "Every"),
     (Mode::Cron, "Cron"),
 ];
 
@@ -47,7 +54,11 @@ pub struct ScheduleForm {
     /// Hours rather than minutes.
     pub every_hours: bool,
     pub time: String,
+    /// Once's day, `YYYY-MM-DD`.
+    pub date: String,
     pub weekdays: Vec<u8>,
+    /// Monthly's day of the month, 1 to 31.
+    pub day_of_month: u8,
     pub cron: String,
     pub timezone: String,
 }
@@ -122,7 +133,12 @@ impl Default for ScheduleForm {
             every_value: "30".into(),
             every_hours: false,
             time: "09:00".into(),
+            date: jiff::Zoned::now()
+                .date()
+                .tomorrow()
+                .map_or_else(|_| String::new(), |d| d.to_string()),
             weekdays: vec![1, 2, 3, 4, 5],
+            day_of_month: 1,
             cron: "0 9 * * *".into(),
             timezone: local_zone(),
         }
@@ -144,6 +160,22 @@ fn sort_days(days: &[u8]) -> Vec<u8> {
     out.sort_by_key(order);
     out.dedup();
     out
+}
+
+/// `M H D * *`: a day of each month at a time.
+fn monthly(expression: &str) -> Option<(u32, u32, u8)> {
+    let f: Vec<&str> = expression.split(' ').collect();
+    let num = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if f.len() != 5 || f[3] != "*" || f[4] != "*" || !num(f[0]) || !num(f[1]) || !num(f[2]) {
+        return None;
+    }
+    let (m, h, d): (u32, u32, u8) = (f[0].parse().ok()?, f[1].parse().ok()?, f[2].parse().ok()?);
+    (h <= 23 && m <= 59 && (1..=31).contains(&d)).then_some((h, m, d))
+}
+
+/// Mon to Fri, the Weekdays preset's days.
+fn is_weekdays(days: &[u8]) -> bool {
+    days.len() == 5 && (1..=5).all(|d| days.contains(&d))
 }
 
 /// `M H * * *` and `M H * * days`, CHROTE's daily and weekly shapes.
@@ -186,13 +218,81 @@ impl ScheduleForm {
                 }
                 _ => Some("Interval must be a positive number."),
             },
-            Mode::Daily => parse_time(&self.time)
-                .is_none()
-                .then_some("Time must be HH:MM."),
+            Mode::Daily | Mode::Weekdays | Mode::Monthly | Mode::Once
+                if parse_time(&self.time).is_none() =>
+            {
+                Some("Time must be HH:MM.")
+            }
+            Mode::Daily | Mode::Weekdays => None,
+            Mode::Monthly => {
+                (!(1..=31).contains(&self.day_of_month)).then_some("Pick a day of the month.")
+            }
+            Mode::Once => self.once_at().err(),
             Mode::Weekly if parse_time(&self.time).is_none() => Some("Time must be HH:MM."),
             Mode::Weekly => self.weekdays.is_empty().then_some("Pick at least one day."),
             Mode::Cron => (self.cron.split_whitespace().count() != 5)
                 .then_some("Cron needs five fields: minute hour day month weekday."),
+        }
+    }
+
+    /// Once's time: its date and time read in its zone. A time the clock
+    /// skips or shows twice there is refused, as the node would.
+    pub fn once_at(&self) -> Result<Timestamp, &'static str> {
+        let date: jiff::civil::Date = self
+            .date
+            .trim()
+            .parse()
+            .map_err(|_| "Date must be YYYY-MM-DD.")?;
+        let (h, m) = parse_time(&self.time).ok_or("Time must be HH:MM.")?;
+        let zone = schedule::zone(self.timezone.trim()).map_err(|_| "Unknown timezone.")?;
+        let civil = date.at(h as i8, m as i8, 0, 0);
+        zone.to_ambiguous_timestamp(civil)
+            .unambiguous()
+            .map_err(|_| "The clock skips that time or shows it twice that day.")
+    }
+
+    /// The schedule with one of its sends, at `from`, dragged to `to`, both
+    /// read in the schedule's zone: Once goes to that day and time; Daily
+    /// and Weekdays keep their days at the new time; Weekly gives `from`'s
+    /// weekday up for `to`'s; Monthly takes `to`'s day of the month.
+    /// Every and Cron do not move by dragging (`None`): edit them.
+    pub fn moved(&self, from: Timestamp, to: Timestamp) -> Option<ScheduleForm> {
+        let zone = schedule::zone(self.timezone.trim()).ok()?;
+        let (from, to) = (from.to_zoned(zone.clone()), to.to_zoned(zone));
+        let mut moved = self.clone();
+        moved.time = format!("{:02}:{:02}", to.hour(), to.minute());
+        match self.mode {
+            Mode::Every | Mode::Cron => return None,
+            Mode::Daily | Mode::Weekdays => {}
+            Mode::Once => moved.date = to.date().to_string(),
+            Mode::Weekly => {
+                let day = |z: &jiff::Zoned| z.weekday().to_sunday_zero_offset() as u8;
+                moved.weekdays.retain(|d| *d != day(&from));
+                moved.weekdays.push(day(&to));
+                moved.weekdays.sort_unstable();
+                moved.weekdays.dedup();
+            }
+            Mode::Monthly => moved.day_of_month = to.day() as u8,
+        }
+        Some(moved)
+    }
+
+    /// A preset filled from a slot pressed in the calendar: its day and
+    /// time, its weekday, its day of the month.
+    pub fn at_slot(slot: &jiff::Zoned) -> ScheduleForm {
+        let weekday = slot.date().weekday().to_sunday_zero_offset() as u8;
+        ScheduleForm {
+            mode: Mode::Once,
+            time: format!("{:02}:{:02}", slot.hour(), slot.minute()),
+            date: slot.date().to_string(),
+            weekdays: vec![weekday],
+            day_of_month: slot.day() as u8,
+            cron: format!("{} {} * * *", slot.minute(), slot.hour()),
+            timezone: slot
+                .time_zone()
+                .iana_name()
+                .map_or_else(local_zone, str::to_string),
+            ..ScheduleForm::default()
         }
     }
 
@@ -201,7 +301,26 @@ impl ScheduleForm {
             "" => "UTC".to_string(),
             z => z.to_string(),
         };
+        let (h, m) = parse_time(&self.time).unwrap_or((9, 0));
         match self.mode {
+            Mode::Once => Schedule {
+                kind: "once".into(),
+                at: self.once_at().ok(),
+                timezone,
+                ..Schedule::default()
+            },
+            Mode::Weekdays => Schedule {
+                kind: "cron".into(),
+                expression: format!("{m} {h} * * 1-5"),
+                timezone,
+                ..Schedule::default()
+            },
+            Mode::Monthly => Schedule {
+                kind: "cron".into(),
+                expression: format!("{m} {h} {} * *", self.day_of_month),
+                timezone,
+                ..Schedule::default()
+            },
             Mode::Every => {
                 let v: f64 = self.every_value.trim().parse().unwrap_or(0.);
                 let minutes = if self.every_hours { v * 60. } else { v };
@@ -219,7 +338,6 @@ impl ScheduleForm {
                 ..Schedule::default()
             },
             Mode::Daily | Mode::Weekly => {
-                let (h, m) = parse_time(&self.time).unwrap_or((9, 0));
                 let days = if self.mode == Mode::Weekly {
                     sort_days(&self.weekdays)
                         .iter()
@@ -258,8 +376,38 @@ impl ScheduleForm {
                 ..base
             };
         }
+        if let Some(at) = schedule::once(s) {
+            let local = schedule::zone(&timezone)
+                .map(|z| at.to_zoned(z))
+                .unwrap_or_else(|_| at.to_zoned(jiff::tz::TimeZone::UTC));
+            return ScheduleForm {
+                mode: Mode::Once,
+                time: format!("{:02}:{:02}", local.hour(), local.minute()),
+                date: local.date().to_string(),
+                timezone,
+                ..base
+            };
+        }
         let expression = s.expression.trim();
+        if let Some((h, m, d)) = monthly(expression) {
+            return ScheduleForm {
+                mode: Mode::Monthly,
+                time: format!("{h:02}:{m:02}"),
+                day_of_month: d,
+                cron: expression.into(),
+                timezone,
+                ..base
+            };
+        }
         match daily_or_weekly(expression) {
+            Some((h, m, Some(days))) if is_weekdays(&sort_days(&days)) => ScheduleForm {
+                mode: Mode::Weekdays,
+                time: format!("{h:02}:{m:02}"),
+                weekdays: sort_days(&days),
+                cron: expression.into(),
+                timezone,
+                ..base
+            },
             Some((h, m, None)) => ScheduleForm {
                 mode: Mode::Daily,
                 time: format!("{h:02}:{m:02}"),
@@ -291,6 +439,10 @@ impl ScheduleForm {
 
 /// The plain words a prompt card shows, CHROTE's `describeSchedule`.
 pub fn describe(s: &Schedule) -> String {
+    if let Some(at) = schedule::once(s) {
+        let zone = schedule::zone(&s.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+        return format!("Once, {}", at.to_zoned(zone).strftime("%a %-d %b at %H:%M"));
+    }
     if s.kind == "interval" {
         let Some(exact) = interval_minutes(s) else {
             return "No schedule".into();
@@ -691,9 +843,15 @@ mod tests {
         assert_eq!(f.schedule().every_minutes, 120);
         assert_eq!(f.schedule().kind, "interval");
 
-        let weekly = ScheduleForm::of(&cron("30 8 * * 1,2,3,4,5"));
+        let weekly = ScheduleForm::of(&cron("30 8 * * 1,3,5"));
         assert_eq!((weekly.mode, weekly.time.as_str()), (Mode::Weekly, "08:30"));
-        assert_eq!(weekly.weekdays, [1, 2, 3, 4, 5]);
+        assert_eq!(weekly.weekdays, [1, 3, 5]);
+        // Monday to Friday is the Weekdays preset, however it is written.
+        let weekdays = ScheduleForm::of(&cron("30 8 * * 1,2,3,4,5"));
+        assert_eq!(
+            (weekdays.mode, weekdays.time.as_str()),
+            (Mode::Weekdays, "08:30")
+        );
         assert_eq!(ScheduleForm::of(&cron("0 16 * * *")).mode, Mode::Daily);
         assert_eq!(ScheduleForm::of(&cron("*/5 * * * *")).mode, Mode::Cron);
         let hours = ScheduleForm::of(&Schedule {
@@ -866,5 +1024,143 @@ mod tests {
         assert_eq!(ran("2026-06-27T13:15:00Z"), "45m ago");
         assert_eq!(ran("2026-06-27T11:00:00Z"), "3h ago");
         assert_eq!(ran("2026-06-25T13:00:00Z"), "2d ago");
+    }
+
+    #[test]
+    fn a_slot_fills_every_preset_and_each_saves_its_shape() {
+        let zone = jiff::tz::TimeZone::get("Europe/Helsinki").unwrap();
+        let slot = jiff::civil::date(2026, 12, 10)
+            .at(14, 30, 0, 0)
+            .to_zoned(zone)
+            .unwrap();
+        let mut f = ScheduleForm::at_slot(&slot);
+        assert_eq!(f.timezone, "Europe/Helsinki");
+        let saved = |f: &ScheduleForm| {
+            let s = f.schedule();
+            (s.kind.clone(), s.expression.clone(), s.at)
+        };
+        assert_eq!(
+            saved(&f),
+            (
+                "once".into(),
+                String::new(),
+                Some("2026-12-10T12:30:00Z".parse().unwrap())
+            )
+        );
+        f.mode = Mode::Daily;
+        assert_eq!(saved(&f).1, "30 14 * * *");
+        f.mode = Mode::Weekdays;
+        assert_eq!(saved(&f).1, "30 14 * * 1-5");
+        f.mode = Mode::Weekly;
+        assert_eq!(saved(&f).1, "30 14 * * 4", "the slot's Thursday");
+        f.mode = Mode::Monthly;
+        assert_eq!(saved(&f).1, "30 14 10 * *", "the slot's day of the month");
+        for mode in [
+            Mode::Once,
+            Mode::Daily,
+            Mode::Weekdays,
+            Mode::Weekly,
+            Mode::Monthly,
+        ] {
+            f.mode = mode;
+            assert_eq!(
+                ScheduleForm::of(&f.schedule()).mode,
+                mode,
+                "{mode:?} opens as itself"
+            );
+            assert_eq!(f.error(), None);
+        }
+    }
+
+    /// A send dragged to another time moves its schedule as its preset
+    /// reads: the time in the schedule's own zone, the day where the
+    /// preset has one; a cron or an interval does not move.
+    #[test]
+    fn a_drop_moves_each_preset_in_its_own_zone() {
+        let at = |s: &str| s.parse::<Timestamp>().unwrap();
+        let of = |kind: &str, expression: &str, zone: &str| {
+            ScheduleForm::of(&Schedule {
+                kind: kind.into(),
+                expression: expression.into(),
+                timezone: zone.into(),
+                ..Schedule::default()
+            })
+        };
+        // Wednesday 2 December 2026 09:00 Helsinki (07:00Z) to Thursday
+        // 10:30 Helsinki (08:30Z).
+        let (from, to) = (at("2026-12-02T07:00:00Z"), at("2026-12-03T08:30:00Z"));
+        let moved = |f: ScheduleForm| f.moved(from, to).map(|f| f.schedule().expression);
+        let helsinki = "Europe/Helsinki";
+        assert_eq!(
+            moved(of("cron", "0 9 * * *", helsinki)).as_deref(),
+            Some("30 10 * * *")
+        );
+        assert_eq!(
+            moved(of("cron", "0 9 * * 1-5", helsinki)).as_deref(),
+            Some("30 10 * * 1-5")
+        );
+        assert_eq!(
+            moved(of("cron", "0 9 * * 1,3,5", helsinki)).as_deref(),
+            Some("30 10 * * 1,4,5")
+        );
+        assert_eq!(
+            moved(of("cron", "0 9 2 * *", helsinki)).as_deref(),
+            Some("30 10 3 * *")
+        );
+        // In UTC the same drop is 08:30.
+        assert_eq!(
+            moved(of("cron", "0 7 * * *", "UTC")).as_deref(),
+            Some("30 8 * * *")
+        );
+        assert_eq!(moved(of("cron", "*/5 9 * * *", helsinki)), None);
+        assert_eq!(
+            moved(ScheduleForm::of(&Schedule {
+                kind: "interval".into(),
+                every_minutes: 60,
+                timezone: helsinki.into(),
+                ..Schedule::default()
+            })),
+            None
+        );
+        let once = ScheduleForm::of(&Schedule {
+            kind: "once".into(),
+            at: Some(from),
+            timezone: helsinki.into(),
+            ..Schedule::default()
+        })
+        .moved(from, to)
+        .unwrap();
+        assert_eq!(once.schedule().at, Some(to));
+    }
+
+    #[test]
+    fn the_users_thursday_cron_opens_as_weekly() {
+        let f = ScheduleForm::of(&Schedule {
+            kind: "cron".into(),
+            expression: "0 3 * * 4".into(),
+            timezone: "Europe/Helsinki".into(),
+            ..Schedule::default()
+        });
+        assert_eq!(
+            (f.mode, f.time.as_str(), f.weekdays.clone()),
+            (Mode::Weekly, "03:00", vec![4])
+        );
+    }
+
+    #[test]
+    fn a_once_at_a_clock_change_is_refused_in_the_editor() {
+        let mut f = ScheduleForm {
+            mode: Mode::Once,
+            date: "2026-03-29".into(),
+            time: "03:30".into(),
+            timezone: "Europe/Helsinki".into(),
+            ..ScheduleForm::default()
+        };
+        assert!(f.error().unwrap().contains("skips"));
+        f.date = "2026-10-25".into();
+        assert!(f.error().is_some(), "shown twice");
+        f.date = "2026-10-26".into();
+        assert_eq!(f.error(), None);
+        assert!(describe(&f.schedule()).starts_with("Once, Mon 26 Oct at 03:30"));
     }
 }

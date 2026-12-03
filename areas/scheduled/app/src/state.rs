@@ -21,6 +21,58 @@ pub struct NodePrompts {
     pub reread: bool,
 }
 
+/// Something a node was asked for that does not tell the page when it
+/// changes (its timers, its runs): as last read, or why it could not be.
+pub struct Reading<T> {
+    pub value: Option<T>,
+    pub error: Option<String>,
+    /// What the node could read only in part, as it said.
+    pub notes: Vec<String>,
+    pub reading: bool,
+    /// The read last asked for: only its answer is taken.
+    asked: u64,
+}
+
+impl<T> Default for Reading<T> {
+    fn default() -> Self {
+        Reading {
+            value: None,
+            error: None,
+            notes: vec![],
+            reading: false,
+            asked: 0,
+        }
+    }
+}
+
+impl<T> Reading<T> {
+    /// A read asked for: its stamp, which its answer brings back.
+    pub fn ask(&mut self) -> u64 {
+        self.reading = true;
+        self.asked += 1;
+        self.asked
+    }
+
+    /// Whether an answer is to the read last asked for; an older one,
+    /// arriving late, is dropped.
+    pub fn latest(&self, stamp: u64) -> bool {
+        stamp == self.asked
+    }
+
+    /// The node's answer. A failed read keeps what was read before, with
+    /// why it is not newer.
+    pub fn done(&mut self, answer: Result<T, String>) {
+        self.reading = false;
+        match answer {
+            Ok(value) => {
+                self.value = Some(value);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Scheduled {
     pub nodes: BTreeMap<String, NodePrompts>,
@@ -101,13 +153,6 @@ impl Scheduled {
         self.notice = None;
         self.error = None;
         true
-    }
-
-    pub fn close(&mut self, now: u64) {
-        if self.may_leave(now) {
-            self.form = None;
-            self.dirty = false;
-        }
     }
 
     pub fn change(&mut self, f: impl FnOnce(&mut PromptForm)) {

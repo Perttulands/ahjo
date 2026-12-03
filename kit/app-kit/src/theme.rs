@@ -145,6 +145,27 @@ pub mod board {
     pub const GLYPH: f32 = 8.;
 }
 
+/// The calendar's measures (`widgets::calendar`).
+pub mod calendar {
+    /// An hour's least height: below it the day scrolls. Half an hour
+    /// holds a line of text, and every hour its label.
+    pub const HOUR_LEAST: f32 = 36.;
+    /// The hours' column at the left, and the days' heads above.
+    pub const GUTTER: f32 = 56.;
+    pub const HEAD: f32 = 54.;
+    /// A row of things too frequent to place, under the heads.
+    pub const BAND: f32 = 22.;
+    /// The line at now, and the dot that begins it.
+    pub const NOW_LINE: f32 = 2.;
+    pub const NOW_DOT: f32 = 8.;
+    /// Between things side by side, and between a thing and its day's edge.
+    pub const GAP: f32 = 2.;
+    /// How much of the ground veils the part of the week gone by.
+    pub const PAST_VEIL: f32 = 0.38;
+    /// Today's column and head: the raised ground, this much of it.
+    pub const TODAY: f32 = 0.5;
+}
+
 /// How much of a thing shows when it steps back.
 pub mod fade {
     pub const HOVER: f32 = 0.9;

@@ -1,393 +1,181 @@
-//! Drawing the page on the kit's skeleton: the prompts in the list, soonest
-//! first, and beside them the chosen prompt (when it sends, where to,
-//! how its last send went) or the form.
+//! Drawing the page: its head (the week shown and how to move it, the
+//! week or the agenda, the kinds shown, search, New, and Refresh in its
+//! menu) over the
+//! week as a calendar of every operation's times, or the same times as a
+//! list by day. A kind is told by its mark's shape, a time's state by its
+//! colour; a time that has happened is filled, one coming is outlined.
 
-use ahjo_app_kit::Ask;
-use ahjo_app_kit::hub::now_ms;
+use std::collections::BTreeSet;
+
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::theme::{Theme, size, theme};
-use ahjo_app_kit::widgets::kit::{self, Kind};
-use ahjo_app_kit::widgets::pane::{self, Col};
-use ahjo_core::NodeId;
-use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, Target};
+use ahjo_app_kit::popup::Spot;
+use ahjo_app_kit::theme::{Theme, alpha, size, theme};
+use ahjo_app_kit::widgets::calendar::{self, Frame, Item, place};
+use ahjo_app_kit::widgets::kit::{self, Kind as Button};
+use ahjo_app_kit::widgets::pane;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div,
+    AnyElement, Context, Div, FontWeight, Hsla, KeyDownEvent, SharedString, Stateful, Window, div,
     prelude::*, px,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
-use crate::form::{self, MODES, Mode, PromptForm, ScheduleForm, WEEKDAYS};
-use crate::page::{Act, ScheduledPage};
+use crate::ops::{Kind, Occurrence, OperationKey, Ops, State};
+use crate::page::{Look, STEP, ScheduledPage, local};
 use crate::tokens::*;
 
-/// Recent sends: when, what started it, how it went.
-const SENDS: [Col; 3] = [
-    Col::fixed("When", SEND_WHEN_W),
-    Col::fixed("By", SEND_BY_W),
-    Col::fill("Result"),
-];
+/// The head's acts that give way when it is narrow: each kind shown or
+/// hidden, and the week or the agenda.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadAct {
+    Kind(Kind),
+    Look(Look),
+}
+
+impl HeadAct {
+    const ALL: [HeadAct; 5] = [
+        HeadAct::Kind(Kind::Prompt),
+        HeadAct::Kind(Kind::Timer),
+        HeadAct::Kind(Kind::Run),
+        HeadAct::Look(Look::Week),
+        HeadAct::Look(Look::Agenda),
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            HeadAct::Kind(Kind::Prompt) => "operations-kind-Prompts",
+            HeadAct::Kind(Kind::Timer) => "operations-kind-Timers",
+            HeadAct::Kind(Kind::Run) => "operations-kind-Runs",
+            HeadAct::Look(Look::Week) => "operations-week",
+            HeadAct::Look(Look::Agenda) => "operations-agenda",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            HeadAct::Kind(kind) => kind.plural(),
+            HeadAct::Look(Look::Week) => "Week",
+            HeadAct::Look(Look::Agenda) => "Agenda",
+        }
+    }
+}
 
 impl Render for ScheduledPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         self.keys_to_list(window, cx);
-        let shown = self
-            .shown_prompt()
-            .map(|(n, prompt)| (n.to_string(), prompt.clone()));
-        // With no prompt, the empty detail's New prompt is the one way in.
-        let list_head = pane::list_head(&t, None).children(shown.is_some().then(|| {
-            pane::act(&t, "scheduled-new", "New")
-                .debug_selector(|| "scheduled-new".into())
-                .tooltip(kit::tip("New prompt (N)"))
-                .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)))
-        }));
-        let chosen = shown
-            .as_ref()
-            .map(|(n, prompt)| (n.as_str(), prompt.id.as_str()));
-        // Each row says when, how often and how the last send went: the
-        // wide list, so the names have room.
-        let (rows, chosen_at) = self.list(&t, chosen, cx);
-        if std::mem::take(&mut self.reveal)
-            && let Some(at) = chosen_at
-        {
-            self.scroll.scroll_to_item(at);
-        }
-        let rows = rows.flex_1().track_scroll(&self.scroll);
-        let list = pane::list_wide_frame(&t, list_head, rows);
-        let detail = if self.state.form.is_some() {
-            self.form(&t, cx)
-        } else if let Some((node, prompt)) = &shown {
-            self.detail(&t, node, prompt, cx)
-        } else {
-            // Nothing can be scheduled where no node answers: no form
-            // that could not be saved is offered.
-            let apart = self.host.nodes(cx).is_empty();
-            let words = if self.reading() {
-                "Reading scheduled prompts…"
-            } else if apart {
-                "Not connected to the node."
-            } else {
-                "Nothing scheduled. A scheduled prompt is sent to your sessions on a timetable."
-            };
-            let action = (!self.reading() && !apart).then(|| {
-                kit::button(&t, "scheduled-empty-new", "New prompt", Kind::Primary)
-                    .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)))
-                    .into_any_element()
-            });
-            pane::detail(
+        let ops = self.ops();
+        let query = self.fields.search.read(cx).text.clone();
+        let shown: BTreeSet<OperationKey> = ops
+            .shown(&query, &self.kinds)
+            .into_iter()
+            .map(|o| o.key.clone())
+            .collect();
+        let head = self.head(&t, &ops, cx);
+        let body = if ops.operations.is_empty() && self.reading() {
+            pane::empty(&t, "Reading what runs on its own…", None).into_any_element()
+        } else if self.host.nodes(cx).is_empty() {
+            pane::vacant(&t, "Not connected to the node.", None).into_any_element()
+        } else if ops.operations.is_empty() && self.errors().is_empty() {
+            let new = kit::button(&t, "scheduled-empty-new", "New prompt", Button::Primary)
+                .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)));
+            pane::vacant(
                 &t,
-                "scheduled-detail",
-                pane::head(&t),
-                div().children(self.notices(&t)).child(if self.reading() {
-                    pane::empty(&t, words, action).p_0()
-                } else {
-                    pane::vacant(&t, words, action)
-                }),
+                "Nothing runs on its own here yet. Schedule a prompt to send to your \
+                 sessions, once or again and again.",
+                Some(new.into_any_element()),
             )
-        };
-        // With nothing scheduled anywhere, an empty list beside the
-        // invitation says nothing: the invitation takes the page.
-        let nothing = shown.is_none()
-            && self.state.form.is_none()
-            && self.ordered().is_empty()
-            && self.state.nodes.values().all(|n| n.error.is_none());
-        let page = if nothing {
-            div().size_full().flex().bg(t.bg).child(detail)
+            .into_any_element()
         } else {
-            pane::page(&t, list, detail)
+            match self.look {
+                Look::Week => self.week(&t, &ops, &shown, cx),
+                Look::Agenda => self.agenda(&t, &ops, &shown, cx),
+            }
         };
+        let problems = self.errors();
         div()
             .id("scheduled")
             .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|page, e: &KeyDownEvent, window, cx| page.key(e, window, cx)))
-            .child(page.text_color(t.text))
+            .child(head)
+            .when(!problems.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(size::HEAD_PAD))
+                        .py(px(size::LABEL_BOTTOM))
+                        .border_b_1()
+                        .border_color(t.divider)
+                        .flex()
+                        .flex_col()
+                        .children(problems.into_iter().map(|p| {
+                            div()
+                                .debug_selector(|| "operations-problem".into())
+                                .text_color(t.error)
+                                .child(p)
+                        })),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
 
 impl ScheduledPage {
-    /// Some node's first read is still out and nothing is listed yet.
+    /// The first read of a node has not answered yet.
     fn reading(&self) -> bool {
         self.state
             .nodes
             .values()
             .any(|n| n.reading && n.list.is_none())
+            || self.timers.values().any(|r| r.reading && r.value.is_none())
     }
 
-    /// Every node's prompts in the list's order: the live ones soonest
-    /// first, then the paused and the disabled by name.
-    pub(crate) fn ordered(&self) -> Vec<(&str, &ScheduledPrompt)> {
-        let mut all: Vec<(&str, &ScheduledPrompt)> = self
-            .state
-            .nodes
-            .iter()
-            .flat_map(|(n, s)| {
-                s.list
-                    .iter()
-                    .flatten()
-                    .map(move |prompt| (n.as_str(), prompt))
-            })
-            .collect();
-        all.sort_by(|(_, a), (_, b)| {
-            (
-                !a.live(),
-                a.live().then_some(a.next_send).flatten(),
-                &a.name,
-            )
-                .cmp(&(
-                    !b.live(),
-                    b.live().then_some(b.next_send).flatten(),
-                    &b.name,
-                ))
-        });
-        all
-    }
-
-    /// The prompt the detail shows: the one chosen, or else the first.
-    pub(crate) fn shown_prompt(&self) -> Option<(&str, &ScheduledPrompt)> {
-        self.state
-            .selected_prompt()
-            .or_else(|| self.ordered().into_iter().next())
-    }
-
-    /// The prompts as the list shows them, top to bottom: grouped by device
-    /// where more than one has prompts (and then whether they are), else in
-    /// the one order.
-    fn listed(&self, cx: &App) -> (Vec<(&str, &ScheduledPrompt)>, bool) {
-        let ordered = self.ordered();
-        let several = ordered
-            .iter()
-            .any(|(n, _)| Some(*n) != ordered.first().map(|f| f.0));
-        if !several {
-            return (ordered, false);
-        }
+    /// What could not be read, a line each: the page shows the rest.
+    fn errors(&self) -> Vec<String> {
+        let several = self.state.nodes.len() > 1;
+        let on = |node: &str| {
+            if several {
+                format!(" on {node}")
+            } else {
+                String::new()
+            }
+        };
         let mut out = vec![];
-        for node in self.host.nodes(cx) {
-            out.extend(ordered.iter().filter(|(n, _)| *n == node.id.as_str()));
-        }
-        (out, true)
-    }
-
-    /// The listed prompts by (node, id), for the keys.
-    pub(crate) fn order(&self, cx: &App) -> Vec<(String, String)> {
-        let (rows, _) = self.listed(cx);
-        rows.into_iter()
-            .map(|(n, t)| (n.to_string(), t.id.clone()))
-            .collect()
-    }
-
-    /// The list, each row its child so the keys can scroll to one, and
-    /// where the chosen row stands among them.
-    fn list(
-        &self,
-        t: &Theme,
-        chosen: Option<(&str, &str)>,
-        cx: &mut Context<Self>,
-    ) -> (pane::Scroll, Option<usize>) {
-        let now = Timestamp::now();
-        let nodes = self.host.nodes(cx);
-        let mut out = pane::scroll("scheduled-list");
-        let (mut count, mut chosen_at) = (0, None);
-        for node in &nodes {
-            let id = node.id.as_str();
-            let Some(state) = self.state.nodes.get(id) else {
-                continue;
-            };
-            if let Some(e) = &state.error {
-                out = out.child(
-                    div()
-                        .px(px(size::ROW_PAD))
-                        .py(px(size::LABEL_BOTTOM))
-                        .flex()
-                        .flex_col()
-                        .child(kit::device_label(t, &node.device, &node.environment))
-                        .child(pane::meta(t, format!("Not read: {e}"), Some(t.error))),
-                );
-                count += 1;
+        for (node, n) in &self.state.nodes {
+            if let Some(e) = &n.error {
+                out.push(format!(
+                    "Scheduled prompts could not be read{}: {e}",
+                    on(node)
+                ));
             }
         }
-        // A device's label only where there are prompts on more than one.
-        let (rows, several) = self.listed(cx);
-        let mut under: Option<&str> = None;
-        for (n, prompt) in rows {
-            if several && under != Some(n) {
-                under = Some(n);
-                if let Some(node) = nodes.iter().find(|x| x.id.as_str() == n) {
-                    out = out.child(
-                        div()
-                            .px(px(size::ROW_PAD))
-                            .pt(px(size::LABEL_TOP))
-                            .pb(px(size::LABEL_BOTTOM))
-                            .child(kit::device_label(t, &node.device, &node.environment)),
-                    );
-                    count += 1;
-                }
+        for (node, r) in &self.timers {
+            if let Some(e) = &r.error {
+                out.push(format!("Timers could not be read{}: {e}", on(node)));
             }
-            if chosen == Some((n, prompt.id.as_str())) {
-                chosen_at = Some(count);
+            for note in &r.notes {
+                out.push(format!("Some timers could not be read{}: {note}", on(node)));
             }
-            out = out.child(self.row(t, n, prompt, chosen, now, cx));
-            count += 1;
         }
-        (out, chosen_at)
-    }
-
-    fn row(
-        &self,
-        t: &Theme,
-        node: &str,
-        prompt: &ScheduledPrompt,
-        chosen: Option<(&str, &str)>,
-        now: Timestamp,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // The row of the prompt being edited stays marked; a new prompt has none.
-        let on = match &self.state.form {
-            None => chosen == Some((node, prompt.id.as_str())),
-            Some(f) => f.node == node && f.id.as_deref() == Some(prompt.id.as_str()),
-        };
-        // When it sends next, or why it will not.
-        let (next, next_colour) = if !prompt.held.is_empty() {
-            ("held".to_string(), Some(t.error))
-        } else if prompt.paused {
-            ("paused".to_string(), None)
-        } else if !prompt.enabled {
-            ("off".to_string(), None)
-        } else {
-            (form::countdown(prompt.next_send, now), None)
-        };
-        // How the last send went: its mark, and since when.
-        let failed = !prompt.last_status.is_empty() && prompt.last_status != SUCCESS;
-        let (mark, last, last_colour) = match prompt.last_send {
-            None => (None, "never sent".to_string(), t.dim),
-            Some(at) if failed => (
-                Some(t.error),
-                format!("failed {}", form::ago(at, now)),
-                t.error,
-            ),
-            Some(at) => (Some(t.done), format!("sent {}", form::ago(at, now)), t.dim),
-        };
-        let mark = match mark {
-            Some(c) => kit::state_dot(c),
-            None => kit::state_dot(t.dim)
-                .bg(gpui::transparent_black())
-                .border_1()
-                .border_color(t.dim),
-        };
-        let (pick_node, pick_id) = (node.to_string(), prompt.id.clone());
-        let selector = format!("prompt-{node}-{}", prompt.id);
-        let name = prompt.name.clone();
-        let result_selector = format!("prompt-last-{node}-{}-{last}", prompt.id);
-        let chosen_selector = format!("scheduled-chosen-{}", prompt.id);
-        pane::row(t, SharedString::from(selector.clone()), on)
-            .debug_selector(move || selector)
-            .h(px(PROMPT_ROW))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(size::HEAD_GAP))
-                            .when(on, |d| d.debug_selector(move || chosen_selector))
-                            .child(mark)
-                            .child(
-                                pane::cell(prompt.name.clone()).debug_selector(move || {
-                                    format!("scheduled-prompt-name-{name}")
-                                }),
-                            )
-                            .child(pane::meta(t, next, next_colour)),
-                    )
-                    .child(
-                        div()
-                            .pl(px(SECOND_LINE_INDENT))
-                            .flex()
-                            .gap(px(size::HEAD_GAP))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(size::SMALL))
-                            .font_weight(FontWeight::NORMAL)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .text_color(t.dim)
-                                    .child(form::describe(&prompt.schedule)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .debug_selector(move || result_selector)
-                                    .text_color(last_colour)
-                                    .child(last),
-                            ),
-                    ),
-            )
-            .on_click(cx.listener(move |page, e: &ClickEvent, window, cx| {
-                if !page.choose(&pick_node, &pick_id, cx) {
-                    return;
-                }
-                if e.click_count() >= 2
-                    && let Some(prompt) = page.state.prompt(&pick_node, &pick_id).cloned()
-                {
-                    page.open(PromptForm::edit(&pick_node, &prompt), window, cx);
-                } else {
-                    window.focus(&page.focus, cx);
-                }
-            }))
-            .into_any_element()
-    }
-
-    /// Shows a prompt, leaving the form only as its own rule allows: false
-    /// when it stays.
-    pub(crate) fn choose(&mut self, node: &str, id: &str, cx: &mut Context<Self>) -> bool {
-        let key = (node.to_string(), id.to_string());
-        cx.notify();
-        if self.state.form.is_some() {
-            if !self.state.may_leave(now_ms()) {
-                return false;
+        for (node, r) in &self.runs {
+            if let Some(e) = &r.error {
+                out.push(format!("Relay runs could not be read{}: {e}", on(node)));
             }
-            self.state.form = None;
-            self.state.dirty = false;
         }
-        if self.state.selected.as_ref() != Some(&key) {
-            self.state.notice = None;
-            self.state.error = None;
-        }
-        self.state.selected = Some(key);
-        true
+        out
     }
 
-    /// A click that shows a prompt from the week, its row brought into view.
-    pub(crate) fn chooser(
-        &self,
-        node: &str,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        let (node, id) = (node.to_string(), id.to_string());
-        cx.listener(move |page, _: &ClickEvent, window, cx| {
-            if page.choose(&node, &id, cx) {
-                page.reveal = true;
-                window.focus(&page.focus, cx);
-            }
-        })
-    }
-
-    /// What the last action came to, or why it failed: one line on top of
-    /// the detail until something else is done.
-    fn notices(&self, t: &Theme) -> Vec<Div> {
+    /// What the last action came to, or why it failed.
+    pub(crate) fn notices(&self, t: &Theme) -> Vec<Div> {
         let line = |text: &String, colour| {
             let selector = format!("scheduled-banner-{text}");
             div()
                 .debug_selector(move || selector)
+                .whitespace_normal()
                 .text_color(colour)
                 .child(text.clone())
         };
@@ -401,536 +189,549 @@ impl ScheduledPage {
         out
     }
 
-    fn detail(
-        &self,
-        t: &Theme,
-        node: &str,
-        prompt: &ScheduledPrompt,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let busy = self.state.busy;
-        let at = |n: &str| n.to_string();
-        let (edit_node, edit) = (at(node), prompt.clone());
-        let (send_node, send) = (at(node), prompt.clone());
-        let (pause_node, pause) = (at(node), prompt.clone());
-        let paused = prompt.paused;
-        let (more_node, more) = (at(node), prompt.clone());
-        let head = pane::head(t)
-            .child(pane::title(t, prompt.name.clone()))
+    /// The head: the week shown and the ways to move it, how it is shown,
+    /// what is shown, and New.
+    fn head(&self, t: &Theme, ops: &Ops, cx: &mut Context<Self>) -> Div {
+        let days = self.days();
+        let (a, b) = (days.date(0), days.date(days.count - 1));
+        // The year only when the week is not in this one.
+        let this_year =
+            a.year() == b.year() && a.year() == jiff::Zoned::now().with_time_zone(local()).year();
+        let range = if a.month() == b.month() && this_year {
+            format!("{} – {} {}", a.day(), b.day(), b.strftime("%B"))
+        } else if a.month() == b.month() {
+            format!("{} – {} {}", a.day(), b.day(), b.strftime("%B %Y"))
+        } else if this_year {
+            format!("{} – {}", a.strftime("%-d %b"), b.strftime("%-d %b"))
+        } else if a.year() == b.year() {
+            format!("{} – {}", a.strftime("%-d %b"), b.strftime("%-d %b %Y"))
+        } else {
+            format!("{} – {}", a.strftime("%-d %b %Y"), b.strftime("%-d %b %Y"))
+        };
+        let this_week = self.first == crate::page::this_week().first;
+        // The kinds and the looks give way to a narrow head (the panel
+        // open beside the page), into its "…" menu, before the week's
+        // dates, search and New do.
+        let acts = HeadAct::ALL
+            .into_iter()
+            .map(|act| {
+                let id = act.id();
+                let button = match act {
+                    HeadAct::Look(l) => kit::option(t, id, act.label(), self.look == l),
+                    HeadAct::Kind(kind) => {
+                        let on = self.kinds.contains(&kind);
+                        let n = ops.operations.iter().filter(|o| o.key.kind == kind).count();
+                        kit::button(t, id, "", Button::Quiet)
+                            .gap(px(size::HEAD_GAP))
+                            .child(kind_mark(t, kind, if on { t.text2 } else { t.dim }, on))
+                            .child(
+                                div()
+                                    .text_color(if on { t.text } else { t.dim })
+                                    .when(!on, |d| d.line_through())
+                                    .child(format!("{} {n}", kind.plural())),
+                            )
+                    }
+                };
+                let button = button
+                    .debug_selector(move || id.into())
+                    .tooltip(kit::tip(self.tip(act)))
+                    .on_click(cx.listener(move |page, _, _, cx| page.head_act(act, cx)));
+                (act, button)
+            })
+            .collect();
+        let fold = self.head_fold.clone();
+        pane::head(t)
             .child(
-                pane::act(t, "prompt-edit", "Edit")
-                    .debug_selector(|| "prompt-edit".into())
-                    .tooltip(kit::tip("Edit (Enter)"))
-                    .on_click(cx.listener(move |page, _, window, cx| {
-                        page.open(PromptForm::edit(&edit_node, &edit), window, cx)
+                kit::button(t, "operations-today", "Today", Button::Plain)
+                    .debug_selector(|| "operations-today".into())
+                    .tooltip(kit::tip("This week (T)"))
+                    .when(this_week, |b| b.text_color(t.dim))
+                    .on_click(cx.listener(|page, _, _, cx| page.today(cx))),
+            )
+            .child(
+                pane::act(t, "operations-back", "‹")
+                    .debug_selector(|| "operations-back".into())
+                    .tooltip(kit::tip("The week before (←)"))
+                    .on_click(cx.listener(|page, _, _, cx| page.step_week(-1, cx))),
+            )
+            .child(
+                pane::act(t, "operations-on", "›")
+                    .debug_selector(|| "operations-on".into())
+                    .tooltip(kit::tip("The week after (→)"))
+                    .on_click(cx.listener(|page, _, _, cx| page.step_week(1, cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(px(RANGE_LEAST))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::BOLD)
+                    .debug_selector(move || format!("operations-range-{a}"))
+                    .child(range),
+            )
+            .child(pane::folding(&fold, acts))
+            .child(
+                div()
+                    .debug_selector(|| "operations-search".into())
+                    .w(px(SEARCH_W))
+                    .flex_none()
+                    .child(self.fields.search.clone()),
+            )
+            .child(
+                kit::button(t, "scheduled-new", "New", Button::Primary)
+                    .debug_selector(|| "scheduled-new".into())
+                    .tooltip(kit::tip("New prompt (N), or press a time on the week"))
+                    .on_click(cx.listener(|page, e: &gpui::ClickEvent, window, cx| {
+                        let spot = Spot::at(e.position(), cx);
+                        page.new_prompt_at(spot, window, cx)
                     })),
             )
             .child(
-                pane::act(t, "prompt-send", "Send now")
-                    .debug_selector(|| "prompt-send".into())
-                    .tooltip(kit::tip("Send the prompt now"))
-                    .when(busy, |b| b.opacity(BUSY))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        if !page.state.busy {
-                            page.act(&send_node, &send, Act::Send, cx)
-                        }
-                    })),
-            )
-            .child(
-                pane::act(t, "prompt-pause", if paused { "Resume" } else { "Pause" })
-                    .debug_selector(move || format!("prompt-pause-{paused}"))
-                    .when(busy, |b| b.opacity(BUSY))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        if !page.state.busy {
-                            let verb = if pause.paused {
-                                Act::Resume
-                            } else {
-                                Act::Pause
+                pane::act(t, "operations-more", "…")
+                    .debug_selector(|| "operations-more".into())
+                    .tooltip(kit::tip(
+                        "Read timers and runs again, and what the head has no room for",
+                    ))
+                    .on_click(cx.listener(move |page, e: &gpui::ClickEvent, _, cx| {
+                        let me = cx.entity().downgrade();
+                        let refresh = me.clone();
+                        let rows = vec![MenuRow::new("Refresh", move |_, cx| {
+                            let _ = refresh.update(cx, |p, cx| p.read_all(cx));
+                        })];
+                        // Folded, each kind shows whether it is shown, and
+                        // the looks which one is.
+                        let folded = |act: HeadAct| {
+                            let me = me.clone();
+                            let on = match act {
+                                HeadAct::Kind(kind) => page.kinds.contains(&kind),
+                                HeadAct::Look(l) => page.look == l,
                             };
-                            page.act(&pause_node, &pause, verb, cx)
-                        }
-                    })),
-            )
-            .child(
-                pane::act(t, "prompt-more", "…")
-                    .debug_selector(|| "prompt-more".into())
-                    .on_click(cx.listener(move |page, e: &ClickEvent, _, cx| {
-                        let rows = page.prompt_menu(&more_node, &more, cx);
+                            let row = MenuRow::new(act.label(), move |_, cx| {
+                                let _ = me.update(cx, |p, cx| p.head_act(act, cx));
+                            })
+                            .checked(on);
+                            match act {
+                                HeadAct::Look(_) => row.chord("A"),
+                                HeadAct::Kind(_) => row,
+                            }
+                        };
+                        let rows = fold.menu(folded, rows);
                         page.host.menu(rows, e.position(), cx);
                     })),
-            );
-
-        let now = Timestamp::now();
-        let mut when = form::describe(&prompt.schedule);
-        let zone = &prompt.schedule.timezone;
-        // "Local" is the node's own zone, as CHROTE writes it.
-        if !zone.is_empty() && zone != "Local" && *zone != form::local_zone() {
-            when = format!("{when} · {zone}");
-        }
-        let when = if prompt.paused {
-            format!("{when} · paused")
-        } else if !prompt.enabled {
-            format!("{when} · off")
-        } else if prompt.next_send.is_some() {
-            format!(
-                "{when} · next {} ({})",
-                form::when(prompt.next_send),
-                form::countdown(prompt.next_send, now)
             )
-        } else {
-            when
-        };
-
-        let failed = !prompt.last_status.is_empty() && prompt.last_status != SUCCESS;
-        let last = match prompt.last_send {
-            None => div().text_color(t.dim).child("Never sent"),
-            Some(_) => {
-                let why = prompt
-                    .recent_sends
-                    .first()
-                    .filter(|r| r.status != SUCCESS && !r.message.is_empty())
-                    .map(|r| r.message.as_str())
-                    .unwrap_or_default();
-                div().when(failed, |d| d.text_color(t.error)).child(format!(
-                    "{} · {}",
-                    form::when(prompt.last_send),
-                    form::result(&prompt.last_status, why)
-                ))
-            }
-        };
-
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(size::SECTION_GAP))
-            .children(self.notices(t));
-        let mut lines = div().flex().flex_col();
-        if !prompt.held.is_empty() {
-            lines = lines.child(pane::line(
-                t,
-                "Held back",
-                div().text_color(t.error).child(prompt.held.clone()),
-            ));
-        }
-        lines = lines
-            .child(pane::line(t, "When", div().child(when)))
-            .child(pane::line(
-                t,
-                "Sends to",
-                self.sends_to(t, node, prompt, cx),
-            ))
-            .child(pane::line(t, "Last sent", last));
-        body = body.child(lines).child(
-            pane::section(t, "Prompt").child(
-                div()
-                    .whitespace_normal()
-                    .text_color(t.text)
-                    .child(prompt.prompt.clone()),
-            ),
-        );
-        // The sends stand beside the prompt where the window has the room.
-        let sends = (!prompt.recent_sends.is_empty()).then(|| {
-            let rows = prompt
-                .recent_sends
-                .iter()
-                .map(|r| {
-                    let ok = r.status == SUCCESS;
-                    let mut result = form::result(&r.status, &r.message);
-                    // Which sessions it missed, where some got it: where
-                    // none did, the reason has said so.
-                    let missed: Vec<&str> = r
-                        .targets
-                        .iter()
-                        .filter(|x| x.status != SUCCESS)
-                        .map(|x| x.session_name.as_str())
-                        .collect();
-                    if !missed.is_empty() && missed.len() < r.targets.len() {
-                        result = format!("{result} (missed {})", missed.join(", "));
-                    }
-                    let by = if r.trigger == "manual" {
-                        "Send now"
-                    } else {
-                        "schedule"
-                    };
-                    let selector = format!(
-                        "prompt-send-{}-{}",
-                        r.status,
-                        form::when(Some(r.started_at))
-                    );
-                    pane::table_row(
-                        t,
-                        &SENDS,
-                        vec![
-                            div()
-                                .debug_selector(move || selector)
-                                .flex()
-                                .items_center()
-                                .gap(px(size::HEAD_GAP))
-                                .child(kit::state_dot(if ok { t.done } else { t.error }))
-                                .child(pane::cell(form::when(Some(r.started_at))))
-                                .into_any_element(),
-                            pane::cell(by).text_color(t.text2).into_any_element(),
-                            // The whole result, wrapped: it is why a send
-                            // failed, and the column has the room.
-                            div()
-                                .min_w_0()
-                                .py(px(size::LABEL_BOTTOM))
-                                .whitespace_normal()
-                                .text_color(if ok { t.text2 } else { t.error })
-                                .child(result)
-                                .into_any_element(),
-                        ],
-                    )
-                    .into_any_element()
-                })
-                .collect();
-            pane::section(t, "Sends, newest first")
-                .child(pane::table(t, &SENDS, rows))
-                .into_any_element()
-        });
-        // The week across every prompt stands over the chosen one, the whole
-        // detail's width: it answers what is sent when.
-        let week = self.week_view(t, (node, prompt.id.as_str()), cx);
-        pane::detail_wide(
-            t,
-            "scheduled-detail",
-            head,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(size::SECTION_GAP))
-                .child(week)
-                .child(pane::beside(body, sends, pane::Narrow::Below)),
-        )
     }
 
-    /// What the head's "…" offers: the actions a prompt needs now and then.
-    fn prompt_menu(
+    /// What a head act does, as its tip and its row in the menu say.
+    fn tip(&self, act: HeadAct) -> String {
+        match act {
+            HeadAct::Kind(kind) if self.kinds.contains(&kind) => {
+                format!("Hide {}", kind.plural().to_lowercase())
+            }
+            HeadAct::Kind(kind) => format!("Show {}", kind.plural().to_lowercase()),
+            HeadAct::Look(Look::Week) => "The week as a calendar (A)".into(),
+            HeadAct::Look(Look::Agenda) => "The week as a list by day (A)".into(),
+        }
+    }
+
+    fn head_act(&mut self, act: HeadAct, cx: &mut Context<Self>) {
+        match act {
+            HeadAct::Kind(kind) => self.flip_kind(kind, cx),
+            HeadAct::Look(l) if self.look != l => self.flip_look(cx),
+            HeadAct::Look(_) => {}
+        }
+    }
+
+    /// The week: each day its hours, the operations' times placed in them,
+    /// the frequent ones as a band a day over the hours.
+    fn week(
         &self,
-        node: &str,
-        prompt: &ScheduledPrompt,
+        t: &Theme,
+        ops: &Ops,
+        shown: &BTreeSet<OperationKey>,
         cx: &mut Context<Self>,
-    ) -> Vec<MenuRow> {
-        let page = cx.entity().downgrade();
-        let (dup_node, dup) = (node.to_string(), prompt.id.clone());
-        let duplicate = MenuRow::new("Duplicate", {
-            let page = page.clone();
-            move |_, cx| {
-                let _ = page.update(cx, |p, cx| p.duplicate(&dup_node, &dup, cx));
+    ) -> AnyElement {
+        let days = self.days();
+        let marked: Vec<&Occurrence> = ops
+            .occurrences
+            .iter()
+            .filter(|o| shown.contains(&o.key) && ops.marked(o))
+            .collect();
+        let spans: Vec<(usize, Timestamp, Timestamp)> = marked
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (i, o.start, o.end))
+            .collect();
+        let hour = self.calendar.hour();
+        let items = place(&days, &spans, SignedDuration::from_mins(LEAST_MINUTES))
+            .into_iter()
+            .map(|placed| {
+                let o = marked[placed.key];
+                let height = placed.height * hour * 24.;
+                let element = self.occurrence(t, ops, o, height, cx).into_any_element();
+                let moves = self.moves(&o.key, o.start).then(|| calendar::Moving {
+                    key: placed.key,
+                    name: ops.operation(&o.key).map_or_else(
+                        || SharedString::from(o.key.id.clone()),
+                        |op| SharedString::from(op.name.clone()),
+                    ),
+                    minutes: LEAST_MINUTES as u32,
+                });
+                Item {
+                    placed,
+                    element,
+                    moves,
+                }
+            })
+            .collect();
+        let bands = (0..days.count)
+            .map(|day| {
+                let (from, until) = (days.start_of(day), days.start_of(day + 1));
+                ops.frequent
+                    .iter()
+                    .filter(|k| shown.contains(k))
+                    .filter_map(|k| ops.band(k, from, until))
+                    .map(|band| {
+                        let key = band.key.clone();
+                        let chosen = self.chosen.as_ref() == Some(&band.key);
+                        let colour = if band.failed > 0 { t.error } else { t.text2 };
+                        div()
+                            .id(SharedString::from(format!(
+                                "band-{}-{}-{day}",
+                                band.key.node, band.key.id
+                            )))
+                            .debug_selector({
+                                let s = format!("band-{}", band.key.id);
+                                move || s
+                            })
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(size::HEAD_GAP))
+                            .px(px(size::HEAD_GAP))
+                            .rounded(px(size::RADIUS))
+                            .bg(alpha(t.text2, PAST_FILL / 2.))
+                            .when(chosen, |d| d.border_1().border_color(t.accent))
+                            .cursor_pointer()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(size::SMALL))
+                            .tooltip(kit::tip(format!("{} · {}", band.name, band.words)))
+                            .child(kind_mark(t, key.kind, colour, true))
+                            .child(div().text_color(t.text).child(band.name))
+                            .on_click(
+                                cx.listener(move |page, _, _, cx| page.choose(key.clone(), cx)),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .collect();
+        // A drop answers the item's index among those marked: the send it
+        // was, and where it goes.
+        let sends: Vec<(OperationKey, Timestamp)> =
+            marked.iter().map(|o| (o.key.clone(), o.start)).collect();
+        let me = cx.entity().downgrade();
+        let moved = me.clone();
+        let on_move: calendar::OnMove<usize> = std::rc::Rc::new(move |i, to, _, cx| {
+            if let Some((key, from)) = sends.get(*i).cloned() {
+                let _ = moved.update(cx, |page, cx| page.move_send(key, from, to, cx));
             }
         });
-        let (del_node, del) = (node.to_string(), prompt.id.clone());
-        let delete = MenuRow::new("Delete", move |_, cx| {
-            let _ = page.update(cx, |p, cx| p.delete(&del_node, &del, cx));
-        })
-        .danger();
-        vec![duplicate, delete]
+        let on_slot: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, window, cx| {
+            let _ = me.update(cx, |page, cx| page.new_at(slot, Spot(bounds), window, cx));
+        });
+        let week = self.calendar.days(
+            t,
+            Frame {
+                id: "operations-week".into(),
+                days,
+                now: Timestamp::now(),
+                items,
+                bands,
+                held: self.held.clone().map(|z| (z, STEP)),
+                on_slot: Some(on_slot),
+                on_move: Some(on_move),
+                step: STEP,
+            },
+        );
+        div()
+            .debug_selector(|| "operations-calendar".into())
+            .size_full()
+            .child(week)
+            .into_any_element()
     }
 
-    /// The prompt's sessions, each a link that shows it in Terminal; one
-    /// not running, or running as another session than the prompt was made
-    /// for, is said so.
-    fn sends_to(&self, t: &Theme, node: &str, prompt: &ScheduledPrompt, cx: &App) -> Div {
-        let mut out = div().flex().flex_wrap().gap(px(size::HEAD_GAP));
-        // A node that lists no session at all may only not have been heard
-        // yet: then nothing is said of any.
-        let running = self.sessions_on(node, cx);
-        for target in &prompt.targets {
-            let now = running.iter().find(|s| s.target() == *target);
-            // Whether a session of the name is the prompt's, the node says:
-            // only it knows when tmux restarted, after which the session
-            // that has the name is the one the next send goes to.
-            let trouble = match now {
-                _ if running.is_empty() => None,
-                None => Some(("not running", "No session of this name is running")),
-                Some(_) if prompt.replaced.contains(&target.label()) => Some((
-                    "another session",
-                    "The session this prompt was made for was closed or renamed, and another \
-                     has its name now. Edit and save the prompt to send to it.",
-                )),
-                _ => None,
-            };
-            let ask = Ask::Reveal {
-                what: "session".into(),
-                id: target.session_name.clone(),
-                node: Some(NodeId(node.to_string())),
-                part: None,
-                beside: false,
-            };
-            let host = self.host.clone();
-            out = out.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "sends-to-{}",
-                        target_key(target)
-                    )))
-                    .cursor_pointer()
-                    .text_color(t.text)
-                    .hover(|d| d.underline())
-                    .child(match trouble {
-                        Some((said, _)) => format!("{} ({said})", target_name(target)),
-                        None => target_name(target),
-                    })
-                    .map(|d| match trouble {
-                        Some((_, tip)) => d.text_color(t.error).tooltip(kit::tip(tip)),
-                        None => d.tooltip(kit::tip("Show it in Terminal")),
-                    })
-                    .on_click(move |_, _, cx| {
-                        let _ = host.ask(ask.clone(), cx);
-                    }),
-            );
-        }
-        out
-    }
-
-    fn form(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
-        let form = self.state.form.as_ref().expect("the form is open");
-        let busy = self.state.busy;
-        let fields = &self.fields;
-        let head = pane::head(t)
-            .child(pane::title(
-                t,
-                match form
-                    .id
-                    .as_deref()
-                    .and_then(|id| self.state.prompt(&form.node, id))
-                {
-                    Some(prompt) => format!("Edit {}", prompt.name),
-                    None if form.id.is_some() => "Edit prompt".to_string(),
-                    None => "New prompt".to_string(),
-                },
-            ))
-            .child(
-                kit::button(
-                    t,
-                    "form-save",
-                    if form.id.is_some() { "Save" } else { "Create" },
-                    Kind::Primary,
-                )
-                .debug_selector(|| "form-save".into())
-                .tooltip(kit::tip("Ctrl+Enter"))
-                .when(busy, |b| b.opacity(BUSY))
-                .on_click(cx.listener(|page, _, _, cx| {
-                    if !page.state.busy {
-                        page.save(cx)
-                    }
-                })),
-            )
-            .child(
-                pane::act(t, "form-cancel", "Cancel")
-                    .tooltip(kit::tip("Esc"))
-                    .on_click(cx.listener(|page, _, _, cx| {
-                        page.state.close(now_ms());
-                        cx.notify();
-                    })),
-            );
-        let body = div()
+    /// One time on the week: its kind's mark and name, and its time where
+    /// there is room; filled in its state's colour once it has happened,
+    /// outlined while it is coming, ringed in the accent when chosen.
+    fn occurrence(
+        &self,
+        t: &Theme,
+        ops: &Ops,
+        o: &Occurrence,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let op = ops.operation(&o.key);
+        let name = op.map_or_else(|| o.key.id.clone(), |op| op.name.clone());
+        let colour = state_colour(t, o.state);
+        let coming = matches!(o.state, State::Coming | State::Paused);
+        let chosen = self.chosen.as_ref() == Some(&o.key);
+        let at = o.start.to_zoned(local()).strftime("%H:%M").to_string();
+        let key = o.key.clone();
+        let tip = format!("{name}\n{at} · {}", o.words);
+        div()
+            .id(SharedString::from(format!(
+                "occurrence-{}-{}-{}",
+                o.key.node,
+                o.key.id,
+                o.start.as_second()
+            )))
+            .debug_selector({
+                let s = format!("occurrence-{}-{}", o.key.id, state_word(o.state));
+                move || s
+            })
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(size::SECTION_GAP))
-            .children(self.notices(t))
-            .child(
-                pane::section(t, "Prompt").child(
-                    div()
-                        .debug_selector(|| "scheduled-prompt".into())
-                        .child(fields.prompt.clone()),
-                ),
-            )
-            .child(pane::section(t, "Send to").child(self.targets(t, form, cx)))
-            .child(pane::section(t, "When").child(self.when(t, &form.schedule, cx)))
-            .child(pane::section(t, "Name").child(fields.name.clone()));
-        pane::detail(t, "scheduled-form", head, body)
-    }
-
-    /// The sessions a prompt may send to, each pressed or not; a prompt's
-    /// sessions are all on one node, so an edited prompt offers its own.
-    fn targets(&self, t: &Theme, form: &PromptForm, cx: &mut Context<Self>) -> Div {
-        let nodes: Vec<_> = self
-            .host
-            .nodes(cx)
-            .into_iter()
-            .filter(|n| form.id.is_none() || n.id.as_str() == form.node)
-            .map(|n| {
-                let sessions = self.sessions_on(n.id.as_str(), cx);
-                (n, sessions)
-            })
-            .filter(|(n, s)| !s.is_empty() || n.id.as_str() == form.node)
-            .collect();
-        let several = nodes.len() > 1;
-        let mut out = div().flex().flex_col().gap(px(size::HEAD_GAP));
-        for (node, sessions) in nodes {
-            let id = node.id.as_str();
-            let mut row = div().flex().flex_wrap().gap(px(TOGGLE_GAP));
-            let mut offered: Vec<Target> = sessions.iter().map(|s| s.target()).collect();
-            // A chosen session that is not running now stays on show.
-            if form.node == id {
-                for chosen in &form.targets {
-                    if !offered.contains(chosen) {
-                        offered.push(chosen.clone());
-                    }
+            .overflow_hidden()
+            .px(px(size::HEAD_GAP))
+            .rounded(px(size::RADIUS))
+            .border_1()
+            .map(|d| {
+                if coming {
+                    d.border_color(alpha(colour, COMING_EDGE)).bg(t.bg)
+                } else {
+                    d.border_color(alpha(colour, PAST_FILL))
+                        .bg(alpha(colour, PAST_FILL))
                 }
-            }
-            if offered.is_empty() {
-                row = row.child(div().text_color(t.dim).child("No session is running."));
-            }
-            for target in offered {
-                let running = sessions.iter().any(|s| s.target() == target);
-                let on = form.node == id && form.targets.contains(&target);
-                let selector = format!("pick-{id}-{}", target_key(&target));
-                let chosen = format!("chosen-{}", target_key(&target));
-                let (at, session) = (id.to_string(), target.clone());
-                row = row.child(
-                    toggle(t, selector.clone(), "", on)
-                        .debug_selector(move || selector)
-                        .when(!running, |b| b.tooltip(kit::tip("Not running now")))
-                        .child(
-                            div()
-                                .when(on, |d| d.debug_selector(move || chosen))
-                                .when(!running && !on, |d| d.text_color(t.dim))
-                                .child(target_name(&target)),
-                        )
-                        .on_click(cx.listener(move |page, _, _, cx| page.pick(&at, &session, cx))),
-                );
-            }
-            out = out.child(
+            })
+            .when(chosen, |d| d.border_color(t.accent).bg(t.accent_soft()))
+            .cursor_pointer()
+            .text_size(px(size::SMALL))
+            .tooltip(kit::tip(tip))
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(TOGGLE_GAP))
-                    .when(several, |d| {
-                        d.child(kit::device_label(t, &node.device, &node.environment))
-                    })
-                    .child(row),
-            );
-        }
-        out
+                    .items_center()
+                    .gap(px(size::HEAD_GAP))
+                    .whitespace_nowrap()
+                    .child(kind_mark(t, o.key.kind, colour, !coming))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_color(if o.state == State::Paused {
+                                t.dim
+                            } else {
+                                t.text
+                            })
+                            .child(name),
+                    ),
+            )
+            .when(height >= TWO_LINES, |d| {
+                d.child(div().text_color(t.text2).whitespace_nowrap().child(at))
+            })
+            .on_click(cx.listener(move |page, _, _, cx| page.choose(key.clone(), cx)))
     }
 
-    fn when(&self, t: &Theme, s: &ScheduleForm, cx: &mut Context<Self>) -> Div {
-        let fields = &self.fields;
-        let mut modes = div().flex().flex_wrap().gap(px(TOGGLE_GAP));
-        for (mode, label) in MODES {
-            let selector = format!("mode-{label}");
-            modes = modes.child(
-                toggle(t, selector.clone(), label, s.mode == mode)
-                    .debug_selector(move || selector)
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.state.change(|f| f.schedule.mode = mode);
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut out = div().flex().flex_col().gap(px(size::HEAD_GAP)).child(modes);
-        let measure = match s.mode {
-            Mode::Every => div()
-                .flex()
-                .items_center()
-                .gap(px(TOGGLE_GAP))
-                .child("Every")
-                .child(div().w(px(SHORT_FIELD)).child(fields.every.clone()))
-                .child(unit(t, "minutes", false, s.every_hours, cx))
-                .child(unit(t, "hours", true, s.every_hours, cx)),
-            Mode::Daily | Mode::Weekly => div()
-                .flex()
-                .items_center()
-                .gap(px(TOGGLE_GAP))
-                .child("At")
-                .child(div().w(px(SHORT_FIELD)).child(fields.time.clone())),
-            Mode::Cron => div().child(
-                div()
-                    .debug_selector(|| "scheduled-cron".into())
-                    .w(px(CRON_FIELD))
-                    .child(fields.cron.clone()),
-            ),
-        };
-        out = out.child(measure);
-        if s.mode == Mode::Weekly {
-            let mut days = div().flex().flex_wrap().gap(px(TOGGLE_GAP));
-            for (value, short, _) in WEEKDAYS {
-                let on = s.weekdays.contains(&value);
-                days = days.child(
-                    toggle(t, format!("day-{short}"), short, on)
-                        .min_w(px(DAY_W))
-                        .on_click(cx.listener(move |page, _, _, cx| {
-                            page.state.change(|f| {
-                                let w = &mut f.schedule.weekdays;
-                                match w.iter().position(|d| *d == value) {
-                                    Some(i) => {
-                                        w.remove(i);
-                                    }
-                                    None => w.push(value),
-                                }
-                            });
-                            cx.notify();
-                        })),
+    /// The agenda: the week's days one under another, each its times in
+    /// order, the frequent ones a line a day.
+    fn agenda(
+        &self,
+        t: &Theme,
+        ops: &Ops,
+        shown: &BTreeSet<OperationKey>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let days = self.days();
+        let today = Timestamp::now().to_zoned(local()).date();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .p(px(size::PAD))
+            .gap(px(size::SECTION_GAP));
+        for day in 0..days.count {
+            let date = days.date(day);
+            let (from, until) = (days.start_of(day), days.start_of(day + 1));
+            let mut rows: Vec<AnyElement> = vec![];
+            for key in ops.frequent.iter().filter(|k| shown.contains(k)) {
+                if let Some(band) = ops.band(key, from, until) {
+                    let k = key.clone();
+                    rows.push(
+                        agenda_row(
+                            t,
+                            format!("band-row-{}-{}-{day}", key.node, key.id),
+                            "All day".into(),
+                            key.kind,
+                            if band.failed > 0 {
+                                State::Failed
+                            } else {
+                                State::Done
+                            },
+                            band.name,
+                            band.words,
+                            self.chosen.as_ref() == Some(key),
+                        )
+                        .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
+                        .into_any_element(),
+                    );
+                }
+            }
+            for o in ops.occurrences.iter().filter(|o| {
+                shown.contains(&o.key) && ops.marked(o) && o.start >= from && o.start < until
+            }) {
+                let name = ops
+                    .operation(&o.key)
+                    .map_or_else(|| o.key.id.clone(), |op| op.name.clone());
+                let k = o.key.clone();
+                let mut when = o.start.to_zoned(local()).strftime("%H:%M").to_string();
+                if o.end > o.start + SignedDuration::from_mins(1) {
+                    when = format!("{when} – {}", o.end.to_zoned(local()).strftime("%H:%M"));
+                }
+                rows.push(
+                    agenda_row(
+                        t,
+                        format!("agenda-{}-{}-{}", o.key.node, o.key.id, o.start.as_second()),
+                        when,
+                        o.key.kind,
+                        o.state,
+                        name,
+                        o.words.clone(),
+                        self.chosen.as_ref() == Some(&o.key),
+                    )
+                    .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
+                    .into_any_element(),
                 );
             }
-            out = out.child(days);
-        }
-        // "Every" counts minutes, which no zone changes.
-        if s.mode == Mode::Every {
-            return match s.error() {
-                Some(why) => out.child(div().text_color(t.error).child(why)),
-                None => out.child(div().text_color(t.dim).child(form::describe(&s.schedule()))),
+            let is_today = date == today;
+            let head = div()
+                .flex()
+                .items_baseline()
+                .gap(px(size::HEAD_GAP))
+                .pb(px(size::LABEL_BOTTOM))
+                .border_b_1()
+                .border_color(t.divider)
+                .child(
+                    div()
+                        .font_weight(if is_today {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if date < today { t.text2 } else { t.text })
+                        .child(date.strftime("%A %-d %B").to_string()),
+                )
+                .when(is_today, |d| {
+                    d.child(div().text_color(t.text2).child("Today"))
+                });
+            let body = if rows.is_empty() {
+                div()
+                    .py(px(size::LABEL_BOTTOM))
+                    .text_color(t.dim)
+                    .child("Nothing")
+            } else {
+                div().flex().flex_col().children(rows)
             };
+            list = list.child(div().flex().flex_col().child(head).child(body));
         }
-        // The zone is said only to be changed: this computer's, the prompt's,
-        // or UTC.
-        let local = form::local_zone();
-        let mut zones: Vec<String> = vec![local.clone()];
-        for z in [s.timezone.clone(), "UTC".into()] {
-            if !z.is_empty() && !zones.contains(&z) {
-                zones.push(z);
-            }
-        }
-        let mut zone_row = div().flex().flex_wrap().gap(px(TOGGLE_GAP));
-        for z in zones {
-            let on = s.timezone == z;
-            zone_row = zone_row.child(toggle(t, format!("zone-{z}"), &z, on).on_click(
-                cx.listener(move |page, _, _, cx| {
-                    page.state.change(|f| f.schedule.timezone = z.clone());
-                    cx.notify();
-                }),
-            ));
-        }
-        out = out.child(zone_row);
-        match s.error() {
-            Some(why) => out.child(div().text_color(t.error).child(why)),
-            None => out.child(div().text_color(t.dim).child(form::describe(&s.schedule()))),
-        }
+        pane::scroll("operations-agenda-list")
+            .debug_selector(|| "operations-agenda-list".into())
+            .size_full()
+            .child(div().max_w(px(size::MEASURE)).child(list))
+            .into_any_element()
     }
 }
 
-fn target_key(t: &Target) -> String {
-    format!("{}:{}", t.unix_user, t.session_name)
-}
-
-/// A session's name, with its user's when it is not the node's own.
-fn target_name(t: &Target) -> String {
-    if t.unix_user.is_empty() {
-        t.session_name.clone()
-    } else {
-        format!("{}:{}", t.unix_user, t.session_name)
-    }
-}
-
-/// A choice pressed or not: a mode, a session, a weekday, a zone, a unit.
-/// Pressed is filled, as every chosen option in the app is.
-fn toggle(t: &Theme, id: String, label: &str, on: bool) -> gpui::Stateful<Div> {
-    kit::option(t, SharedString::from(id), label.to_string(), on)
-}
-
-fn unit(
+/// A line of the agenda: when, the kind's mark in the state's colour, the
+/// name and what happened.
+#[allow(clippy::too_many_arguments)]
+fn agenda_row(
     t: &Theme,
-    label: &'static str,
-    hours: bool,
-    now_hours: bool,
-    cx: &mut Context<ScheduledPage>,
-) -> gpui::Stateful<Div> {
-    toggle(t, format!("unit-{label}"), label, hours == now_hours).on_click(cx.listener(
-        move |page, _, _, cx| {
-            page.state.change(|f| f.schedule.every_hours = hours);
-            cx.notify();
-        },
-    ))
+    id: String,
+    when: String,
+    kind: Kind,
+    state: State,
+    name: String,
+    words: String,
+    chosen: bool,
+) -> Stateful<Div> {
+    let colour = state_colour(t, state);
+    let coming = matches!(state, State::Coming | State::Paused);
+    let selector = format!("agenda-{name}");
+    pane::row(t, SharedString::from(id), chosen)
+        .debug_selector(move || selector)
+        .flex()
+        .items_center()
+        .gap(px(size::HEAD_GAP))
+        .child(
+            div()
+                .w(px(AGENDA_TIME_W))
+                .flex_none()
+                .text_color(t.text2)
+                .child(when),
+        )
+        .child(kind_mark(t, kind, colour, !coming))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(name),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(if state == State::Failed {
+                    t.error
+                } else {
+                    t.text2
+                })
+                .child(words),
+        )
+}
+
+/// A kind's mark: a prompt round, a timer square, a run a bar; filled in
+/// `colour` once it has happened, its outline while it is coming.
+pub(crate) fn kind_mark(t: &Theme, kind: Kind, colour: Hsla, filled: bool) -> Div {
+    let _ = t;
+    let mark = div().flex_none().border_1().border_color(colour);
+    let mark = match kind {
+        Kind::Prompt => mark.size(px(MARK)).rounded_full(),
+        Kind::Timer => mark.size(px(MARK)),
+        Kind::Run => mark.w(px(RUN_MARK_W)).h(px(RUN_MARK_H)).rounded_full(),
+    };
+    if filled { mark.bg(colour) } else { mark }
+}
+
+/// A state's colour: the five meanings the app gives colour, and quiet
+/// for what has not happened yet.
+pub(crate) fn state_colour(t: &Theme, state: State) -> Hsla {
+    match state {
+        State::Done => t.done,
+        State::Failed => t.error,
+        State::Running => t.running,
+        State::NeedsUser => t.needs,
+        State::Coming => t.text2,
+        State::Paused | State::Stopped => t.dim,
+    }
+}
+
+/// A state in a word.
+pub(crate) fn state_word(state: State) -> &'static str {
+    match state {
+        State::Done => "Done",
+        State::Failed => "Failed",
+        State::Running => "Running",
+        State::NeedsUser => "Needs you",
+        State::Coming => "Coming",
+        State::Paused => "Paused",
+        State::Stopped => "Stopped",
+    }
 }

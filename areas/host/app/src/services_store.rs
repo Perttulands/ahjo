@@ -445,6 +445,17 @@ impl NodeServices {
         self.list.iter().flatten().find(|r| r.id == id)
     }
 
+    /// The service named by its id, or the one a unit is part of (a
+    /// timer's service, as another page knows it).
+    pub fn owner(&self, id_or_unit: &str) -> Option<&Service> {
+        self.row(id_or_unit).or_else(|| {
+            self.list
+                .iter()
+                .flatten()
+                .find(|r| r.components.iter().any(|c| c.unit == id_or_unit))
+        })
+    }
+
     fn moving(&self, id: &str) -> bool {
         self.row(id)
             .is_some_and(|s| s.state == "starting" || s.state == "stopping")
@@ -608,6 +619,35 @@ mod tests {
             n.answered("example", Change::Stop, Ok(action("stopped"))),
             Ended::Done
         );
+    }
+
+    /// Another page names a service by a unit of it (a timer's service);
+    /// the service is the one that has the unit.
+    #[test]
+    fn a_unit_names_the_service_it_is_part_of() {
+        let mut n = NodeServices::default();
+        let unit = |unit: &str| ahjo_host_contract::Component {
+            unit: unit.into(),
+            ..Default::default()
+        };
+        n.list = Some(vec![
+            Service {
+                id: "web".into(),
+                components: vec![unit("web.service")],
+                ..Service::default()
+            },
+            Service {
+                id: "backup".into(),
+                components: vec![unit("landmass-backup.service"), unit("db.service")],
+                ..Service::default()
+            },
+        ]);
+        assert_eq!(n.owner("backup").map(|s| s.id.as_str()), Some("backup"));
+        assert_eq!(
+            n.owner("landmass-backup.service").map(|s| s.id.as_str()),
+            Some("backup")
+        );
+        assert!(n.owner("other.service").is_none());
     }
 
     #[test]

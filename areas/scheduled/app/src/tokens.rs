@@ -3,28 +3,31 @@
 
 /// A button that waits for the node's answer.
 pub const BUSY: f32 = 0.5;
-/// The field widths in the form.
+/// The editor: its width beside the slot, and its fields'.
+pub const EDITOR_W: f32 = 460.;
 pub const SHORT_FIELD: f32 = 90.;
+pub const DATE_FIELD: f32 = 130.;
 pub const CRON_FIELD: f32 = 260.;
 pub const DAY_W: f32 = 42.;
 /// Between the choices in a row of them: sessions, modes, days, zones.
 pub const TOGGLE_GAP: f32 = 6.;
-/// Recent sends' columns: when it started and what started it.
+/// The head's search; the room the week's dates keep before the kinds
+/// and the looks fold into the head's menu.
+pub const SEARCH_W: f32 = 160.;
+pub const RANGE_LEAST: f32 = 120.;
+/// A time in a history: when it was.
 pub const SEND_WHEN_W: f32 = 130.;
-pub const SEND_BY_W: f32 = 90.;
-/// A prompt's row: its name and when it sends next, then its cadence and how
-/// its last send went; the second line starts under the name.
-pub const PROMPT_ROW: f32 = 44.;
-pub const SECOND_LINE_INDENT: f32 = 14.;
-/// The week (`week.rs`): a lane's height, its name's column, a send's mark
-/// and a steady band's height, now's line, and the axis' words: how far
-/// down and in from their line.
-pub const WEEK_LANE: f32 = 24.;
-pub const WEEK_LABEL_W: f32 = 200.;
-pub const WEEK_MARK_W: f32 = 3.;
-pub const WEEK_MARK_H: f32 = 12.;
-pub const WEEK_MARK_RADIUS: f32 = 1.;
-pub const WEEK_STEADY: f32 = 4.;
-pub const WEEK_NOW_W: f32 = 2.;
-pub const WEEK_AXIS_TOP: f32 = 4.;
-pub const WEEK_AXIS_PAD: f32 = 4.;
+/// A kind's mark: a prompt's round, a timer's square, a run's bar.
+pub const MARK: f32 = 8.;
+pub const RUN_MARK_W: f32 = 14.;
+pub const RUN_MARK_H: f32 = 5.;
+/// An occurrence on the week: how much of its state's colour fills one
+/// that happened, and how much edges one coming.
+pub const PAST_FILL: f32 = 0.2;
+pub const COMING_EDGE: f32 = 0.7;
+/// Something instant (a send) is drawn as long as this, in minutes.
+pub const LEAST_MINUTES: i64 = 30;
+/// Below this height an occurrence shows only its name, not its time.
+pub const TWO_LINES: f32 = 34.;
+/// The agenda: a time's column.
+pub const AGENDA_TIME_W: f32 = 110.;

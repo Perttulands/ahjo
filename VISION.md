@@ -75,7 +75,8 @@ Swarm must cover these areas:
   instructions and where they come from, skills, hooks, settings and tools.
   You edit each of these where you see it. A saved agent keeps a setup that
   works, and its track record says how it has done.
-- **Scheduled and Host.** Scheduled prompts, services, health, settings, and
+- **Operations and Host.** Scheduled prompts and the rest the machine does on
+  its own (timers, runs) in time; services, health, settings, and
   install and upgrade. None of these ever stops a session.
 - **Relays.** A relay lets one user get much more done. You define a
   graph of work for several agents, set up what it needs, start it, and come

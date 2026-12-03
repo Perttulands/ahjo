@@ -5,7 +5,7 @@
 //! unless `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
 
-use ahjo_testkit::app::{Served, Started, serve, until};
+use ahjo_testkit::app::{Served, Started, click, serve, until};
 
 use ahjo_app_kit::Host;
 use ahjo_app_kit::link::client::LinkState;
@@ -13,7 +13,7 @@ use ahjo_node_kit::{Listing, cli};
 use ahjo_terminals_contract::{Session, SessionList};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::{Server, eventually, session_text};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext};
 use serde_json::json;
 
 const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
@@ -103,7 +103,7 @@ fn cli_call(url: &str, args: &[&str]) -> serde_json::Value {
 }
 
 #[gpui::test]
-fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
+fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut TestAppContext) {
     let Some(running) = start() else {
         assert!(
             std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
@@ -112,7 +112,7 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         return;
     };
     let (node, prompt) = (&running.id, &running.prompt);
-    let selector = format!("prompt-{node}-{prompt}");
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let settings = std::env::temp_dir()
         .join(format!("ahjo-scheduled-page-{}", std::process::id()))
         .join("app.json");
@@ -135,56 +135,58 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
             s.hub().read(cx).fleet.here().state == LinkState::Open
         })
     });
-    until(cx, "the Scheduled page to show", |cx| {
+    until(cx, "the Operations page to show", |cx| {
         shell.read_with(cx, |s, _| s.shown_page()) == Some("scheduled")
     });
-    until(cx, "the prompt to be listed", |cx| {
-        cx.debug_bounds(Box::leak(selector.clone().into_boxed_str()))
-            .is_some()
+    // Both prompts send more often than every two hours: each is a band a
+    // day on the week, not a mark an hour. A node with no timers or runs
+    // to give says no error of them.
+    let band = leak(format!("band-{prompt}"));
+    until(cx, "the CLI's prompt on the week", |cx| {
+        cx.debug_bounds(band).is_some() && cx.debug_bounds("band-tsk_existing").is_some()
     });
+    assert!(cx.debug_bounds("operations-problem").is_none());
 
-    let existing: &'static str = Box::leak(format!("prompt-{node}-tsk_existing").into_boxed_str());
-    until(cx, "the migrated prompt to be listed", |cx| {
-        cx.debug_bounds(existing).is_some()
+    // A press on it shows it in the inspector, with what can be done.
+    click(cx, band);
+    until(cx, "the inspector to open", |cx| {
+        cx.debug_bounds("prompt-send").is_some() && cx.debug_bounds("pane-title-nudge").is_some()
     });
-
-    // Its row selects the prompt, and the detail names it.
-    let at = cx
-        .debug_bounds(Box::leak(selector.into_boxed_str()))
-        .expect("its card")
-        .center();
-    cx.simulate_click(at, Modifiers::none());
-    until(cx, "the detail to open", |cx| {
-        cx.debug_bounds("prompt-send").is_some()
-    });
-
-    let pause = cx.debug_bounds("prompt-pause-false").unwrap().center();
-    cx.simulate_click(pause, Modifiers::none());
+    click(cx, "prompt-pause-false");
     until(cx, "paused notice", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt paused.").is_some()
-            && cx.debug_bounds("prompt-pause-true").is_some()
+    });
+    until(cx, "Resume offered", |cx| {
+        cx.debug_bounds("prompt-pause-true").is_some()
+    });
+    click(cx, "prompt-pause-true");
+    until(cx, "resumed from the inspector", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt resumed.")
+            .is_some()
+            && cx.debug_bounds("prompt-pause-false").is_some()
+    });
+    cli_call(&running.url, &["pause", prompt]);
+    until(cx, "CLI pause on the open page", |cx| {
+        cx.debug_bounds("prompt-pause-true").is_some()
     });
     cli_call(&running.url, &["resume", prompt]);
     until(cx, "CLI resume on the open page", |cx| {
         cx.debug_bounds("prompt-pause-false").is_some()
-            && cx.debug_bounds("scheduled-banner-Prompt paused.").is_none()
     });
     cli_call(
         &running.url,
         &["edit", prompt, "--name", "CLI edited prompt"],
     );
     until(cx, "CLI edit on the open page", |cx| {
-        cx.debug_bounds("scheduled-prompt-name-CLI edited prompt")
-            .is_some()
+        cx.debug_bounds("pane-title-CLI edited prompt").is_some()
     });
     let copied = cli_call(&running.url, &["copy", prompt]);
-    let copy = format!(
-        "prompt-{node}-{}",
+    let copy = leak(format!(
+        "band-{}",
         copied["scheduled_prompt"]["id"].as_str().unwrap()
-    );
+    ));
     until(cx, "CLI copy on the open page", |cx| {
-        cx.debug_bounds(Box::leak(copy.clone().into_boxed_str()))
-            .is_some()
+        cx.debug_bounds(copy).is_some()
     });
 
     // Publish the two scratch tmux sessions as the Sessions page does.
@@ -203,91 +205,132 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         let terminals = Host::new(s.hub()).for_page("sessions", &[]);
         terminals.publish(list, cx).expect("one publisher");
     });
-    let new_button = cx.debug_bounds("scheduled-new").unwrap().center();
-    cx.simulate_click(new_button, Modifiers::none());
-    let alpha: &'static str = Box::leak(format!("pick-{node}-:alpha").into_boxed_str());
-    let beta: &'static str = Box::leak(format!("pick-{node}-:beta").into_boxed_str());
-    until(cx, "both sessions offered in the form", |cx| {
-        cx.debug_bounds(alpha).is_some() && cx.debug_bounds(beta).is_some()
+
+    // A press on an empty time of next week opens the editor beside it,
+    // to send once at that time.
+    let monday = |weeks: i64| {
+        let today = jiff::Zoned::now()
+            .with_time_zone(jiff::tz::TimeZone::system())
+            .date();
+        let back = i64::from(today.weekday().to_monday_zero_offset());
+        today
+            .checked_add(jiff::Span::new().days(7 * weeks - back))
+            .unwrap()
+    };
+    let range = |weeks: i64| leak(format!("operations-range-{}", monday(weeks)));
+    assert!(cx.debug_bounds(range(0)).is_some(), "this week's dates");
+    click(cx, "operations-on");
+    until(cx, "next week's dates in the head", |cx| {
+        cx.debug_bounds(range(1)).is_some()
     });
-    let at = cx.debug_bounds(alpha).unwrap().center();
-    cx.simulate_click(at, Modifiers::none());
-    until(cx, "alpha selected", |cx| {
+    let week = cx.debug_bounds("operations-calendar").expect("the week");
+    let sunday_evening = gpui::point(
+        week.origin.x + week.size.width - gpui::px(20.),
+        week.origin.y + week.size.height - gpui::px(20.),
+    );
+    cx.simulate_click(sunday_evening, Modifiers::none());
+    let alpha = leak(format!("pick-{node}-:alpha"));
+    let beta = leak(format!("pick-{node}-:beta"));
+    until(cx, "the editor beside the slot", |cx| {
+        cx.debug_bounds(alpha).is_some() && cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    click(cx, alpha);
+    until(cx, "alpha chosen", |cx| {
         cx.debug_bounds("chosen-:alpha").is_some()
     });
-    let at = cx.debug_bounds(beta).unwrap().center();
-    cx.simulate_click(at, Modifiers::none());
-    until(cx, "beta selected", |cx| {
-        cx.debug_bounds("chosen-:beta").is_some() && cx.debug_bounds("chosen-:alpha").is_some()
-    });
-    // A second press lets a session go again.
-    cx.simulate_click(at, Modifiers::none());
-    until(cx, "beta let go", |cx| {
-        cx.debug_bounds("chosen-:beta").is_none()
-    });
-    cx.simulate_click(at, Modifiers::none());
-    until(cx, "beta chosen again", |cx| {
-        cx.debug_bounds("chosen-:beta").is_some()
-    });
-    let prompt_field = cx.debug_bounds("scheduled-prompt").unwrap().center();
-    cx.simulate_click(prompt_field, Modifiers::none());
-    cx.simulate_input("echo journey-42");
-    let every = cx.debug_bounds("mode-Every").unwrap().center();
-    cx.simulate_click(every, Modifiers::none());
-    let save = cx.debug_bounds("form-save").unwrap().center();
-    cx.simulate_click(save, Modifiers::none());
-    until(cx, "the created prompt notice", |cx| {
+    click(cx, "scheduled-prompt");
+    cx.simulate_input("echo once-42");
+    click(cx, "form-save");
+    until(cx, "the once prompt saved", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt scheduled.")
             .is_some()
     });
-    let url = running.url.clone();
-    let saved = std::thread::spawn(move || {
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let args = ["list", "--node", &url, "--json"].map(String::from);
-            let mut output = Vec::new();
-            assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
-            let list: serde_json::Value = serde_json::from_slice(&output).unwrap();
-            let prompt = list["scheduled_prompts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|prompt| prompt["name"] == "echo journey-42")
-                .expect("created prompt");
-            let id = prompt["id"].as_str().unwrap();
-            let args = ["show", id, "--node", &url, "--json"].map(String::from);
-            let mut output = Vec::new();
-            assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
-            serde_json::from_slice::<serde_json::Value>(&output).unwrap()
-        })
-    })
-    .join()
-    .unwrap();
-    let created = &saved["scheduled_prompt"];
-    assert_eq!(created["prompt"], "echo journey-42");
-    assert_eq!(created["schedule"]["type"], "interval");
-    let targets = created["targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 2);
-    assert!(targets.iter().any(|t| t["session_name"] == "alpha"));
-    assert!(targets.iter().any(|t| t["session_name"] == "beta"));
-    let click = |cx: &mut VisualTestContext, id: &'static str| {
-        let at = cx.debug_bounds(id).expect(id).center();
-        cx.simulate_click(at, Modifiers::none());
+    let listed = {
+        let url = running.url.clone();
+        move || {
+            let url = url.clone();
+            std::thread::spawn(move || {
+                tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(async move {
+                        let args = ["list", "--node", &url, "--json"].map(String::from);
+                        let mut output = Vec::new();
+                        assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
+                        let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
+                        listed["scheduled_prompts"].as_array().unwrap().clone()
+                    })
+            })
+            .join()
+            .unwrap()
+        }
     };
+    let named = |prompts: &[serde_json::Value], name: &str| {
+        prompts
+            .iter()
+            .find(|t| t["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} listed"))
+    };
+    let once = named(&listed(), "echo once-42");
+    assert_eq!(once["schedule"]["type"], "once");
+    let at: jiff::Timestamp = once["schedule"]["at"].as_str().unwrap().parse().unwrap();
+    let local = at.to_zoned(jiff::tz::TimeZone::system());
+    assert_eq!(
+        local.date().weekday(),
+        jiff::civil::Weekday::Sunday,
+        "{local}"
+    );
+    assert!(at > jiff::Timestamp::now(), "next week");
+    let mark = leak(format!(
+        "occurrence-{}-Coming",
+        once["id"].as_str().unwrap()
+    ));
+    // Saved, it is the operation the inspector shows, and a mark on the
+    // week where it was pressed.
+    until(cx, "the once prompt inspected and on the week", |cx| {
+        cx.debug_bounds("pane-title-echo once-42").is_some() && cx.debug_bounds(mark).is_some()
+    });
+
+    // New from the head, to both sessions, every so often.
+    click(cx, "operations-today");
+    click(cx, "scheduled-new");
+    until(cx, "both sessions offered in the editor", |cx| {
+        cx.debug_bounds(alpha).is_some() && cx.debug_bounds(beta).is_some()
+    });
+    click(cx, alpha);
+    click(cx, beta);
+    until(cx, "both chosen", |cx| {
+        cx.debug_bounds("chosen-:beta").is_some() && cx.debug_bounds("chosen-:alpha").is_some()
+    });
+    // A second press lets a session go again.
+    click(cx, beta);
+    until(cx, "beta let go", |cx| {
+        cx.debug_bounds("chosen-:beta").is_none()
+    });
+    click(cx, beta);
+    until(cx, "beta chosen again", |cx| {
+        cx.debug_bounds("chosen-:beta").is_some()
+    });
+    click(cx, "scheduled-prompt");
+    cx.simulate_input("echo journey-42");
+    click(cx, "mode-Every");
+    click(cx, "form-save");
+    until(cx, "the created prompt notice", |cx| {
+        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
+            .is_some()
+            && cx.debug_bounds("pane-title-echo journey-42").is_some()
+    });
+    let created = named(&listed(), "echo journey-42");
+    assert_eq!(created["schedule"]["type"], "interval");
+    assert_eq!(created["sessions"].as_array().unwrap().len(), 2);
     click(cx, "prompt-send");
-    until(cx, "send delivery shown", |cx| {
+    until(cx, "send delivery shown, and in its history", |cx| {
         cx.debug_bounds("scheduled-banner-Sent to 2 sessions.")
             .is_some()
-    });
-    click(cx, "prompt-pause-false");
-    until(cx, "paused", |cx| {
-        cx.debug_bounds("prompt-pause-true").is_some()
-    });
-    click(cx, "prompt-pause-true");
-    until(cx, "resumed", |cx| {
-        cx.debug_bounds("prompt-pause-false").is_some()
+            && cx.debug_bounds("prompt-history-0-success").is_some()
     });
     click(cx, "prompt-edit");
-    until(cx, "edit form", |cx| {
+    until(cx, "the editor on the prompt", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
     click(cx, "scheduled-prompt");
@@ -297,6 +340,7 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
     until(cx, "updated prompt", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt updated.")
             .is_some()
+            && cx.debug_bounds("scheduled-prompt").is_none()
     });
     // Duplicate and Delete wait in the head's "…" menu.
     click(cx, "prompt-more");
@@ -304,31 +348,14 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         cx.debug_bounds("menu-row-0").is_some()
     });
     click(cx, "menu-row-0");
-    until(cx, "the copy's form", |cx| {
+    until(cx, "the copy's editor", |cx| {
         cx.debug_bounds("mode-Cron").is_some()
     });
-    let url = running.url.clone();
-    let listed = move || {
-        let url = url.clone();
-        std::thread::spawn(move || {
-            tokio::runtime::Runtime::new()
-                .unwrap()
-                .block_on(async move {
-                    let args = ["list", "--node", &url, "--json"].map(String::from);
-                    let mut output = Vec::new();
-                    assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
-                    let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
-                    listed["scheduled_prompts"].as_array().unwrap().clone()
-                })
-        })
-        .join()
-        .unwrap()
-    };
     assert!(
         !listed()
             .iter()
             .any(|t| t["name"] == "echo journey-42 (copy)"),
-        "nothing is saved until the copy's form is"
+        "nothing is saved until the copy's editor is"
     );
     click(cx, "mode-Cron");
     until(cx, "cron field", |cx| {
@@ -343,25 +370,40 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
             .is_some()
     });
     let prompts = listed();
-    let named = |name: &str| {
-        (prompts.iter())
-            .find(|t| t["name"] == name)
-            .cloned()
-            .unwrap_or_else(|| panic!("{name} listed"))
-    };
-    let cron = named("echo journey-42 (copy)");
-    // The copy is the node's scheduled_copy, as the CLI's (form.rs holds
-    // that Duplicate saves through it; the node's tests hold that a copy of
-    // a disabled prompt stays off).
-    assert_eq!(cron["enabled"], named("echo journey-42")["enabled"]);
-    assert_eq!(cron["schedule"]["type"], "cron");
+    let cron = named(&prompts, "echo journey-42 (copy)");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert_eq!(cron["paused"], true, "a copy starts paused");
     assert!(
         cx.debug_bounds("pane-title-echo journey-42 (copy)")
             .is_some(),
-        "the copy is the prompt shown"
+        "the copy is the operation shown"
     );
+    // Search narrows the week, and the agenda with it, which lists the
+    // week's times by day: the prompt made above, every half hour, a line
+    // a day.
+    // Its letters are the search's, not the page's keys (N, A, T).
+    click(cx, "operations-search");
+    cx.simulate_input("journey");
+    until(cx, "the week narrowed to what was found", |cx| {
+        cx.debug_bounds(band).is_none()
+    });
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_none(),
+        "the n of journey opened no editor"
+    );
+    click(cx, "operations-agenda");
+    until(cx, "the agenda, narrowed too", |cx| {
+        cx.debug_bounds("agenda-echo journey-42").is_some()
+            && cx.debug_bounds("agenda-CLI edited prompt").is_none()
+            && cx.debug_bounds("operations-calendar").is_none()
+    });
+    click(cx, "operations-week");
+    click(cx, "operations-search");
+    cx.simulate_keystrokes("ctrl-a backspace");
+    until(cx, "the week again, all of it", |cx| {
+        cx.debug_bounds("operations-calendar").is_some() && cx.debug_bounds(band).is_some()
+    });
+
     click(cx, "prompt-more");
     until(cx, "the prompt's menu", |cx| {
         cx.debug_bounds("menu-row-1").is_some()
@@ -373,20 +415,71 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         cx.debug_bounds("menu-row-1").is_some(),
         "the menu asks again"
     );
-    assert!(
-        cx.debug_bounds("scheduled-banner-Prompt deleted.")
-            .is_none()
-    );
     click(cx, "menu-row-1");
-    until(cx, "prompt deleted", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt deleted.")
+    until(cx, "prompt deleted, its inspector gone", |cx| {
+        cx.debug_bounds("pane-title-echo journey-42 (copy)")
+            .is_none()
+    });
+    assert!(
+        !listed()
+            .iter()
+            .any(|t| t["name"] == "echo journey-42 (copy)")
+    );
+
+    // A daily send dragged from 09:00 to 10:30 moves the schedule.
+    let zone = jiff::tz::TimeZone::system();
+    let zone = zone.iana_name().unwrap_or("UTC").to_string();
+    let daily = cli_call(
+        &running.url,
+        &[
+            "create",
+            "drag-daily",
+            "echo drag",
+            "alpha",
+            "--cron",
+            "0 9 * * *",
+            "--timezone",
+            &zone,
+        ],
+    );
+    let daily_id = daily["scheduled_prompt"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let send = leak(format!("occurrence-{daily_id}-Coming"));
+    click(cx, "operations-on");
+    until(cx, "next week's sends of the daily prompt", |cx| {
+        cx.debug_bounds(send).is_some() && cx.debug_bounds("calendar-rule-10").is_some()
+    });
+    let from = cx.debug_bounds(send).unwrap().center();
+    let (ten, eleven) = (
+        cx.debug_bounds("calendar-rule-10").unwrap().origin.y,
+        cx.debug_bounds("calendar-rule-11").unwrap().origin.y,
+    );
+    let to = gpui::point(from.x, (ten + eleven) / 2. + gpui::px(3.));
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(from.x, from.y + gpui::px(6.)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    until(cx, "the move said", |cx| {
+        cx.debug_bounds("scheduled-banner-Moved: Daily at 10:30.")
             .is_some()
     });
+    assert_eq!(
+        named(&listed(), "drag-daily")["schedule"]["expression"],
+        "30 10 * * *"
+    );
+    click(cx, "operations-today");
 
     // The keyboard alone. N opens a new prompt with the caret already in
     // its prompt: what is typed lands there, so leaving asks first.
     cx.simulate_keystrokes("n");
-    until(cx, "the new prompt's form", |cx| {
+    until(cx, "the new prompt's editor", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
     cx.simulate_input("typed without a click");
@@ -398,30 +491,8 @@ fn the_page_lists_a_prompt_made_through_the_cli(cx: &mut TestAppContext) {
         .is_some()
     });
     cx.simulate_keystrokes("escape");
-    until(cx, "Esc again leaves the form", |cx| {
+    until(cx, "Esc again leaves the editor", |cx| {
         cx.debug_bounds("scheduled-prompt").is_none()
-    });
-    // The arrows walk the list: both prompts known here get their turn.
-    let copied_id = copied["scheduled_prompt"]["id"].as_str().unwrap();
-    let first: &'static str = Box::leak(format!("scheduled-chosen-{prompt}").into_boxed_str());
-    let second: &'static str = Box::leak(format!("scheduled-chosen-{copied_id}").into_boxed_str());
-    cx.simulate_keystrokes("home");
-    let mut turns = vec![];
-    for _ in 0..3 {
-        cx.run_until_parked();
-        turns.push((
-            cx.debug_bounds(first).is_some(),
-            cx.debug_bounds(second).is_some(),
-        ));
-        cx.simulate_keystrokes("down");
-    }
-    assert_eq!(turns.iter().filter(|t| t.0).count(), 1, "{turns:?}");
-    assert_eq!(turns.iter().filter(|t| t.1).count(), 1, "{turns:?}");
-    assert!(!turns.contains(&(true, true)), "one prompt at a time");
-    // Enter edits the chosen prompt.
-    cx.simulate_keystrokes("enter");
-    until(cx, "Enter opens the chosen prompt's form", |cx| {
-        cx.debug_bounds("scheduled-prompt").is_some()
     });
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }

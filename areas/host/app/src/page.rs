@@ -59,6 +59,9 @@ pub struct HostPage {
     /// brought into view at the next draw.
     pub(crate) list_scroll: ScrollHandle,
     pub(crate) reveal: bool,
+    /// A service another page asked to see (its node, its id or a unit of
+    /// it), waiting for the node's services to be read.
+    pending_reveal: Option<(Option<String>, String)>,
     /// Services whose log shows its earlier runs too.
     pub(crate) earlier: HashSet<(String, String)>,
 }
@@ -87,6 +90,7 @@ impl HostPage {
             focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             reveal: false,
+            pending_reveal: None,
             earlier: HashSet::new(),
         }
     }
@@ -154,10 +158,42 @@ impl HostPage {
                 if std::mem::take(&mut state.reread) {
                     s.read(&at, cx);
                 }
+                s.reveal_pending(cx);
                 cx.notify();
             },
             cx,
         );
+    }
+
+    /// Shows the service another page asked for, named by its id or by a
+    /// unit of it, once its node's services are read; until then the ask
+    /// waits. One no service owns is said so.
+    fn reveal_pending(&mut self, cx: &mut Context<Self>) {
+        let Some((node, id)) = self.pending_reveal.clone() else {
+            return;
+        };
+        let nodes = &self.services.nodes;
+        let mut asked = nodes
+            .iter()
+            .filter(|(n, _)| node.as_ref().is_none_or(|node| node == *n));
+        if let Some((at, service)) = asked
+            .clone()
+            .find_map(|(n, s)| s.owner(&id).map(|service| (n.clone(), service.id.clone())))
+        {
+            self.pending_reveal = None;
+            self.reveal = true;
+            self.choose(Chosen::Service(at, service), cx);
+        } else if node
+            .as_ref()
+            .map_or(!nodes.is_empty(), |n| nodes.contains_key(n))
+            && asked.all(|(_, s)| !s.reading)
+        {
+            self.pending_reveal = None;
+            self.host.report(
+                Status::failure(format!("No service of Host's has {id}")),
+                cx,
+            );
+        }
     }
 
     /// Reads a service's latest log lines.
@@ -360,22 +396,8 @@ impl Page for HostPage {
         let Ask::Reveal { id, node, .. } = ask else {
             return;
         };
-        let node = node.map(|n| n.to_string()).or_else(|| {
-            self.services
-                .nodes
-                .iter()
-                .find(|(_, n)| n.row(&id).is_some())
-                .map(|(n, _)| n.clone())
-        });
-        match node {
-            Some(node) => {
-                self.reveal = true;
-                self.choose(Chosen::Service(node, id), cx);
-            }
-            None => self
-                .host
-                .report(Status::failure(format!("No service {id} is listed")), cx),
-        }
+        self.pending_reveal = Some((node.map(|n| n.to_string()), id));
+        self.reveal_pending(cx);
     }
 
     fn link(
