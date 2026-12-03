@@ -132,11 +132,14 @@ built in the deploy worktree, which holds nothing but main, together with
 the Windows apps of the same commit, which the node hands to other machines
 (the laptop installs and updates from it). Run it as one background job and
 wait for it to finish: while `heavy` queues the builds it outlasts a
-foreground command. `bash -e` stops it at the first failed line, so a failed
-fetch or build never reaches the upgrade:
+foreground command. `bash -ec` stops it at the first failed line, so a failed
+fetch or build never reaches the upgrade. The chain is an argument, not
+stdin: `heavy run` reads its stdin, so a chain piped or heredoc'd into bash
+loses every line after the first build and still exits 0. The last line
+says the chain ran to its end:
 
 ```sh
-bash -e <<'EOF'
+bash -ec '
 cd /home/perttu/.cache/ahjo-dev/deploy
 git fetch origin
 git checkout --detach origin/main
@@ -147,7 +150,8 @@ git -C /mnt/c/Users/pertt/ahjo-build merge --ff-only $C
 (cd /mnt/c/Users/pertt/ahjo-build && heavy run --memory 8 -- /mnt/c/Users/pertt/.cargo/bin/cargo.exe build --release -p ahjo-app-swarm -p ahjo-app-brain -p ahjo-app-desk -p ahjo)
 target/release/ahjo upgrade --app target/release/ahjo-swarm --windows-apps /mnt/c/Users/pertt/ahjo-build/target/release
 ahjo version
-EOF
+echo deployed
+'
 ```
 
 The upgrade restarts the node and only the node, so every tmux session lives
