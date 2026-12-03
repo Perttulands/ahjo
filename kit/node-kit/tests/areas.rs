@@ -1605,6 +1605,7 @@ async fn a_command_knows_its_calls_transport() {
         output_schemas: false,
         tools: &["swarm_change"],
         instructions: "Doors.",
+        vocabulary: &[],
     };
     let node = start_with(&[listed("door", &[], &["door_mark"], &door)], &[SET], "")
         .await
