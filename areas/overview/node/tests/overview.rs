@@ -198,6 +198,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
     );
     let doing = find(lines(&shown, &["issues", "in_progress"]), "tst-1");
     assert_eq!(doing["name"], "Make the overview");
+    assert_eq!(doing["why"], "held by agent-one", "{doing}");
     let project = &shown["issues"]["projects"][0];
     assert_eq!(project["open"], 2, "{project}");
     assert_eq!(project["in_progress"], 1, "{project}");

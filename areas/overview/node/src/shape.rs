@@ -200,7 +200,10 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
                         OverviewLine {
                             reference: item.id.clone(),
                             name: cut(&item.title),
-                            why: String::new(),
+                            why: match item.assignees.as_slice() {
+                                [] => String::new(),
+                                held => cut(&format!("held by {}", held.join(", "))),
+                            },
                             at: None,
                             next: format!("ahjo issue show {}", shell_word(&item.id)),
                         },
