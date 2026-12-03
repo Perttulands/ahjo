@@ -96,6 +96,22 @@ pub const TICK_W: f32 = 3.;
 pub const TICK_RADIUS: f32 = 1.;
 /// A key cap's height; a chip stands a little taller, so a pointer finds it.
 pub const CAP: f32 = 22.;
+/// The rail of desks beside the list (when there are several): a tile for
+/// every desk and one for them all.
+pub const RAIL: f32 = 56.;
+pub const TILE: f32 = 40.;
+/// How much of a desk's tile shows while the desk is not answering.
+pub const AWAY: f32 = 0.45;
+/// How much of a world's painting shows behind its asks' rows, fading in
+/// from the row's words to its far edge.
+pub const ROW_PAINTING: f32 = 0.3;
+pub const ROW_PAINTING_FROM: f32 = 0.3;
+/// The head over each desk's asks when the list is by project, and the
+/// world's painting at the head of the answer, with its name.
+pub const GROUP_HEAD: f32 = 52.;
+pub const BAND: f32 = 92.;
+pub const WORLD_NAME: f32 = 26.;
+
 /// The answer panel's measures. Its column stands in by `COLUMN_PAD`;
 /// the question breathes before its options (`BEFORE_OPTIONS`) and his
 /// answer after them (`BEFORE_ANSWER`).

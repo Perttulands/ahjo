@@ -12,6 +12,7 @@ use crate::page::{self, FromPage};
 use crate::player::{Out, Player};
 use crate::tokens;
 use crate::video::Clip;
+use crate::world::World;
 use ahjo_app_kit::Error;
 use ahjo_app_kit::frame::{self, AppFrame, Cover, FrameEvent, Layer, Status};
 use ahjo_app_kit::menu::MenuRow;
@@ -74,9 +75,24 @@ pub struct DeskState {
     pub place: Place,
     pub asks: Vec<Ask>,
     pub reach: Reach,
+    /// What its asks wear, once the desk has said; none for a desk that
+    /// declares no world.
+    pub world: Option<World>,
+    /// Its world has been asked for: once, when the desk first answers.
+    world_asked: bool,
 }
 
 impl DeskState {
+    pub fn new(place: Place) -> Self {
+        DeskState {
+            place,
+            asks: vec![],
+            reach: Reach::Loading,
+            world: None,
+            world_asked: false,
+        }
+    }
+
     /// Its name as configured, else the project its asks name, else where
     /// it listens.
     pub fn name(&self) -> String {
@@ -293,6 +309,9 @@ pub struct DeskApp {
     play_gen: u64,
     /// He has chosen an ask; until then the queue's first is in front.
     chosen: bool,
+    /// The one desk whose asks the list shows, chosen on the rail; none
+    /// shows every desk's.
+    pub only: Option<usize>,
     /// The list on the left.
     pub list: List,
     /// The document as a paper to grade, read once per ask and round.
@@ -429,14 +448,7 @@ impl DeskApp {
             focus: cx.focus_handle(),
             frame,
             updates,
-            desks: places
-                .into_iter()
-                .map(|place| DeskState {
-                    place,
-                    asks: vec![],
-                    reach: Reach::Loading,
-                })
-                .collect(),
+            desks: places.into_iter().map(DeskState::new).collect(),
             current: None,
             turns: gpui::ScrollHandle::new(),
             landed: None,
@@ -485,6 +497,7 @@ impl DeskApp {
             held: None,
             play_gen: 0,
             chosen: false,
+            only: None,
             list: List::Waiting,
             paper: None,
             grading: Default::default(),
@@ -506,14 +519,14 @@ impl DeskApp {
         reached(self.desks.iter().map(|d| &d.reach))
     }
 
-    /// Every open ask, in the order he chose: by default the quickest
-    /// first, then the longest waiting, since each answer frees an agent
-    /// and the quick ones free the most agents soonest.
+    /// Every open ask on the desks the list shows, in the order he chose:
+    /// by default the newest first.
     pub fn queue(&self) -> Vec<Key> {
         let mut open: Vec<(&Ask, usize)> = self
             .desks
             .iter()
             .enumerate()
+            .filter(|(d, _)| self.only.is_none_or(|o| o == *d))
             .flat_map(|(d, s)| s.asks.iter().filter(|a| a.is_open()).map(move |a| (a, d)))
             .collect();
         match self.config.order {
@@ -524,6 +537,9 @@ impl DeskApp {
             }),
             desk::Order::Oldest => open.sort_by(|(a, _), (b, _)| a.created_at.cmp(&b.created_at)),
             desk::Order::Newest => open.sort_by(|(a, _), (b, _)| b.created_at.cmp(&a.created_at)),
+            desk::Order::ByProject => open.sort_by(|(a, da), (b, db)| {
+                da.cmp(db).then_with(|| b.created_at.cmp(&a.created_at))
+            }),
         }
         open.into_iter().map(|(a, d)| (d, a.id.clone())).collect()
     }
@@ -535,6 +551,7 @@ impl DeskApp {
             .desks
             .iter()
             .enumerate()
+            .filter(|(d, _)| self.only.is_none_or(|o| o == *d))
             .flat_map(|(d, s)| {
                 s.asks
                     .iter()
@@ -552,6 +569,28 @@ impl DeskApp {
             List::Waiting => self.queue(),
             List::Answered => self.answered(),
         }
+    }
+
+    /// Shows one desk's asks alone, or, chosen again or with none, every
+    /// desk's. The ask in front stays when it is still listed.
+    pub fn set_only(&mut self, only: Option<usize>, cx: &mut Context<Self>) {
+        self.only = if self.only == only { None } else { only };
+        let listed = self.listed();
+        if self.current.as_ref().is_none_or(|k| !listed.contains(k)) {
+            self.chosen = false;
+            self.show(listed.first().cloned(), cx);
+        }
+        cx.notify();
+    }
+
+    /// The world desk `d`'s asks wear, if it declares one.
+    pub fn world(&self, d: usize) -> Option<&World> {
+        self.desks.get(d)?.world.as_ref()
+    }
+
+    /// Open asks on desk `d`.
+    pub fn waiting_on(&self, d: usize) -> usize {
+        self.desks[d].asks.iter().filter(|a| a.is_open()).count()
     }
 
     /// Shows the asks waiting, or those answered, with the first in front.
@@ -1917,6 +1956,9 @@ impl DeskApp {
                     Ok(asks) => {
                         app.desks[d].asks = asks;
                         app.desks[d].reach = Reach::Ok;
+                        if !std::mem::replace(&mut app.desks[d].world_asked, true) {
+                            app.read_world(d, cx);
+                        }
                         // A draft for a round closed or moved on is
                         // answered: it is not kept.
                         let (url, open) = (&app.desks[d].place.url, &app.desks[d].asks);
@@ -1943,6 +1985,51 @@ impl DeskApp {
                 {
                     app.show(first, cx);
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Desk `d`'s world, then its painting. A world that does not come is
+    /// said: its asks wear the theme meanwhile.
+    fn read_world(&mut self, d: usize, cx: &mut Context<Self>) {
+        let base = self.desks[d].place.url.clone();
+        cx.spawn(async move |this, cx| {
+            let given = desk::off(desk::world(base.clone())).await;
+            let painting = match &given {
+                Ok(g) if g.painting => {
+                    let svg = cx.update(|cx| cx.svg_renderer());
+                    Some(
+                        match desk::off(desk::media(base, desk::PAINTING.into())).await {
+                            Ok(bytes) => decode(cx, ImageFormat::Jpeg, bytes, svg)
+                                .await
+                                .map(|(image, ..)| image)
+                                .ok_or_else(|| "its painting does not decode".to_string()),
+                            Err(e) => Err(e.message),
+                        },
+                    )
+                }
+                _ => None,
+            };
+            let _ = this.update(cx, |app, cx| {
+                let name = app.desks[d].name();
+                let given = match given {
+                    Ok(g) => g,
+                    Err(e) => return app.fail(format!("{name}'s world: {}", e.message), cx),
+                };
+                let installed = cx.text_system().all_font_names();
+                let mut world = World::of(&given, &installed);
+                match painting {
+                    Some(Ok(p)) => {
+                        if let Some(w) = world.as_mut() {
+                            w.painting = Some(p);
+                        }
+                    }
+                    Some(Err(e)) => app.fail(format!("{name}'s world: {e}"), cx),
+                    None => {}
+                }
+                app.desks[d].world = world;
                 cx.notify();
             });
         })
@@ -2368,15 +2455,7 @@ impl DeskApp {
             });
         }
         rows.push(MenuRow::rule());
-        for o in desk::Order::ALL {
-            let me = me.clone();
-            rows.push(
-                MenuRow::new(o.label(), move |_, cx| {
-                    let _ = me.update(cx, |app, cx| app.set_order(o, cx));
-                })
-                .checked(self.config.order == o),
-            );
-        }
+        rows.extend(self.order_rows(cx));
         rows.push(MenuRow::rule());
         let fold = if self.config.fold_list {
             "Show the list"
@@ -2449,11 +2528,7 @@ impl DeskApp {
                         {
                             continue;
                         }
-                        app.desks.push(DeskState {
-                            place,
-                            asks: vec![],
-                            reach: Reach::Loading,
-                        });
+                        app.desks.push(DeskState::new(place));
                         let d = app.desks.len() - 1;
                         app.refresh(d, cx);
                     }
@@ -2500,6 +2575,15 @@ impl DeskApp {
         // wait.
         if !self.frame.read(cx).stack.is_empty() {
             return;
+        }
+        // The rail: Alt+1 and on show one desk's asks alone, Alt+0 every
+        // desk's.
+        if m.alt && !m.control && self.desks.len() > 1 {
+            let n = key.parse::<usize>().ok().filter(|n| *n <= self.desks.len());
+            if let Some(n) = n {
+                cx.stop_propagation();
+                return self.set_only(n.checked_sub(1), cx);
+            }
         }
         if m.control && !m.alt {
             match key {

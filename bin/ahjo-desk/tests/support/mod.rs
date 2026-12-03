@@ -20,6 +20,9 @@ pub struct State {
     pub refuse: bool,
     /// Every POST: its path and body.
     pub posts: Vec<(String, Value)>,
+    /// The project's world as `/api/world` gives it; none answers 404, as
+    /// a desk older than worlds does.
+    pub world: Option<Value>,
 }
 
 pub struct FakeDesk {
@@ -44,6 +47,16 @@ impl FakeDesk {
             }
         });
         Self { url, state }
+    }
+
+    /// A desk whose project declares a world, with a painting.
+    pub fn in_world(name: &str, asks: Vec<Value>) -> Self {
+        let desk = Self::start(asks);
+        desk.state.lock().unwrap().world = Some(json!({
+            "name": name, "ground": "#0e1712", "raised": "#15211a", "line": "#25362a",
+            "ink": "#ede6d4", "dim": "#9eaa92", "display": ["No Such Type"], "painting": true,
+        }));
+        desk
     }
 
     pub fn posts(&self) -> Vec<(String, Value)> {
@@ -86,6 +99,15 @@ fn serve(mut stream: std::net::TcpStream, state: &Mutex<State>) {
         let _ = stream.write_all(SLATE);
         return;
     }
+    if method == "GET" && path == "/api/world/painting" {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: image/jpeg\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            PAINTING.len()
+        );
+        let _ = stream.write_all(PAINTING);
+        return;
+    }
     let (status, reply) = route(&method, &path, &body, state);
     let bytes = reply.to_string();
     let _ = write!(
@@ -100,6 +122,10 @@ fn route(method: &str, path: &str, body: &[u8], state: &Mutex<State>) -> (&'stat
     match (method, path) {
         ("GET", "/api/asks") => ("200 OK", Value::Array(s.asks.clone())),
         ("GET", "/api/desks") => ("200 OK", json!([])),
+        ("GET", "/api/world") => match &s.world {
+            Some(w) => ("200 OK", w.clone()),
+            None => ("404 Not Found", json!({"error": "not found"})),
+        },
         ("POST", _) if s.refuse => (
             "503 Service Unavailable",
             json!({"error": "The desk is restarting"}),
@@ -135,6 +161,8 @@ fn route(method: &str, path: &str, body: &[u8], state: &Mutex<State>) -> (&'stat
 
 /// The picture every media path serves: 160 by 100, one grey.
 const SLATE: &[u8] = include_bytes!("../fixtures/slate.png");
+/// A world's painting, as the desk sends it: a JPEG.
+const PAINTING: &[u8] = include_bytes!("../fixtures/painting.jpg");
 
 /// An ask about one picture, with two options.
 pub fn picture_ask(id: &str) -> Value {
@@ -212,6 +240,15 @@ pub fn open<'a>(
     dir: &std::path::Path,
     cx: &'a mut TestAppContext,
 ) -> (Entity<DeskApp>, &'a mut VisualTestContext) {
+    open_desks(&[("Test", desk)], dir, cx)
+}
+
+/// The Desk in a test window on several desks, each by its name.
+pub fn open_desks<'a>(
+    desks: &[(&str, &FakeDesk)],
+    dir: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<DeskApp>, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         cx.set_global(ahjo_app_kit::theme::Theme::default());
@@ -222,7 +259,10 @@ pub fn open<'a>(
     config.tell_session = false;
     let loaded = Loaded {
         config,
-        places: vec![Place::parse(&format!("Test={}", desk.url))],
+        places: desks
+            .iter()
+            .map(|(name, desk)| Place::parse(&format!("{name}={}", desk.url)))
+            .collect(),
         notice: None,
     };
     let (app, cx) = cx.add_window_view(move |window, cx| DeskApp::new(loaded, None, window, cx));

@@ -5,7 +5,8 @@
 //! asks as its server sends them, `desk` the server's calls, `answer` what
 //! an answer says, `marks` his marks, `page` a published page inside the
 //! window, `video` and `player` the clips, `app` the window's state, and
-//! `stage`, `views` and `icons` how it is drawn.
+//! `stage`, `views` and `icons` how it is drawn, and `world` what it
+//! wears around each project's asks.
 
 pub mod answer;
 pub mod app;
@@ -24,6 +25,7 @@ pub mod stage;
 pub mod tokens;
 pub mod video;
 pub mod views;
+pub mod world;
 
 use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, point, px, size};
 

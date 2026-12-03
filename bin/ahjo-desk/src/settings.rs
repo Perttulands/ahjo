@@ -144,6 +144,7 @@ impl DeskApp {
                     Order::Quickest => "Quick asks first: each answer frees an agent, and quick ones free the most soonest.",
                     Order::Oldest => "The agent that has waited longest first.",
                     Order::Newest => "What just came in first.",
+                    Order::ByProject => "Each project's asks together under its picture, the newest first in each.",
                 },
                 order,
             ))

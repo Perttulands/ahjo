@@ -96,24 +96,33 @@ impl Default for Config {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Order {
-    /// The quickest to answer first, then the longest waiting: each answer
-    /// frees an agent, and the quick ones free the most soonest.
+    /// The newest first (AH51: the default).
     #[default]
-    Quickest,
+    Newest,
     /// The longest waiting first.
     Oldest,
-    /// The newest first.
-    Newest,
+    /// The quickest to answer first, then the longest waiting: each answer
+    /// frees an agent, and the quick ones free the most soonest.
+    Quickest,
+    /// Each project's asks together, under its world's head, the projects
+    /// in the order of their desks; the newest first within each.
+    ByProject,
 }
 
 impl Order {
-    pub const ALL: [Order; 3] = [Order::Quickest, Order::Oldest, Order::Newest];
+    pub const ALL: [Order; 4] = [
+        Order::Newest,
+        Order::Oldest,
+        Order::Quickest,
+        Order::ByProject,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Order::Quickest => "Quickest first",
-            Order::Oldest => "Oldest first",
             Order::Newest => "Newest first",
+            Order::Oldest => "Oldest first",
+            Order::Quickest => "Quickest first",
+            Order::ByProject => "By project",
         }
     }
 }
@@ -357,6 +366,45 @@ pub async fn desks(base: String) -> Result<Vec<Listed>, Error> {
     )
     .await?;
     serde_json::from_slice(&bytes).map_err(|e| unreadable(DESK, "list of desks", e))
+}
+
+/// A desk's world as it gives it (`/api/world`): what the Desk wears
+/// around that project's asks. Colours are `#rrggbb`; `display` is type
+/// families, the first installed one used; `painting` says whether
+/// `/api/world/painting` has a picture. A project that declares no world
+/// gives its name alone.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WorldGiven {
+    pub name: String,
+    pub ground: String,
+    pub raised: String,
+    pub line: String,
+    pub ink: String,
+    pub dim: String,
+    pub display: Vec<String>,
+    pub painting: bool,
+}
+
+pub const PAINTING: &str = "/api/world/painting";
+
+/// The desk's world. A desk older than worlds answers 404: it has none.
+pub async fn world(base: String) -> Result<WorldGiven, Error> {
+    let (status, bytes) = http::send(
+        &base,
+        "GET",
+        "/api/world",
+        &[],
+        None,
+        Duration::from_secs(10),
+    )
+    .await
+    .map_err(|e| no_answer(DESK, &e))?;
+    match status {
+        404 => Ok(WorldGiven::default()),
+        200..300 => serde_json::from_slice(&bytes).map_err(|e| unreadable(DESK, "world", e)),
+        _ => Err(Error::new("refused", http::error_text(status, &bytes))),
+    }
 }
 
 /// The listed desks as places on the host `base` is on: the app reaches
@@ -607,7 +655,7 @@ mod tests {
     #[test]
     fn settings_keep_what_they_do_not_know_and_start_as_he_would_want() {
         let c: Config = serde_json::from_str("{}").unwrap();
-        assert!(c.tell_session && !c.enter_sends && c.order == Order::Quickest);
+        assert!(c.tell_session && !c.enter_sends && c.order == Order::Newest);
         let text =
             r#"{"desks":[{"url":"http://h:1"}],"theme":"nord","order":"oldest","later":{"x":1}}"#;
         let c: Config = serde_json::from_str(text).unwrap();

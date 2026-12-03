@@ -52,6 +52,9 @@ their own words and marks.
 - Desk talks only to the decision desks' HTTP API (`/srv/desk`), never to a
   node.
 - Desk keeps marks in the desk's one format.
+- Desk wears each project's world around its asks (`DESIGN.md`): each desk
+  declares it at `/api/world`, a painting and colours and type, and the
+  five colours that mean something stay the theme's.
 - Desk decodes H.264 video itself, so clips step frame by frame with nothing
   installed.
 - On Windows, Desk renders a published page inside its own window, in the

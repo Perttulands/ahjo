@@ -39,6 +39,8 @@ pub enum Target {
     Item(usize),
     /// An ask in the list.
     Ask(Key),
+    /// A desk's tile on the rail, or the tile for every desk.
+    Desk(Option<usize>),
     /// A field he writes in.
     Field(Entity<TextField>),
     /// Words shown in the conversation: an agent's, his, a comment.
@@ -74,6 +76,7 @@ impl DeskApp {
             Target::Choice { question, option } => self.choice_rows(question, option, cx),
             Target::Item(i) => self.item_rows(i, cx),
             Target::Ask(key) => self.ask_rows(key, cx),
+            Target::Desk(d) => self.desk_rows(d, cx),
             Target::Field(f) => {
                 // The field takes the keyboard, so the menu gives it back.
                 f.update(cx, |f, cx| window.focus(&f.focus_handle(cx), cx));
@@ -402,7 +405,7 @@ impl DeskApp {
         let act = Act(cx.weak_entity());
         let open = key.clone();
         let web = format!("{}/#{}", self.desks[key.0].place.url, key.1);
-        vec![
+        let mut rows = vec![
             MenuRow::new(
                 "Open it",
                 act.run(move |app, cx| app.open(Some(open.clone()), cx)),
@@ -411,7 +414,63 @@ impl DeskApp {
             MenuRow::rule(),
             copy_row("Copy its id", ask.id.clone()),
             copy_row("Copy its title", ask.title.clone()),
-        ]
+            MenuRow::rule(),
+        ];
+        rows.extend(self.shown_rows(Some(key.0), cx));
+        rows
+    }
+
+    /// A tile on the rail: which desks the list shows and in what order,
+    /// and the desk on the web.
+    fn desk_rows(&mut self, d: Option<usize>, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let mut rows = self.shown_rows(d, cx);
+        if let Some(d) = d {
+            let (name, web) = (self.desks[d].name(), self.desks[d].place.url.clone());
+            rows.push(MenuRow::rule());
+            rows.push(MenuRow::new(
+                format!("Open {name}'s desk on the web"),
+                move |_, cx| cx.open_url(&web),
+            ));
+        }
+        rows
+    }
+
+    /// Which desks the list shows, desk `d` alone or every one (when there
+    /// are several), and its order.
+    fn shown_rows(&mut self, d: Option<usize>, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let act = Act(cx.weak_entity());
+        let mut rows = vec![];
+        if self.desks.len() > 1 {
+            if let Some(d) = d {
+                let only = act.run(move |app, cx| app.set_only(Some(d), cx));
+                rows.push(
+                    MenuRow::new(format!("Only {}'s asks", self.desks[d].name()), only)
+                        .checked(self.only == Some(d))
+                        .chord(&format!("Alt {}", d + 1)),
+                );
+            }
+            let every = act.run(|app, cx| app.set_only(None, cx));
+            rows.push(
+                MenuRow::new("Every desk's asks", every)
+                    .checked(self.only.is_none())
+                    .chord("Alt 0"),
+            );
+        }
+        let order = self.config.order.label().to_string();
+        rows.push(MenuRow::sub("Order", Some(order), self.order_rows(cx)));
+        rows
+    }
+
+    /// The orders of the list, the one it has checked.
+    pub fn order_rows(&self, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let act = Act(cx.weak_entity());
+        crate::desk::Order::ALL
+            .into_iter()
+            .map(|o| {
+                MenuRow::new(o.label(), act.run(move |app, cx| app.set_order(o, cx)))
+                    .checked(self.config.order == o)
+            })
+            .collect()
     }
 
     /// A note pinned at `p` on `media`, open to write beside the pin.

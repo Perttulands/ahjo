@@ -365,11 +365,26 @@ impl DeskApp {
         let queue = self.listed();
         let many = self.many_desks();
         let answered_list = self.list == List::Answered;
+        // With several desks the rail stands beside the rows.
+        let rail = (self.desks.len() > 1).then(|| self.rail(t, cx));
+        let width = width - if rail.is_some() { tokens::RAIL } else { 0. };
+        let by_project = !answered_list && self.config.order == crate::desk::Order::ByProject;
+        // Each desk's theme in its world, made once for all its rows.
+        let worlds: Vec<Option<Theme>> = self
+            .desks
+            .iter()
+            .map(|d| d.world.as_ref().map(|w| w.theme(t)))
+            .collect();
         let mut rows = Vec::new();
         for (i, k) in queue.iter().enumerate() {
             let Some(ask) = self.ask(k).cloned() else {
                 continue;
             };
+            if by_project && (i == 0 || queue[i - 1].0 != k.0) {
+                rows.push(self.group_head(t, k.0, i == 0, cx));
+            }
+            let world = self.world(k.0).cloned();
+            let rt = worlds[k.0].as_ref().unwrap_or(t);
             let on = self.current.as_ref() == Some(k);
             let first = ask
                 .all_media()
@@ -385,8 +400,9 @@ impl DeskApp {
                 }
                 _ => None,
             });
-            // The desk's name only tells one desk's asks from another's.
-            let mut meta = if many {
+            // The desk's name only tells one desk's asks from another's,
+            // and a world tells it without words.
+            let mut meta = if many && world.is_none() {
                 vec![format!("{} {}", self.desks[k.0].name(), ask.id)]
             } else {
                 vec![ask.id.clone()]
@@ -445,15 +461,42 @@ impl DeskApp {
             meta.push(when);
             let key = k.clone();
             let thumb = thumb.filter(|_| width >= tokens::LIST_THUMBS);
+            let title_type: SharedString = world
+                .as_ref()
+                .and_then(|w| w.display.clone())
+                .unwrap_or_else(|| t.ty.reading.into());
             rows.push(
-                crate::panel::lifted(t, on)
+                crate::panel::lifted(rt, on)
                     .id(("row", i))
+                    // Its painting is clipped to it, and a clipped row
+                    // would give way to the others' height.
+                    .flex_none()
+                    .relative()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .px(px(GAP))
                     .py(px(GAP - 2.))
-                    .when(!on, |d| {
+                    .text_color(rt.text)
+                    // A row in a world stands in its ground, its painting
+                    // behind; the one in front is lit as any is.
+                    .when_some(world.as_ref(), |d, w| {
+                        d.bg(w.ground)
+                            .when(!on, |d| d.hover(|d| d.border_color(w.dim)))
+                            .children(painted(w, tokens::ROW_PAINTING, tokens::ROW_PAINTING_FROM))
+                            .when(on, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full()
+                                        .bg(t.accent_soft()),
+                                )
+                            })
+                    })
+                    .when(!on && world.is_none(), |d| {
                         d.border_color(gpui::transparent_black())
                             .bg(gpui::transparent_black())
                             .hover(|d| d.bg(t.accent_soft()))
@@ -471,7 +514,7 @@ impl DeskApp {
                                     .min_w_0()
                                     .line_clamp(3)
                                     .text_ellipsis()
-                                    .font_family(t.ty.reading)
+                                    .font_family(title_type)
                                     .text_size(px(t.ty.read))
                                     .line_height(relative(1.3))
                                     .font_weight(FontWeight::MEDIUM)
@@ -489,7 +532,7 @@ impl DeskApp {
                                         .justify_center()
                                         .rounded(px(tokens::RADIUS))
                                         .overflow_hidden()
-                                        .bg(t.raised)
+                                        .bg(rt.raised)
                                         // The whole picture at its own shape,
                                         // sized here: a portrait showed only
                                         // its top half.
@@ -504,12 +547,12 @@ impl DeskApp {
                     )
                     .children(
                         (!gist.picks.is_empty() || !gist.words.is_empty())
-                            .then(|| said_line(t, &gist)),
+                            .then(|| said_line(rt, &gist)),
                     )
                     .child(
                         div()
                             .text_size(px(CAP_TEXT))
-                            .text_color(t.dim)
+                            .text_color(rt.dim)
                             .truncate()
                             .child(meta.join(" · ")),
                     )
@@ -536,30 +579,32 @@ impl DeskApp {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        pane::scroll("rail")
-                            .track_scroll(&self.rail)
-                            .flex_1()
-                            .p(px(tokens::LIST_PAD))
-                            .gap(px(tokens::LIST_PAD / 2.))
-                            .children(rows)
-                            .when(queue.is_empty(), |d| {
-                                d.child(div().p(px(GAP)).text_color(t.dim).child(
-                                    if answered_list {
-                                        "Nothing answered here yet."
-                                    } else {
-                                        "Nothing waiting."
-                                    },
-                                ))
-                            }),
-                    )
-                    .children(fades(&self.rail, t.surface)),
+                div().flex_1().min_h_0().flex().children(rail).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            pane::scroll("rail")
+                                .track_scroll(&self.rail)
+                                .flex_1()
+                                .p(px(tokens::LIST_PAD))
+                                .gap(px(tokens::LIST_PAD / 2.))
+                                .children(rows)
+                                .when(queue.is_empty(), |d| {
+                                    d.child(div().p(px(GAP)).text_color(t.dim).child(
+                                        if answered_list {
+                                            "Nothing answered here yet."
+                                        } else {
+                                            "Nothing waiting."
+                                        },
+                                    ))
+                                }),
+                        )
+                        .children(fades(&self.rail, t.surface)),
+                ),
             )
             // A desk that does not answer says so where its asks would be.
             .children((!failed.is_empty()).then(|| {
@@ -592,6 +637,169 @@ impl DeskApp {
                     .child(b)
             }))
             .into_any_element()
+    }
+
+    /// The rail beside the list: a tile for every desk, its painting and
+    /// how many of its asks wait, and one for them all. A tile shows that
+    /// desk's asks alone; chosen again, every desk's.
+    fn rail(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let tile = |id: gpui::ElementId, on: bool| {
+            div()
+                .id(id)
+                .relative()
+                .flex_none()
+                .size(px(tokens::TILE))
+                .rounded(px(tokens::CARD_RADIUS))
+                .border_2()
+                .border_color(if on {
+                    t.accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .cursor_pointer()
+        };
+        let inside = || {
+            div()
+                .size_full()
+                .rounded(px(tokens::RADIUS))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+        };
+        let all = tile("rail-all".into(), self.only.is_none())
+            .debug_selector(|| "rail-all".into())
+            .child(
+                inside()
+                    .bg(t.raised)
+                    .text_size(px(CAP_TEXT))
+                    .text_color(t.text2)
+                    .child("All"),
+            )
+            .tooltip(kit::tip("Every desk's asks · Alt+0"))
+            .on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(Target::Desk(None), cx),
+            )
+            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.set_only(None, cx)));
+        let tiles = self.desks.iter().enumerate().map(|(d, desk)| {
+            let name = desk.name();
+            let waiting = self.waiting_on(d);
+            let initial: String = name.chars().take(1).collect();
+            let face = match &desk.world {
+                Some(w) => match &w.painting {
+                    Some(p) => {
+                        inside().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))
+                    }
+                    None => inside()
+                        .bg(w.ground)
+                        .text_color(w.ink)
+                        .when_some(w.display.clone(), |d, f| d.font_family(f))
+                        .child(initial),
+                },
+                None => inside().bg(t.raised).text_color(t.text2).child(initial),
+            };
+            let state = match &desk.reach {
+                Reach::Ok if waiting == 0 => "nothing waiting".to_string(),
+                Reach::Ok => format!("{waiting} waiting"),
+                Reach::Loading => "reaching…".to_string(),
+                Reach::Away(_) => "not running".to_string(),
+                Reach::Failed(_) => "answers wrongly".to_string(),
+            };
+            let key = if d < 9 {
+                format!(" · Alt+{}", d + 1)
+            } else {
+                String::new()
+            };
+            tile(("rail-desk", d).into(), self.only == Some(d))
+                .debug_selector(move || format!("rail-desk-{d}"))
+                .when(!matches!(desk.reach, Reach::Ok), |d| {
+                    d.opacity(tokens::AWAY)
+                })
+                .child(face)
+                .when(waiting > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(-GAP_SMALL))
+                            .bottom(px(-GAP_SMALL))
+                            .child(number(t, waiting, t.needs)),
+                    )
+                })
+                .tooltip(kit::tip(format!("{name}: {state}{key}")))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    DeskApp::on_right(Target::Desk(Some(d)), cx),
+                )
+                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_only(Some(d), cx)))
+        });
+        div()
+            .flex_none()
+            .w(px(tokens::RAIL))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(GAP))
+            .py(px(tokens::LIST_PAD + 2.))
+            .border_r_1()
+            .border_color(t.divider)
+            .child(all)
+            .children(tiles)
+            .into_any_element()
+    }
+
+    /// The head over a desk's asks when the list is by project: its
+    /// painting, its name in its type, how many wait.
+    fn group_head(
+        &self,
+        t: &Theme,
+        d: usize,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let name = self.desks[d].name();
+        let world = self.world(d);
+        let waiting = self.waiting_on(d);
+        div()
+            .id(("group", d))
+            .debug_selector(move || format!("group-{d}"))
+            .relative()
+            .overflow_hidden()
+            .flex_none()
+            .h(px(tokens::GROUP_HEAD))
+            .when(!first, |h| h.mt(px(GAP_SMALL)))
+            .rounded(px(tokens::CARD_RADIUS))
+            .flex()
+            .items_end()
+            .gap(px(GAP_SMALL))
+            .px(px(GAP))
+            .pb(px(GAP_SMALL))
+            .cursor_pointer()
+            .bg(world.map_or(t.raised, |w| w.ground))
+            .when_some(world, |h, w| h.children(painted(w, 1., 0.)))
+            .child(
+                div()
+                    .text_size(px(tokens::TITLE))
+                    .text_color(world.map_or(t.text, |w| w.ink))
+                    .when_some(world.and_then(|w| w.display.clone()), |d, f| {
+                        d.font_family(f)
+                    })
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .pb(px(2.))
+                    .text_size(px(CAP_TEXT))
+                    .text_color(world.map_or(t.dim, |w| w.dim))
+                    .child(format!("{waiting} waiting")),
+            )
+            .tooltip(kit::tip(format!("Only {name}'s asks · Alt+{}", d + 1)))
+            .on_mouse_down(
+                MouseButton::Right,
+                DeskApp::on_right(Target::Desk(Some(d)), cx),
+            )
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_only(Some(d), cx)))
     }
 
     /// The list's head: what waits on him and what he answered, and the
@@ -713,6 +921,11 @@ impl DeskApp {
             .as_ref()
             .map(|k| self.desks[k.0].name())
             .unwrap_or_default();
+        // The answer stands in the ask's world: its grounds and inks, its
+        // painting at the head. The meanings stay the theme's.
+        let world = key.as_ref().and_then(|k| self.world(k.0)).cloned();
+        let in_world = world.as_ref().map(|w| w.theme(t));
+        let t = in_world.as_ref().unwrap_or(t);
         // Each round is one child of the scrolled column, which starts at
         // the round in front (`land`); every round keeps the same room above
         // it, so the one it starts at stands as a first round does.
@@ -779,7 +992,7 @@ impl DeskApp {
             .child(
                 div().flex_1().min_w_0().truncate().child(
                     [
-                        self.many_desks().then(|| desk.clone()),
+                        (self.many_desks() && world.is_none()).then(|| desk.clone()),
                         Some(ask.id.clone()),
                         (!ask.bead.trim().is_empty()).then(|| ask.bead.clone()),
                     ]
@@ -813,6 +1026,7 @@ impl DeskApp {
             .flex()
             .flex_col()
             .bg(t.bg)
+            .children(world.as_ref().map(band))
             .child(head)
             .children(self.notices(cx))
             .child(
@@ -842,6 +1056,16 @@ impl DeskApp {
             })
             .child(div().flex_1())
             .into_any_element()
+    }
+
+    /// The type of the ask's title: its world's, else the theme's reading
+    /// type.
+    fn title_type(&self, t: &Theme) -> SharedString {
+        self.current
+            .as_ref()
+            .and_then(|k| self.world(k.0))
+            .and_then(|w| w.display.clone())
+            .unwrap_or_else(|| t.ty.reading.into())
     }
 
     /// Whether the asks listed come from more than one desk: only then
@@ -894,7 +1118,7 @@ impl DeskApp {
             .child(
                 div()
                     .mt(px(tokens::META_TO_TITLE))
-                    .font_family(t.ty.reading)
+                    .font_family(self.title_type(t))
                     .text_size(px(tokens::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_height(relative(tokens::TITLE_LEADING))
@@ -1370,6 +1594,65 @@ fn his_turn(t: &Theme, round: &Ask, pictures: Option<Div>) -> AnyElement {
 /// A scrolled column's edges where it has more beyond them: its `ground`
 /// over the last of what shows, so a card reads as going on rather than
 /// cut through a line.
+/// A world's painting behind what stands on it: `show` of it, under the
+/// world's ground fading out from `from` of the way across to the far
+/// edge, so words at the near edge read on the ground.
+fn painted(w: &crate::world::World, show: f32, from: f32) -> Vec<AnyElement> {
+    let layer = || div().absolute().top_0().left_0().size_full();
+    let mut layers = vec![];
+    if let Some(p) = &w.painting {
+        layers.push(
+            layer()
+                .opacity(show)
+                .child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))
+                .into_any_element(),
+        );
+    }
+    layers.push(
+        layer()
+            .bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(w.ground, from),
+                gpui::linear_color_stop(alpha(w.ground, 0.), 1.),
+            ))
+            .into_any_element(),
+    );
+    layers
+}
+
+/// The world of the ask in front, at the head of the answer: its
+/// painting fading down into its ground, its name in its type.
+fn band(w: &crate::world::World) -> Div {
+    let layer = || div().absolute().top_0().left_0().size_full();
+    div()
+        .debug_selector(|| "world-band".into())
+        .flex_none()
+        .relative()
+        .overflow_hidden()
+        .h(px(tokens::BAND))
+        .bg(w.ground)
+        .children(
+            w.painting
+                .as_ref()
+                .map(|p| layer().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))),
+        )
+        .child(layer().bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(alpha(w.ground, 0.), 0.35),
+            gpui::linear_color_stop(w.ground, 1.),
+        )))
+        .child(
+            div()
+                .absolute()
+                .left(px(tokens::COLUMN_PAD))
+                .bottom(px(GAP_SMALL))
+                .text_size(px(tokens::WORLD_NAME))
+                .text_color(w.ink)
+                .when_some(w.display.clone(), |d, f| d.font_family(f))
+                .child(w.name.clone()),
+        )
+}
+
 fn fades(scroll: &gpui::ScrollHandle, ground: Hsla) -> Vec<Div> {
     let at = -f32::from(scroll.offset().y);
     let most = f32::from(scroll.max_offset().y);
