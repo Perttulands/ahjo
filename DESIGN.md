@@ -135,6 +135,8 @@ at that thing. The user's eyes and hand stay where they were.
 
 **Fast and forgiving.**
 
+- A click snaps: the user is there at once. No transition, fade or pause
+  stands between them and where they go.
 - A page shows what it already has at once, then fills in the rest.
 - Every search shows results as you type, and forgives a mistyped letter.
 - The same gesture does the same thing everywhere: one way to find, one way to
@@ -165,8 +167,9 @@ before it is sent.
 - **Each project is a world.** When the user works on a project, they should
   know whose it is without reading a label: Korpi feels like the woods with
   Ahti, Ahjo like the forge, AgentQuest like the party's road. A project brings
-  its own art, palette, type and small moments (arriving, sending, an empty
-  list), made from its real work, and Ahjo shows them. The world lives
+  its own art, palette, type and air (embers in the woods, sparks at the
+  forge) and its empty-list painting, made from its real work, and Ahjo shows
+  them. None of it ever delays anything. The world lives
   around the work, not on it: a picture under review sits on a quiet, neutral
   ground so its colours are judged true.
 - **Emphasis is shaped, not striped.** To select or emphasise a thing, change
@@ -204,9 +207,9 @@ before it is sent.
 
 **Desk**: an immersive review.
 
-- Each project waiting on the user is a world of its own, reached in one
-  click or key. Going there feels like arriving; the user never squints at a
-  tag to know where they are.
+- Every open ask is in one list, in the order the user chooses. Each row
+  carries its project's world, so the user never squints at a tag to know
+  whose it is, and choosing an ask puts the whole Desk in its world at once.
 - The thing being asked about fills the screen.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one.
