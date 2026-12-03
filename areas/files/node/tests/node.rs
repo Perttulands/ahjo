@@ -841,6 +841,136 @@ async fn files_work_as_the_files_view_does_under_the_roots() {
 }
 
 /// A PNG's signature and header, saying it is `width` by `height`.
+/// A path Claude Code printed from its scratchpad, under the temporary
+/// folder it keeps for the user: outside every root, so refused, until the
+/// config names that folder as scratch. Then the file and the picture open
+/// by their paths, as a click on them in a session asks, though the folder
+/// is no root, is in no find, and was not there when the node started.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_is_served_by_path_and_is_no_root() {
+    let dir = ahjo_testkit::fresh_dir("files-scratch");
+    let root = dir.join("root");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("kept.txt"), "kept").unwrap();
+    let claude = dir.join("claude-1000");
+    let project = claude.join("-srv-totem/58cbe4a9-7000-4251-9c24-a5cfdba281c9/scratchpad/attach");
+    let session = claude.join("s/879789276370/scratchpad/design-arms/c");
+    let fill = || {
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(project.join("attach-480-swarm.png"), png(480, 320)).unwrap();
+        std::fs::write(session.join("shot.png"), png(640, 480)).unwrap();
+        std::fs::write(session.join("notes-scratchword.md"), "# Arms\n").unwrap();
+    };
+    let quoted = |path: &std::path::Path| serde_json::to_string(path.to_str().unwrap()).unwrap();
+    let notes = session.join("notes-scratchword.md");
+    let shot = session.join("shot.png");
+
+    // As Perttu's node stood: the roots alone.
+    fill();
+    let config = format!("[files]\nroots = [{}]\n", quoted(&root));
+    let node = Node::start(&[ahjo_files::LISTING], &config).await.unwrap();
+    let refused = node
+        .call("file_read", json!({"path": notes}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "outside_roots");
+    let (status, _) = request(&node, "GET", &at("file", &shot), Body::empty(), false).await;
+    assert_ne!(status, StatusCode::OK);
+    node.stop().await;
+    std::fs::remove_dir_all(&claude).unwrap();
+
+    // The folder named as scratch, and not there yet: the node starts.
+    let config = format!(
+        "[files]\nroots = [{}]\nscratch = [{}]\n",
+        quoted(&root),
+        quoted(&claude)
+    );
+    let node = Node::start(&[ahjo_files::LISTING], &config).await.unwrap();
+    let absent = node
+        .call("file_read", json!({"path": notes}))
+        .await
+        .unwrap_err();
+    assert_eq!(absent.code, "not_found");
+    fill();
+
+    let read = node
+        .call("file_read", json!({"path": notes}))
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "# Arms\n", "{read}");
+    // The bytes the app's reader and picture view ask for.
+    for picture in [&shot, &project.join("attach-480-swarm.png")] {
+        let (status, body) =
+            request(&node, "GET", &at("file", picture), Body::empty(), false).await;
+        assert_eq!(status, StatusCode::OK, "{}", picture.display());
+        assert_eq!(body, std::fs::read(picture).unwrap());
+    }
+    let image = node
+        .call(
+            "file_read_image",
+            json!({"folder": session, "path": "shot.png"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image["width"], 640, "{image}");
+    let listing = node
+        .call("file_list", json!({"path": session}))
+        .await
+        .unwrap();
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 2, "{listing}");
+    let stat = node
+        .call(
+            "file_stat",
+            json!({"paths": [shot, session.join("absent.png")]}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        stat["times"][0].is_number() && stat["times"][1].is_null(),
+        "{stat}"
+    );
+
+    // No root: not listed, and no find across the roots walks it.
+    let roots = node.call("file_list", json!({})).await.unwrap();
+    assert_eq!(roots["roots"].as_array().unwrap().len(), 1, "{roots}");
+    let found = node
+        .call("file_search_paths", json!({"query": "scratchword"}))
+        .await
+        .unwrap();
+    assert_eq!(found["matches"], json!([]), "{found}");
+    // The folder itself is not to be removed or renamed, as a root is not.
+    let whole = node
+        .call("file_delete", json!({"path": claude}))
+        .await
+        .unwrap_err();
+    assert_ne!(whole.code, "not_found", "{whole}");
+    assert!(claude.is_dir());
+    // Its neighbour is still outside.
+    std::fs::write(dir.join("private.txt"), "no").unwrap();
+    let outside = node
+        .call("file_read", json!({"path": dir.join("private.txt")}))
+        .await
+        .unwrap_err();
+    assert_eq!(outside.code, "outside_roots");
+
+    // A link standing where the folder was is not the folder: what it
+    // leads to is not served.
+    #[cfg(unix)]
+    {
+        let elsewhere = dir.join("elsewhere");
+        std::fs::rename(&claude, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &claude).unwrap();
+        let linked = node
+            .call("file_read", json!({"path": notes}))
+            .await
+            .unwrap_err();
+        assert_eq!(linked.code, "outside_roots");
+    }
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     bytes.extend(width.to_be_bytes());

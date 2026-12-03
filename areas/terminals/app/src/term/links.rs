@@ -1174,6 +1174,40 @@ mod tests {
     }
 
     #[test]
+    fn claude_codes_scratchpad_paths_are_links_however_they_are_printed() {
+        // Its two folder shapes: a name of digits alone, and a project's
+        // name that starts with a dash before a session's id.
+        const SHOT: &str = "/tmp/claude-1000/s/879789276370/scratchpad/design-arms/c/shot.png";
+        const ATTACH: &str = "/tmp/claude-1000/-srv-totem/58cbe4a9-7000-4251-9c24-a5cfdba281c9/scratchpad/attach/attach-480-swarm.png";
+        let s = screen(
+            140,
+            8,
+            &format!(
+                "● The shot is at `{SHOT}`.\n\n  - {ATTACH}\n  - **{SHOT}**:\n  See {ATTACH}: the app."
+            ),
+        );
+        let shot = Some(Target::Path(SHOT.into(), None));
+        let attach = Some(Target::Path(ATTACH.into(), None));
+        assert_eq!(
+            path_on(&s, &[(0, 30), (2, 30), (3, 30), (4, 30)]),
+            vec![shot.clone(), attach.clone(), shot.clone(), attach.clone()]
+        );
+        // Broken at the edge of a narrow pane, in a list and in a sentence.
+        let s = screen(
+            60,
+            10,
+            "● Saved:\n\n  - /tmp/claude-1000/-srv-totem/58cbe4a9-7000-4251-9c24-a5cf\n    \
+             dba281c9/scratchpad/attach/attach-480-swarm.png\n\n  \
+             The other is /tmp/claude-1000/s/879789276370/scratchpad/de\n  \
+             sign-arms/c/shot.png.",
+        );
+        assert_eq!(
+            path_on(&s, &[(2, 10), (3, 10), (5, 30), (6, 10)]),
+            vec![attach.clone(), attach, shot.clone(), shot]
+        );
+    }
+
+    #[test]
     fn claude_codes_box_breaks_a_name_short_of_the_edge() {
         let s = screen(
             50,

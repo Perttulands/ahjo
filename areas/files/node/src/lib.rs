@@ -5,9 +5,16 @@
 //! ```toml
 //! [files]
 //! roots = ["~"]            # the folders it serves; the home folder by default
+//! scratch = ["/tmp/claude-1000"]  # agents' working folders, served by path
 //! drops = "/path"          # where attachments for sessions land
 //! guards = ["/srv/ops/doc-guard/doc-guard"]
 //! ```
+//!
+//! `scratch` folders are where agents keep working files whose paths they
+//! print in a session (Claude Code's scratchpad is under `/tmp/claude-<uid>`).
+//! A path under one opens as under a root, so a printed path clicked in a
+//! terminal shows its file; the folder itself is in no tree, find or list
+//! of what changed, and may be missing ([`roots`]). None by default.
 //!
 //! `guards` are programs asked before an agent's command (MCP, and the
 //! `ahjo` command line, which speaks it) creates or replaces a path: a
@@ -64,6 +71,12 @@ impl Files {
             index: Arc::default(),
             guards: guard::Guards::default(),
         })
+    }
+
+    /// Serves `folders` by path too, as scratch folders ([`roots`]).
+    pub fn with_scratch(mut self, folders: Vec<PathBuf>) -> Self {
+        self.roots = self.roots.with_scratch(folders);
+        self
     }
 
     /// The programs asked before an agent's command writes a path.
@@ -242,6 +255,7 @@ pub const LISTING: AreaListing = AreaListing {
 #[serde(default, deny_unknown_fields)]
 struct Section {
     roots: Option<Vec<PathBuf>>,
+    scratch: Vec<PathBuf>,
     drops: Option<PathBuf>,
     guards: Vec<PathBuf>,
 }
@@ -262,7 +276,13 @@ pub fn build(setup: &Setup) -> anyhow::Result<Built> {
         .iter()
         .map(|p| setup.config.path(p))
         .collect();
+    let scratch = section
+        .scratch
+        .iter()
+        .map(|p| setup.config.path(p))
+        .collect();
     let files = Files::new(setup.node.id.to_string(), &roots, setup.home.as_deref())?
+        .with_scratch(scratch)
         .with_events(setup.events.clone())
         .with_guards(guards);
     let dir = section

@@ -1,5 +1,14 @@
 //! The folders a node shows, and the one rule every path obeys: it resolves
-//! to somewhere under one of them.
+//! to somewhere under one of them, or under a scratch folder.
+//!
+//! A scratch folder (`[files] scratch`) is where agents keep their working
+//! files, such as Claude Code's `/tmp/claude-<uid>`, whose paths they print
+//! in a session. A path under one is read and written as under a root, but
+//! the folder is no root: it is not listed, so no tree shows it and no
+//! find or list of what changed walks it, and it need not be there when
+//! the node starts, as a temporary folder is not after a boot. It is
+//! looked for at each use, and counts only while it is a folder of this
+//! user's own and no link: where it lies, anyone may make the name first.
 //!
 //! Reading follows symbolic links, so a link inside a root that points out of
 //! every root reads as outside. Changing a path resolves only its parent: a
@@ -33,6 +42,8 @@ pub use ahjo_files_contract::Root;
 #[derive(Debug, Clone)]
 pub struct Roots {
     roots: Vec<(Root, PathBuf)>,
+    /// The scratch folders, as the config names them.
+    scratch: Vec<PathBuf>,
 }
 
 /// Opens `path` with `options` without waiting for a pipe's other end (a
@@ -99,7 +110,33 @@ impl Roots {
             };
             roots.push((root, canonical));
         }
-        Ok(Roots { roots })
+        Ok(Roots {
+            roots,
+            scratch: Vec::new(),
+        })
+    }
+
+    /// Serves `folders` too, as scratch folders: by path, never listed.
+    pub fn with_scratch(mut self, folders: Vec<PathBuf>) -> Roots {
+        self.scratch = folders;
+        self
+    }
+
+    /// The scratch folders standing now, with every link above them
+    /// resolved: each a folder itself, no link, and this user's own.
+    fn scratch(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.scratch.iter().filter_map(|folder| {
+            let meta = fs::symlink_metadata(folder).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                // SAFETY: geteuid reads this process's user and cannot fail.
+                if meta.uid() != unsafe { libc::geteuid() } {
+                    return None;
+                }
+            }
+            meta.is_dir().then(|| folder.canonicalize().ok())?
+        })
     }
 
     pub fn list(&self) -> Vec<Root> {
@@ -126,7 +163,7 @@ impl Roots {
             return Err(FilesError::Root);
         };
         let entry = parent.canonicalize()?.join(name);
-        if self.roots.iter().any(|(_, root)| *root == entry) {
+        if self.roots.iter().any(|(_, root)| *root == entry) || self.scratch().any(|f| f == entry) {
             return Err(FilesError::Root);
         }
         if self.contains(&entry) {
@@ -317,6 +354,7 @@ impl Roots {
         self.roots
             .iter()
             .any(|(_, root)| canonical.starts_with(root))
+            || self.scratch().any(|folder| canonical.starts_with(folder))
     }
 }
 
