@@ -221,6 +221,12 @@ const THEME: &str = "desk-theme";
 
 pub struct DeskApp {
     pub focus: FocusHandle,
+    /// The theme chosen, as the app wears it outside any world: the ground
+    /// each world is laid over.
+    pub base: ahjo_app_kit::theme::Theme,
+    /// The desk whose world the whole window wears now, the ask in front
+    /// being one of its; none wears `base`.
+    worn: Option<usize>,
     /// The window's popups, menus and layers, its status line and toasts.
     pub frame: Entity<AppFrame>,
     /// Its updates from the node it was installed from, if it was.
@@ -451,6 +457,8 @@ impl DeskApp {
             true
         });
         let mut app = Self {
+            base: ahjo_app_kit::theme::theme(cx).clone(),
+            worn: None,
             focus: cx.focus_handle(),
             frame,
             updates,
@@ -2015,47 +2023,56 @@ impl DeskApp {
         .detach();
     }
 
-    /// Desk `d`'s world, then its painting. A world that does not come is
-    /// said: its asks wear the theme meanwhile.
+    /// Desk `d`'s world, worn at once, then each of its paintings as it
+    /// comes. A world that does not come is said: its asks wear the theme
+    /// meanwhile.
     fn read_world(&mut self, d: usize, cx: &mut Context<Self>) {
         let base = self.desks[d].place.url.clone();
         cx.spawn(async move |this, cx| {
             let given = desk::off(desk::world(base.clone())).await;
-            let painting = match &given {
-                Ok(g) if g.painting => {
-                    let svg = cx.update(|cx| cx.svg_renderer());
-                    Some(
-                        match desk::off(desk::media(base, desk::PAINTING.into())).await {
-                            Ok(bytes) => decode(cx, ImageFormat::Jpeg, bytes, svg)
-                                .await
-                                .map(|(image, ..)| image)
-                                .ok_or_else(|| "its painting does not decode".to_string()),
-                            Err(e) => Err(e.message),
-                        },
-                    )
-                }
-                _ => None,
-            };
-            let _ = this.update(cx, |app, cx| {
-                let name = app.desks[d].name();
-                let given = match given {
-                    Ok(g) => g,
-                    Err(e) => return app.fail(format!("{name}'s world: {}", e.message), cx),
-                };
-                let installed = cx.text_system().all_font_names();
-                let mut world = World::of(&given, &installed);
-                match painting {
-                    Some(Ok(p)) => {
-                        if let Some(w) = world.as_mut() {
-                            w.painting = Some(p);
+            let places = this
+                .update(cx, |app, cx| {
+                    let name = app.desks[d].name();
+                    let given = match given {
+                        Ok(g) => g,
+                        Err(e) => {
+                            app.fail(format!("{name}'s world: {}", e.message), cx);
+                            return vec![];
+                        }
+                    };
+                    let installed = cx.text_system().all_font_names();
+                    app.desks[d].world = World::of(&given, &installed);
+                    cx.notify();
+                    app.desks[d]
+                        .world
+                        .as_ref()
+                        .map(|w| w.places.clone())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+            for place in places {
+                let svg = cx.update(|cx| cx.svg_renderer());
+                let got =
+                    match desk::off(desk::media(base.clone(), desk::painting_path(place))).await {
+                        Ok(bytes) => decode(cx, ImageFormat::Jpeg, bytes, svg)
+                            .await
+                            .map(|(image, ..)| image)
+                            .ok_or_else(|| format!("its {} painting does not decode", place.key())),
+                        Err(e) => Err(e.message),
+                    };
+                let _ = this.update(cx, |app, cx| match got {
+                    Ok(p) => {
+                        if let Some(w) = app.desks[d].world.as_mut() {
+                            w.paintings.set(place, p);
+                            cx.notify();
                         }
                     }
-                    Some(Err(e)) => app.fail(format!("{name}'s world: {e}"), cx),
-                    None => {}
-                }
-                app.desks[d].world = world;
-                cx.notify();
-            });
+                    Err(e) => {
+                        let name = app.desks[d].name();
+                        app.fail(format!("{name}'s world: {e}"), cx)
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -2345,8 +2362,29 @@ impl DeskApp {
     /// Draws the whole app in the theme the settings name.
     fn draw_theme(&mut self, cx: &mut Context<Self>) {
         let d = ahjo_app_kit::theme::Direction::from_key(&self.config.theme);
-        cx.set_global(theme_picker::drawn(d));
+        self.base = theme_picker::drawn(d);
+        self.worn = None;
+        cx.set_global(self.base.clone());
         cx.refresh_windows();
+    }
+
+    /// The whole window in the world of the ask in front (`DESIGN.md`,
+    /// Desk): rail, list, answer, stage frame, menus, fields. Settings
+    /// stand in the theme chosen, where its picker tries the others.
+    pub fn wear_world(&mut self, cx: &mut Context<Self>) {
+        let want = (!self.settings_open(cx))
+            .then(|| self.current.as_ref().map(|k| k.0))
+            .flatten()
+            .filter(|d| self.world(*d).is_some());
+        if want == self.worn {
+            return;
+        }
+        self.worn = want;
+        let t = match want.and_then(|d| self.world(d)) {
+            Some(w) => w.theme(&self.base),
+            None => self.base.clone(),
+        };
+        cx.set_global(t);
     }
 
     pub fn set_order(&mut self, order: desk::Order, cx: &mut Context<Self>) {

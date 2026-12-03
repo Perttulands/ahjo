@@ -39,18 +39,35 @@ fn every_desk_in_one_list_and_one_desk_alone_on_the_rail(cx: &mut gpui::TestAppC
         "the newest first, across desks"
     );
 
-    // Korpi's world comes with its painting; a desk without one wears the
-    // theme, and its type, not installed, leaves the theme's.
-    until(cx, "Korpi's painting", |cx| {
-        app.read_with(cx, |a, _| a.world(0).is_some_and(|w| w.painting.is_some()))
+    // Korpi's world comes with a painting for each place; a desk without
+    // one wears the theme, and its type, not installed, leaves the theme's.
+    until(cx, "Korpi's paintings", |cx| {
+        app.read_with(cx, |a, _| {
+            a.world(0).is_some_and(|w| {
+                let p = &w.paintings;
+                p.tile.is_some()
+                    && p.band.is_some()
+                    && p.stage.is_some()
+                    && p.rows.iter().all(|r| r.is_some())
+            })
+        })
     });
     app.read_with(cx, |a, _| {
         assert!(a.world(1).is_none());
-        assert!(a.world(0).unwrap().display.is_none());
+        assert!(a.world(0).unwrap().display().is_none());
     });
     assert!(
         cx.debug_bounds("world-band").is_some(),
         "KQ2 is in front, in its world"
+    );
+    // The whole window wears it: its light takes action and focus.
+    let (light, own) = app.read_with(cx, |a, _| {
+        (a.world(0).unwrap().theme(&a.base).accent, a.base.accent)
+    });
+    assert_ne!(light, own, "Korpi brings its own light");
+    assert_eq!(
+        cx.update(|_, cx| ahjo_app_kit::theme::theme(cx).accent),
+        light
     );
 
     click(cx, "rail-desk-1");
@@ -64,6 +81,11 @@ fn every_desk_in_one_list_and_one_desk_alone_on_the_rail(cx: &mut gpui::TestAppC
     assert!(
         cx.debug_bounds("world-band").is_none(),
         "Ahjo declares no world"
+    );
+    assert_ne!(
+        cx.update(|_, cx| ahjo_app_kit::theme::theme(cx).accent),
+        light,
+        "an ask outside a world wears the theme"
     );
     click(cx, "rail-desk-1");
     assert_eq!(ids(&app, cx).len(), 3, "chosen again, every desk's");
@@ -87,4 +109,68 @@ fn every_desk_in_one_list_and_one_desk_alone_on_the_rail(cx: &mut gpui::TestAppC
         ["AH1"],
         "a project's head shows its asks alone"
     );
+}
+
+/// A picture-less ask, as a grill without pictures is.
+fn words_ask(id: &str) -> Value {
+    let mut ask = picture_ask(id);
+    ask["media"] = serde_json::json!([]);
+    ask
+}
+
+#[gpui::test]
+fn the_answer_stays_put_and_a_narrow_window_drops_the_spare_painting(
+    cx: &mut gpui::TestAppContext,
+) {
+    let korpi = FakeDesk::in_world(
+        "Korpi",
+        vec![
+            at(picture_ask("KQ1"), "2026-11-23T10:00:00+00:00"),
+            at(words_ask("KQ2"), "2026-11-23T09:00:00+00:00"),
+        ],
+    );
+    let dir = scratch("stays-put");
+    let (app, cx) = open_desks(&[("Korpi", &korpi)], &dir, cx);
+    cx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1080.)));
+    until(cx, "Korpi's stage painting", |cx| {
+        app.read_with(cx, |a, _| {
+            a.world(0).is_some_and(|w| w.paintings.stage.is_some())
+        })
+    });
+    let column = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("answer-column")
+            .expect("the answer's column")
+    };
+    let with_pictures = column(cx);
+    let send = cx.debug_bounds("send").expect("Send");
+    assert!(cx.debug_bounds("stage-rest").is_none(), "KQ1 has a picture");
+    cx.simulate_keystrokes("ctrl-pagedown");
+    let front = app.read_with(cx, |a, _| a.current.clone().map(|k| k.1));
+    assert_eq!(front.as_deref(), Some("KQ2"));
+    assert_eq!(
+        column(cx),
+        with_pictures,
+        "the answer does not move between asks"
+    );
+    assert_eq!(
+        cx.debug_bounds("send").expect("Send"),
+        send,
+        "nor does the reply"
+    );
+    assert!(
+        cx.debug_bounds("stage-rest").is_some(),
+        "nothing to look at: the world's painting where the pictures go"
+    );
+
+    // A laptop-narrow window keeps the answer's width and drops the
+    // painting first.
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    let narrow = column(cx);
+    assert!(
+        cx.debug_bounds("stage-rest").is_none(),
+        "the spare painting goes first"
+    );
+    cx.simulate_keystrokes("ctrl-pageup");
+    assert_eq!(column(cx), narrow, "and still does not move");
 }

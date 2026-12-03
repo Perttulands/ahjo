@@ -33,8 +33,10 @@ impl Render for DeskApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_aim(window, cx);
         self.keep_drafts(cx);
+        self.wear_world(cx);
         let t = theme(cx).clone();
-        let wide = f32::from(window.viewport_size().width);
+        // The columns share what the rail leaves.
+        let wide = f32::from(window.viewport_size().width) - tokens::RAIL;
         let (_, talk_w) = self.columns(wide);
         let lines = tokens::words_lines(f32::from(window.viewport_size().height), t.ty.read);
         self.words.update(cx, |f, _| f.set_max_lines(lines));
@@ -58,39 +60,31 @@ impl Render for DeskApp {
                     let clear = self.all_clear(&t, cx);
                     with_notices(self.notices(cx), clear)
                 }
-                Some(ask) if !looked => div()
-                    .size_full()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .h_full()
-                            .w_full()
-                            .max_w(px(tokens::READING))
-                            .border_x_1()
-                            .border_color(t.divider)
-                            .child(self.conversation(&t, &ask, window, cx)),
-                    )
-                    .into_any_element(),
-                Some(ask) => div()
-                    .size_full()
-                    .flex()
-                    .child(
-                        div()
-                            .w(px(talk_w))
-                            .flex_none()
-                            .h_full()
-                            .child(self.conversation(&t, &ask, window, cx)),
-                    )
-                    .child(self.talk_edge(&t, talk_w, wide, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.stage(window, cx)),
-                    )
-                    .into_any_element(),
+                // The answer and the reply stand where they stand for
+                // every ask (AH58): one with nothing to look at shows its
+                // world's painting where the pictures go.
+                Some(ask) => {
+                    let list_w = self.columns(wide).0;
+                    let stage_w = wide - list_w - talk_w - 1.;
+                    div()
+                        .size_full()
+                        .flex()
+                        .child(
+                            div()
+                                .debug_selector(|| "answer-column".into())
+                                .w(px(talk_w))
+                                .flex_none()
+                                .h_full()
+                                .child(self.conversation(&t, &ask, window, cx)),
+                        )
+                        .child(self.talk_edge(&t, talk_w, wide, window, cx))
+                        .child(div().flex_1().min_w_0().h_full().child(if looked {
+                            self.stage(window, cx)
+                        } else {
+                            self.at_rest(&t, stage_w)
+                        }))
+                        .into_any_element()
+                }
             };
             div()
                 .size_full()
@@ -372,7 +366,7 @@ impl DeskApp {
         let worlds: Vec<Option<Theme>> = self
             .desks
             .iter()
-            .map(|d| d.world.as_ref().map(|w| w.theme(t)))
+            .map(|d| d.world.as_ref().map(|w| w.theme(&self.base)))
             .collect();
         let mut rows = Vec::new();
         for (i, k) in queue.iter().enumerate() {
@@ -383,7 +377,8 @@ impl DeskApp {
                 rows.push(self.group_head(t, k.0, i == 0, cx));
             }
             let world = self.world(k.0).cloned();
-            let rt = worlds[k.0].as_ref().unwrap_or(t);
+            let rt = worlds[k.0].clone().unwrap_or_else(|| self.base.clone());
+            let rt = &rt;
             let on = self.current.as_ref() == Some(k);
             let first = ask
                 .all_media()
@@ -411,9 +406,9 @@ impl DeskApp {
             }
             // How many options or questions says what kind of ask it is.
             match ask.form() {
-                Form::Grill => meta.push(format!("{} questions", ask.questions.len())),
+                Form::Grill => meta.push(counted(ask.questions.len(), "question")),
                 Form::Open if !ask.options.is_empty() => {
-                    meta.push(format!("{} options", ask.options.len()))
+                    meta.push(counted(ask.options.len(), "option"))
                 }
                 Form::Hands => meta.push("by hand".into()),
                 _ => {}
@@ -440,7 +435,7 @@ impl DeskApp {
                     if a.verdict != "pick" && a.verdict != "marks" {
                         meta.push(verdict_words(a, &ask));
                     }
-                    (Gist::of_answer(a, &ask), age(&a.at))
+                    (Gist::of_answer(a, &ask), short_age(&a.at))
                 }
                 _ => {
                     let at = (self.desks[k.0].place.url.clone(), k.1.clone(), ask.round());
@@ -449,7 +444,7 @@ impl DeskApp {
                         .get(&at)
                         .map(|d| Gist::of_draft(d, &ask))
                         .unwrap_or_default();
-                    (gist, age(&ask.created_at))
+                    (gist, short_age(&ask.created_at))
                 }
             };
             match gist.marks {
@@ -460,10 +455,12 @@ impl DeskApp {
             meta.push(when);
             let key = k.clone();
             let thumb = thumb.filter(|_| width >= tokens::LIST_THUMBS);
-            let title_type: SharedString = world
+            // How long it has waited is never cut: the rest gives way.
+            let when = meta.pop().unwrap_or_default();
+            let row_painting = world
                 .as_ref()
-                .and_then(|w| w.display.clone())
-                .unwrap_or_else(|| t.ty.reading.into());
+                .and_then(|w| w.row_painting(&ask.id))
+                .cloned();
             rows.push(
                 crate::panel::lifted(rt, on)
                     .id(("row", i))
@@ -472,28 +469,29 @@ impl DeskApp {
                     .flex_none()
                     .relative()
                     .overflow_hidden()
+                    .min_h(px(tokens::ROW_MIN))
                     .flex()
-                    .flex_col()
-                    .gap(px(4.))
+                    .gap(px(GAP))
                     .px(px(GAP))
                     .py(px(GAP - 2.))
                     .text_color(rt.text)
-                    // A row in a world stands in its ground, its painting
-                    // behind; the one in front is lit as any is.
-                    .when_some(world.as_ref(), |d, w| {
-                        d.bg(w.ground)
-                            .when(!on, |d| d.hover(|d| d.border_color(w.dim)))
-                            .children(painted(w, tokens::ROW_PAINTING, tokens::ROW_PAINTING_FROM))
-                            .when(on, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .size_full()
-                                        .bg(t.accent_soft()),
+                    // A row in a world stands in its ground, the slice of
+                    // its painting that is this ask's behind it, the words'
+                    // side veiled; the one in front shows more of it.
+                    .when_some(world.as_ref(), |d, _| {
+                        d.bg(rt.surface)
+                            .when(!on, |d| d.hover(|d| d.border_color(rt.dim)))
+                            .children(row_painting.as_ref().map(|p| {
+                                painting(
+                                    p,
+                                    if on {
+                                        tokens::ROW_PAINTING_ON
+                                    } else {
+                                        tokens::ROW_PAINTING
+                                    },
                                 )
-                            })
+                            }))
+                            .children(veil(rt.surface, 90., tokens::ROW_VEIL, tokens::ROW_VEIL_AT))
                     })
                     .when(!on && world.is_none(), |d| {
                         d.border_color(gpui::transparent_black())
@@ -501,60 +499,65 @@ impl DeskApp {
                             .hover(|d| d.bg(t.accent_soft()))
                     })
                     .cursor_pointer()
-                    // The picture stands beside the title; what he said and
-                    // the quiet line under both take the row's whole width.
+                    // The words down the row: its title, what he said, and
+                    // the quiet line at its foot; the picture beside them.
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .gap(px(GAP))
+                            .flex_col()
+                            .justify_between()
+                            .gap(px(4.))
                             .child(
+                                // The list scans in one face, whatever the
+                                // rows' worlds (AH58).
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .line_clamp(3)
                                     .text_ellipsis()
-                                    .font_family(title_type)
-                                    .text_size(px(t.ty.read))
-                                    .line_height(relative(1.3))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_family(FAMILY)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(tokens::ROW_TITLE))
+                                    .line_height(relative(1.35))
                                     .child(ask.title.clone()),
                             )
-                            .when_some(thumb, |d, (image, (w, h))| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .mt(px(2.))
-                                        .w(px(tokens::ROW_THUMB_W))
-                                        .h(px(tokens::ROW_THUMB_H))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(tokens::RADIUS))
-                                        .overflow_hidden()
-                                        .bg(rt.raised)
-                                        // The whole picture at its own shape,
-                                        // sized here: a portrait showed only
-                                        // its top half.
-                                        .child(
-                                            img(image)
-                                                .w(px(w))
-                                                .h(px(h))
-                                                .object_fit(ObjectFit::Fill),
-                                        ),
-                                )
-                            }),
+                            .children(
+                                (!gist.picks.is_empty() || !gist.words.is_empty())
+                                    .then(|| said_line(rt, &gist)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .text_size(px(CAP_TEXT))
+                                    .text_color(rt.text2)
+                                    .child(div().min_w_0().truncate().child(meta.join(" · ")))
+                                    .child(div().flex_none().whitespace_nowrap().child(
+                                        if meta.is_empty() {
+                                            when
+                                        } else {
+                                            format!(" · {when}")
+                                        },
+                                    )),
+                            ),
                     )
-                    .children(
-                        (!gist.picks.is_empty() || !gist.words.is_empty())
-                            .then(|| said_line(rt, &gist)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(CAP_TEXT))
-                            .text_color(rt.dim)
-                            .truncate()
-                            .child(meta.join(" · ")),
-                    )
+                    .when_some(thumb, |d, (image, (w, h))| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .self_center()
+                                .w(px(tokens::ROW_THUMB_W))
+                                .h(px(tokens::ROW_THUMB_H))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(tokens::RADIUS))
+                                .overflow_hidden()
+                                // The whole picture at its own shape, sized
+                                // here: a portrait showed only its top half.
+                                .child(img(image).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill)),
+                        )
+                    })
                     .on_mouse_down(
                         MouseButton::Right,
                         DeskApp::on_right(Target::Ask(key.clone()), cx),
@@ -688,15 +691,18 @@ impl DeskApp {
             let waiting = self.waiting_on(d);
             let initial: String = name.chars().take(1).collect();
             let face = match &desk.world {
-                Some(w) => match &w.painting {
+                Some(w) => match &w.paintings.tile {
                     Some(p) => {
                         inside().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))
                     }
-                    None => inside()
-                        .bg(w.ground)
-                        .text_color(w.ink)
-                        .when_some(w.display.clone(), |d, f| d.font_family(f))
-                        .child(initial),
+                    None => {
+                        let wt = w.theme(&self.base);
+                        inside()
+                            .bg(wt.surface)
+                            .text_color(wt.text)
+                            .font_family(wt.ty.display)
+                            .child(initial)
+                    }
                 },
                 None => inside().bg(t.raised).text_color(t.text2).child(initial),
             };
@@ -745,10 +751,14 @@ impl DeskApp {
             .flex_col()
             .items_center()
             .bg(t.bg)
+            .relative()
+            // Deeper than the list beside it, as the frame of the window.
+            .child(layer().bg(alpha(gpui::black(), tokens::RAIL_SHADE)))
             .border_r_1()
             .border_color(t.divider)
             .child(
                 div()
+                    .relative()
                     .flex_none()
                     .w_full()
                     .h(px(tokens::TOOLS))
@@ -759,6 +769,7 @@ impl DeskApp {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -771,6 +782,7 @@ impl DeskApp {
             )
             .child(
                 div()
+                    .relative()
                     .flex_none()
                     .pb(px(GAP_SMALL))
                     .child(self.menu_button(t, cx)),
@@ -789,6 +801,8 @@ impl DeskApp {
     ) -> Stateful<Div> {
         let name = self.desks[d].name();
         let world = self.world(d);
+        let wt = world.map(|w| w.theme(&self.base));
+        let gt = wt.as_ref().unwrap_or(&self.base);
         let waiting = self.waiting_on(d);
         div()
             .id(("group", d))
@@ -805,22 +819,39 @@ impl DeskApp {
             .px(px(GAP))
             .pb(px(GAP_SMALL))
             .cursor_pointer()
-            .bg(world.map_or(t.raised, |w| w.ground))
-            .when_some(world, |h, w| h.children(painted(w, 1., 0.)))
+            .bg(if world.is_some() {
+                gt.surface
+            } else {
+                t.raised
+            })
+            .children(
+                world
+                    .and_then(|w| w.paintings.band.as_ref())
+                    .map(|p| painting(p, 1.)),
+            )
+            .when(world.is_some(), |h| {
+                h.child(fade_from(
+                    gt.surface,
+                    90.,
+                    tokens::BAND_LEFT.0,
+                    tokens::BAND_LEFT.1,
+                ))
+            })
             .child(
                 div()
+                    .relative()
                     .text_size(px(tokens::TITLE))
-                    .text_color(world.map_or(t.text, |w| w.ink))
-                    .when_some(world.and_then(|w| w.display.clone()), |d, f| {
-                        d.font_family(f)
-                    })
+                    .text_color(gt.text)
+                    .font_family(gt.ty.display)
+                    .font_weight(gt.ty.display_weight)
                     .child(name.clone()),
             )
             .child(
                 div()
+                    .relative()
                     .pb(px(2.))
                     .text_size(px(CAP_TEXT))
-                    .text_color(world.map_or(t.dim, |w| w.dim))
+                    .text_color(gt.text2)
                     .child(format!("{waiting} waiting")),
             )
             .tooltip(kit::tip(format!("Only {name}'s asks · Alt+{}", d + 1)))
@@ -949,11 +980,9 @@ impl DeskApp {
             .as_ref()
             .map(|k| self.desks[k.0].name())
             .unwrap_or_default();
-        // The answer stands in the ask's world: its grounds and inks, its
-        // painting at the head. The meanings stay the theme's.
+        // The window wears the ask's world (`wear_world`); its band
+        // stands at the head of the answer.
         let world = key.as_ref().and_then(|k| self.world(k.0)).cloned();
-        let in_world = world.as_ref().map(|w| w.theme(t));
-        let t = in_world.as_ref().unwrap_or(t);
         // Each round is one child of the scrolled column, which starts at
         // the round in front (`land`); every round keeps the same room above
         // it, so the one it starts at stands as a first round does.
@@ -1053,17 +1082,18 @@ impl DeskApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
-            .children(world.as_ref().map(band))
+            .bg(t.surface)
+            .children(world.as_ref().map(|w| band(t, w)))
             .child(head)
             .children(self.notices(cx))
             .child(
                 self.selecting(
-                    // The answer follows the question rather than waiting at
-                    // the window's foot; a long conversation scrolls above it,
-                    // fading at an edge with more beyond it rather than cut.
+                    // The reply waits at the column's foot, where it stands
+                    // for every ask (AH58); the conversation scrolls above
+                    // it, fading at an edge with more beyond it rather than
+                    // cut.
                     div()
-                        .flex_initial()
+                        .flex_1()
                         .min_h_0()
                         .relative()
                         .flex()
@@ -1075,7 +1105,7 @@ impl DeskApp {
                                 .flex_initial()
                                 .children(rounds),
                         )
-                        .children(fades(&self.turns, t.bg)),
+                        .children(fades(&self.turns, t.surface)),
                     cx,
                 ),
             )
@@ -1085,18 +1115,16 @@ impl DeskApp {
             } else {
                 sent_note(t, ask)
             })
-            .child(div().flex_1())
             .into_any_element()
     }
 
-    /// The type of the ask's title: its world's, else the theme's reading
-    /// type.
-    fn title_type(&self, t: &Theme) -> SharedString {
+    /// The size of the ask's title: its world's, else the Desk's.
+    fn title_size(&self) -> f32 {
         self.current
             .as_ref()
             .and_then(|k| self.world(k.0))
-            .and_then(|w| w.display.clone())
-            .unwrap_or_else(|| t.ty.reading.into())
+            .and_then(|w| w.title)
+            .unwrap_or(tokens::TITLE)
     }
 
     /// Whether the asks listed come from more than one desk: only then
@@ -1149,9 +1177,9 @@ impl DeskApp {
             .child(
                 div()
                     .mt(px(tokens::META_TO_TITLE))
-                    .font_family(self.title_type(t))
-                    .text_size(px(tokens::TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_family(t.ty.display)
+                    .text_size(px(self.title_size()))
+                    .font_weight(t.ty.display_weight)
                     .line_height(relative(tokens::TITLE_LEADING))
                     .when(past, |d| d.text_color(t.text2))
                     .child(readable(&self.prose, t, round.title.clone(), BLOCK)),
@@ -1411,6 +1439,38 @@ impl DeskApp {
     ) -> AnyElement {
         self.answer_card(t, ask, window, cx)
     }
+
+    /// Where the pictures go, when the ask in front has none: its world's
+    /// room, the stage painting whole and centred, under the answer's
+    /// shadow at the left; a theme's own art outside a world. A stage
+    /// narrower than [`tokens::REST_MIN`] drops it first and stays its
+    /// ground, so the answer keeps its place and width.
+    fn at_rest(&self, t: &Theme, wide: f32) -> AnyElement {
+        let world = self.current.as_ref().and_then(|k| self.world(k.0));
+        let room = div().size_full().relative().overflow_hidden().bg(t.surface);
+        if wide < tokens::REST_MIN {
+            return room.into_any_element();
+        }
+        let art = match world {
+            Some(w) => w.paintings.stage.as_ref().map(|p| painting(p, 1.)),
+            None => Some(
+                layer().opacity(t.art.empty_show).child(
+                    img(t.art.empty.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
+            ),
+        };
+        room.debug_selector(|| "stage-rest".into())
+            .children(art)
+            .children(veil(
+                t.surface,
+                90.,
+                tokens::REST_VEIL,
+                tokens::REST_VEIL_AT,
+            ))
+            .into_any_element()
+    }
 }
 
 impl DeskApp {
@@ -1638,68 +1698,99 @@ fn his_turn(
         .into_any_element()
 }
 
-/// A scrolled column's edges where it has more beyond them: its `ground`
-/// over the last of what shows, so a card reads as going on rather than
-/// cut through a line.
-/// A world's painting behind what stands on it: `show` of it, under the
-/// world's ground fading out from `from` of the way across to the far
-/// edge, so words at the near edge read on the ground.
-fn painted(w: &crate::world::World, show: f32, from: f32) -> Vec<AnyElement> {
-    let layer = || div().absolute().top_0().left_0().size_full();
-    let mut layers = vec![];
-    if let Some(p) = &w.painting {
-        layers.push(
-            layer()
-                .opacity(show)
-                .child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-        );
-    }
-    layers.push(
-        layer()
-            .bg(gpui::linear_gradient(
-                90.,
-                gpui::linear_color_stop(w.ground, from),
-                gpui::linear_color_stop(alpha(w.ground, 0.), 1.),
-            ))
-            .into_any_element(),
-    );
-    layers
+/// A layer over the whole of what it stands in.
+fn layer() -> Div {
+    div().absolute().top_0().left_0().size_full()
 }
 
-/// The world of the ask in front, at the head of the answer: its
-/// painting fading down into its ground, its name in its type.
-fn band(w: &crate::world::World) -> Div {
-    let layer = || div().absolute().top_0().left_0().size_full();
+/// A painting filling what it stands in, cropped to its shape around its
+/// middle, `show` of it.
+fn painting(p: &std::sync::Arc<gpui::RenderImage>, show: f32) -> Div {
+    layer()
+        .opacity(show)
+        .child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))
+}
+
+/// `ground` laid over a painting from one edge (`angle`, as CSS draws a
+/// gradient: 90 from the left, 0 from the foot): `near` of it at the edge,
+/// gone at `gone` of the way across.
+fn fade_from(ground: Hsla, angle: f32, near: f32, gone: f32) -> Div {
+    layer().bg(gpui::linear_gradient(
+        angle,
+        gpui::linear_color_stop(alpha(ground, near), 0.),
+        gpui::linear_color_stop(alpha(ground, 0.), gone),
+    ))
+}
+
+/// `ground` over a painting from one edge in two steps: `near` of it at
+/// the edge, `mid` at `at.0`, gone at `at.1`. A gradient has two stops, so
+/// two lie over each other: the far one holds `mid` up to `at.0`, the near
+/// one adds what brings the edge to `near`.
+fn veil(ground: Hsla, angle: f32, (near, mid): (f32, f32), at: (f32, f32)) -> Vec<Div> {
+    let far = layer().bg(gpui::linear_gradient(
+        angle,
+        gpui::linear_color_stop(alpha(ground, mid), at.0),
+        gpui::linear_color_stop(alpha(ground, 0.), at.1),
+    ));
+    let more = 1. - (1. - near) / (1. - mid).max(0.001);
+    vec![far, fade_from(ground, angle, more.clamp(0., 1.), at.0)]
+}
+
+/// The world of the ask in front, at the head of the answer: the band
+/// painted for it fading down into the answer's ground, its name at the
+/// calm left in its display face, its letters spaced as the world asks.
+fn band(t: &Theme, w: &crate::world::World) -> Div {
+    let style = &w.name_style;
+    let size = style.size.unwrap_or(tokens::WORLD_NAME);
+    let name = if style.upper {
+        w.name.to_uppercase()
+    } else {
+        w.name.clone()
+    };
+    let mut written = div()
+        .absolute()
+        .left(px(tokens::COLUMN_PAD))
+        .bottom(px(GAP_SMALL + 2.))
+        .flex()
+        .text_size(px(size))
+        .line_height(relative(1.))
+        .text_color(t.text)
+        .font_family(t.ty.display)
+        .font_weight(t.ty.display_weight);
+    // Text has no spacing of its own between letters: each stands apart.
+    written = if style.track > 0.05 {
+        written
+            .gap(px(size * style.track))
+            .children(name.chars().map(|c| div().flex_none().child(c.to_string())))
+    } else {
+        written.child(name)
+    };
     div()
         .debug_selector(|| "world-band".into())
         .flex_none()
         .relative()
         .overflow_hidden()
         .h(px(tokens::BAND))
-        .bg(w.ground)
-        .children(
-            w.painting
-                .as_ref()
-                .map(|p| layer().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover))),
-        )
-        .child(layer().bg(gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(alpha(w.ground, 0.), 0.35),
-            gpui::linear_color_stop(w.ground, 1.),
-        )))
-        .child(
-            div()
-                .absolute()
-                .left(px(tokens::COLUMN_PAD))
-                .bottom(px(GAP_SMALL))
-                .text_size(px(tokens::WORLD_NAME))
-                .text_color(w.ink)
-                .when_some(w.display.clone(), |d, f| d.font_family(f))
-                .child(w.name.clone()),
-        )
+        .bg(t.surface)
+        .children(w.paintings.band.as_ref().map(|p| painting(p, 1.)))
+        .child(fade_from(
+            t.surface,
+            0.,
+            tokens::BAND_FOOT.0,
+            1. - tokens::BAND_FOOT.1,
+        ))
+        .child(fade_from(
+            t.surface,
+            90.,
+            tokens::BAND_LEFT.0,
+            tokens::BAND_LEFT.1,
+        ))
+        .child(written)
 }
 
+/// A scrolled column's edges where it has more beyond them: its `ground`
+/// over the last of what shows, so a card reads as going on rather than
+/// cut through a line.
 fn fades(scroll: &gpui::ScrollHandle, ground: Hsla) -> Vec<Div> {
     let at = -f32::from(scroll.offset().y);
     let most = f32::from(scroll.max_offset().y);
@@ -1755,6 +1846,15 @@ fn said_line(t: &Theme, g: &Gist) -> Div {
                 .text_color(t.text2)
                 .child(format!("“{}”", g.words))
         }))
+}
+
+/// `n` things, the word in the plural from two.
+fn counted(n: usize, thing: &str) -> String {
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{n} {thing}s")
+    }
 }
 
 /// What his answer came to, in a few words.
@@ -1957,6 +2057,13 @@ fn age(at: &str) -> String {
         m if m < 60 * 48 => format!("{} h ago", m / 60),
         m => format!("{} d ago", m / (60 * 24)),
     }
+}
+
+/// How long ago, for a list row, as the list is all about the past: the
+/// age alone ("8 h"), so a narrow row keeps more of its count.
+fn short_age(at: &str) -> String {
+    let a = age(at);
+    a.strip_suffix(" ago").map(str::to_string).unwrap_or(a)
 }
 
 /// `below` under the notices, which push it down.

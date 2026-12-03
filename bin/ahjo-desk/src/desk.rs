@@ -369,24 +369,42 @@ pub async fn desks(base: String) -> Result<Vec<Listed>, Error> {
 }
 
 /// A desk's world as it gives it (`/api/world`): what the Desk wears
-/// around that project's asks. Colours are `#rrggbb`; `display` is type
-/// families, the first installed one used; `painting` says whether
-/// `/api/world/painting` has a picture. A project that declares no world
-/// gives its name alone.
+/// around that project's asks. Colours are `#rrggbb` (`selection` may be
+/// `#rrggbbaa`); `ground` is the surface the answer stands on, `bg` the
+/// window's deeper ground and `light` the world's own light. `display`
+/// and `reading` are type families, the first installed one used.
+/// `paintings` names the places (`tile`, `band`, `row1`..`row3`, `stage`)
+/// `/api/world/painting/<place>` has a picture for. A project that
+/// declares no world gives its name alone; what it leaves out keeps the
+/// theme's.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WorldGiven {
     pub name: String,
+    pub bg: String,
     pub ground: String,
     pub raised: String,
     pub line: String,
     pub ink: String,
+    pub text2: String,
     pub dim: String,
+    pub selection: String,
+    pub light: String,
     pub display: Vec<String>,
-    pub painting: bool,
+    pub display_weight: Option<u16>,
+    pub reading: Vec<String>,
+    pub read: Option<f32>,
+    pub title: Option<f32>,
+    pub name_size: Option<f32>,
+    pub name_track: Option<f32>,
+    pub name_upper: bool,
+    pub paintings: Vec<String>,
 }
 
-pub const PAINTING: &str = "/api/world/painting";
+/// Where the desk serves its world's painting for `place`.
+pub fn painting_path(place: crate::world::Place) -> String {
+    format!("/api/world/painting/{}", place.key())
+}
 
 /// The desk's world. A desk older than worlds answers 404: it has none.
 pub async fn world(base: String) -> Result<WorldGiven, Error> {

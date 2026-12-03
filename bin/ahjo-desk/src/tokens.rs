@@ -64,8 +64,8 @@ pub const NOTE_CARD: f32 = 380.;
 pub const NOTE_CARD_H: f32 = 120.;
 /// A press this near a mark (in pixels) is on it.
 pub const MARK_REACH: f32 = 10.;
-/// How wide the conversation stands when there is nothing to look at, and
-/// how wide the document reads.
+/// How wide words to read stand on the stage: a word about a page that
+/// opens elsewhere stands at a share of it.
 pub const READING: f32 = 820.;
 /// His turn in the conversation stands in from the left by this much.
 pub const REPLY_INDENT: f32 = 40.;
@@ -83,8 +83,8 @@ pub const THEME_CARD: f32 = 160.;
 /// The list of his marks before it scrolls.
 pub const MARKS_MAX_H: f32 = 220.;
 /// A list row's picture.
-pub const ROW_THUMB_W: f32 = 72.;
-pub const ROW_THUMB_H: f32 = 54.;
+pub const ROW_THUMB_W: f32 = 64.;
+pub const ROW_THUMB_H: f32 = 42.;
 /// The film strip's pictures under the surface.
 pub const STRIP_H: f32 = 64.;
 pub const STRIP_THUMB_W: f32 = 96.;
@@ -99,13 +99,36 @@ pub const CAP: f32 = 22.;
 /// The rail of desks beside the list (when there are several): a tile for
 /// every desk and one for them all.
 pub const RAIL: f32 = 56.;
+/// How much darker the rail stands than the window's ground.
+pub const RAIL_SHADE: f32 = 0.3;
 pub const TILE: f32 = 40.;
 /// How much of a desk's tile shows while the desk is not answering.
 pub const AWAY: f32 = 0.45;
-/// How much of a world's painting shows behind its asks' rows, fading in
-/// from the row's words to its far edge.
+/// How much of a world's painting shows behind its asks' rows, and behind
+/// the ask in front (art-spec); the world's ground over the words at the
+/// row's near side: this much of it at the edge, falling to the second
+/// share at the first point, and gone at the second.
 pub const ROW_PAINTING: f32 = 0.6;
-pub const ROW_PAINTING_FROM: f32 = 0.25;
+pub const ROW_PAINTING_ON: f32 = 0.85;
+pub const ROW_VEIL: (f32, f32) = (0.92, 0.6);
+pub const ROW_VEIL_AT: (f32, f32) = (0.42, 0.72);
+/// A row stands at least this tall, its painting's slice reading as a
+/// place; its title is the list's one face at this size.
+pub const ROW_MIN: f32 = 74.;
+pub const ROW_TITLE: f32 = 14.;
+/// The band's veils: from its foot up, the world's ground over this much
+/// of it (gone above the point), and from its left over the calm third
+/// where the name stands.
+pub const BAND_FOOT: (f32, f32) = (0.92, 0.3);
+pub const BAND_LEFT: (f32, f32) = (0.55, 0.45);
+/// The stage at rest: its painting under the answer's shadow at the left,
+/// this much of the ground at the edge, the second share at the first
+/// point, gone at the second.
+pub const REST_VEIL: (f32, f32) = (1., 0.4);
+pub const REST_VEIL_AT: (f32, f32) = (0.14, 0.4);
+/// Under this width the stage at rest drops its painting first: a sliver
+/// of a painting is not a place.
+pub const REST_MIN: f32 = 480.;
 /// The head over each desk's asks when the list is by project, and the
 /// world's painting at the head of the answer, with its name.
 pub const GROUP_HEAD: f32 = 52.;
@@ -170,6 +193,11 @@ pub const TOAST_MS: u64 = 3200;
 pub const UNDO_MS: u64 = 6000;
 /// How soon after a change his unsent answers are written to disk.
 pub const KEEP_DRAFTS_MS: u64 = 400;
+
+/// The ground a picture is judged on in a world: a grey with no hue, so
+/// no world's colour tints what is judged (`DESIGN.md`, Each project is a
+/// world).
+pub const JUDGED_ON: u32 = 0x18191b;
 
 /// A mark's ink when it names none: the store's and the web desk's.
 pub const MARK_INK: u32 = 0xd7b879;

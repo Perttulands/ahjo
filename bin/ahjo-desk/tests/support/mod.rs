@@ -49,12 +49,14 @@ impl FakeDesk {
         Self { url, state }
     }
 
-    /// A desk whose project declares a world, with a painting.
+    /// A desk whose project declares a world, with a painting for each
+    /// place.
     pub fn in_world(name: &str, asks: Vec<Value>) -> Self {
         let desk = Self::start(asks);
         desk.state.lock().unwrap().world = Some(json!({
             "name": name, "ground": "#0e1712", "raised": "#15211a", "line": "#25362a",
-            "ink": "#ede6d4", "dim": "#9eaa92", "display": ["No Such Type"], "painting": true,
+            "ink": "#ede6d4", "dim": "#9eaa92", "display": ["No Such Type"], "light": "#f2b66a",
+            "paintings": ["tile", "band", "row1", "row2", "row3", "stage"],
         }));
         desk
     }
@@ -99,7 +101,7 @@ fn serve(mut stream: std::net::TcpStream, state: &Mutex<State>) {
         let _ = stream.write_all(SLATE);
         return;
     }
-    if method == "GET" && path == "/api/world/painting" {
+    if method == "GET" && path.starts_with("/api/world/painting/") {
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\ncontent-type: image/jpeg\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",

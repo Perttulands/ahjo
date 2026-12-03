@@ -53,8 +53,13 @@ their own words and marks.
   node.
 - Desk keeps marks in the desk's one format.
 - Desk wears each project's world around its asks (`DESIGN.md`): each desk
-  declares it at `/api/world`, a painting and colours and type, and the
-  five colours that mean something stay the theme's.
+  declares it at `/api/world`, a whole theme (grounds, line, inks,
+  selection, and its own light for action and focus), its faces, and a
+  painting made for each place (`/api/world/painting/<place>`: the rail's
+  tile, the answer's band, three slices for the list's rows, the stage at
+  rest). The window wears the world of the ask in front by making it the
+  app's theme while that ask is in front; the four state colours stay the
+  theme's.
 - Desk decodes H.264 video itself, so clips step frame by frame with nothing
   installed.
 - On Windows, Desk renders a published page inside its own window, in the

@@ -67,6 +67,20 @@ fn reading(t: &Theme) -> Div {
         .line_height(relative(ty::READ_LEADING))
 }
 
+/// A letter, a number or a question's title: the display face at the
+/// reading size, at least bold, as a world sets its heads.
+fn display(t: &Theme) -> Div {
+    div()
+        .font_family(t.ty.display)
+        .font_weight(if t.ty.display_weight > FontWeight::BOLD {
+            t.ty.display_weight
+        } else {
+            FontWeight::BOLD
+        })
+        .text_size(px(t.ty.read))
+        .line_height(relative(ty::READ_LEADING))
+}
+
 /// The agent's reason for the option it recommends: italics in its voice,
 /// signed (unless `by` is empty, when the sentence names the agent itself).
 /// A recommendation that names no option stands alone the same way.
@@ -129,7 +143,7 @@ pub fn option_card(
             d.hover(|d| d.border_color(alpha(t.accent, 0.6)))
         })
         .child(
-            reading(t)
+            display(t)
                 .flex_none()
                 .w(px(tokens::HANG))
                 .text_color(if on { t.accent } else { t.dim })
@@ -145,7 +159,7 @@ pub fn option_card(
                 .child(
                     reading(t)
                         .text_color(t.text)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .child(readable(sel, t, label, BLOCK)),
                 )
                 .when(!o.why.trim().is_empty(), |d| {
@@ -170,7 +184,7 @@ pub fn lifted(t: &Theme, on: bool) -> Div {
         .rounded(px(tokens::CARD_RADIUS))
         .border_1()
         .border_color(if on { t.accent } else { t.divider })
-        .bg(if on { t.accent_soft() } else { t.surface })
+        .bg(if on { t.accent_light() } else { t.raised })
 }
 
 /// The reason a recommendation gives for `name`, when the card carries it.
@@ -294,7 +308,7 @@ impl DeskApp {
             .flex()
             .px(px(tokens::CARD_PAD_X + 1.))
             .child(
-                reading(t)
+                display(t)
                     .flex_none()
                     .w(px(tokens::HANG))
                     .text_color(if active { t.accent } else { t.dim })
@@ -307,12 +321,12 @@ impl DeskApp {
                     .flex()
                     .flex_col()
                     .gap(px(tokens::CARD_LINES))
-                    .child(
-                        reading(t)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .child(readable(&self.prose, t, q.title.trim(), BLOCK)),
-                    )
+                    .child(display(t).text_color(t.text).child(readable(
+                        &self.prose,
+                        t,
+                        q.title.trim(),
+                        BLOCK,
+                    )))
                     .when(
                         !q.question.trim().is_empty() && q.question.trim() != q.title.trim(),
                         |d| {
@@ -521,6 +535,10 @@ impl DeskApp {
         } else {
             "Send".into()
         };
+        // Send stands ready only once there is something to send: before
+        // anything is chosen, written or marked it is a plain button.
+        let ready =
+            crate::answer::payload(ask, &draft, Verdict::Send, self.numbered().len()).is_ok();
         let send = big(
             button(
                 t,
@@ -528,7 +546,7 @@ impl DeskApp {
                 send_word,
                 if paper {
                     Kind::Quiet
-                } else if hands {
+                } else if hands || !ready {
                     Kind::Plain
                 } else {
                     Kind::Primary
@@ -691,7 +709,7 @@ impl DeskApp {
                     } else {
                         t.divider
                     })
-                    .bg(t.surface)
+                    .bg(t.raised)
                     .children(self.mark_rows(t, ask, cx))
                     .child(words)
                     .children(pasted.map(|p| p.px(px(tokens::CARD_PAD_X))))
@@ -734,12 +752,13 @@ fn words_box(t: &Theme, focused: bool) -> Div {
         .border_color(if focused { t.accent } else { t.divider })
 }
 
-/// A button at the answer's size, in the reading face.
-fn big(b: Stateful<Div>, t: &Theme) -> Stateful<Div> {
+/// A button at the answer's size, in the Desk's own face, whatever the
+/// world: what is done to the answer reads as the Desk's.
+fn big(b: Stateful<Div>, _: &Theme) -> Stateful<Div> {
     b.h(px(tokens::SEND_H))
         .px(px(tokens::CARD_PAD_X))
-        .font_family(t.ty.reading)
-        .text_size(px(t.ty.read))
+        .font_family(ahjo_app_kit::theme::FAMILY)
+        .text_size(px(META))
 }
 
 /// A quiet way out, in the reading face.
