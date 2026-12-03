@@ -15,12 +15,14 @@ use crate::icons::Icon;
 use crate::marks;
 use crate::menus::Target;
 use crate::model::{self, Ask, Form, MediaKind};
+use crate::panel::{BLOCK, readable};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use ahjo_app_kit::frame::{self, Cover};
 use ahjo_app_kit::panel::EdgeColumn;
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, theme, ty};
 use ahjo_app_kit::widgets::kit::{self, GripEdge, Kind, Phase};
 use ahjo_app_kit::widgets::pane;
+use ahjo_app_kit::widgets::select::Selectable;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, ObjectFit,
     Render, SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, relative,
@@ -956,6 +958,7 @@ impl DeskApp {
         // the round in front (`land`); every round keeps the same room above
         // it, so the one it starts at stands as a first round does.
         self.land(ask, cx);
+        self.prose.borrow_mut().begin();
         let round = || {
             div()
                 .flex()
@@ -1055,23 +1058,26 @@ impl DeskApp {
             .child(head)
             .children(self.notices(cx))
             .child(
-                // The answer follows the question rather than waiting at
-                // the window's foot; a long conversation scrolls above it,
-                // fading at an edge with more beyond it rather than cut.
-                div()
-                    .flex_initial()
-                    .min_h_0()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        pane::scroll("turns")
-                            .debug_selector(|| "turns".into())
-                            .track_scroll(&self.turns)
-                            .flex_initial()
-                            .children(rounds),
-                    )
-                    .children(fades(&self.turns, t.bg)),
+                self.selecting(
+                    // The answer follows the question rather than waiting at
+                    // the window's foot; a long conversation scrolls above it,
+                    // fading at an edge with more beyond it rather than cut.
+                    div()
+                        .flex_initial()
+                        .min_h_0()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            pane::scroll("turns")
+                                .debug_selector(|| "turns".into())
+                                .track_scroll(&self.turns)
+                                .flex_initial()
+                                .children(rounds),
+                        )
+                        .children(fades(&self.turns, t.bg)),
+                    cx,
+                ),
             )
             .when(!open, |d| d.child(self.marks_list(t, ask, window, cx)))
             .child(if open {
@@ -1148,13 +1154,17 @@ impl DeskApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_height(relative(tokens::TITLE_LEADING))
                     .when(past, |d| d.text_color(t.text2))
-                    .child(round.title.clone()),
+                    .child(readable(&self.prose, t, round.title.clone(), BLOCK)),
             );
         if !round.question.trim().is_empty() && round.question.trim() != round.title.trim() {
             turn = turn.child(
-                prose(t, &round.question, past)
-                    .mt(px(tokens::TITLE_TO_QUESTION))
-                    .text_color(t.text2),
+                prose(
+                    t,
+                    readable(&self.prose, t, round.question.trim(), BLOCK),
+                    past,
+                )
+                .mt(px(tokens::TITLE_TO_QUESTION))
+                .text_color(t.text2),
             );
         }
         if let Some(doc) = &round.doc {
@@ -1221,8 +1231,13 @@ impl DeskApp {
                     );
                 } else if !round.recommend.trim().is_empty() {
                     turn = turn.child(
-                        crate::panel::signed(t, &round.recommend, &crate::panel::asker(round))
-                            .mt(px(tokens::BEFORE_OPTIONS)),
+                        crate::panel::signed(
+                            &self.prose,
+                            t,
+                            &round.recommend,
+                            &crate::panel::asker(round),
+                        )
+                        .mt(px(tokens::BEFORE_OPTIONS)),
                     );
                 }
             }
@@ -1316,7 +1331,9 @@ impl DeskApp {
                         .child("No words on it")
                         .into_any_element()
                 } else {
-                    prose(t, &m.text, false).line_clamp(2).into_any_element()
+                    prose(t, m.text.trim().to_string(), false)
+                        .line_clamp(2)
+                        .into_any_element()
                 })
                 .on_mouse_down(
                     MouseButton::Right,
@@ -1370,7 +1387,7 @@ impl DeskApp {
                 MouseButton::Right,
                 DeskApp::on_right(Target::Words(words), cx),
             )
-            .child(his_turn(t, round, pictures))
+            .child(his_turn(&self.prose, t, round, pictures))
             .into_any_element()
     }
 
@@ -1381,7 +1398,7 @@ impl DeskApp {
                 MouseButton::Right,
                 DeskApp::on_right(Target::Words(c.text.trim().to_string()), cx),
             )
-            .child(comment(t, c))
+            .child(comment(&self.prose, t, c))
             .into_any_element()
     }
 
@@ -1557,7 +1574,12 @@ pub(crate) fn answer_unclear_tip() -> String {
 }
 
 /// His answer to a round, as the desk keeps it: his turn in the dialogue.
-fn his_turn(t: &Theme, round: &Ask, pictures: Option<Div>) -> AnyElement {
+fn his_turn(
+    sel: &std::cell::RefCell<Selectable>,
+    t: &Theme,
+    round: &Ask,
+    pictures: Option<Div>,
+) -> AnyElement {
     let Some(a) = &round.answer else {
         return div().into_any_element();
     };
@@ -1598,7 +1620,7 @@ fn his_turn(t: &Theme, round: &Ask, pictures: Option<Div>) -> AnyElement {
                 .child(format!("You · {what} · {}", age(&a.at))),
         )
         .when(!a.comment.trim().is_empty(), |d| {
-            d.child(prose(t, &a.comment, false))
+            d.child(prose(t, readable(sel, t, a.comment.trim(), BLOCK), false))
         })
         .children(pictures)
         .children(
@@ -1778,7 +1800,7 @@ fn sent_note(t: &Theme, ask: &Ask) -> AnyElement {
 
 /// A word in the exchange between rounds: his to the right, the agent's
 /// to the left.
-fn comment(t: &Theme, c: &model::Comment) -> AnyElement {
+fn comment(sel: &std::cell::RefCell<Selectable>, t: &Theme, c: &model::Comment) -> AnyElement {
     let his = c.author == "WisQi";
     div()
         .when(his, |d| d.ml(px(tokens::REPLY_INDENT)))
@@ -1795,7 +1817,7 @@ fn comment(t: &Theme, c: &model::Comment) -> AnyElement {
             if his { "You" } else { c.author.as_str() },
             age(&c.at)
         )))
-        .child(prose(t, &c.text, false))
+        .child(prose(t, readable(sel, t, c.text.trim(), BLOCK), false))
         .into_any_element()
 }
 
@@ -1813,13 +1835,13 @@ fn no_desks(t: &Theme) -> AnyElement {
 }
 
 /// Words to read: the theme's reading face.
-fn prose(t: &Theme, words: &str, faint: bool) -> Div {
+fn prose(t: &Theme, words: impl IntoElement, faint: bool) -> Div {
     div()
         .font_family(t.ty.reading)
         .text_size(px(t.ty.read))
         .line_height(relative(ty::READ_LEADING))
         .text_color(if faint { t.text2 } else { t.text })
-        .child(words.trim().to_string())
+        .child(words)
 }
 
 /// A small toggle: on, filled; a dot in `state`'s colour when given.

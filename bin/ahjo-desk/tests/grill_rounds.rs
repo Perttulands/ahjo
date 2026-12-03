@@ -68,3 +68,50 @@ fn the_column_follows_his_words_on_the_last_question(cx: &mut gpui::TestAppConte
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// His words run past the column's foot and he scrolls up to read the
+/// question: moving the caret with the arrow keys brings the column back
+/// to it, as typing does, without his writing anything.
+#[gpui::test]
+fn the_column_follows_the_caret_moved_by_the_keys(cx: &mut gpui::TestAppContext) {
+    let desk = FakeDesk::start(vec![grill_ask("AH1", 4)]);
+    let dir = scratch("follow-keys");
+    let (app, cx) = open(&desk, &dir, cx);
+    let turns = app.read_with(cx, |a, _| a.turns.clone());
+    let at = centre(cx, "turns");
+    for _ in 0..400 {
+        wheel(cx, at, 10.);
+        if turns.offset().y <= -turns.max_offset().y {
+            break;
+        }
+    }
+    click(cx, "words-2");
+    for _ in 0..12 {
+        cx.simulate_input("the box must stay where he can see what he writes ");
+    }
+    cx.run_until_parked();
+    // Up the column until the line he is on is below its foot.
+    let caret = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        app.read_with(cx, |a, cx| a.words.read(cx).caret())
+            .expect("a caret")
+    };
+    for _ in 0..400 {
+        if caret(cx).top() > turns.bounds().bottom() {
+            break;
+        }
+        wheel(cx, at, -1.);
+    }
+    assert!(
+        caret(cx).top() > turns.bounds().bottom(),
+        "the caret is out of sight below"
+    );
+    cx.simulate_keystrokes("up");
+    let now = caret(cx);
+    assert!(
+        now.top() >= turns.bounds().top() && now.bottom() <= turns.bounds().bottom(),
+        "the line the caret moved to is in the column: {now:?} in {:?}",
+        turns.bounds()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

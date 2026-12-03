@@ -236,6 +236,12 @@ pub struct DeskApp {
     /// He wrote since his words were last drawn: the conversation follows
     /// their caret.
     wrote: bool,
+    /// The ask and question his words were on and their caret's byte when
+    /// they were last drawn: a caret moved there since is followed too.
+    caret_at: Option<(Option<Key>, Option<usize>, usize)>,
+    /// The conversation's words as drawn, for selecting and copying them
+    /// and finding the link under the pointer.
+    pub prose: Rc<RefCell<ahjo_app_kit::widgets::select::Selectable>>,
     /// Where the list is scrolled, read the same way.
     pub rail: gpui::ScrollHandle,
     /// Where the document is scrolled.
@@ -453,6 +459,10 @@ impl DeskApp {
             turns: gpui::ScrollHandle::new(),
             landed: None,
             wrote: false,
+            caret_at: None,
+            prose: Rc::new(RefCell::new(
+                ahjo_app_kit::widgets::select::Selectable::on_text_only(),
+            )),
             rail: gpui::ScrollHandle::new(),
             doc_scroll: gpui::ScrollHandle::new(),
             drafts,
@@ -1572,6 +1582,8 @@ impl DeskApp {
         if self.landed == at {
             return;
         }
+        // What was selected was in other words.
+        self.prose.borrow_mut().clear();
         self.turns.scroll_to_top_of_item(ask.history.len());
         if self.turns.bounds().size.height > gpui::px(0.) {
             self.landed = at;
@@ -1588,9 +1600,21 @@ impl DeskApp {
 
     /// Keeps the line he is writing in sight while his words stand in the
     /// conversation, on a grill's question: the field grows down as he
-    /// writes, out of the scrolled column unless the column follows.
+    /// writes, out of the scrolled column unless the column follows. A
+    /// caret he moves on the same question (the arrow keys, Home, End) is
+    /// followed too; one that moved to another question is not, so a
+    /// click on another question's card leaves the column where it is.
     fn follow_caret(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.wrote) {
+        let at = (
+            self.current.clone(),
+            self.draft().at,
+            self.words.read(cx).caret_index(),
+        );
+        let moved = self
+            .caret_at
+            .replace(at.clone())
+            .is_some_and(|was| (&was.0, was.1) == (&at.0, at.1) && was.2 != at.2);
+        if !std::mem::take(&mut self.wrote) && !moved {
             return;
         }
         let on_question = self.draft().at.is_some()
@@ -2591,6 +2615,14 @@ impl DeskApp {
                 "pagedown" => return self.step_ask(cursor::Step::By(1), cx),
                 "pageup" => return self.step_ask(cursor::Step::By(-1), cx),
                 "b" => return self.toggle_fold(cx),
+                // Words selected in the conversation; words selected in a
+                // field are the field's.
+                "c" if !self.typing(window, cx) => {
+                    if let Some(words) = self.prose.borrow().copied() {
+                        ahjo_app_kit::widgets::select::copy(words, cx);
+                    }
+                    return;
+                }
                 "enter" if !self.typing(window, cx) => return self.send(Verdict::Send, cx),
                 // Pasted anywhere, a picture goes with the answer and words
                 // go into it.

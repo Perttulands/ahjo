@@ -2,13 +2,18 @@
 //! behind their runs and kept from one frame to the next so a press, a drag
 //! or a release can find the byte under the pointer. The column marks
 //! itself laid out (`laid_out`) before anything is looked up in it.
+//!
+//! A press selects from where it lands, a double press the word there and
+//! a triple press the whole text. A text drawn with [`Selectable::linked`]
+//! shows its web addresses as links that open in the browser.
 
 use crate::text::text_select::{self, Piece, Selection, Spot};
 use gpui::{
-    App, ClipboardItem, EntityId, HighlightStyle, Hsla, InteractiveElement, MouseButton, Pixels,
-    Point, StyledText, TextLayout, point, px,
+    AnyElement, App, ClipboardItem, ElementId, EntityId, HighlightStyle, Hsla, InteractiveElement,
+    InteractiveText, IntoElement, MouseButton, Pixels, Point, StyledText, TextLayout,
+    UnderlineStyle, point, px,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -19,14 +24,44 @@ const SLOP: f32 = 3.;
 #[derive(Default)]
 pub struct Selectable {
     pub selection: Selection,
-    texts: Vec<(TextLayout, Piece)>,
+    texts: Vec<Laid>,
     /// The column holding this frame's texts is laid out.
     ready: bool,
     /// Where the button went down, until the pointer leaves its slop.
     pressed: Option<Point<Pixels>>,
+    /// A press away from every text selects nothing, so a column whose
+    /// texts stand among buttons and fields leaves their presses to them.
+    pub on_text_only: bool,
+    /// What a link's own listeners read between frames.
+    shared: Rc<Shared>,
+}
+
+/// One of the column's texts as drawn this frame.
+struct Laid {
+    layout: TextLayout,
+    piece: Piece,
+    /// The web addresses in it, where they are.
+    links: Vec<Range<usize>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// The link under the pointer: its text and its number there.
+    hover: Cell<Option<(usize, usize)>>,
+    /// Something is selected: a release on a link then ends a drag, not a
+    /// click.
+    selected: Cell<bool>,
 }
 
 impl Selectable {
+    /// A column whose presses select only on its texts.
+    pub fn on_text_only() -> Self {
+        Self {
+            on_text_only: true,
+            ..Self::default()
+        }
+    }
+
     /// A new frame: its texts follow, and nothing can be found until it is
     /// laid out.
     pub fn begin(&mut self) {
@@ -48,6 +83,65 @@ impl Selectable {
         sep: &'static str,
         mark: Hsla,
     ) -> StyledText {
+        self.push(text, styles, vec![], sep, mark)
+    }
+
+    /// [`Self::text`] with its web addresses drawn as links in `ink`,
+    /// underlined under the pointer, opened in the browser by a click.
+    /// `styles` must not overlap.
+    pub fn linked(
+        &mut self,
+        text: impl Into<String>,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        sep: &'static str,
+        mark: Hsla,
+        ink: Hsla,
+    ) -> AnyElement {
+        let text = text.into();
+        let links = super::markdown::urls(&text);
+        if links.is_empty() {
+            return self.text(text, styles, sep, mark).into_any_element();
+        }
+        let i = self.texts.len();
+        let hovered = self.shared.hover.get().filter(|(at, _)| *at == i);
+        let link_styles = links.iter().enumerate().map(|(n, r)| {
+            let link = HighlightStyle {
+                color: Some(ink),
+                underline: (hovered == Some((i, n))).then_some(UnderlineStyle {
+                    color: Some(ink),
+                    thickness: px(1.),
+                    wavy: false,
+                }),
+                ..Default::default()
+            };
+            (r.clone(), link)
+        });
+        let styles = layered(styles, link_styles.collect());
+        let urls: Vec<String> = links.iter().map(|r| text[r.clone()].to_string()).collect();
+        let styled = self.push(text, styles, links.clone(), sep, mark);
+        let shared = self.shared.clone();
+        // The pointer's way on and off a link is followed by `track`, which
+        // sees it leave the text too.
+        InteractiveText::new(ElementId::Name(format!("select-text-{i}").into()), styled)
+            .on_click(links, move |n, _, cx| {
+                // A drag that selected words is not a click on a link.
+                if !shared.selected.get()
+                    && let Some(url) = urls.get(n)
+                {
+                    cx.open_url(url);
+                }
+            })
+            .into_any_element()
+    }
+
+    fn push(
+        &mut self,
+        text: String,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        links: Vec<Range<usize>>,
+        sep: &'static str,
+        mark: Hsla,
+    ) -> StyledText {
         let i = self.texts.len();
         let styles = match self.selection.within(i, &text) {
             Some(r) if !r.is_empty() => text_select::overlay(&styles, r, |s| HighlightStyle {
@@ -57,25 +151,44 @@ impl Selectable {
             _ => styles,
         };
         let styled = StyledText::new(text.clone()).with_highlights(styles);
-        self.texts
-            .push((styled.layout().clone(), Piece { text, sep }));
+        self.texts.push(Laid {
+            layout: styled.layout().clone(),
+            piece: Piece { text, sep },
+            links,
+        });
         styled
     }
 
-    /// The left button went down at `p`; whether the selection changed.
-    pub fn press(&mut self, p: Point<Pixels>, shift: bool) -> bool {
-        let Some(at) = self.hit(p) else {
+    /// The left button went down at `p`, the `clicks`th press in a row;
+    /// whether the selection changed.
+    pub fn press(&mut self, p: Point<Pixels>, shift: bool, clicks: usize) -> bool {
+        let at = if self.on_text_only {
+            self.on_text(p)
+        } else {
+            self.hit(p)
+        };
+        let Some(at) = at else {
             let had = !self.selection.is_empty();
             self.selection.clear();
+            self.sync();
             return had;
         };
+        self.pressed = None;
         if shift {
             self.selection.extend(at);
-            self.pressed = None;
+        } else if clicks >= 2 {
+            let text = &self.texts[at.text].piece.text;
+            let r = if clicks == 2 {
+                text_select::word_at(text, at.at)
+            } else {
+                0..text.len()
+            };
+            self.selection.span(at.text, r.start, r.end);
         } else {
             self.selection.press(at);
             self.pressed = Some(p);
         }
+        self.sync();
         true
     }
 
@@ -92,19 +205,86 @@ impl Selectable {
             }
             self.pressed = None;
         }
-        self.hit(p).is_some_and(|at| self.selection.drag(at))
+        let moved = self.hit(p).is_some_and(|at| self.selection.drag(at));
+        self.sync();
+        moved
     }
 
-    /// The button is let go: the selected words if a drag selected any.
+    /// The button is let go: the selected words if a press selected any.
     pub fn release(&mut self) -> Option<String> {
         self.pressed = None;
         self.selection.release().then(|| self.copied()).flatten()
     }
 
+    /// Nothing is selected any more.
+    pub fn clear(&mut self) {
+        self.selection.clear();
+        self.sync();
+    }
+
     /// The selected words, each text after its separator.
     pub fn copied(&self) -> Option<String> {
-        let pieces: Vec<Piece> = self.texts.iter().map(|(_, p)| p.clone()).collect();
+        let pieces: Vec<Piece> = self.texts.iter().map(|l| l.piece.clone()).collect();
         self.selection.copied(&pieces)
+    }
+
+    /// The web address under `p`, if a link is there.
+    pub fn link_at(&self, p: Point<Pixels>) -> Option<String> {
+        let (i, n) = self.link_under(p)?;
+        let laid = &self.texts[i];
+        Some(laid.piece.text[laid.links[n].clone()].to_string())
+    }
+
+    /// The pointer is at `p`: whether that moved it onto or off a link,
+    /// which is underlined while it is there.
+    pub fn hover(&mut self, p: Point<Pixels>) -> bool {
+        let now = self.link_under(p);
+        self.shared.hover.replace(now) != now
+    }
+
+    /// The link under `p`: its text and its number there.
+    fn link_under(&self, p: Point<Pixels>) -> Option<(usize, usize)> {
+        let at = self.on_text(p)?;
+        let n = self.texts[at.text]
+            .links
+            .iter()
+            .position(|r| r.contains(&at.at))?;
+        Some((at.text, n))
+    }
+
+    /// A click let go at `p` is the column's, not what holds the text
+    /// there: it ended a selection, or it is on a link.
+    pub fn claims(&self, p: Point<Pixels>) -> bool {
+        !self.selection.is_empty() || self.link_at(p).is_some()
+    }
+
+    /// Where `words` stand in the first text holding them, as last laid
+    /// out: the middle of their first line's height at their start and at
+    /// their end, for a test to point at them.
+    pub fn where_is(&self, words: &str) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        let laid = self.texts.iter().find(|l| l.piece.text.contains(words))?;
+        let start = laid.piece.text.find(words)?;
+        let half = point(px(0.), laid.layout.line_height() / 2.);
+        let at = |i: usize| laid.layout.position_for_index(i).map(|p| p + half);
+        Some((at(start)?, at(start + words.len())?))
+    }
+
+    fn sync(&self) {
+        self.shared.selected.set(!self.selection.is_empty());
+    }
+
+    /// The spot under `p` when `p` is on one of the texts.
+    fn on_text(&self, p: Point<Pixels>) -> Option<Spot> {
+        if !self.ready {
+            return None;
+        }
+        let i = self
+            .texts
+            .iter()
+            .position(|l| l.layout.bounds().contains(&p))?;
+        let laid = &self.texts[i];
+        let at = index(&laid.layout, &laid.piece.text, p);
+        Some(Spot { text: i, at })
     }
 
     /// The spot under `p`, or the nearest: past a text's foot its end,
@@ -113,35 +293,47 @@ impl Selectable {
         if !self.ready || self.texts.is_empty() {
             return None;
         }
+        if let Some(at) = self.on_text(p) {
+            return Some(at);
+        }
         let mut above = None;
-        for (i, (layout, _)) in self.texts.iter().enumerate() {
-            let b = layout.bounds();
-            if b.contains(&p) {
-                let at = index(layout, &self.texts[i].1.text, p);
-                return Some(Spot { text: i, at });
-            }
-            if b.top() <= p.y {
+        for (i, laid) in self.texts.iter().enumerate() {
+            if laid.layout.bounds().top() <= p.y {
                 above = Some(i);
             }
         }
         let Some(i) = above else {
             return Some(Spot::default());
         };
-        let (layout, piece) = &self.texts[i];
-        let b = layout.bounds();
+        let laid = &self.texts[i];
+        let b = laid.layout.bounds();
         let at = if p.y >= b.bottom() {
-            layout.len()
+            laid.layout.len()
         } else {
             let x = p.x.clamp(b.left(), b.right() - px(1.));
-            index(layout, &piece.text, point(x, p.y))
+            index(&laid.layout, &laid.piece.text, point(x, p.y))
         };
         Some(Spot { text: i, at })
     }
 }
 
+/// `styles` with `over` laid on top: where they meet, `over` wins what it
+/// sets. Both sorted and apart within themselves.
+fn layered(
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+    over: Vec<(Range<usize>, HighlightStyle)>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut out = styles;
+    for (r, s) in over {
+        out = text_select::overlay(&out, r, |under| under.highlight(s));
+    }
+    out
+}
+
 /// The mouse on `el`, the area a column of selectable texts scrolls in: a
 /// press starts a selection where it lands (Shift extends the one there
-/// is), a drag moves its head, and a release hands what a drag selected to
+/// is; a double press takes the word, a triple the whole text), a drag
+/// moves its head, and a release hands what a press selected to
 /// `released` (a page copies it when Copy on select is on, as the terminals
 /// do). `owner` is the view that draws the column.
 pub fn track<E: InteractiveElement>(
@@ -164,12 +356,21 @@ pub fn track<E: InteractiveElement>(
     });
     let released_out = released.clone();
     el.on_mouse_down(MouseButton::Left, move |e, _, cx| {
-        if down.borrow_mut().press(e.position, e.modifiers.shift) {
+        if down
+            .borrow_mut()
+            .press(e.position, e.modifiers.shift, e.click_count)
+        {
             cx.notify(owner);
         }
     })
     .on_mouse_move(move |e, _, cx| {
-        if e.pressed_button == Some(MouseButton::Left) && moved.borrow_mut().drag(e.position) {
+        let mut s = moved.borrow_mut();
+        let changed = if e.pressed_button == Some(MouseButton::Left) {
+            s.drag(e.position)
+        } else {
+            s.hover(e.position)
+        };
+        if changed {
             cx.notify(owner);
         }
     })

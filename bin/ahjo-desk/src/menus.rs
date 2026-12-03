@@ -68,7 +68,10 @@ impl DeskApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows = match target {
+        // A link under the pointer, and words selected in the
+        // conversation, come first.
+        let mut rows = self.prose_rows(at, &target);
+        rows.extend(match target {
             Target::Surface { at: spot, mark } => self.surface_rows(spot, mark, cx),
             Target::Paper(at) => self.paper_rows(at, cx),
             Target::Page => self.page_rows(cx),
@@ -83,12 +86,37 @@ impl DeskApp {
                 TextField::edit_rows(&f, cx)
             }
             Target::Words(words) => vec![copy_row("Copy these words", words)],
-        };
+        });
         if rows.is_empty() {
             return;
         }
         self.frame
             .update(cx, |f, cx| f.menu(CONTEXT, rows, at, false, cx));
+    }
+
+    /// The link at `at` in the conversation's words, to open or copy, and
+    /// the words selected there, when `target` is in the conversation.
+    fn prose_rows(&self, at: Point<Pixels>, target: &Target) -> Vec<MenuRow> {
+        let prose = self.prose.borrow();
+        let mut rows = vec![];
+        if let Some(url) = prose.link_at(at) {
+            let to = url.clone();
+            rows.push(MenuRow::new("Open link", move |_, cx| cx.open_url(&to)));
+            rows.push(copy_row("Copy link", url));
+        }
+        let said = matches!(target, Target::Words(_) | Target::Choice { .. });
+        if let Some(words) = prose.copied().filter(|_| said) {
+            rows.push(
+                MenuRow::new("Copy", move |_, cx| {
+                    ahjo_app_kit::widgets::select::copy(words.clone(), cx)
+                })
+                .chord("Ctrl C"),
+            );
+        }
+        if !rows.is_empty() {
+            rows.push(MenuRow::rule());
+        }
+        rows
     }
 
     /// A right-click menu is open.

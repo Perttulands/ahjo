@@ -45,6 +45,14 @@ impl Selection {
         self.dragging = true;
     }
 
+    /// A double or triple press: the selection is `from..to` in one text
+    /// (a word, a paragraph) and the pointer moves its head from there.
+    pub fn span(&mut self, text: usize, from: usize, to: usize) {
+        self.anchor = Some(Spot { text, at: from });
+        self.head = Some(Spot { text, at: to });
+        self.dragging = true;
+    }
+
     /// The pointer moved to `at` with the button held; whether that changed
     /// the selection.
     pub fn drag(&mut self, at: Spot) -> bool {
@@ -114,6 +122,51 @@ impl Selection {
         }
         (!out.is_empty()).then_some(out)
     }
+}
+
+/// The word around byte `at` of `text`, as a double click takes it: a
+/// run of letters and digits, a run of spaces, or one other character.
+pub fn word_at(text: &str, at: usize) -> Range<usize> {
+    #[derive(PartialEq)]
+    enum Class {
+        Word,
+        Space,
+        Other,
+    }
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            Class::Word
+        } else if c.is_whitespace() {
+            Class::Space
+        } else {
+            Class::Other
+        }
+    };
+    let at = text.floor_char_boundary(at.min(text.len()));
+    // Past the end, the word that ends there.
+    let Some((start, c)) = text[at..]
+        .chars()
+        .next()
+        .map(|c| (at, c))
+        .or_else(|| text[..at].char_indices().next_back())
+    else {
+        return at..at;
+    };
+    let kind = class(c);
+    if kind == Class::Other {
+        return start..start + c.len_utf8();
+    }
+    let from = text[..start]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| class(*c) == kind)
+        .last()
+        .map_or(start, |(i, _)| i);
+    let to = text[start..]
+        .char_indices()
+        .find(|(_, c)| class(*c) != kind)
+        .map_or(text.len(), |(i, _)| start + i);
+    from..to
 }
 
 /// `styles` (sorted, apart) with `mark` laid over `range`: the styles
@@ -238,6 +291,21 @@ mod tests {
         assert_eq!(s.within(0, "hé"), Some(0..1));
         s.drag(spot(0, 99));
         assert_eq!(s.within(0, "hé"), Some(0..3));
+    }
+
+    #[test]
+    fn a_double_click_takes_the_word_or_the_one_mark() {
+        let text = "Open https://x.y/z, then é_t2  done";
+        let word = |at: usize| &text[word_at(text, at)];
+        assert_eq!(word(1), "Open");
+        assert_eq!(word(4), " ");
+        assert_eq!(word(7), "https");
+        assert_eq!(word(10), ":");
+        assert_eq!(word(12), "/");
+        assert_eq!(word(text.find('é').unwrap() + 1), "é_t2");
+        assert_eq!(word(text.find("  ").unwrap() + 1), "  ");
+        assert_eq!(word(text.len()), "done");
+        assert_eq!(word_at("", 0), 0..0);
     }
 
     #[test]

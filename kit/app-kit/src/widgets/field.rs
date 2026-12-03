@@ -282,6 +282,11 @@ impl TextField {
         self.bounds
     }
 
+    /// The byte of the text the caret stands at.
+    pub fn caret_index(&self) -> usize {
+        self.cursor()
+    }
+
     /// Where the caret was last drawn, in window coordinates.
     pub fn caret(&self) -> Option<Bounds<Pixels>> {
         let lh = line_height(self.text_size);

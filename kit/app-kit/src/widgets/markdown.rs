@@ -345,11 +345,8 @@ pub fn inline(src: &str, refs: bool) -> Runs {
             i += close + end + 1;
             continue;
         }
-        if rest.starts_with("http://") || rest.starts_with("https://") {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == ')' || c == '>')
-                .unwrap_or(rest.len());
-            let url = rest[..end].trim_end_matches(['.', ',']);
+        if let Some(end) = url_len(rest) {
+            let url = &rest[..end];
             let s = text.len();
             text.push_str(url);
             spans.push((s..text.len(), Span::Link(links.len())));
@@ -377,6 +374,35 @@ pub fn inline(src: &str, refs: bool) -> Runs {
         i += c.len_utf8();
     }
     Runs { text, spans, links }
+}
+
+/// How long the web address `rest` starts with is, if it starts with one:
+/// to the first space, `)` or `>`, less a sentence's last `.` or `,`.
+fn url_len(rest: &str) -> Option<usize> {
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|s| rest.starts_with(s))?;
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == ')' || c == '>')
+        .unwrap_or(rest.len());
+    let n = rest[..end].trim_end_matches(['.', ',']).len();
+    (n > scheme.len()).then_some(n)
+}
+
+/// The web addresses in plain `text`, where they are.
+pub fn urls(text: &str) -> Vec<Range<usize>> {
+    let mut found = vec![];
+    let mut i = 0;
+    while let Some(at) = text[i..].find("http").map(|at| i + at) {
+        match url_len(&text[at..]) {
+            Some(n) => {
+                found.push(at..at + n);
+                i = at + n;
+            }
+            None => i = at + "http".len(),
+        }
+    }
+    found
 }
 
 /// What a link click is given: the link's target as written.
@@ -921,6 +947,13 @@ mod tests {
         assert_eq!(links, ["../a.md", "#12", "https://x.y/z"]);
         let none = inline("issue#12 and snake_case_name", true).links;
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn plain_text_finds_its_web_addresses() {
+        let text = "See https://x.y/z, (http://a.b/c) and https:// alone; httpd";
+        let found: Vec<&str> = urls(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(found, ["https://x.y/z", "http://a.b/c"]);
     }
 
     #[test]

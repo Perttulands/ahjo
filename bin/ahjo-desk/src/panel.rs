@@ -16,10 +16,39 @@ use crate::tokens::{self, GAP_SMALL, META};
 use crate::views::{button, check_block, chip, number};
 use ahjo_app_kit::theme::{Theme, alpha, rgb, ty};
 use ahjo_app_kit::widgets::kit::{self, Kind};
+use ahjo_app_kit::widgets::select::Selectable;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, MouseButton,
-    SharedString, Stateful, StyledText, Window, div, prelude::*, px, relative,
+    SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
+use std::cell::RefCell;
+
+/// Between blocks of the conversation when copied, and between the lines
+/// of one card.
+pub const BLOCK: &str = "\n\n";
+pub const LINE: &str = "\n";
+
+/// Words of the conversation as `sel` keeps them: selected by the mouse,
+/// copied, their web addresses links.
+pub fn readable(
+    sel: &RefCell<Selectable>,
+    t: &Theme,
+    words: impl Into<String>,
+    sep: &'static str,
+) -> AnyElement {
+    readable_styled(sel, t, words, vec![], sep)
+}
+
+fn readable_styled(
+    sel: &RefCell<Selectable>,
+    t: &Theme,
+    words: impl Into<String>,
+    styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    sep: &'static str,
+) -> AnyElement {
+    sel.borrow_mut()
+        .linked(words, styles, sep, t.selection, t.accent)
+}
 
 /// Who asked, as the recommendation is signed.
 pub fn asker(ask: &Ask) -> String {
@@ -41,7 +70,7 @@ fn reading(t: &Theme) -> Div {
 /// The agent's reason for the option it recommends: italics in its voice,
 /// signed (unless `by` is empty, when the sentence names the agent itself).
 /// A recommendation that names no option stands alone the same way.
-pub fn signed(t: &Theme, reason: &str, by: &str) -> Div {
+pub fn signed(sel: &RefCell<Selectable>, t: &Theme, reason: &str, by: &str) -> Div {
     let reason = reason.trim();
     let sign = if by.is_empty() {
         String::new()
@@ -50,8 +79,12 @@ pub fn signed(t: &Theme, reason: &str, by: &str) -> Div {
     };
     let text = format!("{reason}{sign}");
     let cut = reason.len();
-    reading(t).text_color(t.text).child(
-        StyledText::new(SharedString::from(text.clone())).with_highlights([
+    let len = text.len();
+    reading(t).text_color(t.text).child(readable_styled(
+        sel,
+        t,
+        text,
+        vec![
             (
                 0..cut,
                 HighlightStyle {
@@ -60,21 +93,24 @@ pub fn signed(t: &Theme, reason: &str, by: &str) -> Div {
                 },
             ),
             (
-                cut..text.len(),
+                cut..len,
                 HighlightStyle {
                     color: Some(t.dim),
                     ..Default::default()
                 },
             ),
-        ]),
-    )
+        ],
+        LINE,
+    ))
 }
 
 /// An option as the agent made it: its letter hanging in the margin, its
 /// name, why, and, on the one recommended, the agent's reason signed. The
 /// one he chose (`on`) is lifted; one he can still choose (`live`) answers
 /// the pointer.
+#[allow(clippy::too_many_arguments)]
 pub fn option_card(
+    sel: &RefCell<Selectable>,
     t: &Theme,
     options: &[Choice],
     i: usize,
@@ -110,16 +146,19 @@ pub fn option_card(
                     reading(t)
                         .text_color(t.text)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
+                        .child(readable(sel, t, label, BLOCK)),
                 )
                 .when(!o.why.trim().is_empty(), |d| {
-                    d.child(
-                        reading(t)
-                            .text_color(t.text2)
-                            .child(o.why.trim().to_string()),
-                    )
+                    d.child(reading(t).text_color(t.text2).child(readable(
+                        sel,
+                        t,
+                        o.why.trim(),
+                        LINE,
+                    )))
                 })
-                .children(reason.map(|(r, by)| signed(t, &r, &by).mt(px(tokens::BEFORE_REASON)))),
+                .children(
+                    reason.map(|(r, by)| signed(sel, t, &r, &by).mt(px(tokens::BEFORE_REASON))),
+                ),
         )
 }
 
@@ -146,6 +185,24 @@ pub fn card_reason(recommend: &str, name: &str, why: &str, by: &str) -> Option<(
 }
 
 impl DeskApp {
+    /// The conversation's `column` takes the mouse for its words: a drag
+    /// selects them, a double press a word, a triple press a whole text;
+    /// what is selected takes the keyboard from his words, so Ctrl+C
+    /// copies it.
+    pub fn selecting(&self, column: Div, cx: &mut Context<Self>) -> Div {
+        let laid = self.prose.clone();
+        let column = column.on_children_prepainted(move |_, _, _| laid.borrow_mut().laid_out());
+        ahjo_app_kit::widgets::select::track(column, &self.prose, cx.entity_id(), |_, _| {})
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _, window, cx| {
+                    if !app.prose.borrow().selection.is_empty() && !app.focus.is_focused(window) {
+                        window.focus(&app.focus, cx);
+                    }
+                }),
+            )
+    }
+
     /// The options as cards, the recommended one with its reason; in the
     /// open round a click chooses one (again: no longer).
     pub fn option_cards(&mut self, t: &Theme, ask: &Ask, now: bool, cx: &mut Context<Self>) -> Div {
@@ -165,7 +222,8 @@ impl DeskApp {
             let reason = (rec == Some(i))
                 .then(|| card_reason(&ask.recommend, &o.name, &o.why, &by))
                 .flatten();
-            let card = option_card(t, &ask.options, i, o, reason, on, now).on_mouse_down(
+            let sel = self.prose.clone();
+            let card = option_card(&sel, t, &ask.options, i, o, reason, on, now).on_mouse_down(
                 MouseButton::Right,
                 DeskApp::on_right(
                     Target::Choice {
@@ -178,13 +236,25 @@ impl DeskApp {
             list = list.child(if now {
                 card.id(("option", i))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.pick(i, cx)))
+                    .on_click(cx.listener(move |app, e: &ClickEvent, _, cx| {
+                        // Words selected on the card, or its link, are not
+                        // a choice.
+                        if !app.prose.borrow().claims(e.position()) {
+                            app.pick(i, cx)
+                        }
+                    }))
                     .into_any_element()
             } else {
                 card.into_any_element()
             });
         }
-        list.children(unattached(t, &ask.options, &ask.recommend, &by))
+        list.children(unattached(
+            &self.prose,
+            t,
+            &ask.options,
+            &ask.recommend,
+            &by,
+        ))
     }
 
     /// A grill's question: its number hanging where the letters hang, its
@@ -241,16 +311,17 @@ impl DeskApp {
                         reading(t)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
-                            .child(q.title.trim().to_string()),
+                            .child(readable(&self.prose, t, q.title.trim(), BLOCK)),
                     )
                     .when(
                         !q.question.trim().is_empty() && q.question.trim() != q.title.trim(),
                         |d| {
-                            d.child(
-                                reading(t)
-                                    .text_color(t.text2)
-                                    .child(q.question.trim().to_string()),
-                            )
+                            d.child(reading(t).text_color(t.text2).child(readable(
+                                &self.prose,
+                                t,
+                                q.question.trim(),
+                                LINE,
+                            )))
                         },
                     )
                     .children(ask.followed_up(q).map(|(round, old, answer)| {
@@ -295,9 +366,11 @@ impl DeskApp {
         let head = if now {
             head.id(("question", i))
                 .cursor_pointer()
-                .on_click(
-                    cx.listener(move |app, _: &ClickEvent, _, cx| app.goto_question(Some(i), cx)),
-                )
+                .on_click(cx.listener(move |app, e: &ClickEvent, _, cx| {
+                    if !app.prose.borrow().claims(e.position()) {
+                        app.goto_question(Some(i), cx)
+                    }
+                }))
                 .into_any_element()
         } else {
             head.into_any_element()
@@ -308,7 +381,8 @@ impl DeskApp {
             let reason = (rec == Some(k))
                 .then(|| card_reason(&q.recommend, &o.name, &o.why, &by))
                 .flatten();
-            let card = option_card(t, &q.options, k, o, reason, on, now).on_mouse_down(
+            let sel = self.prose.clone();
+            let card = option_card(&sel, t, &q.options, k, o, reason, on, now).on_mouse_down(
                 MouseButton::Right,
                 DeskApp::on_right(
                     Target::Choice {
@@ -321,7 +395,10 @@ impl DeskApp {
             cards = cards.child(if now {
                 card.id(SharedString::from(format!("q{i}-o{k}")))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |app, e: &ClickEvent, _, cx| {
+                        if app.prose.borrow().claims(e.position()) {
+                            return;
+                        }
                         app.goto_question(Some(i), cx);
                         app.pick(k, cx);
                     }))
@@ -330,7 +407,7 @@ impl DeskApp {
                 card.into_any_element()
             });
         }
-        let cards = cards.children(unattached(t, &q.options, &q.recommend, &by));
+        let cards = cards.children(unattached(&self.prose, t, &q.options, &q.recommend, &by));
         // His words on the question, in a field of its own on each one
         // (DESIGN: one free text field per question). The one he is on
         // takes the keyboard; the others hold what he wrote at the same
@@ -387,7 +464,12 @@ impl DeskApp {
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(t.text)
-                                .child(format!("“{}”", said.words.trim())),
+                                .child(readable(
+                                    &self.prose,
+                                    t,
+                                    format!("“{}”", said.words.trim()),
+                                    LINE,
+                                )),
                         )
                         .into_any_element(),
                 )
@@ -621,9 +703,15 @@ impl DeskApp {
 
 /// A recommendation that names none of the options stands after them,
 /// signed; one that names an option sits on its card instead.
-fn unattached(t: &Theme, options: &[Choice], recommend: &str, by: &str) -> Option<Div> {
+fn unattached(
+    sel: &RefCell<Selectable>,
+    t: &Theme,
+    options: &[Choice],
+    recommend: &str,
+    by: &str,
+) -> Option<Div> {
     (!recommend.trim().is_empty() && model::recommended(options, recommend).is_none()).then(|| {
-        signed(t, recommend, by)
+        signed(sel, t, recommend, by)
             .mt(px(tokens::CARD_GAP))
             .px(px(tokens::CARD_PAD_X + 1.))
     })
