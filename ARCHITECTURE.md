@@ -903,6 +903,9 @@ signals only the node, and a tmux server the node started keeps running.
   - `ahjo` with an `install.json` beside it talks to that node when no
     `--node` names one. On Windows `ahjo install`, `upgrade` and `uninstall`
     refuse with `not_here`: the apps' Update brings `ahjo.exe` too.
+  - The rest of a machine's setup, its agents' skill and harnesses, is an
+    agent's work with the user: `README.md`, Set up a machine with an agent,
+    tells that agent how. The script does only what every machine needs.
   - An app with `install.json` beside it asks the node for its build at these
     times: at start, when its window comes forward, and, for Swarm only, when
     its link opens or is refused. When the node's build differs from the app's

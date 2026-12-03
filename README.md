@@ -10,6 +10,77 @@ brain too.
 
 `VISION.md` says what Swarm is for. `ARCHITECTURE.md` says how it is built.
 
+## Use Ahjo from another machine
+
+Your node is the machine that runs your agents; any other machine that reaches
+it, over Tailscale for example, can use it. On Windows one line in
+PowerShell installs Ahjo Swarm, Ahjo Brain, Ahjo Desk and the `ahjo` command
+line from your node, and they update themselves from it:
+
+```powershell
+irm http://<your-node>:7300/install.ps1 | iex
+```
+
+The easier way is to let your coding agent do it with you. Tell it:
+
+> Set up Ahjo on this machine with me, following
+> https://github.com/Perttulands/ahjo#set-up-a-machine-with-an-agent
+
+### Set up a machine with an agent
+
+These steps are for you, the agent. Work through them with the user and run
+the commands yourself. Ask the user before you run the install script and
+before you write into a harness's folders or settings (steps 4 and 5). At
+the end, tell the user what you set up and what you left out.
+
+1. **Find the node.** Ask the user for the address of their Ahjo node, such
+   as `http://<machine>.<tailnet>.ts.net:7300`. `GET <node>/api/health`
+   answers JSON whose `version` is like `0.0.1+3bb4cf1`. The part after `+`
+   is the commit the node was built from, and steps 2 and 4 use it. When the
+   node does not answer, either it is down or this machine does not reach
+   it: check that Tailscale is up here and that both machines are on the
+   same tailnet.
+2. **Install.** On Windows run `irm <node>/install.ps1 | iex` in PowerShell.
+   It needs no administrator rights. It puts the apps and `ahjo.exe` in
+   `%LOCALAPPDATA%\Ahjo`, adds that folder to the user's `PATH`, adds the
+   apps to the Start menu and ends with `ahjo version`. A shell started
+   before the install does not see the new `PATH`, and yours is one: call
+   `& "$env:LOCALAPPDATA\Ahjo\ahjo.exe"` until the user opens a new one.
+   Nodes hand out builds only for Windows. On Linux, build `ahjo` from this
+   repository at the node's commit with `cargo build --release -p ahjo`, put
+   `target/release/ahjo` on the `PATH`, and beside it write `install.json`
+   with `{"from": "<node>"}`. Do not run `ahjo install`: that makes this
+   machine a node of its own. macOS has not been tried; say so to the user
+   rather than guess.
+3. **Check it.** `ahjo version` prints this build on its first line and, on
+   its second, the node that answers and the version it runs. `ahjo help`
+   lists the node's commands. Every command goes to the node from the
+   install, so no `--node` is needed.
+4. **Teach the harness.** `skills/ahjo` in this repository is the skill that
+   teaches an agent to drive Ahjo: a folder holding `SKILL.md` and
+   `references/`. Take it from the node's commit, because a newer skill may
+   name commands the node does not have yet. Download
+   `https://github.com/Perttulands/ahjo/archive/<commit>.zip` and expand it.
+   Its one top folder is `ahjo-<full commit>`, and the skill is
+   `skills/ahjo` inside it. If GitHub has no such commit, ask the user.
+   Ask the user which harnesses they use on this machine. Then copy the
+   `ahjo` folder whole into each one's skills folder, so that `SKILL.md`
+   ends up at `<skills folder>/ahjo/SKILL.md`. For Claude Code that folder
+   is `%USERPROFILE%\.claude\skills` on Windows and `~/.claude/skills`
+   elsewhere. For Codex it is `%USERPROFILE%\.agents\skills` and
+   `~/.agents/skills`. For any other harness, use the skills folder its
+   documentation names. A harness reads its skills when it starts, so start
+   a new session to see the skill.
+5. **MCP, if the user wants it.** An agent with a shell needs only the
+   command line and the skill. For a client without a shell, `ahjo mcp`
+   serves the same commands as MCP tools over stdio, and `--area <area>`
+   limits them to the areas the client needs. With Claude Code that is
+   `claude mcp add --scope user ahjo -- ahjo mcp`.
+6. **Staying current.** Update, in each app's top bar, brings every program
+   to the node's build, `ahjo.exe` included. After an update, copy the skill
+   again from the new commit. Running the install line again repairs an
+   install.
+
 ## Run Ahjo Swarm on Linux or WSL
 
 You need [rustup](https://rustup.rs) (the repository pins its toolchain),
