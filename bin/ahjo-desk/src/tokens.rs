@@ -104,8 +104,8 @@ pub const TILE: f32 = 40.;
 pub const AWAY: f32 = 0.45;
 /// How much of a world's painting shows behind its asks' rows, fading in
 /// from the row's words to its far edge.
-pub const ROW_PAINTING: f32 = 0.3;
-pub const ROW_PAINTING_FROM: f32 = 0.3;
+pub const ROW_PAINTING: f32 = 0.6;
+pub const ROW_PAINTING_FROM: f32 = 0.25;
 /// The head over each desk's asks when the list is by project, and the
 /// world's painting at the head of the answer, with its name.
 pub const GROUP_HEAD: f32 = 52.;

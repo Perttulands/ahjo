@@ -174,7 +174,9 @@ before it is sent.
   Ahti, Ahjo like the forge, AgentQuest like the party's road. A project brings
   its own art, palette, type and air (embers in the woods, sparks at the
   forge) and its empty-list painting, made from its real work, and Ahjo shows
-  them. None of it ever delays anything. The world lives
+  them. Each painting is made for the place it is shown (a tile, a row, a
+  band), composed for that shape, never a crop that happens to fit. None of
+  it ever delays anything. The world lives
   around the work, not on it: a picture under review sits on a quiet, neutral
   ground so its colours are judged true.
 - **Emphasis is shaped, not striped.** To select or emphasise a thing, change
@@ -215,16 +217,24 @@ before it is sent.
 
 - Every open ask is in one list, in the order the user chooses. Each row
   carries its project's world, so the user never squints at a tag to know
-  whose it is, and choosing an ask puts the whole Desk in its world at once.
+  whose it is, and choosing an ask puts the whole Desk in its world at once:
+  the whole window, its rail, list, answer, menus and fields, breathes with
+  that project, not a few elements on the old Desk.
 - The thing being asked about fills the screen.
 - Options are real made things to compare. Each option shows the asking
-  agent's reason, when the agent gave one.
+  agent's reason, when the agent gave one. The agent says how two options
+  are best compared: side by side, swiped across one frame, or faded over
+  each other; the user can switch.
 - The user answers in their own words and with marks.
 - A right click on anything opens what can be done to it, so the user says
   something about a spot without picking a tool first.
 - A mark's words are written where the mark is: in a card beside it on a
   picture or clip, under the passage on a document, under a page. The answer
-  only lists the marks; a click goes to one.
+  only lists the marks; a click goes to one. The agent's reply to a mark
+  sits at the mark too.
+- Keep and lose need no words: they are the first things a right click on a
+  picture offers, drawn where the user clicked.
+- Everything the agent wrote can be selected and copied, and its links open.
 
 **Brain**: a really good editor over what we know, and the place to write a
 user's note.
