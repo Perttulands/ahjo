@@ -12,7 +12,7 @@ rules your change touches before you build, not after the review:
 
 | Change | Read |
 |---|---|
-| A page, or anything else on screen | `DESIGN.md` Principles and the surface it is on; `ARCHITECTURE.md` Kit and its page under App pages; then See it on screen |
+| A page, or anything else on screen | `DESIGN.md` Principles and the surface it is on; `ARCHITECTURE.md` Kit and its page under App pages; then See it on screen. A new page, panel or plugin page is designed before it is built: the shared `surface-design` skill (its brief, a mock first, the relay `design-a-surface`) |
 | A page's behaviour: its store, pending choices, replies | `CODING_STANDARDS.md` State and Regression tests; its page under `ARCHITECTURE.md` App pages |
 | A command, contract or node area | `GLOSSARY.md`; `ARCHITECTURE.md` Words, Rules the compiler holds, Errors and its area under Node areas |
 | `kit/` | `ARCHITECTURE.md` Kit and Rules the compiler holds; tell the other owners when its interface changes |

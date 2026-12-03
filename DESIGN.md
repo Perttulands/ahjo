@@ -142,6 +142,11 @@ at that thing. The user's eyes and hand stay where they were.
 - The same gesture does the same thing everywhere: one way to find, one way to
   send, one way to zoom.
 
+**Designed before it is built.** A new surface starts from its question, its
+one action and how it should feel, and is made as a mock before anyone builds
+it (the shared `surface-design` skill). A surface laid out from its commands
+comes out as any page.
+
 **Reviewed before it is shown.** Someone looks at every screen before it
 reaches the user. A person, helped by cheap checks, looks at every picture
 before it is sent.
