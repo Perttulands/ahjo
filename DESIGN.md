@@ -204,7 +204,20 @@ before it is sent.
 - **Relays**: a relay understood at a glance, with its steps, who does
   them, its gates and its loops. The page also shows the relay's comments and
   what has changed in it. A run shows on the same board, with a way to talk to
-  the run's agents.
+  the run's agents. A finished run reads back in full (desk AH56, AH57, AH60):
+  - It opens on its timeline: the work, the waits, a shutdown and a resume
+    each shown in time, explorable.
+  - On the board, what went in and came out of each step are links that open
+    beside the board.
+  - A step shows what came in, the brief exactly as sent, and what it gave,
+    side by side; everything in it is a link.
+  - What the agent did is read from its own conversation: its words, with its
+    actions folded under them, the raw conversation one click away.
+  - A step's attempts sit side by side, outputs of the same name in a row,
+    each attempt headed by why its gate failed or passed it. Ctrl+zoom sets
+    how many fit across and holds from 2 outputs to 50; a click opens one
+    large beside the critic's words about it
+    (`/srv/data/ahjo-desk/evidence/ahjo-k8fg/design/mock/page.html`).
 - **Operations**: everything the machine does on its own, on one calendar: the
   prompts it sends and the host's timers, past and coming, each kind told by
   its shape and each state by its colour. Relay runs are not here: a relay is
