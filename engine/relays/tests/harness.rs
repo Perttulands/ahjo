@@ -1070,6 +1070,70 @@ fn claude_only_consumes_a_users_pointer_in_the_dispatch_cwd() {
     fs::remove_dir_all(scratch).unwrap();
 }
 
+/// A later turn on a seat whose agent has changed folder: Claude writes the
+/// folder its shell stands in on every row, so the correction, the
+/// continuation after a resume and the next attempt's brief are recorded in
+/// another folder than the seat's (ahjo-8045).
+#[test]
+fn claude_consumes_a_later_pointer_after_the_agent_changed_folder() {
+    let scratch = std::env::temp_dir().join(format!("ahjo-8045-moved-{}", std::process::id()));
+    fs::create_dir_all(&scratch).unwrap();
+    let path = scratch.join("turn.jsonl");
+    let row = |kind: &str, cwd: &str, content: &str| {
+        let mut row = serde_json::json!({"type":kind,"cwd":cwd,"sessionId":"session","message":{"model":"claude-opus-5","content":content}});
+        if kind == "user" {
+            row["origin"] = serde_json::json!({"kind":"human"});
+        } else {
+            row["message"]["stop_reason"] = "end_turn".into();
+        }
+        row.to_string()
+    };
+    let done = "<<<AHJO-DONE run-id=run_1 status=ok>>>";
+    let p = |text: &str| Pointer {
+        text: text.into(),
+        cwd: "/work".into(),
+        transcript: Some(path.clone()),
+        binding: Some(SeatBinding {
+            model: "opus".into(),
+            effort: "medium".into(),
+        }),
+        ..Pointer::default()
+    };
+    let turn = |pointer: &Pointer| {
+        Claude
+            .turn(&TranscriptRoots::default(), pointer, "run_1")
+            .unwrap()
+    };
+    fs::write(
+        &path,
+        [
+            row("user", "/work", "first brief"),
+            row("assistant", "/work/place", &format!("first {done}")),
+            row("user", "/work/place", "second brief"),
+            row("assistant", "/work/place", &format!("second {done}")),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        turn(&p("second brief")).state,
+        TurnState::Completed {
+            text: format!("second {done}")
+        }
+    );
+    assert_eq!(
+        turn(&p("first brief")).state,
+        TurnState::Completed {
+            text: format!("first {done}")
+        }
+    );
+    // A conversation started in another folder is still not the seat's.
+    let mut elsewhere = p("second brief");
+    elsewhere.cwd = "/other".into();
+    assert!(!turn(&elsewhere).consumed);
+    fs::remove_dir_all(scratch).unwrap();
+}
+
 #[test]
 fn claude_detects_replaced_conversation_and_pi_reports_unknown() {
     let scratch =

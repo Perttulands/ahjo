@@ -62,6 +62,12 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
     let Some(start) = start else {
         return Ok(turn);
     };
+    // Each row names the folder the agent's shell stood in when it was
+    // written, which moves when the agent changes folder. The conversation
+    // is the seat's when it was started in the seat's folder, as Codex and
+    // Pi tell theirs by the first line.
+    let started = rows.iter().map(|r| s(r, "cwd")).find(|c| !c.is_empty());
+    let started_here = started.is_some_and(|c| std::path::Path::new(c) == pointer.cwd);
     for r in &rows[start..] {
         let kind = s(r, "type");
         let msg = &r["message"];
@@ -77,7 +83,7 @@ pub(super) fn read_claude(rows: &[Value], pointer: &Pointer, sentinel: &str) -> 
         }
         if typed
             && pointer_matches(&body, &pointer.text)
-            && std::path::Path::new(cwd) == pointer.cwd
+            && (started_here || std::path::Path::new(cwd) == pointer.cwd)
             && !sid.is_empty()
         {
             turn = Turn {
