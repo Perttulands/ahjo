@@ -11,7 +11,6 @@ use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_core::NodeId;
 use ahjo_host_contract::{HostTimer, HostTimerScope};
-use ahjo_relays_contract::RunSummary;
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Render, SharedString,
@@ -239,18 +238,6 @@ impl ScheduledPage {
                     None => div(),
                 }
             }
-            Kind::Run => {
-                let run = self
-                    .runs
-                    .get(&key.node)
-                    .and_then(|r| r.value.as_ref())
-                    .and_then(|rs| rs.iter().find(|r| r.run_id == key.id))
-                    .cloned();
-                match run {
-                    Some(run) => self.run_body(&t, &key.node, &run, lines),
-                    None => div(),
-                }
-            }
         };
         let node = several.then(|| {
             div()
@@ -475,46 +462,6 @@ impl ScheduledPage {
                 },
             )
             .child(history(t, "This week, newest first", empty, times))
-    }
-
-    fn run_body(&self, t: &Theme, node: &str, run: &RunSummary, lines: Div) -> Div {
-        let started = run.started_at.parse::<Timestamp>().ok();
-        let ask = Ask::Reveal {
-            what: "run".into(),
-            id: run.run_id.clone(),
-            node: Some(NodeId(node.to_string())),
-            part: None,
-            beside: false,
-        };
-        let host = self.host.clone();
-        let relay = div()
-            .id(SharedString::from(format!("run-open-{}", run.run_id)))
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .tooltip(kit::tip("Show the run in Relays"))
-            .child(run.relay_slug.clone())
-            .on_click(move |_, _, cx| {
-                let _ = host.ask(ask.clone(), cx);
-            });
-        let lines = lines
-            .child(pane::line(t, "Relay", relay))
-            .child(pane::line(
-                t,
-                "Started by",
-                div().child(run.started_by.clone()),
-            ))
-            .child(pane::line(t, "Started", div().child(form::when(started))));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(size::SECTION_GAP))
-            .child(lines)
-            .when(!run.input_excerpt.is_empty(), |d| {
-                d.child(
-                    pane::section(t, "Input")
-                        .child(div().whitespace_normal().child(run.input_excerpt.clone())),
-                )
-            })
     }
 
     /// The prompt's sessions, each a link that shows it in Terminal; one

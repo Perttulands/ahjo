@@ -17,10 +17,8 @@ pub const SEARCH_W: f32 = 160.;
 pub const RANGE_LEAST: f32 = 120.;
 /// A time in a history: when it was.
 pub const SEND_WHEN_W: f32 = 130.;
-/// A kind's mark: a prompt's round, a timer's square, a run's bar.
+/// A kind's mark: a prompt's round, a timer's square.
 pub const MARK: f32 = 8.;
-pub const RUN_MARK_W: f32 = 14.;
-pub const RUN_MARK_H: f32 = 5.;
 /// An occurrence on the week: how much of its state's colour fills one
 /// that happened, and how much edges one coming.
 pub const PAST_FILL: f32 = 0.2;

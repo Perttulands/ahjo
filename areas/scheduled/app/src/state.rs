@@ -22,7 +22,7 @@ pub struct NodePrompts {
 }
 
 /// Something a node was asked for that does not tell the page when it
-/// changes (its timers, its runs): as last read, or why it could not be.
+/// changes (its timers): as last read, or why it could not be.
 pub struct Reading<T> {
     pub value: Option<T>,
     pub error: Option<String>,

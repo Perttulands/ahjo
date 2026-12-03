@@ -1,16 +1,17 @@
 //! The Operations page: what runs on its own, when, and how it went. One
-//! week as a calendar (or an agenda) of every node's scheduled prompts,
-//! the host's systemd timers and the relays' runs, each kind told by its
-//! mark's shape and each time's state by its colour. A press on an empty
-//! time opens the editor beside it for a new prompt; a press on a time
+//! week as a calendar (or an agenda) of every node's scheduled prompts
+//! and the host's systemd timers, each kind told by its mark's shape and
+//! each time's state by its colour. A press on an empty time opens the
+//! editor beside it for a new prompt; a press on a time
 //! shows its operation in the inspector in the panel: what it is for, who
 //! does it, when, how it stands and what happened each time, and for a
 //! prompt Edit, Send now, Pause or Resume, Duplicate and Delete. Timers
-//! and runs are shown, not changed: their own pages own them.
+//! are shown, not changed: the host owns them. Relay runs are not here:
+//! a relay is started on purpose, and its runs show on the Relays page.
 //!
 //! Prompts are read when shown and after a node's change event; timers
-//! and runs as the page opens, as the week moves and on Refresh (they send
-//! no event). Now moves every 30 s while the page is shown, and nothing
+//! as the page opens, as the week moves and on Refresh (they send no
+//! event). Now moves every 30 s while the page is shown, and nothing
 //! ticks while it is not.
 //!
 //! The sessions to send to come from the Sessions page's published read model.

@@ -8,15 +8,11 @@ pub use ahjo_relay_model::*;
 
 pub const WATCH: u8 = 0xa8;
 pub const WATCH_RUNS: u8 = 0xa9;
-/// Turns on (`[WATCH_RUN_CHANGES, 1]`) or off a [`RUN_CHANGED`] frame for
-/// each change to a run: no first frame, and nothing of the run but what
-/// says it changed, for a page that reads its runs itself.
-pub const WATCH_RUN_CHANGES: u8 = 0xaa;
 pub const SNAPSHOT: u8 = 0xa0;
 pub const RUNS_SNAPSHOT: u8 = 0xa1;
-/// A run changed: a [`RunChange`] as JSON.
-pub const RUN_CHANGED: u8 = 0xa2;
-/// Every frame kind of the relays area.
+/// Every frame kind of the relays area. `0xa2` and `0xaa` are retired (a
+/// run's change and its watch, for Operations) but stay the area's, so an
+/// older app's watch still reaches relays, which ignores it.
 pub const KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa2, 0xa8..=0xaa];
 /// The frames the Relays page takes: its relays and its runs.
 pub const PAGE_KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa1, 0xa8..=0xa9];
@@ -29,21 +25,6 @@ pub fn snapshot(snapshot: &RelaySnapshot) -> Vec<u8> {
 /// `0xa1` and runs as JSON: every run at first, then each run as it changes.
 pub fn runs_snapshot(runs: &[RunProjection]) -> Vec<u8> {
     framed(RUNS_SNAPSHOT, &runs)
-}
-
-/// `0xa2` and which run changed as JSON.
-pub fn run_changed(change: &RunChange) -> Vec<u8> {
-    framed(RUN_CHANGED, change)
-}
-
-/// Which run changed and where it now stands. After changes came faster
-/// than they were read, `run_id` is empty: some runs changed.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct RunChange {
-    pub run_id: String,
-    pub status: String,
-    #[serde(rename = "final")]
-    pub r#final: bool,
 }
 
 pub mod error {

@@ -32,10 +32,9 @@ pub(crate) enum HeadAct {
 }
 
 impl HeadAct {
-    const ALL: [HeadAct; 5] = [
+    const ALL: [HeadAct; 4] = [
         HeadAct::Kind(Kind::Prompt),
         HeadAct::Kind(Kind::Timer),
-        HeadAct::Kind(Kind::Run),
         HeadAct::Look(Look::Week),
         HeadAct::Look(Look::Agenda),
     ];
@@ -44,7 +43,6 @@ impl HeadAct {
         match self {
             HeadAct::Kind(Kind::Prompt) => "operations-kind-Prompts",
             HeadAct::Kind(Kind::Timer) => "operations-kind-Timers",
-            HeadAct::Kind(Kind::Run) => "operations-kind-Runs",
             HeadAct::Look(Look::Week) => "operations-week",
             HeadAct::Look(Look::Agenda) => "operations-agenda",
         }
@@ -159,11 +157,6 @@ impl ScheduledPage {
             }
             for note in &r.notes {
                 out.push(format!("Some timers could not be read{}: {note}", on(node)));
-            }
-        }
-        for (node, r) in &self.runs {
-            if let Some(e) = &r.error {
-                out.push(format!("Relay runs could not be read{}: {e}", on(node)));
             }
         }
         out
@@ -293,7 +286,7 @@ impl ScheduledPage {
                 pane::act(t, "operations-more", "…")
                     .debug_selector(|| "operations-more".into())
                     .tooltip(kit::tip(
-                        "Read timers and runs again, and what the head has no room for",
+                        "Read timers again, and what the head has no room for",
                     ))
                     .on_click(cx.listener(move |page, e: &gpui::ClickEvent, _, cx| {
                         let me = cx.entity().downgrade();
@@ -702,7 +695,7 @@ fn agenda_row(
         )
 }
 
-/// A kind's mark: a prompt round, a timer square, a run a bar; filled in
+/// A kind's mark: a prompt round, a timer square; filled in
 /// `colour` once it has happened, its outline while it is coming.
 pub(crate) fn kind_mark(t: &Theme, kind: Kind, colour: Hsla, filled: bool) -> Div {
     let _ = t;
@@ -710,7 +703,6 @@ pub(crate) fn kind_mark(t: &Theme, kind: Kind, colour: Hsla, filled: bool) -> Di
     let mark = match kind {
         Kind::Prompt => mark.size(px(MARK)).rounded_full(),
         Kind::Timer => mark.size(px(MARK)),
-        Kind::Run => mark.w(px(RUN_MARK_W)).h(px(RUN_MARK_H)).rounded_full(),
     };
     if filled { mark.bg(colour) } else { mark }
 }
@@ -724,7 +716,7 @@ pub(crate) fn state_colour(t: &Theme, state: State) -> Hsla {
         State::Running => t.running,
         State::NeedsUser => t.needs,
         State::Coming => t.text2,
-        State::Paused | State::Stopped => t.dim,
+        State::Paused => t.dim,
     }
 }
 
@@ -737,6 +729,5 @@ pub(crate) fn state_word(state: State) -> &'static str {
         State::NeedsUser => "Needs you",
         State::Coming => "Coming",
         State::Paused => "Paused",
-        State::Stopped => "Stopped",
     }
 }

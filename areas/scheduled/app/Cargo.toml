@@ -12,26 +12,21 @@ workspace = true
 ahjo-app-kit = { path = "../../../kit/app-kit" }
 ahjo-core = { path = "../../../kit/core" }
 ahjo-scheduled-contract = { path = "../contract" }
-# The host's timers and the relays' runs, which Operations shows beside the prompts.
+# The host's timers, which Operations shows beside the prompts.
 ahjo-host-contract = { path = "../../host/contract" }
-ahjo-relays-contract = { path = "../../relays/contract" }
 # The sessions a prompt may send to, as the Sessions page publishes them.
 ahjo-terminals-contract = { path = "../../terminals/contract" }
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 jiff = { version = "0.2", features = ["serde"] }
-serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_System_Time"] }
 
 [dev-dependencies]
+serde_json = "1"
 ahjo-app-shell = { path = "../../../kit/app-shell" }
 ahjo-scheduled = { path = "../node" }
 ahjo-host = { path = "../../host/node" }
-ahjo-issue = { path = "../../issue/node" }
-ahjo-relays = { path = "../../relays/node" }
-ahjo-relay-engine = { path = "../../../engine/relays" }
-anyhow = "1"
 ahjo-terminals = { path = "../../terminals/node" }
 ahjo-testkit = { path = "../../../kit/testkit", features = ["app"] }
 ahjo-node-kit = { path = "../../../kit/node-kit" }

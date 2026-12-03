@@ -118,13 +118,14 @@ _Avoid_: run (for this)
 ## Operations
 
 **Operation**:
-Something a node does on its own at a time: a scheduled prompt, a timer, a
-relay run. The Operations page shows them on one calendar, each kind read
-from the area that runs it.
+Something a node does on its own at a time: a scheduled prompt or a timer.
+The Operations page shows them on one calendar, each kind read from the area
+that runs it. A relay run is not one: it is started on purpose, by the user
+or an agent, and shows on the Relays page.
 
 **Occurrence**:
 One time an operation happened, is happening or will happen: a scheduled
-send, a timer's activation, a run.
+send or a timer's activation.
 
 ## On screen
 

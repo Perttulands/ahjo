@@ -1,10 +1,9 @@
 //! What the Operations page shows, worked out from what it read: every
-//! node's scheduled prompts, the host's timers and the relays' runs, as
-//! [`Operation`]s (what happens and who does it) and their
+//! node's scheduled prompts and the host's timers, as [`Operation`]s (what happens and who does it) and their
 //! [`Occurrence`]s in a window of time (each time it happened, is
 //! happening or is coming). Each kind stays its owner's: a prompt's sends
 //! are the node's record and its schedule, a timer's activations are
-//! systemd's, a run is the relays'. Nothing is made up: a coming
+//! systemd's. Nothing is made up: a coming
 //! occurrence is one its owner says will come.
 //!
 //! An operation that happens more often than every two hours is a band per day
@@ -16,7 +15,6 @@ use std::collections::BTreeMap;
 use ahjo_app_kit::text::fuzzy;
 use ahjo_app_kit::widgets::calendar::Days;
 use ahjo_host_contract::{HostTimer, HostTimerResult, HostTimerScope};
-use ahjo_relays_contract::RunSummary;
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, Target, schedule};
 use jiff::{SignedDuration, Timestamp};
 
@@ -29,19 +27,16 @@ pub enum Kind {
     Prompt,
     /// A systemd timer on the host, starting its service.
     Timer,
-    /// A relay run.
-    Run,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Prompt, Kind::Timer, Kind::Run];
+    pub const ALL: [Kind; 2] = [Kind::Prompt, Kind::Timer];
 
     /// The kind's name in a filter.
     pub fn plural(self) -> &'static str {
         match self {
             Kind::Prompt => "Prompts",
             Kind::Timer => "Timers",
-            Kind::Run => "Runs",
         }
     }
 }
@@ -52,13 +47,11 @@ pub enum State {
     Done,
     Failed,
     Running,
-    /// Waits for the user: a held prompt, a run at a user gate or blocked.
+    /// Waits for the user: a held prompt.
     NeedsUser,
     Coming,
     /// Would come, but its prompt is paused.
     Paused,
-    /// Ended by someone before it finished (a run canceled or sent back).
-    Stopped,
 }
 
 /// Which operation, on which node.
@@ -66,7 +59,7 @@ pub enum State {
 pub struct OperationKey {
     pub node: String,
     pub kind: Kind,
-    /// The prompt's id, the timer's unit, the run's id.
+    /// The prompt's id, the timer's unit.
     pub id: String,
 }
 
@@ -76,15 +69,14 @@ pub struct Operation {
     pub key: OperationKey,
     pub name: String,
     /// Who does it: the sessions a prompt goes to, the manager a timer
-    /// belongs to, who started a run.
+    /// belongs to.
     pub who: String,
-    /// What it does: the prompt, the timer's description, the run's input.
+    /// What it does: the prompt, the timer's description.
     pub what: String,
-    /// When, in words: a prompt's schedule, a timer's triggers, when a
-    /// run started.
+    /// When, in words: a prompt's schedule, a timer's triggers.
     pub when: String,
-    /// Why it will not happen as scheduled now (paused, held, off), or
-    /// a run's status; empty when nothing stands in its way.
+    /// Why it will not happen as scheduled now (paused, held, off);
+    /// empty when nothing stands in its way.
     pub status: String,
     /// Where it stands overall, for its row in a list.
     pub state: State,
@@ -141,7 +133,6 @@ impl Window {
 pub struct Read<'a> {
     pub prompts: Vec<(&'a str, &'a ScheduledPrompt)>,
     pub timers: Vec<(&'a str, &'a HostTimer)>,
-    pub runs: Vec<(&'a str, &'a RunSummary)>,
 }
 
 /// Every operation, its occurrences in the window, and the frequent ones'
@@ -174,9 +165,6 @@ impl Ops {
         }
         for (node, timer) in &read.timers {
             ops.timer(node, timer, &window);
-        }
-        for (node, run) in &read.runs {
-            ops.run(node, run, &window);
         }
         ops.occurrences.sort_by_key(|o| (o.start, o.key.clone()));
         ops.operations.sort_by(|a, b| {
@@ -414,52 +402,6 @@ impl Ops {
         }
     }
 
-    fn run(&mut self, node: &str, r: &RunSummary, w: &Window) {
-        let (Ok(start), Ok(updated)) = (
-            r.started_at.parse::<Timestamp>(),
-            r.updated_at.parse::<Timestamp>(),
-        ) else {
-            return;
-        };
-        let key = OperationKey {
-            node: node.into(),
-            kind: Kind::Run,
-            id: r.run_id.clone(),
-        };
-        let state = match r.status.as_str() {
-            "succeeded" | "picked" => State::Done,
-            "failed" => State::Failed,
-            "canceled" | "sent_back" => State::Stopped,
-            "waiting_user" | "blocked" => State::NeedsUser,
-            _ if r.r#final => State::Done,
-            _ => State::Running,
-        };
-        let end = if r.r#final {
-            updated.max(start)
-        } else {
-            w.now.max(start)
-        };
-        self.operations.push(Operation {
-            key: key.clone(),
-            name: format!("{} #{}", r.relay_slug, r.number),
-            who: r.started_by.clone(),
-            what: r.input_excerpt.clone(),
-            when: "Started by hand".into(),
-            status: run_status(&r.status).into(),
-            state,
-            next: None,
-        });
-        if start < w.until && end >= w.from {
-            self.occurrences.push(Occurrence {
-                key,
-                start,
-                end,
-                state,
-                words: took(run_status(&r.status), start, r.r#final.then_some(end)),
-            });
-        }
-    }
-
     /// The operations with more than [`BUSY_DAY`] occurrences in one of
     /// the calendar's days, and those whose times were not all listed.
     fn find_frequent(&self, days: &Days) -> Vec<OperationKey> {
@@ -543,21 +485,6 @@ fn timer_words(triggers: &[String]) -> String {
         "No trigger".into()
     } else {
         words.join("; ")
-    }
-}
-
-/// A run's status in words.
-fn run_status(status: &str) -> &str {
-    match status {
-        "succeeded" => "Succeeded",
-        "picked" => "A result picked",
-        "failed" => "Failed",
-        "canceled" => "Canceled",
-        "sent_back" => "Sent back",
-        "waiting_user" => "Waiting for you",
-        "blocked" => "Blocked",
-        "running" => "Running",
-        other => other,
     }
 }
 
@@ -800,46 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn a_running_run_runs_until_now_and_a_waiting_one_needs_the_user() {
-        let run = |status: &str, fin: bool| -> RunSummary {
-            serde_json::from_value(serde_json::json!({
-                "run_id": format!("run_{status}"), "number": 3, "status": status, "final": fin,
-                "relay_slug": "nightly", "relay_id": "msn_n", "relay_rev": 1, "input_card_id": "i",
-                "issue": "", "event_count": 4, "resume_allowed": false, "started_by": "user",
-                "started_at": "2026-12-03T10:00:00Z", "updated_at": "2026-12-03T10:30:00Z",
-                "input_excerpt": "Tidy the brain", "outputs": [], "sessions": []
-            }))
-            .unwrap()
-        };
-        let (running, waiting, canceled) = (
-            run("running", false),
-            run("waiting_user", false),
-            run("canceled", true),
-        );
-        let ops = Ops::gather(
-            &Read {
-                runs: vec![("n", &running), ("n", &waiting), ("n", &canceled)],
-                ..Read::default()
-            },
-            window(),
-        );
-        let get = |id: &str| ops.occurrences.iter().find(|o| o.key.id == id).unwrap();
-        assert_eq!(
-            (get("run_running").state, get("run_running").end),
-            (State::Running, window().now)
-        );
-        assert_eq!(get("run_waiting_user").state, State::NeedsUser);
-        assert_eq!(
-            (get("run_canceled").state, get("run_canceled").end),
-            (State::Stopped, at("2026-12-03T10:30:00Z"))
-        );
-        assert_eq!(
-            ops.operation(&get("run_running").key).unwrap().name,
-            "nightly #3"
-        );
-    }
-
-    #[test]
     fn search_forgives_a_slip_and_kinds_hide_only_their_own() {
         let p = daily();
         let t = timer(vec![]);
@@ -847,7 +734,6 @@ mod tests {
             &Read {
                 prompts: vec![("n", &p)],
                 timers: vec![("n", &t)],
-                ..Read::default()
             },
             window(),
         );

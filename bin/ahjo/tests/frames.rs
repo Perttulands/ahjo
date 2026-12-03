@@ -30,6 +30,9 @@ const UNUSED: &[u8] = &[
     0x17, 0x18, 0x1e, 0x1f, 0x25, 0x2b, //
     // harness: its range beyond watch and report.
     0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+    // relays: a run's change and its watch, for Operations, which no
+    // longer shows runs.
+    0xa2, 0xaa, //
     // view control: its range beyond shown, done and do.
     0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf,
 ];
@@ -485,22 +488,10 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             }),
         ),
         ("runs snapshot", ahjo_relays_contract::runs_snapshot(&[run])),
-        (
-            "run changed",
-            ahjo_relays_contract::run_changed(&ahjo_relays_contract::RunChange {
-                run_id: "r1".into(),
-                status: "done".into(),
-                r#final: true,
-            }),
-        ),
         ("relays watch", channel(ahjo_relays_contract::WATCH, true)),
         (
             "runs watch",
             channel(ahjo_relays_contract::WATCH_RUNS, true),
-        ),
-        (
-            "run changes watch",
-            channel(ahjo_relays_contract::WATCH_RUN_CHANGES, true),
         ),
         // scheduled.
         ("scheduled changed", ahjo_scheduled_contract::changed()),

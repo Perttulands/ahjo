@@ -199,8 +199,9 @@ before it is sent.
   what has changed in it. A run shows on the same board, with a way to talk to
   the run's agents.
 - **Operations**: everything the machine does on its own, on one calendar: the
-  prompts it sends, the host's timers and the relay runs, past and coming, each
-  kind told by its shape and each state by its colour. A prompt is made by
+  prompts it sends and the host's timers, past and coming, each kind told by
+  its shape and each state by its colour. Relay runs are not here: a relay is
+  started on purpose, so its runs show on its board in Relays. A prompt is made by
   pressing the time it should go.
 - **Host**: whether this machine is all right now.
 - **Settings**: every setting, explained plainly and changed where it is shown.
