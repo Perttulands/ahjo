@@ -13,6 +13,7 @@ mod shape;
 use std::time::Duration;
 
 use ahjo_core::{Error, TypedCommand};
+use ahjo_issue_contract::commands::{IssuesListed, ListIssues};
 use ahjo_node_kit::{Area, Built, Command, Commands, Effect, Listing, Setup};
 use ahjo_overview_contract::{OverviewShow, OverviewShown, Unavailable};
 
@@ -80,13 +81,7 @@ async fn show(
             &commands,
             ahjo_scheduled_contract::commands::ScheduledList { full: Some(true) }
         ),
-        ask(
-            &commands,
-            ahjo_issue_contract::commands::ListIssues {
-                all: false,
-                project: None,
-            }
-        ),
+        every_open_issue(&commands),
     );
     let read = Read {
         sessions: kept("sessions", sessions, &mut unavailable),
@@ -114,6 +109,46 @@ async fn ask<C: TypedCommand>(
             ))
         });
     (C::NAME, answer)
+}
+
+/// Every open issue: issue_list answers a page at a time, so this follows
+/// its cursor to the end, all of it given [`WAIT`].
+async fn every_open_issue(commands: &Commands) -> (&'static str, Result<IssuesListed, Error>) {
+    let every = async {
+        let mut request = ListIssues {
+            limit: Some(500),
+            ..ListIssues::default()
+        };
+        let mut every: Option<IssuesListed> = None;
+        loop {
+            let page = commands.call(CALLER, &request).await?;
+            request.cursor = page.next_cursor.clone();
+            match &mut every {
+                None => every = Some(page),
+                // Each page names every project, in the same order.
+                Some(every) => {
+                    for (kept, more) in every.projects.iter_mut().zip(page.projects) {
+                        kept.items.extend(more.items);
+                    }
+                }
+            }
+            if request.cursor.is_none() {
+                break;
+            }
+        }
+        Ok(every.expect("one page at least"))
+    };
+    let answer = tokio::time::timeout(WAIT, every).await.unwrap_or_else(|_| {
+        Err(Error::new(
+            "timeout",
+            format!(
+                "{} did not answer in {} s",
+                ListIssues::NAME,
+                WAIT.as_secs()
+            ),
+        ))
+    });
+    (ListIssues::NAME, answer)
 }
 
 /// The answer, or none with the part named as unavailable.

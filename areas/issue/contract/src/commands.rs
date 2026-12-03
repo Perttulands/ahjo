@@ -4,30 +4,62 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// List issues in configured projects.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+/// List issues in configured projects, a page at a time: open ones unless
+/// status or all says otherwise, each a short line (issue_show gives one's
+/// text and family). Every project is named with its total; follow
+/// next_cursor for the rest.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListIssues {
-    /// Include closed items.
+    /// Include closed and merged items.
     #[serde(default)]
     pub all: bool,
     /// Only this project: its name as the list shows it, or the last part of
     /// that name (ahjo for /srv/ahjo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Only items with this status (open, in_progress, blocked, deferred,
+    /// closed, or GitHub's draft and merged), closed ones too when named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Only items assigned to this name; "" for unassigned ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// At most this many items, 1 to 500; 100 when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// The next_cursor of the page before, given back as it came, with the
+    /// same filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct IssuesListed {
     pub node: String,
+    /// Every project the filters leave, each with this page's items and its
+    /// total; items run in id order within a project, so a page boundary
+    /// survives edits: an item created behind the cursor shows in no later
+    /// page, and none is shown twice.
     pub projects: Vec<Listed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub none: Option<String>,
+    /// Where the next page starts; absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
-/// Search issues by words in their text and metadata.
+/// Search issues by words in their text and metadata, closed ones too, a
+/// page at a time; follow next_cursor for the rest.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchIssues {
     pub query: String,
+    /// At most this many items, 1 to 500; 100 when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// The next_cursor of the page before, given back as it came, with the
+    /// same query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct IssueMatch {
@@ -38,7 +70,14 @@ pub struct IssueMatch {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct IssuesFound {
     pub node: String,
+    /// This page's matches, by project and then id.
     pub items: Vec<IssueMatch>,
+    /// How many items match in all.
+    #[serde(default)]
+    pub total: usize,
+    /// Where the next page starts; absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 /// Show an issue and its family.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -88,6 +127,125 @@ pub struct IssueCreated {
     pub reference: String,
 }
 
+/// Change an existing issue: only the fields given change, the rest stay as
+/// they are. A Bead through bd in its own store; a GitHub issue takes title,
+/// description, labels, assignee and open or closed, and refuses the rest as
+/// not_supported. Answers the item and its family as issue_show does.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditIssue {
+    /// The issue: a Bead id, or an issue as owner/name#number.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Replaces the whole description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// open, in_progress, blocked, deferred, closed or a status the store
+    /// configures. closed closes it (with reason); from closed, any other
+    /// reopens it first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// 0 (highest) to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    /// The issue's type as bd names it: one issue_create takes, epic, chore,
+    /// decision, or a type the store configures.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Who it is assigned to; "" unassigns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
+    /// The Bead it belongs under, in the same store; "" removes its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Why it closes; only with status closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+/// Claim a Bead for yourself: assigns it and sets it in_progress, refused as
+/// claimed when someone else holds it and not_claimable when it is closed.
+/// Answers the item and its family as issue_show does.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimIssue {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// Who claims it, such as your session's name; the node's user as bd
+    /// names them when not given. Claiming again under the same name
+    /// changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+}
+/// Give a Bead back: unassigns it, and sets it open again if it was
+/// in_progress, whoever held it. Answers the item and its family as
+/// issue_show does.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseIssue {
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+/// Link two Beads in one store, read as "ref <type> to": supersedes and
+/// duplicates also close the replaced item. Answers ref and its family as
+/// issue_show does, the link in it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkIssue {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub to: String,
+    #[serde(rename = "type")]
+    pub kind: IssueLinkKind,
+}
+/// Remove a link made as issue_link makes it, named the same way ("ref
+/// <type> to"); refused as not_linked when there is none. An item a
+/// supersedes or duplicates link closed stays closed. Answers ref and its
+/// family as issue_show does.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnlinkIssue {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub to: String,
+    #[serde(rename = "type")]
+    pub kind: IssueLinkKind,
+}
+/// How ref stands to `to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueLinkKind {
+    /// ref blocks to: to cannot finish before ref.
+    Blocks,
+    /// to is ref's parent; an item has one parent, so this replaces any other.
+    Parent,
+    /// See also, both ways.
+    Related,
+    /// ref replaces to, which bd closes as superseded.
+    Supersedes,
+    /// ref repeats to, and bd closes ref as its duplicate.
+    Duplicates,
+    /// ref was found while working on to.
+    DiscoveredFrom,
+}
+impl IssueLinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Parent => "parent",
+            Self::Related => "related",
+            Self::Supersedes => "supersedes",
+            Self::Duplicates => "duplicates",
+            Self::DiscoveredFrom => "discovered_from",
+        }
+    }
+}
+
 /// Read one item's text from the last snapshot, falling back to its tracker.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +272,11 @@ ahjo_core::typed_commands! {
     SearchIssues => "issue_search", IssuesFound, timeout Duration::from_secs(35);
     ShowIssue => "issue_show", IssueShown, timeout Duration::from_secs(95);
     CreateIssue => "issue_create", IssueCreated, timeout Duration::from_secs(95);
+    EditIssue => "issue_edit", IssueShown, timeout Duration::from_secs(185);
+    ClaimIssue => "issue_claim", IssueShown, timeout Duration::from_secs(95);
+    ReleaseIssue => "issue_release", IssueShown, timeout Duration::from_secs(95);
+    LinkIssue => "issue_link", IssueShown, timeout Duration::from_secs(95);
+    UnlinkIssue => "issue_unlink", IssueShown, timeout Duration::from_secs(95);
     ReadSnapshot => "issue_read_snapshot", SnapshotTextRead, timeout Duration::from_secs(30);
     SearchSnapshot => "issue_search_snapshot", SnapshotMatches, timeout Duration::from_secs(30);
 }

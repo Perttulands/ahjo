@@ -58,6 +58,20 @@ impl Bd {
             .to_owned())
     }
 
+    /// Runs a bd command that changes the store: `bd --json <args>`.
+    pub async fn write(&self, folder: &str, args: &[String]) -> Result<String> {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run(folder, &args).await
+    }
+
+    /// The links that start at `from` or at `to`, as bd keeps them: each
+    /// the Bead it starts at, the Bead it names, and bd's type for it.
+    pub async fn links(&self, folder: &str, from: &str, to: &str) -> Result<Vec<Link>> {
+        // Two ids, so bd answers with link records rather than Beads.
+        let json = self.run(folder, &["dep", "list", from, to]).await?;
+        serde_json::from_str(&json).context("bd's answer is not a list of links")
+    }
+
     /// The prefix the store gives its Beads' ids.
     pub async fn prefix(&self, folder: &str) -> Result<String> {
         let json = self.run(folder, &["config", "get", "issue_prefix"]).await?;
@@ -74,7 +88,7 @@ impl Bd {
     /// store overrides are dropped for the same reason.
     async fn run(&self, folder: &str, args: &[&str]) -> Result<String> {
         if !Path::new(folder).join(".beads").is_dir() {
-            bail!("no Beads store in {folder}");
+            return Err(super::NoStore(format!("no Beads store in {folder}")).into());
         }
         let mut command = Command::new(&self.program);
         command
@@ -95,6 +109,9 @@ impl Bd {
             return Ok(stdout.into_owned());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
+        // bd follows some refusals with its usage text, which says nothing
+        // about this call.
+        let stderr = stderr.split("\nUsage:").next().unwrap_or_default();
         if !output.status.success() && !stderr.trim().is_empty() {
             bail!(
                 "{}",
@@ -118,6 +135,15 @@ impl Bd {
             None => bail!("bd failed without saying why ({})", output.status),
         }
     }
+}
+
+/// One link as bd keeps it, on the Bead it starts at.
+#[derive(Debug, serde::Deserialize)]
+pub struct Link {
+    pub issue_id: String,
+    pub depends_on_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 pub use ahjo_issue_contract::issue_ref::store::marker;

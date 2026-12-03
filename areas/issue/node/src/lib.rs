@@ -11,10 +11,11 @@
 //! repositories = ["github owner/name /srv/name"]
 //! ```
 mod issues;
+mod page;
 
 use ahjo_core::{Error, NodeId};
 use ahjo_issue_contract::commands::*;
-use ahjo_issue_contract::{List, Resolver, Resolving};
+use ahjo_issue_contract::{Item, List, Resolver, Resolving};
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use anyhow::Result;
 pub use issues::{Bd, Gh};
@@ -112,6 +113,7 @@ impl Area for WorkArea {
         let list = Command::for_request(Effect::Reads, move |args: ListIssues| {
             let (work, node) = (work.clone(), node.clone());
             async move {
+                let limit = page::limit(args.limit)?;
                 let only = match &args.project {
                     Some(written) => Some(work.project(written)?.name().to_owned()),
                     None => None,
@@ -119,10 +121,24 @@ impl Area for WorkArea {
                 let _watching = work.subscribe();
                 let requested = work.refresh();
                 let read = async {
-                    let mut list = List::of(work.refreshed(requested).await.as_ref(), args.all);
+                    let snapshot = work.refreshed(requested).await;
+                    let mut list = List::keeping(&snapshot, |_, status| match &args.status {
+                        Some(wanted) => status == wanted,
+                        None => args.all || !matches!(status, "closed" | "merged"),
+                    });
                     if let Some(only) = &only {
                         list.projects.retain(|listed| &listed.project == only);
                     }
+                    if let Some(who) = &args.assignee {
+                        for listed in &mut list.projects {
+                            listed.items.retain(|line| match who.as_str() {
+                                "" => line.assignees.is_empty(),
+                                who => line.assignees.iter().any(|a| a == who),
+                            });
+                        }
+                    }
+                    let next_cursor =
+                        page::page(&mut list.projects, limit, args.cursor.as_deref())?;
                     let none = list.projects.is_empty().then(|| {
                         format!(
                             "this node reads no projects; to read one, {}",
@@ -133,6 +149,7 @@ impl Area for WorkArea {
                         node,
                         projects: list.projects,
                         none,
+                        next_cursor,
                     })
                 };
                 tokio::time::timeout(Duration::from_secs(30), read)
@@ -144,15 +161,19 @@ impl Area for WorkArea {
         let search = Command::for_request(Effect::Reads, move |args: SearchIssues| {
             let (work, node) = (work.clone(), node.clone());
             async move {
+                let limit = page::limit(args.limit)?;
                 let terms = ahjo_issue_contract::text::terms(&args.query);
                 let _watching = work.subscribe();
                 let requested = work.refresh();
                 let read = async {
                     let snapshot = work.refreshed(requested).await;
                     let found = snapshot.matching(&terms);
-                    let list = List::keeping(&snapshot, |reference, _| {
+                    let mut list = List::keeping(&snapshot, |reference, _| {
                         found.iter().any(|f| f == reference)
                     });
+                    let next_cursor =
+                        page::page(&mut list.projects, limit, args.cursor.as_deref())?;
+                    let total = list.projects.iter().map(|listed| listed.total).sum();
                     let items = list
                         .projects
                         .into_iter()
@@ -163,7 +184,12 @@ impl Area for WorkArea {
                             })
                         })
                         .collect();
-                    Ok(IssuesFound { node, items })
+                    Ok(IssuesFound {
+                        node,
+                        items,
+                        total,
+                        next_cursor,
+                    })
                 };
                 tokio::time::timeout(Duration::from_secs(30), read)
                     .await
@@ -174,22 +200,51 @@ impl Area for WorkArea {
         let show = Command::for_request(Effect::Reads, move |args: ShowIssue| {
             let (work, node) = (work.clone(), node.clone());
             async move {
-                let reference = work.resolve(&args.reference).await.map_err(failed)?;
-                let item = work.item(&reference).await.map_err(|error| {
-                    if error.downcast_ref::<issues::MissingItem>().is_some() {
-                        Error::new("not_found", error.to_string())
-                    } else {
-                        failed(error)
-                    }
-                })?;
-                let line = work.reference_line(&item).await;
-                let family = work.family(&item);
-                Ok(IssueShown {
-                    node,
-                    item,
-                    line,
-                    family,
-                })
+                let reference = work.place(&args.reference).await?;
+                let item = work.read(&reference).await?;
+                Ok(shown(&work, node, item).await)
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let edit = Command::for_request(Effect::Sets, move |args: EditIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work.edit(&args).await?;
+                Ok(shown(&work, node, item).await)
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let claim = Command::for_request(Effect::Sets, move |args: ClaimIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work
+                    .claim(&args.reference, args.assignee.as_deref())
+                    .await?;
+                Ok(shown(&work, node, item).await)
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let release = Command::for_request(Effect::Sets, move |args: ReleaseIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work.release(&args.reference).await?;
+                Ok(shown(&work, node, item).await)
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let link = Command::for_request(Effect::Sets, move |args: LinkIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work.link(&args.reference, &args.to, args.kind).await?;
+                Ok(shown(&work, node, item).await)
+            }
+        });
+        let (work, node) = (self.work.clone(), self.node.to_string());
+        let unlink = Command::for_request(Effect::Sets, move |args: UnlinkIssue| {
+            let (work, node) = (work.clone(), node.clone());
+            async move {
+                let item = work.unlink(&args.reference, &args.to, args.kind).await?;
+                Ok(shown(&work, node, item).await)
             }
         });
         let work = self.work.clone();
@@ -216,14 +271,8 @@ impl Area for WorkArea {
                         text: text.to_owned(),
                     });
                 }
-                let reference = work.resolve(&args.reference).await.map_err(failed)?;
-                let item = work.item(&reference).await.map_err(|error| {
-                    if error.downcast_ref::<issues::MissingItem>().is_some() {
-                        Error::new("not_found", error.to_string())
-                    } else {
-                        failed(error)
-                    }
-                })?;
+                let reference = work.place(&args.reference).await?;
+                let item = work.read(&reference).await?;
                 Ok(SnapshotTextRead { text: item.body })
             }
         });
@@ -239,20 +288,29 @@ impl Area for WorkArea {
             }
         });
         // Tracker reads and writes may reach GitHub; the snapshot search
-        // reads only what the node holds.
-        let mut commands: Vec<Command> = [list, search, show, create, text]
+        // reads only what the node holds, and a Bead's owner and links are
+        // in its store alone.
+        [list, search, show, create, edit, text]
             .into_iter()
             .map(Command::open_world)
-            .collect();
-        commands.push(snapshot_search);
-        commands
+            .chain([snapshot_search, claim, release, link, unlink])
+            .collect()
     }
     fn channel(&self, _: Client) -> Option<Box<dyn Channel>> {
         Some(Box::new(Socket(issues::Channel::new(self.work.clone()))))
     }
 }
-fn failed(e: impl std::fmt::Display) -> Error {
-    Error::new("tracker_error", e.to_string())
+/// What `issue_show` answers for `item`: also the line that names it to an
+/// agent and the items its family names.
+async fn shown(work: &Issues, node: String, item: Item) -> IssueShown {
+    let line = work.reference_line(&item).await;
+    let family = work.family(&item);
+    IssueShown {
+        node,
+        item,
+        line,
+        family,
+    }
 }
 struct Socket(issues::Channel);
 impl Channel for Socket {

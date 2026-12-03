@@ -52,6 +52,53 @@ pub struct Family {
     pub blocking: Vec<String>,
     /// Pull requests that close this issue when merged.
     pub pulls: Vec<String>,
+    /// See also, either way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
+    /// What this replaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supersedes: Vec<String>,
+    /// What replaces this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub superseded_by: Vec<String>,
+    /// What this repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicates: Vec<String>,
+    /// What repeats this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicated_by: Vec<String>,
+    /// What this was found while working on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovered_from: Vec<String>,
+    /// What was found while working on this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovered: Vec<String>,
+}
+
+impl Family {
+    /// Every item named, each once, in field order.
+    pub fn members(&self) -> Vec<&String> {
+        let mut all: Vec<&String> = Vec::new();
+        for member in self
+            .parent
+            .iter()
+            .chain(&self.children)
+            .chain(&self.blockers)
+            .chain(&self.blocking)
+            .chain(&self.related)
+            .chain(&self.supersedes)
+            .chain(&self.superseded_by)
+            .chain(&self.duplicates)
+            .chain(&self.duplicated_by)
+            .chain(&self.discovered_from)
+            .chain(&self.discovered)
+        {
+            if !all.contains(&member) {
+                all.push(member);
+            }
+        }
+        all
+    }
 }
 
 impl Item {

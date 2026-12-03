@@ -67,6 +67,7 @@ pub fn parse(json: &str, owner: &str, repo: &str) -> Result<Item> {
                 .iter()
                 .map(|p| issue(owner, repo, p.number))
                 .collect(),
+            ..Family::default()
         },
     })
 }

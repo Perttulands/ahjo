@@ -13,6 +13,7 @@ mod beads;
 mod beads_parse;
 mod channel;
 mod config;
+mod edit;
 mod github;
 mod github_item;
 pub use ahjo_issue_contract::item;
@@ -37,3 +38,13 @@ impl std::fmt::Display for MissingItem {
     }
 }
 impl std::error::Error for MissingItem {}
+
+/// A Beads project whose folder holds no store.
+#[derive(Debug)]
+pub(crate) struct NoStore(pub String);
+impl std::fmt::Display for NoStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NoStore {}

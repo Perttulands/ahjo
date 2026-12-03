@@ -1,9 +1,70 @@
 #!/bin/sh
-# Scratch-only tracker fixture. Each create records its exact arguments in
-# the configured project, then list exposes the created rows to the node.
+# Scratch-only tracker fixture: a small bd that holds its state in the
+# project's .beads folder, as real bd answers, so tests read the store
+# itself. Each Bead is a folder of one file per field; .beads/links holds
+# one link a line as `from to type`; .beads/calls records every call's
+# arguments, one a line. It refuses as bd does: a missing Bead, an unknown
+# status, a cycle, a pair already linked another way, a claim on a Bead
+# someone else holds or a closed one.
 set -eu
 [ "$1" = --json ] && shift
+printf '%s\n' "$*" >> .beads/calls
 prefix=$(cat .beads/prefix)
+touch .beads/links
+
+need() {
+  [ -d ".beads/$1" ] || { printf 'Error resolving %s: no issue found matching "%s"\n' "$1" "$1" >&2; exit 1; }
+}
+
+field() {
+  cat ".beads/$1/$2" 2>/dev/null || true
+}
+
+show() {
+  id=$1
+  printf '{"id":"%s","title":"%s","status":"%s","issue_type":"%s","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z"' \
+    "$id" "$(field "$id" title)" "$(field "$id" status)" "$(field "$id" type)"
+  printf ',"priority":%s' "$(field "$id" priority)"
+  printf ',"description":"%s"' "$(field "$id" description)"
+  [ -n "$(field "$id" assignee)" ] && printf ',"assignee":"%s"' "$(field "$id" assignee)"
+  [ -n "$(field "$id" parent)" ] && printf ',"parent":"%s"' "$(field "$id" parent)"
+  [ -n "$(field "$id" reason)" ] && printf ',"close_reason":"%s"' "$(field "$id" reason)"
+  printf ',"labels":['
+  sep=''
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    printf '%s"%s"' "$sep" "$label"
+    sep=,
+  done < ".beads/$id/labels"
+  printf '],"dependencies":['
+  sep=''
+  while read -r from to kind; do
+    [ "$from" = "$id" ] || continue
+    printf '%s{"issue_id":"%s","depends_on_id":"%s","type":"%s"}' "$sep" "$from" "$to" "$kind"
+    sep=,
+  done < .beads/links
+  [ -n "$(field "$id" parent)" ] && printf '%s{"issue_id":"%s","depends_on_id":"%s","type":"parent-child"}' "$sep" "$id" "$(field "$id" parent)"
+  printf ']}'
+}
+
+link() {
+  existing=$(awk -v f="$1" -v t="$2" '$1 == f && $2 == t { print $3 }' .beads/links)
+  if [ -n "$existing" ] && [ "$existing" != "$3" ]; then
+    printf '{"error":"dependency %s -> %s already exists with type \\"%s\\" (requested \\"%s\\")"}\n' "$1" "$2" "$existing" "$3"
+    exit 1
+  fi
+  if [ "$3" = blocks ] && grep -qx "$2 $1 blocks" .beads/links; then
+    printf '{"error":"adding dependency would create a cycle"}\n'
+    exit 1
+  fi
+  [ -n "$existing" ] || printf '%s %s %s\n' "$1" "$2" "$3" >> .beads/links
+}
+
+unlink() {
+  grep -v "^$1 $2 " .beads/links > .beads/links.new || true
+  mv .beads/links.new .beads/links
+}
+
 case "$1" in
   config)
     printf '{"value":"%s"}\n' "$prefix"
@@ -22,6 +83,9 @@ case "$1" in
     printf '%s' "$title" > ".beads/$id/title"
     printf '%s' "$description" > ".beads/$id/description"
     printf '%s' "$kind" > ".beads/$id/type"
+    printf 'open' > ".beads/$id/status"
+    printf '2' > ".beads/$id/priority"
+    : > ".beads/$id/labels"
     printf '{"id":"%s"}\n' "$id"
     ;;
   list)
@@ -29,13 +93,141 @@ case "$1" in
     separator=''
     for item in .beads/"$prefix"-*; do
       [ -d "$item" ] || continue
-      id=${item##*/}
-      title=$(cat "$item/title")
-      kind=$(cat "$item/type")
-      printf '%s{"id":"%s","title":"%s","issue_type":"%s","status":"open","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z"}' "$separator" "$id" "$title" "$kind"
+      printf '%s' "$separator"
+      show "${item##*/}"
       separator=,
     done
     printf ']\n'
+    ;;
+  update)
+    id=$2
+    need "$id"
+    shift 2
+    actor=node-user
+    claim=''
+    for arg in "$@"; do
+      case "$arg" in
+        --actor=*) actor=${arg#--actor=} ;;
+      esac
+    done
+    for arg in "$@"; do
+      case "$arg" in
+        --claim) claim=yes ;;
+        --actor=*) ;;
+        --title=*) printf '%s' "${arg#--title=}" > ".beads/$id/title" ;;
+        --description=*) printf '%s' "${arg#--description=}" > ".beads/$id/description" ;;
+        --priority=*) printf '%s' "${arg#--priority=}" > ".beads/$id/priority" ;;
+        --type=*) printf '%s' "${arg#--type=}" > ".beads/$id/type" ;;
+        --assignee=*) printf '%s' "${arg#--assignee=}" > ".beads/$id/assignee" ;;
+        --add-label=*) printf '%s\n' "${arg#--add-label=}" >> ".beads/$id/labels" ;;
+        --remove-label=*)
+          grep -vx "${arg#--remove-label=}" ".beads/$id/labels" > ".beads/$id/labels.new" || true
+          mv ".beads/$id/labels.new" ".beads/$id/labels"
+          ;;
+        --parent=*)
+          parent=${arg#--parent=}
+          [ -z "$parent" ] || need "$parent"
+          printf '%s' "$parent" > ".beads/$id/parent"
+          ;;
+        --status=*)
+          case "${arg#--status=}" in
+            open|in_progress|blocked|deferred|closed) printf '%s' "${arg#--status=}" > ".beads/$id/status" ;;
+            *) printf '{"error":"invalid status \\"%s\\" (built-in: open, in_progress, blocked, deferred, closed)"}\n' "${arg#--status=}"; exit 1 ;;
+          esac
+          ;;
+        *) printf 'unexpected update argument: %s\n' "$arg" >&2; exit 1 ;;
+      esac
+    done
+    if [ -n "$claim" ]; then
+      holder=$(field "$id" assignee)
+      if [ -n "$holder" ] && [ "$holder" != "$actor" ]; then
+        printf 'Error claiming %s: issue already claimed by %s\n' "$id" "$holder" >&2
+        exit 1
+      fi
+      if [ "$(field "$id" status)" = closed ]; then
+        printf 'Error claiming %s: issue not claimable: status closed\n' "$id" >&2
+        exit 1
+      fi
+      printf '%s' "$actor" > ".beads/$id/assignee"
+      printf 'in_progress' > ".beads/$id/status"
+    fi
+    printf '['
+    show "$id"
+    printf ']\n'
+    ;;
+  close)
+    need "$2"
+    printf 'closed' > ".beads/$2/status"
+    case "${3:-}" in --reason=*) printf '%s' "${3#--reason=}" > ".beads/$2/reason" ;; esac
+    printf '['
+    show "$2"
+    printf ']\n'
+    ;;
+  reopen)
+    need "$2"
+    printf 'open' > ".beads/$2/status"
+    : > ".beads/$2/reason"
+    printf '['
+    show "$2"
+    printf ']\n'
+    ;;
+  supersede)
+    need "$2"
+    new=${3#--with=}
+    need "$new"
+    link "$2" "$new" supersedes
+    printf 'closed' > ".beads/$2/status"
+    printf '{"superseded":"%s","replacement":"%s","status":"closed"}\n' "$2" "$new"
+    ;;
+  duplicate)
+    need "$2"
+    canonical=${3#--of=}
+    need "$canonical"
+    link "$2" "$canonical" duplicates
+    printf 'closed' > ".beads/$2/status"
+    printf '{"duplicate":"%s","canonical":"%s","status":"closed"}\n' "$2" "$canonical"
+    ;;
+  dep)
+    case "$2" in
+      add)
+        need "$3"
+        need "$4"
+        kind=blocks
+        case "${5:-}" in --type=*) kind=${5#--type=} ;; esac
+        link "$3" "$4" "$kind"
+        printf '{"issue_id":"%s","depends_on_id":"%s","type":"%s","status":"added"}\n' "$3" "$4" "$kind"
+        ;;
+      relate)
+        need "$3"
+        need "$4"
+        link "$3" "$4" relates-to
+        link "$4" "$3" relates-to
+        printf '{"id1":"%s","id2":"%s","related":true}\n' "$3" "$4"
+        ;;
+      remove)
+        unlink "$3" "$4"
+        printf '{"issue_id":"%s","depends_on_id":"%s","status":"removed"}\n' "$3" "$4"
+        ;;
+      list)
+        need "$3"
+        need "$4"
+        printf '['
+        sep=''
+        while read -r from to kind; do
+          [ "$from" = "$3" ] || [ "$from" = "$4" ] || continue
+          printf '%s{"issue_id":"%s","depends_on_id":"%s","type":"%s"}' "$sep" "$from" "$to" "$kind"
+          sep=,
+        done < .beads/links
+        for id in "$3" "$4"; do
+          parent=$(field "$id" parent)
+          [ -n "$parent" ] || continue
+          printf '%s{"issue_id":"%s","depends_on_id":"%s","type":"parent-child"}' "$sep" "$id" "$parent"
+          sep=,
+        done
+        printf ']\n'
+        ;;
+      *) printf 'unexpected bd command: %s\n' "$*" >&2; exit 1 ;;
+    esac
     ;;
   *) printf 'unexpected bd command: %s\n' "$*" >&2; exit 1 ;;
 esac

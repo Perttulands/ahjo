@@ -127,6 +127,24 @@ impl Gh {
         Ok(format!("gh:{}#{number}", repo.name))
     }
 
+    /// Runs `gh issue <args> --repo <repo>`, which changes an issue.
+    pub async fn issue(&self, repo: &str, args: &[String]) -> Result<()> {
+        let mut command = Command::new(&self.program);
+        command
+            .arg("issue")
+            .args(args)
+            .args(["--repo", repo])
+            .stdin(std::process::Stdio::null());
+        let output = tokio::time::timeout(TIMEOUT, tree::output(&mut command))
+            .await
+            .context("gh took too long")?
+            .with_context(|| format!("running {}", self.program))?;
+        if !output.status.success() {
+            bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+        }
+        Ok(())
+    }
+
     /// One issue with its family, read now.
     pub async fn item(&self, owner: &str, repo: &str, number: u64) -> Result<Item> {
         let json = self

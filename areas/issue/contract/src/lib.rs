@@ -18,6 +18,32 @@ pub const SNAPSHOT: u8 = 0x90;
 pub const KINDS: ahjo_core::frame::Kinds = &[WATCH..=WATCH];
 pub const BAD_REQUEST: &str = "bad_request";
 pub const TRACKER_ERROR: &str = "tracker_error";
+/// A reference that names no item this node can place: not a reference, a
+/// Bead id no configured store's prefix matches, or one several share.
+pub const INVALID_REFERENCE: &str = "invalid_reference";
+/// A reference placed in a store that does not hold the item.
+pub const NOT_FOUND: &str = "not_found";
+/// A Beads project whose folder holds no store, or a folder that is not one
+/// of this node's projects.
+pub const NO_STORE: &str = "no_store";
+/// A field's value the tracker does not take: a status, type or priority.
+pub const INVALID_VALUE: &str = "invalid_value";
+/// A blocking link that would close a loop.
+pub const CYCLE: &str = "cycle";
+/// A claim on an item someone else holds.
+pub const CLAIMED: &str = "claimed";
+/// A claim on a closed item.
+pub const NOT_CLAIMABLE: &str = "not_claimable";
+/// A change the item's tracker cannot make, such as a GitHub issue's priority.
+pub const NOT_SUPPORTED: &str = "not_supported";
+/// A link to an item in another store or tracker.
+pub const OTHER_STORE: &str = "other_store";
+/// An unlink of a link that is not there.
+pub const NOT_LINKED: &str = "not_linked";
+/// A link between two items already linked another way.
+pub const LINK_CONFLICT: &str = "link_conflict";
+/// A cursor this listing did not give, or whose project is gone.
+pub const INVALID_CURSOR: &str = "invalid_cursor";
 
 /// A request to file an item in a configured project.
 #[derive(Debug, serde::Deserialize)]

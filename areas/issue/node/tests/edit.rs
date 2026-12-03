@@ -1,0 +1,473 @@
+//! Maintaining Beads through the issue commands alone: partial edits,
+//! ownership, links and bounded reads, against a fake bd that keeps its
+//! store as files the tests read directly.
+#![cfg(unix)]
+use ahjo_node_kit::{Built, Listing, Setup};
+use ahjo_testkit::node::Node;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+static BD: OnceLock<String> = OnceLock::new();
+fn build(setup: &Setup) -> anyhow::Result<Built> {
+    ahjo_issue::build_with(
+        setup,
+        ahjo_issue::Bd::new(BD.get().unwrap()),
+        ahjo_issue::Gh::new("/nonexistent/gh-must-not-run"),
+    )
+}
+const ISSUE: Listing = Listing {
+    build: &build,
+    ..ahjo_issue::LISTING
+};
+
+/// A node reading one fake store with the prefix `prefix`, holding
+/// `count` open Beads, and the store's folder.
+async fn start(label: &str, prefix: &str, count: usize) -> (Node, PathBuf) {
+    let dir = ahjo_testkit::fresh_dir(label);
+    BD.get_or_init(|| {
+        let program = ahjo_testkit::fresh_dir("fake-bd").join("bd");
+        ahjo_testkit::tmux::write_script(&program, include_str!("fixtures/work/fake-bd.sh"));
+        program.display().to_string()
+    });
+    std::fs::create_dir(dir.join(".beads")).unwrap();
+    std::fs::write(dir.join(".beads/prefix"), prefix).unwrap();
+    let config = format!(
+        "[issue]\nprojects = [\"beads {}\"]\nrepositories = [\"github o/r\"]\n",
+        dir.display()
+    );
+    let node = Node::start(&[ISSUE], &config).await.unwrap();
+    for n in 1..=count {
+        node.call(
+            "issue_create",
+            json!({"project": dir.display().to_string(), "title": format!("T{n}"), "description": format!("D{n}"), "type": "task"}),
+        )
+        .await
+        .unwrap();
+    }
+    (node, dir)
+}
+
+fn stored(dir: &Path, id: &str, field: &str) -> String {
+    std::fs::read_to_string(dir.join(".beads").join(id).join(field)).unwrap_or_default()
+}
+
+/// The fake's calls since the last look, each its arguments.
+fn calls(dir: &Path) -> Vec<String> {
+    let file = dir.join(".beads/calls");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    std::fs::write(&file, "").unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+fn writes(dir: &Path) -> Vec<String> {
+    calls(dir)
+        .into_iter()
+        .filter(|c| {
+            !c.starts_with("list") && !c.starts_with("config") && !c.starts_with("dep list")
+        })
+        .collect()
+}
+
+async fn code(node: &Node, command: &str, args: Value) -> String {
+    node.call(command, args).await.unwrap_err().code
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_changes_only_the_fields_it_names() {
+    let (node, dir) = start("issue-edit", "ed", 2).await;
+    let shown = node
+        .call(
+            "issue_edit",
+            json!({"ref": "ed-1", "priority": 1, "assignee": "kim", "add_labels": ["a", "b"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shown["item"]["priority"], 1, "{shown}");
+    calls(&dir);
+    let shown = node
+        .call("issue_edit", json!({"ref": "ed-1", "title": "New title"}))
+        .await
+        .unwrap();
+    assert_eq!(writes(&dir), ["update ed-1 --title=New title"]);
+    assert_eq!(stored(&dir, "ed-1", "title"), "New title");
+    assert_eq!(stored(&dir, "ed-1", "description"), "D1");
+    assert_eq!(stored(&dir, "ed-1", "priority"), "1");
+    assert_eq!(stored(&dir, "ed-1", "assignee"), "kim");
+    assert_eq!(stored(&dir, "ed-1", "labels"), "a\nb\n");
+    let item = &shown["item"];
+    assert_eq!(item["title"], "New title");
+    assert_eq!(item["assignees"], json!(["kim"]));
+    assert!(shown["line"].as_str().unwrap().contains("New title"));
+
+    // The description replaced, a label taken off, the assignee cleared.
+    node.call(
+        "issue_edit",
+        json!({"ref": "ed-1", "description": "Rewritten", "remove_labels": ["a"], "assignee": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored(&dir, "ed-1", "description"), "Rewritten");
+    assert_eq!(stored(&dir, "ed-1", "labels"), "b\n");
+    assert_eq!(stored(&dir, "ed-1", "assignee"), "");
+    assert_eq!(stored(&dir, "ed-1", "title"), "New title");
+
+    // Closing goes through bd close with its reason; another status after
+    // closed reopens first.
+    calls(&dir);
+    let closed = node
+        .call(
+            "issue_edit",
+            json!({"ref": "ed-1", "status": "closed", "reason": "Done in 1a2b"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(writes(&dir), ["close ed-1 --reason=Done in 1a2b"]);
+    assert_eq!(closed["item"]["status"], "closed");
+    assert!(
+        closed["item"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Done in 1a2b")
+    );
+    node.call(
+        "issue_edit",
+        json!({"ref": "ed-1", "status": "in_progress"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        writes(&dir),
+        ["reopen ed-1", "update ed-1 --status=in_progress"]
+    );
+    assert_eq!(stored(&dir, "ed-1", "status"), "in_progress");
+
+    // ed-2 was never touched.
+    assert_eq!(stored(&dir, "ed-2", "title"), "T2");
+    assert_eq!(stored(&dir, "ed-2", "status"), "open");
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refusals_name_what_was_wrong() {
+    let (node, dir) = start("issue-refusals", "rf", 2).await;
+    for (args, expected) in [
+        (json!({"ref": "rf-1"}), "bad_request"),
+        (json!({"ref": "rf-1", "reason": "x"}), "bad_request"),
+        (json!({"ref": "rf-1", "priority": 7}), "invalid_value"),
+        (
+            json!({"ref": "rf-1", "status": "sideways"}),
+            "invalid_value",
+        ),
+        (
+            json!({"ref": "not a reference", "title": "x"}),
+            "invalid_reference",
+        ),
+        (json!({"ref": "zz-1", "title": "x"}), "invalid_reference"),
+        (json!({"ref": "rf-404", "title": "x"}), "not_found"),
+        (json!({"ref": "o/r#3", "priority": 1}), "not_supported"),
+        (
+            json!({"ref": "o/r#3", "status": "blocked"}),
+            "not_supported",
+        ),
+    ] {
+        assert_eq!(
+            code(&node, "issue_edit", args.clone()).await,
+            expected,
+            "{args}"
+        );
+    }
+    assert_eq!(stored(&dir, "rf-1", "status"), "open", "nothing changed");
+    assert_eq!(
+        code(&node, "issue_show", json!({"ref": "zz-1"})).await,
+        "invalid_reference"
+    );
+    assert_eq!(
+        code(&node, "issue_claim", json!({"ref": "o/r#3"})).await,
+        "not_supported"
+    );
+    // A store that is gone: the project's folder lost its .beads.
+    let shown = node
+        .call("issue_show", json!({"ref": "rf-1"}))
+        .await
+        .unwrap();
+    let reference = shown["item"]["reference"].as_str().unwrap().to_owned();
+    std::fs::rename(dir.join(".beads"), dir.join("beads-away")).unwrap();
+    let error = node
+        .call("issue_edit", json!({"ref": reference, "title": "x"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "no_store", "{}", error.message);
+    assert!(error.message.contains("bd init"), "{}", error.message);
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_is_refused_while_someone_else_holds_it() {
+    let (node, dir) = start("issue-claim", "cl", 2).await;
+    let claimed = node
+        .call("issue_claim", json!({"ref": "cl-1", "assignee": "agent-a"}))
+        .await
+        .unwrap();
+    assert_eq!(claimed["item"]["status"], "in_progress");
+    assert_eq!(claimed["item"]["assignees"], json!(["agent-a"]));
+    // Claiming again under the same name changes nothing.
+    node.call("issue_claim", json!({"ref": "cl-1", "assignee": "agent-a"}))
+        .await
+        .unwrap();
+    let error = node
+        .call("issue_claim", json!({"ref": "cl-1", "assignee": "agent-b"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "claimed");
+    assert!(error.message.contains("agent-a"), "{}", error.message);
+    assert_eq!(stored(&dir, "cl-1", "assignee"), "agent-a");
+    // The list shows who holds what, and finds it by holder.
+    let mine = node
+        .call("issue_list", json!({"assignee": "agent-a"}))
+        .await
+        .unwrap();
+    let items = &mine["projects"][0]["items"];
+    assert_eq!(items.as_array().unwrap().len(), 1, "{mine}");
+    assert_eq!(items[0]["assignees"], json!(["agent-a"]));
+    let free = node
+        .call("issue_list", json!({"assignee": ""}))
+        .await
+        .unwrap();
+    assert_eq!(free["projects"][0]["items"][0]["id"], "cl-2", "{free}");
+
+    let released = node
+        .call("issue_release", json!({"ref": "cl-1"}))
+        .await
+        .unwrap();
+    assert_eq!(released["item"]["status"], "open");
+    assert_eq!(released["item"]["assignees"], json!([]));
+    assert_eq!(stored(&dir, "cl-1", "assignee"), "");
+    node.call("issue_claim", json!({"ref": "cl-1"}))
+        .await
+        .unwrap();
+    assert_eq!(stored(&dir, "cl-1", "assignee"), "node-user");
+
+    node.call("issue_edit", json!({"ref": "cl-2", "status": "closed"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(&node, "issue_claim", json!({"ref": "cl-2"})).await,
+        "not_claimable"
+    );
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_made_shown_and_removed() {
+    let (node, dir) = start("issue-links", "ln", 4).await;
+    let family = |shown: &Value, field: &str| -> Vec<String> {
+        match &shown["item"]["family"][field] {
+            Value::String(one) => vec![one.clone()],
+            Value::Array(all) => all
+                .iter()
+                .map(|r| r.as_str().unwrap().rsplit('#').next().unwrap().to_owned())
+                .collect(),
+            _ => vec![],
+        }
+    };
+    let ids = |shown: &Value| -> Vec<String> {
+        shown["family"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let link = |kind: &'static str, from: &'static str, to: &'static str| {
+        let node = &node;
+        async move {
+            node.call("issue_link", json!({"ref": from, "to": to, "type": kind}))
+                .await
+                .unwrap()
+        }
+    };
+    let shown = link("blocks", "ln-1", "ln-2").await;
+    assert_eq!(family(&shown, "blocking"), ["ln-2"]);
+    assert!(ids(&shown).contains(&"ln-2".to_owned()), "{shown}");
+    let other = node
+        .call("issue_show", json!({"ref": "ln-2"}))
+        .await
+        .unwrap();
+    assert_eq!(family(&other, "blockers"), ["ln-1"]);
+    assert_eq!(
+        code(
+            &node,
+            "issue_link",
+            json!({"ref": "ln-2", "to": "ln-1", "type": "blocks"})
+        )
+        .await,
+        "cycle"
+    );
+    assert_eq!(
+        code(
+            &node,
+            "issue_link",
+            json!({"ref": "ln-2", "to": "ln-1", "type": "discovered_from"})
+        )
+        .await,
+        "link_conflict"
+    );
+    let shown = link("parent", "ln-3", "ln-1").await;
+    assert_eq!(
+        shown["item"]["family"]["parent"]
+            .as_str()
+            .unwrap()
+            .rsplit('#')
+            .next(),
+        Some("ln-1")
+    );
+    let shown = link("related", "ln-3", "ln-4").await;
+    assert_eq!(family(&shown, "related"), ["ln-4"]);
+    let shown = link("discovered_from", "ln-4", "ln-1").await;
+    assert_eq!(family(&shown, "discovered_from"), ["ln-1"]);
+    // ln-2 replaces ln-4, which bd closes.
+    let shown = link("supersedes", "ln-2", "ln-4").await;
+    assert_eq!(family(&shown, "supersedes"), ["ln-4"]);
+    assert_eq!(stored(&dir, "ln-4", "status"), "closed");
+    let old = node
+        .call("issue_show", json!({"ref": "ln-4"}))
+        .await
+        .unwrap();
+    assert_eq!(family(&old, "superseded_by"), ["ln-2"]);
+    // ln-3 repeats ln-2, and bd closes ln-3.
+    let shown = link("duplicates", "ln-3", "ln-2").await;
+    assert_eq!(family(&shown, "duplicates"), ["ln-2"]);
+    assert_eq!(stored(&dir, "ln-3", "status"), "closed");
+
+    for (kind, from, to, field) in [
+        ("blocks", "ln-1", "ln-2", "blocking"),
+        ("parent", "ln-3", "ln-1", "parent"),
+        ("related", "ln-3", "ln-4", "related"),
+        ("discovered_from", "ln-4", "ln-1", "discovered_from"),
+        ("supersedes", "ln-2", "ln-4", "supersedes"),
+        ("duplicates", "ln-3", "ln-2", "duplicates"),
+    ] {
+        let args = json!({"ref": from, "to": to, "type": kind});
+        let shown = node.call("issue_unlink", args.clone()).await.unwrap();
+        assert!(family(&shown, field).is_empty(), "{kind}: {shown}");
+        assert_eq!(
+            code(&node, "issue_unlink", args).await,
+            "not_linked",
+            "{kind}"
+        );
+    }
+    let links = std::fs::read_to_string(dir.join(".beads/links")).unwrap();
+    assert_eq!(links, "", "every link removed, both ends of related");
+    assert_eq!(stored(&dir, "ln-3", "parent"), "");
+    // Unlinking leaves closed what a link closed.
+    assert_eq!(stored(&dir, "ln-4", "status"), "closed");
+    for (args, expected) in [
+        (
+            json!({"ref": "ln-1", "to": "ln-1", "type": "blocks"}),
+            "bad_request",
+        ),
+        (
+            json!({"ref": "ln-1", "to": "o/r#2", "type": "related"}),
+            "other_store",
+        ),
+        (
+            json!({"ref": "ln-1", "to": "ln-404", "type": "related"}),
+            "not_found",
+        ),
+    ] {
+        assert_eq!(
+            code(&node, "issue_link", args.clone()).await,
+            expected,
+            "{args}"
+        );
+    }
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_hold_every_item_exactly_once() {
+    let (node, dir) = start("issue-pages", "pg", 12).await;
+    node.call("issue_edit", json!({"ref": "pg-5", "status": "closed"}))
+        .await
+        .unwrap();
+    let project = dir.display().to_string();
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = json!({"project": project, "limit": 5});
+        if let Some(cursor) = &cursor {
+            args["cursor"] = json!(cursor);
+        }
+        let page = node.call("issue_list", args).await.unwrap();
+        assert_eq!(page["projects"][0]["total"], 11, "{page}");
+        for item in page["projects"][0]["items"].as_array().unwrap() {
+            seen.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    let expected: Vec<String> = (1..=12)
+        .filter(|n| *n != 5)
+        .map(|n| format!("pg-{n}"))
+        .collect();
+    assert_eq!(seen, expected);
+
+    // A default call is bounded, names every project, and says where the
+    // rest starts.
+    let all = node
+        .call("issue_list", json!({"all": true, "limit": 3}))
+        .await
+        .unwrap();
+    let projects: Vec<&str> = all["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(projects, [project.as_str(), "o/r"]);
+    assert_eq!(all["projects"][0]["total"], 12);
+    assert!(all["next_cursor"].is_string());
+    let closed = node
+        .call("issue_list", json!({"status": "closed"}))
+        .await
+        .unwrap();
+    assert_eq!(closed["projects"][0]["items"][0]["id"], "pg-5", "{closed}");
+    assert_eq!(closed["projects"][0]["total"], 1);
+    assert_eq!(
+        code(&node, "issue_list", json!({"cursor": "pg-1 /gone"})).await,
+        "invalid_cursor"
+    );
+    assert_eq!(
+        code(&node, "issue_list", json!({"limit": 0})).await,
+        "bad_request"
+    );
+
+    // Search pages the same way.
+    let mut found = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = json!({"query": "T1", "limit": 2});
+        if let Some(cursor) = &cursor {
+            args["cursor"] = json!(cursor);
+        }
+        let page = node.call("issue_search", args).await.unwrap();
+        assert_eq!(page["total"], 4, "T1, T10, T11, T12: {page}");
+        for item in page["items"].as_array().unwrap() {
+            found.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert_eq!(found, ["pg-1", "pg-10", "pg-11", "pg-12"]);
+    node.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}

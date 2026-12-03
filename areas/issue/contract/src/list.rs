@@ -24,6 +24,10 @@ pub struct Listed {
     /// Why Ahjo cannot see the store change, when it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unwatched: Option<String>,
+    /// How many items match in this project, on every page; `items` are
+    /// this page's.
+    #[serde(default)]
+    pub total: usize,
     #[serde(default)]
     pub items: Vec<Line>,
 }
@@ -46,6 +50,9 @@ pub struct Line {
     /// What must finish before this can.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_by: Vec<String>,
+    /// Who it is assigned to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignees: Vec<String>,
 }
 
 impl List {
@@ -67,6 +74,7 @@ impl List {
                     project: store.folder.clone(),
                     error: store.error.clone(),
                     unwatched: store.unwatched.clone(),
+                    total: 0,
                     items: store
                         .items
                         .iter()
@@ -80,43 +88,53 @@ impl List {
                             priority: item.priority,
                             parent: item.family.parent.as_deref().map(short),
                             blocked_by: item.family.blockers.iter().map(|b| short(b)).collect(),
+                            assignees: item.assignees.clone(),
                         })
                         .collect(),
                 },
                 ProjectView::Github(repo) => {
                     let mut items = Vec::new();
-                    let mut add = |number: u32, title: &str, status: String, kind: &str| {
-                        if keep(&github_reference(&repo.name, number), &status) {
-                            items.push(Line {
-                                id: format!("{}#{number}", repo.name),
-                                title: title.to_owned(),
-                                status,
-                                kind: Some(kind.to_owned()),
-                                ..Line::default()
-                            });
-                        }
-                    };
+                    let mut add =
+                        |number: u32, title: &str, status: String, kind: &str, who: &[String]| {
+                            if keep(&github_reference(&repo.name, number), &status) {
+                                items.push(Line {
+                                    id: format!("{}#{number}", repo.name),
+                                    title: title.to_owned(),
+                                    status,
+                                    kind: Some(kind.to_owned()),
+                                    assignees: who.to_vec(),
+                                    ..Line::default()
+                                });
+                            }
+                        };
                     for issue in repo.issues.iter().flat_map(|work| &work.issues) {
                         add(
                             issue.number,
                             &issue.title,
                             issue_state(issue.state),
                             "issue",
+                            &issue.assignees,
                         );
                     }
                     for pull in repo.issues.iter().flat_map(|work| &work.pulls) {
-                        add(pull.number, &pull.title, pull_state(pull.state), "pull");
+                        let state = pull_state(pull.state);
+                        add(pull.number, &pull.title, state, "pull", &pull.assignees);
                     }
                     Listed {
                         project: repo.name.clone(),
                         error: repo.error.clone(),
                         unwatched: None,
+                        total: 0,
                         items,
                     }
                 }
             })
-            .collect();
-        List { projects }
+            .collect::<Vec<_>>();
+        let mut list = List { projects };
+        for listed in &mut list.projects {
+            listed.total = listed.items.len();
+        }
+        list
     }
 }
 
@@ -196,7 +214,7 @@ mod tests {
         let open = serde_json::to_value(List::of(&snapshot, false)).unwrap();
         assert_eq!(
             open,
-            serde_json::json!({"projects": [{"project": "/srv/app", "items": [{
+            serde_json::json!({"projects": [{"project": "/srv/app", "total": 1, "items": [{
                 "id": "app-2", "title": "app-2 title", "status": "open", "kind": "task",
                 "priority": 2, "parent": "app-1", "blocked_by": ["app-3", "ctx-9"],
             }]}]})

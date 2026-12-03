@@ -92,6 +92,11 @@ impl Issues {
         item.reference_line((sharing > 1).then_some(folder.as_str()))
     }
 
+    /// Whether `folder` is one of this node's Beads projects.
+    pub(super) fn is_store(&self, folder: &str) -> bool {
+        self.stores().any(|f| f == folder)
+    }
+
     fn stores(&self) -> impl Iterator<Item = &String> {
         self.0.config.projects.iter().filter_map(|p| match p {
             Project::Beads(store) => Some(&store.folder),
@@ -139,14 +144,7 @@ impl Issues {
     /// without their text: enough to name and place each. Nothing is read
     /// for it; a store not read yet leaves its items out.
     pub fn family(&self, item: &Item) -> Vec<Item> {
-        let f = &item.family;
-        let wanted: Vec<&String> = f
-            .parent
-            .iter()
-            .chain(&f.children)
-            .chain(&f.blockers)
-            .chain(&f.blocking)
-            .collect();
+        let wanted = item.family.members();
         let stores = self.0.read_stores();
         let mut out: Vec<Item> = Vec::new();
         for reference in wanted {

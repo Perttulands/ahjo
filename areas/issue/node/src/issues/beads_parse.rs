@@ -25,20 +25,29 @@ pub fn parse(json: &str, node: &str, folder: &str) -> Result<Vec<Item>> {
             id.to_owned()
         }
     };
-    let mut children: HashMap<&str, Vec<String>> = HashMap::new();
-    let mut blocking: HashMap<&str, Vec<String>> = HashMap::new();
+    // Each Bead's family from both ends of every link: a link is kept on
+    // the Bead it starts from, so the other end learns of it here.
+    let mut families: HashMap<&str, Family> = HashMap::new();
     for bead in &raw {
         if let Some(parent) = &bead.parent {
-            children
+            families
                 .entry(parent)
                 .or_default()
+                .children
                 .push(reference(&bead.id));
         }
-        for dep in bead.dependencies.iter().filter(|d| d.kind == "blocks") {
-            blocking
-                .entry(&dep.depends_on_id)
-                .or_default()
-                .push(reference(&bead.id));
+        for dep in &bead.dependencies {
+            let (from, to) = (reference(&bead.id), reference(&dep.depends_on_id));
+            let (forward, back): (Side, Side) = match dep.kind.as_str() {
+                "blocks" => (|f| &mut f.blockers, |f| &mut f.blocking),
+                "related" | "relates-to" => (|f| &mut f.related, |f| &mut f.related),
+                "supersedes" => (|f| &mut f.superseded_by, |f| &mut f.supersedes),
+                "duplicates" => (|f| &mut f.duplicates, |f| &mut f.duplicated_by),
+                "discovered-from" => (|f| &mut f.discovered_from, |f| &mut f.discovered),
+                _ => continue,
+            };
+            push_once(forward(families.entry(&bead.id).or_default()), to);
+            push_once(back(families.entry(&dep.depends_on_id).or_default()), from);
         }
     }
     let mut items: Vec<Item> = raw
@@ -66,20 +75,21 @@ pub fn parse(json: &str, node: &str, folder: &str) -> Result<Vec<Item>> {
             body: body(bead),
             family: Family {
                 parent: bead.parent.as_deref().map(reference),
-                children: children.remove(bead.id.as_str()).unwrap_or_default(),
-                blockers: bead
-                    .dependencies
-                    .iter()
-                    .filter(|d| d.kind == "blocks")
-                    .map(|d| reference(&d.depends_on_id))
-                    .collect(),
-                blocking: blocking.remove(bead.id.as_str()).unwrap_or_default(),
-                pulls: Vec::new(),
+                ..families.remove(bead.id.as_str()).unwrap_or_default()
             },
         })
         .collect();
     items.sort_by(|a, b| b.updated.cmp(&a.updated));
     Ok(items)
+}
+
+/// One of a family's lists of items.
+type Side = fn(&mut Family) -> &mut Vec<String>;
+
+fn push_once(list: &mut Vec<String>, reference: String) {
+    if !list.contains(&reference) {
+        list.push(reference);
+    }
 }
 
 /// The description, then the other written fields under headings.
@@ -189,6 +199,41 @@ mod tests {
             items.windows(2).all(|w| w[0].updated >= w[1].updated),
             "newest first"
         );
+    }
+
+    #[test]
+    fn every_link_shows_at_both_ends() {
+        let bead = |id: &str, links: &[(&str, &str)]| {
+            serde_json::json!({
+                "id": id, "title": id, "status": "open",
+                "created_at": "", "updated_at": "",
+                "dependencies": links.iter().map(|(to, kind)| serde_json::json!({
+                    "issue_id": id, "depends_on_id": to, "type": kind,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        let json = serde_json::json!([
+            bead("t-old", &[("t-new", "supersedes")]),
+            bead("t-dup", &[("t-new", "duplicates"), ("t-new", "related")]),
+            bead(
+                "t-new",
+                &[("t-dup", "relates-to"), ("t-old", "discovered-from")]
+            ),
+        ]);
+        let items = parse(&json.to_string(), "n1", "/srv/tst").unwrap();
+        let family = |id: &str| items.iter().find(|i| i.id == id).unwrap().family.clone();
+        let new = family("t-new");
+        assert_eq!(new.supersedes, [at("t-old")]);
+        assert_eq!(new.duplicated_by, [at("t-dup")]);
+        assert_eq!(new.related, [at("t-dup")], "kept at both ends, shown once");
+        assert_eq!(new.discovered_from, [at("t-old")]);
+        let old = family("t-old");
+        assert_eq!(old.superseded_by, [at("t-new")]);
+        assert_eq!(old.discovered, [at("t-new")]);
+        let dup = family("t-dup");
+        assert_eq!(dup.duplicates, [at("t-new")]);
+        assert_eq!(dup.related, [at("t-new")]);
+        assert_eq!(new.members().len(), 2, "each member once");
     }
 
     #[test]
