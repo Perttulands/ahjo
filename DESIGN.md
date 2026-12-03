@@ -150,15 +150,25 @@ before it is sent.
   report back. They give Ahjo its art and its own dark themes. Empty places
   show the ravens' art. Ahjo also has the light and dark themes people know
   from their editors. Every page must read well in every theme.
-- **Colour has fixed meanings.** Each of these meanings has one colour:
+- **Colour has fixed meanings, and everything else has character.** Five
+  meanings each keep one colour in every theme and every world:
   - action and focus;
   - done;
   - failed;
   - needs the user;
   - running.
 
-  Never use one colour for two of these meanings. Never use colour as
-  decoration.
+  Never use one of these colours for anything else, or another colour for one
+  of these meanings. Everything else is free: surfaces, paint, texture, light,
+  type, motion and sound are there to make a place feel like itself and make
+  the user glad to be in it.
+- **Each project is a world.** When the user works on a project, they should
+  know whose it is without reading a label: Korpi feels like the woods with
+  Ahti, Ahjo like the forge, AgentQuest like the party's road. A project brings
+  its own art, palette, type and small moments (arriving, sending, an empty
+  list), made from its real work, and Ahjo shows them. The world lives
+  around the work, not on it: a picture under review sits on a quiet, neutral
+  ground so its colours are judged true.
 - **Emphasis is shaped, not striped.** To select or emphasise a thing, change
   the thing itself: its border or its background. Do not add a thin coloured
   bar at its edge.
@@ -194,6 +204,9 @@ before it is sent.
 
 **Desk**: an immersive review.
 
+- Each project waiting on the user is a world of its own, reached in one
+  click or key. Going there feels like arriving; the user never squints at a
+  tag to know where they are.
 - The thing being asked about fills the screen.
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one.
