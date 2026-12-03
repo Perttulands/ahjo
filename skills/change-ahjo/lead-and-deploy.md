@@ -131,29 +131,21 @@ it last loaded, so after changing the `chatgpt` set press Refresh tools under
 Plugins > Ahjo Swarm in ChatGPT's settings). Upgrade only to what is on main,
 built in the deploy worktree, which holds nothing but main, together with
 the Windows apps of the same commit, which the node hands to other machines
-(the laptop installs and updates from it). Run it as one background job and
-wait for it to finish: while `heavy` queues the builds it outlasts a
-foreground command. `bash -ec` stops it at the first failed line, so a failed
-fetch or build never reaches the upgrade. The chain is an argument, not
-stdin: `heavy run` reads its stdin, so a chain piped or heredoc'd into bash
-loses every line after the first build and still exits 0. The last line
-says the chain ran to its end:
+(the laptop installs and updates from it). `deploy` does all of it: it
+fetches, builds main in the deploy worktree and the Windows apps of the same
+commit, upgrades the node, and reads `ahjo version --json` once. Run it as
+one background job and wait for it to finish: while `heavy` queues the
+builds it outlasts a foreground command. It stops at the first failed step,
+so a failed fetch or build never reaches the upgrade.
 
 ```sh
-bash -ec '
-cd /home/perttu/.cache/ahjo-dev/deploy
-git fetch origin
-git checkout --detach origin/main
-C=$(git rev-parse HEAD)
-heavy run --memory 8 -- env PKG_CONFIG=/usr/bin/pkg-config cargo build --release -p ahjo -p ahjo-app-swarm
-git -C /mnt/c/Users/pertt/ahjo-build fetch origin
-git -C /mnt/c/Users/pertt/ahjo-build merge --ff-only $C
-(cd /mnt/c/Users/pertt/ahjo-build && heavy run --memory 8 -- /mnt/c/Users/pertt/.cargo/bin/cargo.exe build --release -p ahjo-app-swarm -p ahjo-app-brain -p ahjo-app-desk -p ahjo)
-target/release/ahjo upgrade --app target/release/ahjo-swarm --windows-apps /mnt/c/Users/pertt/ahjo-build/target/release
-ahjo version
-echo deployed
-'
+/srv/ahjo/skills/change-ahjo/deploy
 ```
+
+It is done when its last line says `deployed <version>`: the node runs the
+commit it built. Any other end, a non-zero exit or no such line, is a failed
+deploy, whatever came before. `deploy --check <commit>` runs only that last
+step, to ask whether the node runs a commit.
 
 The upgrade restarts the node and only the node, so every tmux session lives
 on; `ahjo-tunnel` restarts with it. A build that is not healthy in time is
