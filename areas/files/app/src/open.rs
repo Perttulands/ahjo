@@ -14,13 +14,42 @@ pub fn version(bytes: &[u8]) -> String {
 pub const MAX_TEXT: usize = 16 << 20;
 /// Text above this is read but not edited, rendered or laid out here.
 pub const MAX_EDIT: usize = 1 << 20;
+/// Of text too long to show whole, the most shown: its first lines, or a
+/// log's last, whole lines only.
+pub const PART: usize = 2 << 20;
+
+/// The lines of a file too long to show whole that show, read only: what
+/// the operator can look at in place before opening it elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub lines: usize,
+    pub bytes: u64,
+    pub whole: u64,
+    /// The file's last lines (a log's), not its first.
+    pub last: bool,
+}
+
+impl Part {
+    /// How much of the file shows, in words.
+    pub fn says(&self) -> String {
+        format!(
+            "{} {} lines: {} of {}",
+            if self.last { "Its last" } else { "Its first" },
+            self.lines,
+            format::size(self.bytes),
+            format::size(self.whole),
+        )
+    }
+}
 
 #[derive(Clone)]
 pub enum Show {
     Reading,
-    /// Text in the code view; Markdown also has its rendering.
+    /// Text in the code view; Markdown also has its rendering. With a
+    /// part, only those lines of a file too long to show whole.
     Text {
         markdown: Option<Vec<Block>>,
+        part: Option<Part>,
     },
     /// A picture, decoded, and its size in pixels.
     Picture {
@@ -193,18 +222,26 @@ impl Opened {
             self.name = super::store::paths::base_name(target).to_owned();
         }
         self.saved = sent.to_owned();
-        if matches!(self.show, Show::Text { markdown: Some(_) }) {
+        if matches!(
+            self.show,
+            Show::Text {
+                markdown: Some(_),
+                ..
+            }
+        ) {
             self.show = Show::Text {
                 markdown: Some(markdown::parse(sent)),
+                part: None,
             };
         }
         self.pretty = pretty(&self.name, sent);
         self.base = version(sent.as_bytes());
     }
 
-    /// Text small enough to edit here.
+    /// Text small enough to edit here, and whole: a part saved would
+    /// replace the file with it.
     pub fn editable(&self) -> bool {
-        matches!(self.show, Show::Text { .. }) && self.saved.len() <= MAX_EDIT
+        matches!(self.show, Show::Text { part: None, .. }) && self.saved.len() <= MAX_EDIT
     }
 }
 
@@ -269,18 +306,44 @@ pub fn show(name: &str, bytes: &[u8]) -> (Show, String, Option<String>) {
     let size = format::size(bytes.len() as u64);
     let kind = kinds::kind(name);
     if bytes.len() > MAX_TEXT {
-        return (
-            Show::Not(format!("{size}, too large to show here")),
-            String::new(),
-            None,
-        );
+        let last = kinds::extension(name) == "log";
+        return match part(bytes, last) {
+            Some((text, lines)) => {
+                let part = Part {
+                    lines,
+                    bytes: text.len() as u64,
+                    whole: bytes.len() as u64,
+                    last,
+                };
+                (
+                    Show::Text {
+                        markdown: None,
+                        part: Some(part),
+                    },
+                    text,
+                    None,
+                )
+            }
+            None => (
+                Show::Not(format!("{size}, too large to show here")),
+                String::new(),
+                None,
+            ),
+        };
     }
     match kinds::as_text(bytes) {
         Some(text) => {
             let small = text.len() <= MAX_EDIT;
             let markdown = (small && kind == kinds::Kind::Markdown).then(|| markdown::parse(&text));
             let pretty = if small { pretty(name, &text) } else { None };
-            (Show::Text { markdown }, text, pretty)
+            (
+                Show::Text {
+                    markdown,
+                    part: None,
+                },
+                text,
+                pretty,
+            )
         }
         None => (
             Show::Not(format!("{size} of binary, not shown here")),
@@ -288,6 +351,28 @@ pub fn show(name: &str, bytes: &[u8]) -> (Show, String, Option<String>) {
             None,
         ),
     }
+}
+
+/// The whole lines in the first [`PART`] bytes of `bytes`, or the last
+/// when `last`, and how many: none when they are not text.
+fn part(bytes: &[u8], last: bool) -> Option<(String, usize)> {
+    let cut = if last {
+        let from = bytes.len().saturating_sub(PART);
+        let rest = &bytes[from..];
+        // Begin after the line the cut fell in, unless it fell on a start.
+        let start = if from == 0 || bytes[from - 1] == b'\n' {
+            0
+        } else {
+            rest.iter().position(|&b| b == b'\n')? + 1
+        };
+        &rest[start..]
+    } else {
+        let head = &bytes[..PART.min(bytes.len())];
+        &head[..head.iter().rposition(|&b| b == b'\n')? + 1]
+    };
+    let text = kinds::as_text(cut)?;
+    let lines = text.lines().count();
+    Some((text, lines))
 }
 
 /// JSON laid out for reading, when that differs from its text: a JSON
@@ -362,13 +447,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_too_long_to_show_whole_shows_whole_lines_of_its_start_or_a_logs_end() {
+        let lines: String = (1..=2_000_000).map(|n| format!("{n:08}\n")).collect();
+        assert!(lines.len() > MAX_TEXT);
+        let (s, text, _) = show("big.txt", lines.as_bytes());
+        let Show::Text {
+            markdown: None,
+            part: Some(part),
+        } = s
+        else {
+            panic!("its first lines");
+        };
+        assert!(
+            text.starts_with("00000001\n00000002\n") && text.ends_with('\n') && text.len() <= PART
+        );
+        assert!(lines[text.len()..].starts_with(&format!("{:08}\n", part.lines + 1)));
+        assert_eq!(part.lines, text.lines().count());
+        assert_eq!(
+            (part.bytes, part.whole),
+            (text.len() as u64, lines.len() as u64)
+        );
+        assert!(!part.last);
+        assert!(
+            part.says()
+                .starts_with(&format!("Its first {} lines: 2 MB of ", part.lines))
+        );
+
+        let (s, text, _) = show("big.log", lines.as_bytes());
+        let Show::Text {
+            part: Some(part), ..
+        } = s
+        else {
+            panic!("its last lines");
+        };
+        assert!(text.ends_with("01999999\n02000000\n") && text.len() <= PART);
+        let before = &lines[..lines.len() - text.len()];
+        assert!(before.ends_with('\n'), "whole lines only: {:?}", &text[..8]);
+        assert!(part.last && part.says().starts_with("Its last"));
+
+        let opened = Opened {
+            show: Show::Text {
+                markdown: None,
+                part: Some(part),
+            },
+            saved: "small".into(),
+            ..Opened::reading("n".into(), "/big.log".into())
+        };
+        assert!(!opened.editable(), "a part saved would replace the file");
+
+        let mut binary = lines.into_bytes();
+        binary[10] = 0;
+        assert!(matches!(
+            show("big.txt", &binary).0,
+            Show::Not(why) if why.ends_with("too large to show here")
+        ));
+    }
+
+    #[test]
     fn files_show_by_kind() {
         assert!(matches!(
             show("a.md", b"# hi").0,
-            Show::Text { markdown: Some(_) }
+            Show::Text {
+                markdown: Some(_),
+                part: None
+            }
         ));
         let (s, text, pretty) = show("a.json", br#"{"a":1}"#);
-        assert!(matches!(s, Show::Text { markdown: None }));
+        assert!(matches!(
+            s,
+            Show::Text {
+                markdown: None,
+                part: None
+            }
+        ));
         assert_eq!(text, r#"{"a":1}"#, "edited and saved as the file has it");
         assert_eq!(pretty.as_deref(), Some("{\n  \"a\": 1\n}"), "read laid out");
         assert_eq!(show("b.json", b"{\n  \"a\": 1\n}").2, None);

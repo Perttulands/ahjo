@@ -1198,6 +1198,12 @@ impl FilesPage {
                     .debug_selector(|| "files-edit".into())
                     .on_click(cx.listener(|p, _, w, cx| p.edit(w, cx))),
             );
+        } else if let Show::Text {
+            part: Some(part), ..
+        } = &o.show
+        {
+            head =
+                head.child(pane::meta(t, part.says(), None).debug_selector(|| "files-part".into()));
         } else if text && !matches!(o.show, Show::Reading) {
             head = head.child(pane::meta(t, "Too large to edit here", None));
         }
@@ -1347,6 +1353,7 @@ impl FilesPage {
             }
             Show::Text {
                 markdown: Some(blocks),
+                ..
             } if !o.editing && !o.source && !self.drafts.contains_key(&o.key()) => {
                 self.markdown_body(t, blocks, cx)
             }
@@ -1513,8 +1520,13 @@ impl FilesPage {
     /// rendered.
     pub(crate) fn reading(&self) -> bool {
         self.opened.as_ref().is_some_and(|o| {
-            matches!(o.show, Show::Text { markdown: Some(_) })
-                && !o.editing
+            matches!(
+                o.show,
+                Show::Text {
+                    markdown: Some(_),
+                    ..
+                }
+            ) && !o.editing
                 && !o.source
                 && !self.drafts.contains_key(&o.key())
         })

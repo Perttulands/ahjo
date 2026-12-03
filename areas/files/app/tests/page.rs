@@ -1208,6 +1208,57 @@ fn a_long_log_opens_at_its_end(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Text too long to show whole shows its first lines, or a log its last,
+/// read only, and says how much of the file that is (ahjo-4zw.5).
+#[gpui::test]
+fn text_too_long_to_show_whole_shows_a_part_and_says_so(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-part");
+    let lines: String = (1..=1_300_000)
+        .map(|n| format!("{n:07} numbered\n"))
+        .collect();
+    assert!(lines.len() > ahjo_files_app::open::MAX_TEXT);
+    std::fs::write(root.join("big.txt"), &lines).unwrap();
+    std::fs::write(root.join("big.log"), &lines).unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[observed_files], Some(url), None, w, cx)
+    });
+    tree(cx, "file-row-big.txt");
+    let page = SEARCH_PAGE.with(|p| p.borrow().as_ref().unwrap().clone());
+    let said = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |p, _| match p.opened.as_ref().map(|o| &o.show) {
+            Some(ahjo_files_app::open::Show::Text {
+                part: Some(part), ..
+            }) => Some(part.says()),
+            _ => None,
+        })
+    };
+    click(cx, "file-row-big.txt");
+    until(cx, "its first lines", |cx| {
+        page.read_with(cx, |p, cx| {
+            p.code.read(cx).text().starts_with("0000001 numbered\n")
+        }) && cx.debug_bounds("files-part").is_some()
+    });
+    let first = said(cx).unwrap();
+    assert!(
+        first.starts_with("Its first ") && first.ends_with(" of 21 MB"),
+        "{first}"
+    );
+    assert!(cx.debug_bounds("files-edit").is_none());
+    click(cx, "file-row-big.log");
+    until(cx, "a log's last lines", |cx| {
+        page.read_with(cx, |p, cx| {
+            p.code.read(cx).text().ends_with("1300000 numbered\n")
+        }) && said(cx).is_some_and(|s| s.starts_with("Its last "))
+    });
+    assert!(cx.debug_bounds("files-edit").is_none());
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn upload_drop_conflicts_picker_and_node_error(cx: &mut TestAppContext) {
@@ -2587,9 +2638,15 @@ fn read_markdown_json_text_binary_and_permission_error(cx: &mut TestAppContext) 
     until(cx, "rendered markdown", |cx| {
         cx.debug_bounds("files-markdown-rendered").is_some()
             && page.read_with(cx, |p, _| {
-                p.opened
-                    .as_ref()
-                    .is_some_and(|o| matches!(o.show, Show::Text { markdown: Some(_) }))
+                p.opened.as_ref().is_some_and(|o| {
+                    matches!(
+                        o.show,
+                        Show::Text {
+                            markdown: Some(_),
+                            ..
+                        }
+                    )
+                })
             })
     });
     click(cx, "files-edit");
