@@ -8,7 +8,10 @@ fn skill() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ahjo");
     let mut files = vec![root.join("SKILL.md")];
     for file in std::fs::read_dir(root.join("references")).unwrap() {
-        files.push(file.unwrap().path());
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|e| e == "md") {
+            files.push(path);
+        }
     }
     files
         .into_iter()
@@ -19,17 +22,27 @@ fn skill() -> Vec<(String, String)> {
         .collect()
 }
 
+/// A schema number in any form an agent would copy: `schema 9`, `schema = 9`,
+/// `"schema": 9`, `schema version 9`, `schema is 9`.
 #[test]
 fn the_skill_states_no_schema_number() {
     for (name, text) in skill() {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        for pair in words.windows(2) {
-            let number = pair[1].trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let lower = text.to_lowercase();
+        for (at, _) in lower.match_indices("schema") {
+            let skip = |s: &str| -> String {
+                s.trim_start_matches(|c: char| c.is_whitespace() || "\"'`=:".contains(c))
+                    .to_owned()
+            };
+            let mut rest = skip(&lower[at + "schema".len()..]);
+            for word in ["version", "number", "is"] {
+                if let Some(after) = rest.strip_prefix(word) {
+                    rest = skip(after);
+                }
+            }
+            let line = lower[at..].lines().next().unwrap_or_default();
             assert!(
-                !(pair[0].to_lowercase().ends_with("schema") && number.parse::<u32>().is_ok()),
-                "{name} says `{} {}`: say where the current schema comes from instead",
-                pair[0],
-                pair[1]
+                !rest.starts_with(|c: char| c.is_ascii_digit()),
+                "{name} says `{line}`: say where the current schema comes from instead"
             );
         }
     }

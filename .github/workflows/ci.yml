@@ -23,6 +23,9 @@ jobs:
       - run: cargo nextest run --profile ci --workspace --exclude 'ahjo-app*' --exclude 'ahjo-*-app'
         env:
           AHJO_REQUIRE_TMUX: "1"
+      # Without --all-targets no dev-dependency turns on a test-only feature
+      # (named-commands), so a command made by name outside tests fails here.
+      - run: cargo check --workspace --exclude 'ahjo-app*' --exclude 'ahjo-*-app' --lib --bins
 
   app:
     runs-on: ubuntu-latest

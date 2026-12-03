@@ -211,6 +211,21 @@ fn check_named_commands(name: &str, dir: &Path) {
             dep.table
         );
     }
+    // A crate's own feature can turn it on too (`"ahjo-node-kit/named-commands"`);
+    // only the node kit, which defines it, names it there.
+    if name == "kit/node-kit" {
+        return;
+    }
+    let features = manifest(dir).get("features").cloned();
+    for (feature, enables) in features.iter().flat_map(|f| f.as_table()).flatten() {
+        let enables = enables.as_array().into_iter().flatten();
+        for enabled in enables.filter_map(|e| e.as_str()) {
+            assert!(
+                !enabled.ends_with("/named-commands"),
+                "{name}'s feature {feature} turns on {enabled}: only dev-dependencies may"
+            );
+        }
+    }
 }
 
 #[test]
@@ -301,6 +316,22 @@ fn a_standalone_app_uses_the_app_kit_and_contracts() {
                 "{app} uses {dep}"
             );
         }
+    }
+}
+
+/// Swarm assembles the areas' pages: it uses the kits and areas' apps and
+/// contracts, and reaches plain engine data, such as the relay model, only
+/// through a contract that re-exports it, as an area's app does.
+#[test]
+fn swarm_uses_area_apps_and_contracts() {
+    for dep in uses(&root().join("bin/ahjo-swarm")) {
+        let allowed = (dep.starts_with("kit/") && dep != "kit/node-kit")
+            || dep.starts_with("areas/") && (dep.ends_with("/app") || dep.ends_with("/contract"));
+        assert!(
+            allowed,
+            "bin/ahjo-swarm uses {dep}: the app reaches an area through its app or \
+             contract, and plain engine data through a contract"
+        );
     }
 }
 
