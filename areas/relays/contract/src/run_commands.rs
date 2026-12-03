@@ -9,11 +9,20 @@ use crate::{
     RunInput, RunOutput, RunSendBack, RunSummary,
 };
 
-/// List runs, optionally for one relay.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+/// List runs, optionally for one relay, and optionally only those that
+/// were going at some time in a window.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RunList {
     pub relay: Option<String>,
+    /// The window's start, Unix ms: a run that ended before it is left
+    /// out. A run still going is never left out by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+    /// The window's end, Unix ms, not included: a run started at or after
+    /// it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
 }
 
 /// Read why a run is waiting or stopped, the next command, its state and outputs.

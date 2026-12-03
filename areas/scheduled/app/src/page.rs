@@ -16,8 +16,8 @@ use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
 use ahjo_host_contract::HostTimer;
 use ahjo_host_contract::commands::TimerList;
-use ahjo_relays_contract::RunSummary;
 use ahjo_relays_contract::run_commands::RunList;
+use ahjo_relays_contract::{RUN_CHANGED, RunChange, RunSummary, WATCH_RUN_CHANGES};
 use ahjo_scheduled_contract::commands::{
     ListedPrompt, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult,
     ScheduledResume, ScheduledSend,
@@ -127,14 +127,59 @@ pub struct ScheduledPage {
     pub(crate) runs: BTreeMap<String, Reading<Vec<RunSummary>>>,
 }
 
+/// Whether the runs shown already show this change: the run is listed
+/// with its status and end as they now are. A change that names no run
+/// (some changed) is never shown.
+fn shows(runs: &[RunSummary], change: &RunChange) -> bool {
+    !change.run_id.is_empty()
+        && runs.iter().any(|r| {
+            r.run_id == change.run_id && r.status == change.status && r.r#final == change.r#final
+        })
+}
+
+#[cfg(test)]
+mod run_change_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_new_status_or_end_or_an_unknown_run_is_read_again() {
+        let run: RunSummary = serde_json::from_value(serde_json::json!({
+            "run_id": "run_a", "number": 1, "status": "running", "final": false,
+            "relay_slug": "r", "relay_id": "rel_r", "relay_rev": 1, "input_card_id": "i",
+            "issue": "", "event_count": 1, "resume_allowed": false, "started_by": "user",
+            "started_at": "2026-12-03T10:00:00Z", "updated_at": "2026-12-03T10:00:00Z",
+            "input_excerpt": "", "outputs": [], "sessions": []
+        }))
+        .unwrap();
+        let change = |id: &str, status: &str, r#final| RunChange {
+            run_id: id.into(),
+            status: status.into(),
+            r#final,
+        };
+        let runs = [run];
+        assert!(
+            shows(&runs, &change("run_a", "running", false)),
+            "one more event"
+        );
+        assert!(!shows(&runs, &change("run_a", "failed", true)), "it ended");
+        assert!(
+            !shows(&runs, &change("run_b", "running", false)),
+            "a new run"
+        );
+        assert!(!shows(&runs, &RunChange::default()), "some runs changed");
+    }
+}
+
 impl Page for ScheduledPage {
     const ID: &'static str = crate::NAME;
     const TITLE: &'static str = "Operations";
     /// The Scheduled page's key, kept: the hand already knows it.
     const KEY: Option<char> = Some('S');
     const AREA: Option<&'static str> = Some(crate::NAME);
-    const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED];
-    const CHANNELS: &'static [u8] = &[WATCH];
+    /// Its prompts changed, or a relay run did: the runs are read again
+    /// for the week shown, so a run that fails shows so without Refresh.
+    const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED, RUN_CHANGED..=RUN_CHANGED];
+    const CHANNELS: &'static [u8] = &[WATCH, WATCH_RUN_CHANGES];
 
     /// The form while a prompt is written, else the list.
     fn focus(&self, cx: &App) -> Option<FocusHandle> {
@@ -144,8 +189,32 @@ impl Page for ScheduledPage {
         })
     }
 
-    fn frame(&mut self, node: &NodeId, _: u8, _: &[u8], _: &mut Window, cx: &mut Context<Self>) {
-        if self.shown {
+    fn frame(
+        &mut self,
+        node: &NodeId,
+        kind: u8,
+        payload: &[u8],
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shown {
+            return;
+        }
+        if kind == RUN_CHANGED {
+            // A run's every event says it changed; only a new status or
+            // end changes what the page shows.
+            let shown = self
+                .runs
+                .get(node.as_str())
+                .and_then(|r| r.value.as_deref());
+            let change = serde_json::from_slice::<RunChange>(payload).ok();
+            if let (Some(shown), Some(change)) = (shown, change)
+                && shows(shown, &change)
+            {
+                return;
+            }
+            self.read_runs(node.as_str(), cx);
+        } else {
             self.read(node.as_str(), cx);
         }
     }
@@ -286,7 +355,6 @@ impl ScheduledPage {
     /// Every operation and its occurrences in the week shown, as last read.
     pub(crate) fn ops(&self) -> Ops {
         let days = self.days();
-        let (from, until) = days.span();
         let mut read = Read::default();
         for (node, n) in &self.state.nodes {
             for p in n.list.iter().flatten() {
@@ -303,14 +371,7 @@ impl ScheduledPage {
                 read.runs.push((node.as_str(), run));
             }
         }
-        Ops::gather(
-            &read,
-            crate::ops::Window {
-                from,
-                until,
-                now: Timestamp::now(),
-            },
-        )
+        Ops::gather(&read, crate::ops::Window::new(days, Timestamp::now()))
     }
 
     /// Back to this week, now in view.
@@ -431,9 +492,9 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Reads a node's timers in the week shown and its runs. Neither tells
-    /// the page when it changes: they are read as the page opens, as the
-    /// week moves and on Refresh.
+    /// Reads a node's timers and runs in the week shown. Timers do not
+    /// tell the page when they change: they are read as the page opens, as
+    /// the week moves and on Refresh.
     pub(crate) fn read_others(&mut self, node: &str, cx: &mut Context<Self>) {
         let (from, until) = self.days().span();
         let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
@@ -465,11 +526,24 @@ impl ScheduledPage {
             },
             cx,
         );
+        self.read_runs(node, cx);
+    }
+
+    /// Reads a node's runs that were going in the week shown: as the page
+    /// opens, as the week moves, on Refresh and when the node says a run
+    /// changed.
+    pub(crate) fn read_runs(&mut self, node: &str, cx: &mut Context<Self>) {
+        let (from, until) = self.days().span();
+        let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
         let stamp = self.runs.entry(node.to_string()).or_default().ask();
         let at = node.to_string();
         self.read_source(
             node,
-            RunList { relay: None },
+            RunList {
+                relay: None,
+                from: Some(ms(from)),
+                until: Some(ms(until)),
+            },
             move |page, answer, cx| {
                 let r = page.runs.entry(at).or_default();
                 if !r.latest(stamp) {

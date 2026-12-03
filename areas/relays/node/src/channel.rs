@@ -1,7 +1,9 @@
 //! Subscription to node-local relay changes; no timer is needed.
 use super::Relays;
 use ahjo_node_kit::{BoxFuture, Channel};
-use ahjo_relays_contract::{RUNS_SNAPSHOT, SNAPSHOT, WATCH, WATCH_RUNS};
+use ahjo_relays_contract::{
+    RUN_CHANGED, RUNS_SNAPSHOT, RunChange, SNAPSHOT, WATCH, WATCH_RUN_CHANGES, WATCH_RUNS,
+};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
 pub struct Connection {
@@ -11,6 +13,8 @@ pub struct Connection {
     runs: Option<broadcast::Receiver<ahjo_relays_contract::RunProjection>>,
     runs_initial: bool,
     run_versions: HashMap<String, usize>,
+    /// Watching for a word of each run's change, and nothing more.
+    run_changes: Option<broadcast::Receiver<ahjo_relays_contract::RunProjection>>,
 }
 
 impl Connection {
@@ -22,6 +26,7 @@ impl Connection {
             runs: None,
             runs_initial: false,
             run_versions: HashMap::new(),
+            run_changes: None,
         }
     }
     pub fn receive(&mut self, frame: &[u8]) -> anyhow::Result<()> {
@@ -35,6 +40,12 @@ impl Connection {
                 if self.runs.is_none() {
                     self.runs = Some(self.relays.coordinator.subscribe());
                     self.runs_initial = true;
+                }
+            }
+            [WATCH_RUN_CHANGES, 0] => self.run_changes = None,
+            [WATCH_RUN_CHANGES, _] => {
+                if self.run_changes.is_none() {
+                    self.run_changes = Some(self.relays.coordinator.subscribe());
                 }
             }
             [WATCH, 0] => {
@@ -71,8 +82,29 @@ impl Connection {
                     None => std::future::pending().await,
                 }
             };
+            let changed = async {
+                match &mut self.run_changes {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 _ = relays => break,
+                changed = changed => {
+                    let word = match changed {
+                        Ok(p) => RunChange { run_id: p.run_id, status: p.status, r#final: p.r#final },
+                        // Changes came faster than they were sent: say
+                        // that some did, not which.
+                        Err(broadcast::error::RecvError::Lagged(_)) => RunChange::default(),
+                        Err(broadcast::error::RecvError::Closed) => {
+                            self.run_changes = None;
+                            continue;
+                        }
+                    };
+                    let mut frame = vec![RUN_CHANGED];
+                    serde_json::to_writer(&mut frame, &word).expect("a run change serializes");
+                    return frame;
+                },
                 projection = runs => {
                     if let Some(projection) = projection {
                         let version = self.run_versions.entry(projection.run_id.clone()).or_default();
@@ -174,6 +206,64 @@ mod tests {
         assert!(socket.watching.is_none());
         drop(socket);
         drop(relays);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[tokio::test]
+    async fn run_changes_say_which_run_changed_and_nothing_first() {
+        use ahjo_relay_engine::{Ledger, RunEvent, project_run};
+        let root = ahjo_testkit::fresh_dir("relays-run-changes");
+        let coordinator =
+            Coordinator::open(&root, RunSettings::default(), Box::new(LabExecutor)).unwrap();
+        let relays = Relays {
+            store: Store::new(&root),
+            coordinator,
+            notify_task: None,
+            changes: broadcast::channel(32).0,
+            resolver: std::sync::Arc::new(NoResolver),
+            node: "test".into(),
+        };
+        let ledger = Ledger::new(root.join("runs/run_test.ndjson"), "run_test");
+        ledger
+            .create(RunEvent {
+                kind: "run_started".into(),
+                timestamp: "2026-01-01T00:00:00Z".into(),
+                actor: "test".into(),
+                relay_id: "relay".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let projection = project_run(&ledger.read().unwrap(), "run_test").unwrap();
+        let mut channel = Connection::new(relays);
+        channel.receive(&[WATCH_RUN_CHANGES, 1]).unwrap();
+        assert!(channel.run_changes.is_some());
+        let quiet = std::time::Duration::from_millis(100);
+        assert!(
+            tokio::time::timeout(quiet, channel.next()).await.is_err(),
+            "no first frame: the page reads its runs itself"
+        );
+        // A change the test sends in the coordinator's place.
+        let (tx, rx) = broadcast::channel(2);
+        channel.run_changes = Some(rx);
+        tx.send(projection.clone()).unwrap();
+        let frame = channel.next().await;
+        assert_eq!(frame[0], RUN_CHANGED);
+        let word: RunChange = serde_json::from_slice(&frame[1..]).unwrap();
+        assert_eq!(word.run_id, "run_test");
+        assert_eq!(word.status, projection.status);
+        // Faster than they were read: some run changed.
+        for _ in 0..3 {
+            tx.send(projection.clone()).unwrap();
+        }
+        let word: RunChange = serde_json::from_slice(&channel.next().await[1..]).unwrap();
+        assert_eq!(word, RunChange::default());
+        channel.receive(&[WATCH_RUN_CHANGES, 0]).unwrap();
+        assert!(channel.run_changes.is_none());
+        assert!(tx.send(projection).is_err(), "off leaves no one listening");
+        assert!(
+            tokio::time::timeout(quiet, channel.next()).await.is_err(),
+            "off"
+        );
+        drop(channel);
         std::fs::remove_dir_all(root).unwrap();
     }
     async fn snapshot_discards_older_updates(lagged: bool) {

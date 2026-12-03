@@ -75,7 +75,7 @@ async fn show(
         ask(&commands, ahjo_terminals_contract::commands::SessionList {}),
         ask(
             &commands,
-            ahjo_relays_contract::run_commands::RunList { relay: None }
+            ahjo_relays_contract::run_commands::RunList::default()
         ),
         ask(
             &commands,

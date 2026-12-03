@@ -7,9 +7,28 @@ pub use ahjo_relay_model::*;
 
 pub const WATCH: u8 = 0xa8;
 pub const WATCH_RUNS: u8 = 0xa9;
+/// Turns on (`[WATCH_RUN_CHANGES, 1]`) or off a [`RUN_CHANGED`] frame for
+/// each change to a run: no first frame, and nothing of the run but what
+/// says it changed, for a page that reads its runs itself.
+pub const WATCH_RUN_CHANGES: u8 = 0xaa;
 pub const SNAPSHOT: u8 = 0xa0;
 pub const RUNS_SNAPSHOT: u8 = 0xa1;
-pub const KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa1, 0xa8..=0xa9];
+/// A run changed: a [`RunChange`] as JSON.
+pub const RUN_CHANGED: u8 = 0xa2;
+/// Every frame kind of the relays area.
+pub const KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa2, 0xa8..=0xaa];
+/// The frames the Relays page takes: its relays and its runs.
+pub const PAGE_KINDS: ahjo_core::frame::Kinds = &[0xa0..=0xa1, 0xa8..=0xa9];
+
+/// Which run changed and where it now stands. After changes came faster
+/// than they were read, `run_id` is empty: some runs changed.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RunChange {
+    pub run_id: String,
+    pub status: String,
+    #[serde(rename = "final")]
+    pub r#final: bool,
+}
 
 pub mod error {
     pub const BAD_REQUEST: &str = "bad_request";

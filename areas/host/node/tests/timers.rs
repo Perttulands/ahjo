@@ -95,7 +95,8 @@ fn fakes(dir: &Path) -> std::path::PathBuf {
         format!(
             "Id=backup.timer\nDescription=Nightly backup\nFragmentPath={config}/systemd/user/backup.timer\n\
              TimersCalendar={{ OnCalendar=*-*-* 05:30:00 ; next_elapse=Sat 2026-12-05 07:30:00 EET }}\n\n\
-             Id=backup.service\nDescription=Back up\nType=oneshot\n\n\
+             Id=backup.service\nDescription=Back up\nType=oneshot\n\
+             ExecStart={{ path=/usr/local/bin/backup ; argv[]=/usr/local/bin/backup --nightly ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}\n\n\
              Id=squire.timer\nDescription=The squire every half hour\nFragmentPath={config}/systemd/user/squire.timer\n\
              TimersMonotonic={{ OnUnitActiveUSec=30min ; next_elapse=0 }}\n\n\
              Id=launchpadlib-cache-clean.timer\nDescription=Clean up old files in the Launchpadlib cache\n\
@@ -244,7 +245,8 @@ async fn timers_are_the_hosts_own_with_what_the_journal_and_calendar_say() {
         (Some(NEXT), Some(FROM + 25 * HOUR))
     );
     assert_eq!(backup.journal_error, None);
-    assert!(!backup.capped);
+    assert!(!backup.capped && !backup.capped_past && !backup.capped_coming);
+    assert_eq!(backup.commands, ["/usr/local/bin/backup --nightly"]);
     let seen: Vec<_> = backup
         .activations
         .iter()

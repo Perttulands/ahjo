@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use ahjo_app_kit::text::fuzzy;
+use ahjo_app_kit::widgets::calendar::Days;
 use ahjo_host_contract::{HostTimer, HostTimerResult, HostTimerScope};
 use ahjo_relays_contract::RunSummary;
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt, Target, schedule};
@@ -114,12 +115,25 @@ pub struct Band {
     pub failed: usize,
 }
 
-/// The window the page shows.
-#[derive(Clone, Copy, Debug)]
+/// The window the page shows: its days, in the calendar's zone, and now.
+#[derive(Clone, Debug)]
 pub struct Window {
+    pub days: Days,
     pub from: Timestamp,
     pub until: Timestamp,
     pub now: Timestamp,
+}
+
+impl Window {
+    pub fn new(days: Days, now: Timestamp) -> Window {
+        let (from, until) = days.span();
+        Window {
+            days,
+            from,
+            until,
+            now,
+        }
+    }
 }
 
 /// What each node gave the page, as last read.
@@ -139,25 +153,30 @@ pub struct Ops {
     /// The operations shown as bands, not marks: more than [`BUSY_DAY`]
     /// times in a day.
     pub frequent: Vec<OperationKey>,
+    /// Spans in which an operation happens more often than its times were
+    /// listed (a timer the node capped): its band covers them, saying so.
+    pub unlisted: Vec<(OperationKey, Timestamp, Timestamp)>,
 }
 
 /// More times than this in one day (more often than every two hours)
 /// makes an operation a band: its marks would fill the day.
 pub const BUSY_DAY: usize = 12;
-/// At most this many of one prompt's coming sends are worked out.
-const MOST_SENDS: usize = 2_000;
+/// A day's coming sends are worked out only to here: one more than
+/// [`BUSY_DAY`] already makes the operation a band, and a band needs no
+/// more of them.
+const MOST_A_DAY: usize = BUSY_DAY + 1;
 
 impl Ops {
     pub fn gather(read: &Read, window: Window) -> Ops {
         let mut ops = Ops::default();
         for (node, prompt) in &read.prompts {
-            ops.prompt(node, prompt, window);
+            ops.prompt(node, prompt, &window);
         }
         for (node, timer) in &read.timers {
-            ops.timer(node, timer, window);
+            ops.timer(node, timer, &window);
         }
         for (node, run) in &read.runs {
-            ops.run(node, run, window);
+            ops.run(node, run, &window);
         }
         ops.occurrences.sort_by_key(|o| (o.start, o.key.clone()));
         ops.operations.sort_by(|a, b| {
@@ -167,7 +186,7 @@ impl Ops {
                 .then(a.next.cmp(&b.next))
                 .then(a.name.cmp(&b.name))
         });
-        ops.frequent = ops.find_frequent();
+        ops.frequent = ops.find_frequent(&window.days);
         ops
     }
 
@@ -193,7 +212,7 @@ impl Ops {
         found.into_iter().map(|f| kept[f.index]).collect()
     }
 
-    fn prompt(&mut self, node: &str, p: &ScheduledPrompt, w: Window) {
+    fn prompt(&mut self, node: &str, p: &ScheduledPrompt, w: &Window) {
         let key = OperationKey {
             node: node.into(),
             kind: Kind::Prompt,
@@ -255,9 +274,28 @@ impl Ops {
             return;
         }
         let live = p.live() && p.held.is_empty();
-        let first = if live { p.next_send } else { None };
-        let from = w.now.max(w.from);
-        let (sends, _) = schedule::sends_between(&p.schedule, first, from, w.until, MOST_SENDS);
+        // One first send for every day, so an interval keeps its phase
+        // from day to day: the node's next send, else the schedule's own
+        // first in what is left of the window.
+        let start = w.now.max(w.from);
+        let first = if live { p.next_send } else { None }.or_else(|| {
+            schedule::sends_between(&p.schedule, None, start, w.until, 1)
+                .0
+                .first()
+                .copied()
+        });
+        // Day by day in the calendar's days, each worked out only as far
+        // as a band needs: an every-minute prompt costs a few marks a day,
+        // and no day is left without its band.
+        let mut sends = vec![];
+        for day in 0..w.days.count {
+            let open = w.days.start_of(day).max(w.now).max(w.from);
+            let close = w.days.start_of(day + 1).min(w.until);
+            if open < close {
+                sends
+                    .extend(schedule::sends_between(&p.schedule, first, open, close, MOST_A_DAY).0);
+            }
+        }
         let (state, words) = if !p.held.is_empty() {
             (State::NeedsUser, format!("Held: {}", p.held))
         } else if !p.enabled {
@@ -278,7 +316,7 @@ impl Ops {
         }
     }
 
-    fn timer(&mut self, node: &str, t: &HostTimer, w: Window) {
+    fn timer(&mut self, node: &str, t: &HostTimer, w: &Window) {
         let key = OperationKey {
             node: node.into(),
             kind: Kind::Timer,
@@ -352,9 +390,31 @@ impl Ops {
                 words,
             });
         }
+        // Where the node listed only some of its times, the rest of that
+        // side of the window holds more of them: never drawn as times, but
+        // its band says so there.
+        let listed = |coming: bool| {
+            t.activations
+                .iter()
+                .filter(move |a| (a.result == HostTimerResult::Coming) == coming)
+                .filter_map(|a| ms(a.start))
+        };
+        if t.capped_past
+            && let Some(earliest) = listed(false).min()
+            && earliest > w.from
+        {
+            self.unlisted.push((key.clone(), w.from, earliest));
+        }
+        if t.capped_coming
+            && t.next.is_some()
+            && let Some(latest) = listed(true).max()
+            && latest < w.until
+        {
+            self.unlisted.push((key.clone(), latest, w.until));
+        }
     }
 
-    fn run(&mut self, node: &str, r: &RunSummary, w: Window) {
+    fn run(&mut self, node: &str, r: &RunSummary, w: &Window) {
         let (Ok(start), Ok(updated)) = (
             r.started_at.parse::<Timestamp>(),
             r.updated_at.parse::<Timestamp>(),
@@ -400,19 +460,22 @@ impl Ops {
         }
     }
 
-    /// The operations with more than [`BUSY_DAY`] occurrences in a day.
-    fn find_frequent(&self) -> Vec<OperationKey> {
-        let mut per_day: BTreeMap<(&OperationKey, i64), usize> = BTreeMap::new();
+    /// The operations with more than [`BUSY_DAY`] occurrences in one of
+    /// the calendar's days, and those whose times were not all listed.
+    fn find_frequent(&self, days: &Days) -> Vec<OperationKey> {
+        let mut per_day: BTreeMap<(&OperationKey, usize), usize> = BTreeMap::new();
         for o in &self.occurrences {
-            *per_day
-                .entry((&o.key, o.start.as_second().div_euclid(86_400)))
-                .or_default() += 1;
+            if let Some(day) = days.day_of(o.start) {
+                *per_day.entry((&o.key, day)).or_default() += 1;
+            }
         }
         let mut out: Vec<OperationKey> = per_day
             .into_iter()
             .filter(|(_, n)| *n > BUSY_DAY)
             .map(|((key, _), _)| key.clone())
+            .chain(self.unlisted.iter().map(|(key, _, _)| key.clone()))
             .collect();
+        out.sort();
         out.dedup();
         out
     }
@@ -431,7 +494,11 @@ impl Ops {
             .iter()
             .filter(|o| &o.key == key && o.start >= from && o.start < until)
             .collect();
-        if times.is_empty() {
+        let unlisted = self
+            .unlisted
+            .iter()
+            .any(|(k, a, b)| k == key && *a < until && *b > from);
+        if times.is_empty() && !unlisted {
             return None;
         }
         let failed = times.iter().filter(|o| o.state == State::Failed).count();
@@ -442,6 +509,9 @@ impl Ops {
         }
         if failed > 0 {
             words.push_str(&format!(" · {failed} failed"));
+        }
+        if unlisted {
+            words.push_str(" · not every time listed");
         }
         Some(Band {
             key: key.clone(),
@@ -518,12 +588,16 @@ mod tests {
         text.parse().unwrap()
     }
 
+    /// The week of 2026-11-30 in UTC, at noon on its Thursday.
     fn window() -> Window {
-        Window {
-            from: at("2026-11-30T00:00:00Z"),
-            until: at("2026-12-07T00:00:00Z"),
-            now: at("2026-12-03T12:00:00Z"),
-        }
+        week_in(jiff::tz::TimeZone::UTC)
+    }
+
+    fn week_in(zone: jiff::tz::TimeZone) -> Window {
+        Window::new(
+            Days::new(jiff::civil::date(2026, 11, 30), 7, zone),
+            at("2026-12-03T12:00:00Z"),
+        )
     }
 
     fn prompt(json: &str) -> ScheduledPrompt {
@@ -553,6 +627,9 @@ mod tests {
             last: None,
             activations,
             capped: false,
+            capped_past: false,
+            capped_coming: false,
+            commands: vec![],
             journal_error: None,
         }
     }
@@ -815,5 +892,178 @@ mod tests {
             )
             .unwrap();
         assert_eq!(band.words, "Every 30 minutes");
+    }
+
+    /// The days of the week shown, as `(from, until)`.
+    fn each_day(w: &Window) -> Vec<(Timestamp, Timestamp)> {
+        (0..w.days.count)
+            .map(|d| (w.days.start_of(d), w.days.start_of(d + 1)))
+            .collect()
+    }
+
+    #[test]
+    fn an_every_minute_prompt_is_a_band_on_every_coming_day_at_a_bounded_cost() {
+        // 10,080 sends a week; the cap that used to cut them at 2,000 left
+        // the week's last days without a band.
+        let p = prompt(
+            r#"{"id":"tsk_m","name":"pulse","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"cron","expression":"* * * * *","timezone":"UTC"},
+            "enabled":true,"paused":false,"next_send":"2026-12-03T12:01:00Z",
+            "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z","recent_sends":[]}"#,
+        );
+        let w = window();
+        let ops = Ops::gather(
+            &Read {
+                prompts: vec![("n", &p)],
+                ..Read::default()
+            },
+            w.clone(),
+        );
+        assert_eq!(ops.frequent.len(), 1);
+        let bands: Vec<bool> = each_day(&w)
+            .into_iter()
+            .map(|(from, until)| ops.band(&ops.frequent[0], from, until).is_some())
+            .collect();
+        // Thursday (now) to Sunday, each with its band; nothing before now.
+        assert_eq!(bands, [false, false, false, true, true, true, true]);
+        assert!(
+            ops.occurrences.len() <= 4 * MOST_A_DAY,
+            "a few a day, not every send: {}",
+            ops.occurrences.len()
+        );
+    }
+
+    #[test]
+    fn a_prompt_is_counted_in_the_calendars_days_not_utcs() {
+        // Every quarter hour from 00:00 to 03:45 on Fridays in Helsinki:
+        // sixteen in Friday's column, but split eight and eight across
+        // two UTC days (Thursday 22:00 UTC onwards), which kept it marks
+        // crowding one column.
+        let p = prompt(
+            r#"{"id":"tsk_h","name":"night","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"cron","expression":"*/15 0-3 * * 5","timezone":"Europe/Helsinki"},
+            "enabled":true,"paused":false,"next_send":"2026-12-03T22:00:00Z",
+            "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z","recent_sends":[]}"#,
+        );
+        let w = week_in(jiff::tz::TimeZone::get("Europe/Helsinki").unwrap());
+        let ops = Ops::gather(
+            &Read {
+                prompts: vec![("n", &p)],
+                ..Read::default()
+            },
+            w.clone(),
+        );
+        assert_eq!(ops.occurrences.len(), MOST_A_DAY, "a band's worth, no more");
+        assert_eq!(ops.frequent.len(), 1, "sixteen in one Helsinki day");
+        let friday = each_day(&w)[4];
+        assert!(ops.band(&ops.frequent[0], friday.0, friday.1).is_some());
+        let thursday = each_day(&w)[3];
+        assert!(ops.band(&ops.frequent[0], thursday.0, thursday.1).is_none());
+    }
+
+    #[test]
+    fn an_interval_keeps_its_time_of_day_from_day_to_day() {
+        // Daily from Thursday 15:00, the node says; and every two hours
+        // from 13:07, which is marks, not a band.
+        let p = |id: &str, every: u32, next: &str| {
+            prompt(&format!(
+                r#"{{"id":"{id}","name":"{id}","prompt":"p","targets":[{{"session_name":"ops"}}],
+                "schedule":{{"type":"interval","every_minutes":{every},"timezone":"UTC"}},
+                "enabled":true,"paused":false,"next_send":"{next}",
+                "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z","recent_sends":[]}}"#
+            ))
+        };
+        let (daily, two) = (
+            p("tsk_d", 1440, "2026-12-03T15:00:00Z"),
+            p("tsk_t", 120, "2026-12-03T13:07:00Z"),
+        );
+        let ops = Ops::gather(
+            &Read {
+                prompts: vec![("n", &daily), ("n", &two)],
+                ..Read::default()
+            },
+            window(),
+        );
+        let times = |id: &str| -> Vec<String> {
+            ops.occurrences
+                .iter()
+                .filter(|o| o.key.id == id)
+                .map(|o| o.start.strftime("%a %H:%M").to_string())
+                .collect()
+        };
+        assert_eq!(
+            times("tsk_d"),
+            ["Thu 15:00", "Fri 15:00", "Sat 15:00", "Sun 15:00"]
+        );
+        let two = times("tsk_t");
+        assert_eq!(two.len(), 6 + 12 * 3, "Thursday from 13:07, then every day");
+        assert!(two.iter().all(|t| t.ends_with(":07")), "{two:?}");
+        assert!(ops.frequent.is_empty());
+    }
+
+    #[test]
+    fn a_capped_timers_unlisted_days_keep_its_band_and_say_so() {
+        // The node listed the coming activations up to Friday noon only.
+        let coming = |text: &str| HostTimerActivation {
+            start: at(text).as_millisecond() as u64,
+            end: None,
+            result: HostTimerResult::Coming,
+            exit_status: None,
+            failure: None,
+        };
+        let mut t = timer(
+            (0..20)
+                .map(|i| {
+                    let start = at("2026-12-04T09:00:00Z")
+                        .checked_add(SignedDuration::from_mins(9 * i))
+                        .unwrap();
+                    coming(&start.to_string())
+                })
+                .collect(),
+        );
+        t.capped = true;
+        t.capped_coming = true;
+        let w = window();
+        let ops = Ops::gather(
+            &Read {
+                timers: vec![("n", &t)],
+                ..Read::default()
+            },
+            w.clone(),
+        );
+        assert_eq!(ops.frequent.len(), 1, "capped is frequent");
+        let days: Vec<Option<String>> = each_day(&w)
+            .into_iter()
+            .map(|(from, until)| ops.band(&ops.frequent[0], from, until).map(|b| b.words))
+            .collect();
+        assert_eq!(days[..4], [None, None, None, None]);
+        assert!(
+            days[4]
+                .as_deref()
+                .unwrap()
+                .ends_with("not every time listed")
+        );
+        assert!(
+            days[5]
+                .as_deref()
+                .unwrap()
+                .ends_with("not every time listed")
+        );
+        assert!(days[6].is_some());
+        // No time is made up for the days it did not list.
+        let after = at("2026-12-04T12:00:00Z");
+        assert!(!ops.occurrences.iter().any(|o| o.start > after));
+        // Not capped, the same list is a band on Friday alone.
+        t.capped = false;
+        t.capped_coming = false;
+        let ops = Ops::gather(
+            &Read {
+                timers: vec![("n", &t)],
+                ..Read::default()
+            },
+            w.clone(),
+        );
+        let (from, until) = each_day(&w)[5];
+        assert!(ops.band(&ops.frequent[0], from, until).is_none());
     }
 }

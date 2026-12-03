@@ -2145,7 +2145,7 @@ impl Page for RelaysPage {
     const TITLE: &'static str = "Relays";
     const KEY: Option<char> = Some('M');
     const AREA: Option<&'static str> = Some("relays");
-    const KINDS: ahjo_core::frame::Kinds = ahjo_relays_contract::KINDS;
+    const KINDS: ahjo_core::frame::Kinds = ahjo_relays_contract::PAGE_KINDS;
     const CHANNELS: &'static [u8] = &[WATCH];
     const ANSWERS: &'static [ahjo_app_kit::ask::Answers] = &[
         ahjo_app_kit::ask::Answers::Reveal("relay"),

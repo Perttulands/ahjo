@@ -17,6 +17,7 @@ ahjo-term = { path = "../../../engine/term" }
 ahjo-relay-engine = { path = "../../../engine/relays" }
 ahjo-issue-contract = { path = "../../issue/contract" }
 ahjo-relays-contract = { path = "../contract" }
+jiff = "0.2"
 schemars.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

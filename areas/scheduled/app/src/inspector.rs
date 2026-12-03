@@ -453,12 +453,27 @@ impl ScheduledPage {
                         .child(format!("Its past could not be read from the journal: {e}")),
                 )
             })
-            .when(!timer.description.is_empty(), |d| {
-                d.child(
-                    pane::section(t, "What it does")
-                        .child(div().whitespace_normal().child(timer.description.clone())),
-                )
-            })
+            .when(
+                !timer.description.is_empty() || !timer.commands.is_empty(),
+                |d| {
+                    // Its description, and the command lines its service
+                    // runs, as systemd gives them.
+                    let commands = timer.commands.iter().enumerate().map(|(i, c)| {
+                        div()
+                            .debug_selector(move || format!("timer-command-{i}"))
+                            .whitespace_normal()
+                            .text_color(t.text2)
+                            .child(c.clone())
+                    });
+                    d.child(
+                        pane::section(t, "What it does")
+                            .when(!timer.description.is_empty(), |s| {
+                                s.child(div().whitespace_normal().child(timer.description.clone()))
+                            })
+                            .children(commands),
+                    )
+                },
+            )
             .child(history(t, "This week, newest first", empty, times))
     }
 

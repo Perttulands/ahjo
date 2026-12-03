@@ -21,9 +21,11 @@ pub fn commands(m: &Relays) -> Vec<Command> {
     let wait_on = m.clone();
     vec![
         command(m, Reads, |m, args: RunList| {
+            let mut runs = m.coordinator.list(args.relay.as_deref(), false)?;
+            runs.retain(|run| in_window(run, args.from, args.until));
             Ok(RunsListed {
                 node: m.node.clone(),
-                runs: m.coordinator.list(args.relay.as_deref(), false)?,
+                runs,
             })
         }),
         command(m, Reads, show),
@@ -435,5 +437,67 @@ pub(super) fn seat_wire(seat: ahjo_relay_engine::AgentSeat) -> ahjo_relays_contr
             since: wait.since,
             seq: wait.seq,
         }),
+    }
+}
+
+/// Whether a run was going at some time in `[from, until)`: started before
+/// `until`, and still going or last changed at or after `from`. A time the
+/// run does not say is no reason to leave it out.
+fn in_window(
+    run: &ahjo_relays_contract::RunSummary,
+    from: Option<u64>,
+    until: Option<u64>,
+) -> bool {
+    let ms = |at: &str| {
+        at.parse::<jiff::Timestamp>()
+            .ok()
+            .map(|t| t.as_millisecond())
+    };
+    let started_before = match (until, ms(&run.started_at)) {
+        (Some(until), Some(started)) => started < until as i64,
+        _ => true,
+    };
+    let going_after = match (from, ms(&run.updated_at)) {
+        (Some(from), Some(updated)) => !run.r#final || updated >= from as i64,
+        _ => true,
+    };
+    started_before && going_after
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::in_window;
+
+    fn run(started: &str, updated: &str, done: bool) -> ahjo_relays_contract::RunSummary {
+        serde_json::from_value(serde_json::json!({
+            "run_id": "r", "number": 1, "status": if done { "done" } else { "running" },
+            "final": done, "relay_slug": "s", "relay_id": "rel", "relay_rev": 1,
+            "input_card_id": "i", "issue": "", "event_count": 1, "resume_allowed": false,
+            "started_by": "user", "started_at": started, "updated_at": updated,
+            "input_excerpt": "", "outputs": [], "sessions": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_run_is_in_a_window_when_it_was_going_at_some_time_in_it() {
+        let ms = |at: &str| Some(at.parse::<jiff::Timestamp>().unwrap().as_millisecond() as u64);
+        let (from, until) = (ms("2026-11-30T00:00:00Z"), ms("2026-12-07T00:00:00Z"));
+        let inside = run("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z", true);
+        let ended_before = run("2026-11-20T10:00:00Z", "2026-11-20T11:00:00Z", true);
+        let across_the_start = run("2026-11-29T23:00:00Z", "2026-11-30T01:00:00Z", true);
+        let still_going = run("2026-11-01T10:00:00Z", "2026-11-01T10:05:00Z", false);
+        let started_after = run("2026-12-07T00:00:00Z", "2026-12-07T01:00:00Z", false);
+        assert!(in_window(&inside, from, until));
+        assert!(!in_window(&ended_before, from, until));
+        assert!(in_window(&across_the_start, from, until));
+        assert!(
+            in_window(&still_going, from, until),
+            "waiting since November"
+        );
+        assert!(!in_window(&started_after, from, until));
+        // No window, or a time a run does not say, leaves nothing out.
+        assert!(in_window(&ended_before, None, None));
+        assert!(in_window(&run("", "", true), from, until));
     }
 }

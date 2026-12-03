@@ -128,7 +128,7 @@ async fn scope(
     let mut args = vec![
         "show",
         "--no-pager",
-        "--property=Id,Description,FragmentPath,TimersCalendar,TimersMonotonic,Type",
+        "--property=Id,Description,FragmentPath,TimersCalendar,TimersMonotonic,Type,ExecStart",
     ];
     args.extend(
         listed
@@ -197,17 +197,25 @@ async fn scope(
                     (past, error)
                 }
             };
-            let (activations, capped) = capped(past, coming.activations);
+            let (activations, capped_past) = capped(past, coming.activations);
+            let commands = shown
+                .iter()
+                .find(|u| u.id == t.service)
+                .map(|u| u.commands.clone())
+                .unwrap_or_default();
             HostTimer {
                 unit: t.unit,
                 scope,
                 service: t.service,
                 description: s.description,
+                commands,
                 triggers: s.triggers,
                 next: t.next,
                 last: t.last,
                 activations,
-                capped: capped || coming.capped,
+                capped: capped_past || coming.capped,
+                capped_past,
+                capped_coming: coming.capped,
                 journal_error,
             }
         })
@@ -253,6 +261,8 @@ struct Shown {
     calendars: Vec<String>,
     /// A service's type: `oneshot`, `simple`, `notify`.
     kind: String,
+    /// A service's `ExecStart` command lines.
+    commands: Vec<String>,
 }
 
 /// `systemctl show`'s answer for several units: a block of `Name=value`
@@ -275,6 +285,15 @@ fn shown_units(show: &str) -> Vec<Shown> {
             "Description" => unit.description = value.to_owned(),
             "FragmentPath" => unit.fragment = value.to_owned(),
             "Type" => unit.kind = value.to_owned(),
+            // `{ path=/bin/x ; argv[]=/bin/x --y ; ignore_errors=no ; … }`
+            "ExecStart" => {
+                if let Some(argv) = value
+                    .split(" ; ")
+                    .find_map(|part| part.trim_start_matches('{').trim().strip_prefix("argv[]="))
+                {
+                    unit.commands.push(argv.trim().to_owned());
+                }
+            }
             "TimersCalendar" | "TimersMonotonic" => {
                 let inner = value.trim_start_matches('{').trim_end_matches('}').trim();
                 let trigger = inner.split(" ; ").next().unwrap_or_default().trim();
@@ -569,6 +588,27 @@ Normalized form: *-*-* 03:30:00
         assert_eq!(calendar_times(utc), [first, first + day]);
         assert_eq!(utc_ms("1970-01-01", "00:00:01"), Some(1000));
         assert_eq!(utc_ms("2000-03-01", "00:00:00"), Some(951_868_800_000));
+    }
+
+    #[test]
+    fn a_services_command_is_each_exec_start_as_systemd_gives_its_arguments() {
+        let show = "Id=backup.service
+Type=oneshot
+ExecStart={ path=/usr/local/sbin/backup ; argv[]=/usr/local/sbin/backup --all ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+ExecStart={ path=/bin/sync ; argv[]=/bin/sync ; ignore_errors=yes ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+
+Id=quiet.service
+ExecStart=
+";
+        let units = shown_units(show);
+        assert_eq!(
+            units[0].commands,
+            ["/usr/local/sbin/backup --all", "/bin/sync"]
+        );
+        assert!(
+            units[1].commands.is_empty(),
+            "no command said, none made up"
+        );
     }
 
     #[test]

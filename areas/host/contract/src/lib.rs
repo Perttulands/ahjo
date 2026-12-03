@@ -357,6 +357,10 @@ pub struct HostTimer {
     pub service: String,
     /// The timer's description.
     pub description: String,
+    /// What its service runs: each `ExecStart` command line, as systemd
+    /// gives its arguments; none when systemd did not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
     /// When it starts its service, in its unit file's words:
     /// `OnCalendar=*-*-* 05:30:00`, `OnBootSec=5min`.
     pub triggers: Vec<String>,
@@ -369,6 +373,12 @@ pub struct HostTimer {
     /// More activations fell in the window than are listed: the newest
     /// past ones and the earliest coming ones are kept.
     pub capped: bool,
+    /// The past ones were cut: earlier ones in the window are not listed.
+    #[serde(default)]
+    pub capped_past: bool,
+    /// The coming ones were cut: later ones in the window are not listed.
+    #[serde(default)]
+    pub capped_coming: bool,
     /// Why its past activations could not be read from the journal; the
     /// list then holds only coming ones, whatever happened.
     #[serde(default, skip_serializing_if = "Option::is_none")]

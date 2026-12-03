@@ -84,7 +84,8 @@ pub fn next_send(s: &Schedule, after: Timestamp) -> Result<Timestamp, Invalid> {
 /// Every firing in `[from, until)`, the first at `first` where it is known
 /// (a prompt's `next_send`, which may differ from the schedule's own reading
 /// after a missed send); at most `most`, which also says when it stopped
-/// short. A schedule that does not read fires never.
+/// short. An interval keeps the phase of a `first` before `from`: its sends
+/// fall whole steps after it. A schedule that does not read fires never.
 pub fn sends_between(
     s: &Schedule,
     first: Option<Timestamp>,
@@ -113,6 +114,9 @@ pub fn sends_between(
         let Ok(step) = interval(&s) else {
             return (out, false);
         };
+        if let Some(first) = first.filter(|f| *f < from) {
+            at = in_phase(first, step, from);
+        }
         while let Some(t) = at.filter(|t| *t < until) {
             if out.len() == most {
                 return (out, true);
@@ -133,6 +137,18 @@ pub fn sends_between(
         at = cron.next(&tz, t, until);
     }
     (out, false)
+}
+
+/// The first time at or after `from` a whole number of `step`s after
+/// `first`.
+fn in_phase(first: Timestamp, step: SignedDuration, from: Timestamp) -> Option<Timestamp> {
+    let (gap, step) = (from.duration_since(first).as_nanos(), step.as_nanos());
+    if step <= 0 {
+        return None;
+    }
+    let steps = (gap + step - 1) / step;
+    let nanos = i64::try_from(steps.checked_mul(step)?).ok()?;
+    first.checked_add(SignedDuration::from_nanos(nanos)).ok()
 }
 
 /// Why a once whose time has come has no next send.
@@ -399,6 +415,24 @@ mod tests {
             vec![at("2026-12-04T07:00:00Z")]
         );
         assert!(week("2026-12-05T00:00:00Z", "2026-12-12T00:00:00Z").is_empty());
+    }
+
+    /// An interval's first send before the window keeps its phase: the
+    /// window's sends fall whole steps after it.
+    #[test]
+    fn an_interval_keeps_the_phase_of_a_first_before_the_window() {
+        let s = sched("interval", "", 1440);
+        let first = Some(at("2026-12-03T15:00:00Z"));
+        let sends = |from, until| sends_between(&s, first, at(from), at(until), 10).0;
+        assert_eq!(
+            sends("2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z"),
+            vec![at("2026-12-05T15:00:00Z")]
+        );
+        assert_eq!(
+            sends("2026-12-05T15:00:00Z", "2026-12-05T15:00:01Z"),
+            vec![at("2026-12-05T15:00:00Z")],
+            "a send at the window's start is in it"
+        );
     }
 
     #[test]
