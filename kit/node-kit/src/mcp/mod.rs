@@ -8,6 +8,7 @@
 mod call_log;
 mod calls;
 mod http;
+mod once;
 mod rpc;
 mod sets;
 mod stdio;
@@ -20,7 +21,7 @@ use crate::{Command, Effect};
 
 pub use calls::Commands;
 pub use http::PATH;
-pub use sets::{SET_TOOLS, ToolSet, check};
+pub use sets::{SET_TOOLS, ToolSet, Vocabulary, check};
 pub use stdio::stdio;
 
 /// Which door a command call came in by: MCP, which agents and the `ahjo`
@@ -41,6 +42,20 @@ tokio::task_local! {
 /// a command moves to a blocking thread goes through [`blocking`].
 pub fn transport() -> Option<Transport> {
     TRANSPORT.try_with(|transport| *transport).ok()
+}
+
+/// `work` under the current call's transport, for work moved to a task of
+/// its own (a keyed call in [`once`]), where task-locals do not follow.
+pub(crate) fn carry<F: std::future::Future>(
+    work: F,
+) -> impl std::future::Future<Output = F::Output> {
+    let transport = transport();
+    async move {
+        match transport {
+            Some(transport) => TRANSPORT.scope(transport, work).await,
+            None => work.await,
+        }
+    }
 }
 
 /// Runs `work` on a blocking thread as part of the current call, so
@@ -77,6 +92,8 @@ struct Set {
 /// The tools: every built area's commands, by area, and the tool sets.
 pub(crate) struct Mcp {
     node: NodeId,
+    /// The idempotency keys calls named ([`once`]).
+    once: std::sync::Arc<once::Once>,
     groups: Vec<Group>,
     sets: Vec<Set>,
     /// Areas the config turned off, named when a client asks for one.
@@ -101,6 +118,7 @@ impl Mcp {
             .iter()
             .flat_map(|g| g.commands.iter().cloned())
             .collect();
+        let once = std::sync::Arc::new(once::Once::default());
         let sets = sets
             .iter()
             .map(|set| Set {
@@ -112,7 +130,7 @@ impl Mcp {
                     .tools
                     .iter()
                     .filter_map(|&tool| {
-                        sets::own(tool, &every, &node)
+                        sets::own(tool, &every, &node, set.vocabulary, &once)
                             .or_else(|| every.iter().find(|c| c.name == tool).cloned())
                     })
                     .collect(),
@@ -120,6 +138,7 @@ impl Mcp {
             .collect();
         Mcp {
             node,
+            once,
             groups,
             sets,
             off,
@@ -227,7 +246,12 @@ impl Mcp {
                     "api" => Transport::App,
                     _ => Transport::Mcp,
                 };
-                TRANSPORT.scope(transport, (command.call)(args)).await
+                TRANSPORT
+                    .scope(
+                        transport,
+                        self.once.run(command, args, |args| (command.call)(args)),
+                    )
+                    .await
             }
             Err(error) => Err(error),
         };
@@ -319,6 +343,11 @@ fn tool(command: &Command, outputs: bool) -> Value {
     };
     if command.effect == Effect::Sets {
         annotations["idempotentHint"] = json!(true);
+    }
+    if once::takes_key(command)
+        && let Some(properties) = schema["properties"].as_object_mut()
+    {
+        properties.insert(once::KEY.into(), once::property());
     }
     annotations["openWorldHint"] = json!(command.open_world);
     let mut tool = json!({

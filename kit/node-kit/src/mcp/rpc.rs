@@ -1,19 +1,37 @@
-//! JSON-RPC as MCP uses it: the lifecycle, `ping`, and the tools. One
-//! message in, at most one answer out; notifications and the caller's own
-//! answers get none.
+//! JSON-RPC as MCP uses it, in both its eras. A request whose `_meta`
+//! names its protocol revision (2026-07-28 on) stands alone: it needs no
+//! `initialize`, its answer says `resultType` and the server, and a client
+//! learns the server with `server/discover`. An older client's
+//! `initialize`, `ping` and the tools are answered as they always were, on
+//! the same endpoint. One message in, at most one answer out;
+//! notifications and the caller's own answers get none.
 
 use serde_json::{Value, json};
 
 use super::{Mcp, Reach, call_log};
 use ahjo_core::Error;
 
-/// The protocol versions this server speaks, newest first. Typed tools include
-/// their structured results alongside text for older clients.
+/// The revisions an older client negotiates with `initialize`, newest
+/// first. Typed tools include their structured results alongside text.
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// The revisions whose every request names itself in `_meta`.
+pub(super) const MODERN: &[&str] = &["2026-07-28"];
+
+const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// How long a client may keep a tool list or what `server/discover` said:
+/// the tools change when the node restarts, and a schema's choices (a
+/// harness, a project) when its config does.
+const LIST_TTL_MS: u64 = 60_000;
 
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+const HEADER_MISMATCH: i64 = -32020;
+const UNSUPPORTED_VERSION: i64 = -32022;
 
 /// Who is calling: their address and client, for the call log.
 pub(super) struct Caller {
@@ -21,7 +39,48 @@ pub(super) struct Caller {
     pub transport: &'static str,
 }
 
-type Answer = Result<Value, (i64, String)>;
+/// What the HTTP request's headers said of the message, for a modern
+/// request to agree with: `MCP-Protocol-Version`, `Mcp-Method` and
+/// `Mcp-Name`. Each is checked only when it is there.
+#[derive(Default)]
+pub(super) struct Said {
+    pub protocol: Option<String>,
+    pub method: Option<String>,
+    pub name: Option<String>,
+}
+
+/// A JSON-RPC error: its code, message and any data.
+struct Failed {
+    code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+impl Failed {
+    fn new(code: i64, message: impl Into<String>) -> Failed {
+        Failed {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+}
+
+impl From<(i64, String)> for Failed {
+    fn from((code, message): (i64, String)) -> Failed {
+        Failed::new(code, message)
+    }
+}
+
+type Answer = Result<Value, Failed>;
+
+/// An answer and the HTTP status it goes with: 200, or for a modern
+/// request's error the status its revision names (400 for a bad request or
+/// version, 404 for an unknown method).
+pub(super) struct Answered {
+    pub body: Value,
+    pub status: u16,
+}
 
 /// The answer to one message to the servers `reach` names, if it wants one.
 pub(super) async fn answer(
@@ -29,29 +88,139 @@ pub(super) async fn answer(
     reach: &Reach,
     caller: &Caller,
     message: &Value,
-) -> Option<Value> {
+    said: &Said,
+) -> Option<Answered> {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // An answer from the caller needs none; anything else is malformed.
-        return (message.get("result").is_none() && message.get("error").is_none())
-            .then(|| reply(&Value::Null, Err((INVALID_REQUEST, "not a request".into()))));
+        return (message.get("result").is_none() && message.get("error").is_none()).then(|| {
+            Answered {
+                body: reply(
+                    &Value::Null,
+                    Err(Failed::new(INVALID_REQUEST, "not a request")),
+                ),
+                status: 200,
+            }
+        });
     };
     let id = message.get("id")?;
     let params = message.get("params").unwrap_or(&Value::Null);
-    let answer = match method {
-        "initialize" => Ok(initialize(params, &mcp.instructions(reach))),
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(mcp.list(reach, params["_meta"][super::OUTPUTS] == true)),
-        "tools/call" => call(mcp, reach, caller, params).await,
-        _ => Err((METHOD_NOT_FOUND, format!("no method {method}"))),
+    let modern = params["_meta"].get(PROTOCOL).is_some() || method == "server/discover";
+    if !modern {
+        let answer = match method {
+            "initialize" => Ok(initialize(params, &mcp.instructions(reach))),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(mcp.list(reach, params["_meta"][super::OUTPUTS] == true)),
+            "tools/call" => call(mcp, reach, caller, params).await,
+            _ => Err(Failed::new(METHOD_NOT_FOUND, format!("no method {method}"))),
+        };
+        return Some(Answered {
+            body: reply(id, answer),
+            status: 200,
+        });
+    }
+    let answer = match admit(method, params, said) {
+        Err(failed) => Err(failed),
+        Ok(()) => match method {
+            "server/discover" => Ok(discover(&mcp.instructions(reach))),
+            "tools/list" => {
+                let mut listed = mcp.list(reach, params["_meta"][super::OUTPUTS] == true);
+                listed["ttlMs"] = json!(LIST_TTL_MS);
+                listed["cacheScope"] = json!("private");
+                Ok(listed)
+            }
+            "tools/call" => call(mcp, reach, caller, params).await,
+            // `ping` and `initialize` belong to the older revisions.
+            _ => Err(Failed::new(METHOD_NOT_FOUND, format!("no method {method}"))),
+        },
     };
-    Some(reply(id, answer))
+    let status = match &answer {
+        Ok(_) => 200,
+        Err(failed) if failed.code == METHOD_NOT_FOUND => 404,
+        Err(_) => 400,
+    };
+    let answer = answer.map(|mut result| {
+        result["resultType"] = json!("complete");
+        result["_meta"][SERVER_INFO] = server_info();
+        result
+    });
+    Some(Answered {
+        body: reply(id, answer),
+        status,
+    })
+}
+
+/// Why a modern request is refused before it runs: a revision this server
+/// does not speak, a header that says otherwise than the message, or no
+/// client capabilities.
+fn admit(method: &str, params: &Value, said: &Said) -> Result<(), Failed> {
+    let meta = &params["_meta"];
+    let Some(version) = meta[PROTOCOL].as_str() else {
+        return Err(Failed::new(
+            INVALID_PARAMS,
+            format!("_meta needs {PROTOCOL}, one of {}", MODERN.join(", ")),
+        ));
+    };
+    let differs = |header: &str, value: Option<&str>, wanted: &str| {
+        value.filter(|value| *value != wanted).map(|value| {
+            Failed::new(
+                HEADER_MISMATCH,
+                format!("the {header} header says {value}, the message {wanted}"),
+            )
+        })
+    };
+    if let Some(failed) = differs("MCP-Protocol-Version", said.protocol.as_deref(), version)
+        .or_else(|| differs("Mcp-Method", said.method.as_deref(), method))
+        .or_else(|| {
+            let name = params["name"].as_str().unwrap_or_default();
+            (method == "tools/call")
+                .then(|| differs("Mcp-Name", said.name.as_deref(), name))
+                .flatten()
+        })
+    {
+        return Err(failed);
+    }
+    if !MODERN.contains(&version) {
+        return Err(Failed {
+            code: UNSUPPORTED_VERSION,
+            message: format!(
+                "protocol {version} is not one this server speaks per request; it speaks {} \
+                 (and {} through initialize)",
+                MODERN.join(", "),
+                VERSIONS.join(", ")
+            ),
+            data: Some(json!({ "supported": MODERN, "requested": version })),
+        });
+    }
+    if !meta[CLIENT_CAPABILITIES].is_object() {
+        return Err(Failed::new(
+            INVALID_PARAMS,
+            format!("_meta needs {CLIENT_CAPABILITIES}, an object ({{}} when there are none)"),
+        ));
+    }
+    Ok(())
+}
+
+fn server_info() -> Value {
+    json!({ "name": "ahjo", "version": crate::VERSION })
+}
+
+/// What `server/discover` answers: the revisions, what this server does,
+/// and its instructions, for as long as a tool list may be kept.
+fn discover(instructions: &str) -> Value {
+    json!({
+        "supportedVersions": MODERN,
+        "capabilities": { "tools": {} },
+        "instructions": instructions,
+        "ttlMs": LIST_TTL_MS,
+        "cacheScope": "private",
+    })
 }
 
 /// An error answer for a message that could not be read.
 pub(super) fn unreadable(error: &serde_json::Error) -> Value {
     reply(
         &Value::Null,
-        Err((
+        Err(Failed::new(
             -32700,
             format!("the message does not read as JSON: {error}"),
         )),
@@ -61,8 +230,12 @@ pub(super) fn unreadable(error: &serde_json::Error) -> Value {
 fn reply(id: &Value, answer: Answer) -> Value {
     match answer {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-        Err((code, message)) => {
-            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+        Err(failed) => {
+            let mut error = json!({ "code": failed.code, "message": failed.message });
+            if let Some(data) = failed.data {
+                error["data"] = data;
+            }
+            json!({ "jsonrpc": "2.0", "id": id, "error": error })
         }
     }
 }
@@ -84,12 +257,15 @@ async fn call(mcp: &Mcp, reach: &Reach, caller: &Caller, params: &Value) -> Answ
     let name = params
         .get("name")
         .and_then(Value::as_str)
-        .ok_or((INVALID_PARAMS, "name is required".to_owned()))?;
+        .ok_or_else(|| Failed::new(INVALID_PARAMS, "name is required"))?;
     let Some(command) = mcp.command(reach, name) else {
         // An unknown name could be anything, so the log doesn't echo it.
         call_log::record(caller, "<unknown>", mcp.node.as_str(), "unknown");
         let elsewhere = mcp.elsewhere(reach, name);
-        return Err((INVALID_PARAMS, format!("Unknown tool: {name}{elsewhere}")));
+        return Err(Failed::new(
+            INVALID_PARAMS,
+            format!("Unknown tool: {name}{elsewhere}"),
+        ));
     };
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     let image = mcp

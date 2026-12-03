@@ -74,14 +74,23 @@ async fn message(mcp: &Mcp, reach: &Reach, request: Request) -> Response {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the message is too large").into_response();
     };
     let caller = caller(&parts, "mcp");
+    let said = rpc::Said {
+        protocol: said(&parts.headers, "mcp-protocol-version"),
+        method: said(&parts.headers, "mcp-method"),
+        name: said(&parts.headers, "mcp-name"),
+    };
     let answer = match crate::json::unique(&body) {
-        Ok(message) => rpc::answer(mcp, reach, &caller, &message).await,
-        Err(error) => Some(rpc::unreadable(&error)),
+        Ok(message) => rpc::answer(mcp, reach, &caller, &message, &said).await,
+        Err(error) => Some(rpc::Answered {
+            body: rpc::unreadable(&error),
+            status: 200,
+        }),
     };
     match answer {
         Some(answer) => (
+            StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK),
             [(header::CONTENT_TYPE, "application/json")],
-            Body::from(answer.to_string()),
+            Body::from(answer.body.to_string()),
         )
             .into_response(),
         None => StatusCode::ACCEPTED.into_response(),
@@ -163,6 +172,13 @@ fn caller(parts: &Parts, transport: &'static str) -> Caller {
         who: who(peer, &parts.headers),
         transport,
     }
+}
+
+/// A header's plain text. A value in the `=?base64?...?=` form MCP uses
+/// for text that is not plain ASCII is left unchecked, as a missing one is.
+fn said(headers: &HeaderMap, name: &str) -> Option<String> {
+    let value = headers.get(name)?.to_str().ok()?.trim();
+    (!value.starts_with("=?base64?")).then(|| value.to_owned())
 }
 
 fn refused() -> Response {

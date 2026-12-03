@@ -993,6 +993,7 @@ const HOME: ToolSet = ToolSet {
     output_schemas: false,
     tools: &["clock_read", "swarm_search", "swarm_read", "swarm_change"],
     instructions: "The home: read the clock, find the rest.",
+    vocabulary: &[],
 };
 
 /// One `tools/call` on `path`: the tool's answer, or its error's code.
@@ -1564,6 +1565,7 @@ const HOME_CAMERA: ToolSet = ToolSet {
     output_schemas: false,
     tools: &["swarm_read"],
     instructions: "The home.",
+    vocabulary: &[],
 };
 
 /// A command knows which door its call came in by, on a blocking thread

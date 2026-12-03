@@ -36,13 +36,15 @@ pub async fn stdio(node: &str, areas: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The node's answer to one message: `None` for a notification's 202.
+/// The node's answer to one message: `None` for a notification's 202. A
+/// modern request's error comes with a 400 or 404 and is still the answer.
 async fn post(node: &str, path: &str, message: &str) -> Result<Option<String>> {
     let mut stream = TcpStream::connect(node).await.context("connecting")?;
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: {node}\r\nUser-Agent: ahjo-mcp-stdio\r\n\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{message}",
+         {}Content-Length: {}\r\nConnection: close\r\n\r\n{message}",
+        headers(message),
         message.len()
     );
     stream.write_all(request.as_bytes()).await?;
@@ -54,8 +56,38 @@ async fn post(node: &str, path: &str, message: &str) -> Result<Option<String>> {
     match status {
         "200" => Ok(Some(body.to_owned())),
         "202" => Ok(None),
+        "400" | "404" if jsonrpc(body) => Ok(Some(body.to_owned())),
         _ => bail!("answered {status}: {}", body.trim()),
     }
+}
+
+/// Whether `body` is a JSON-RPC answer.
+fn jsonrpc(body: &str) -> bool {
+    serde_json::from_str::<Value>(body).is_ok_and(|answer| answer.get("jsonrpc").is_some())
+}
+
+/// The headers HTTP carries for a modern message, which stdio has none of:
+/// its revision, method and tool, each only when the message has it.
+fn headers(message: &str) -> String {
+    let Ok(message) = serde_json::from_str::<Value>(message) else {
+        return String::new();
+    };
+    let mut headers = String::new();
+    let plain = |value: &str| value.chars().all(|c| c.is_ascii_graphic() || c == ' ');
+    let mut add = |name: &str, value: Option<&str>| {
+        if let Some(value) = value.filter(|v| plain(v)) {
+            headers.push_str(&format!("{name}: {value}\r\n"));
+        }
+    };
+    let protocol = message["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
+    if protocol.is_some() {
+        add("MCP-Protocol-Version", protocol);
+        add("Mcp-Method", message["method"].as_str());
+        if message["method"] == "tools/call" {
+            add("Mcp-Name", message["params"]["name"].as_str());
+        }
+    }
+    headers
 }
 
 /// An error answer to `message` if it was a request, so its caller is not

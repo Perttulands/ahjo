@@ -1,0 +1,477 @@
+//! The MCP quality gate: what an agent pays and gets from Ahjo's MCP,
+//! measured on the whole binary against `mcp_quality.json`.
+//!
+//! - Context: each tool set's tool count, the bytes of its tool list and
+//!   instructions, and a token estimate. Growth past the baseline's slack
+//!   fails until the baseline is rewritten on purpose.
+//! - Discovery: `swarm_search` on everyday intents, in words that are not
+//!   the commands' (`QUERIES`; the held-out half was never tuned on). Its
+//!   recall and precision may not fall below the baseline.
+//! - Both protocol eras on one endpoint, and a retry with an idempotency
+//!   key that does not run twice.
+//!
+//! `AHJO_MCP_BASELINE=write` rewrites the baseline with what was measured;
+//! commit it with the reason. Each run writes its measurements as JSON to
+//! `mcp_quality.measured.json` in Cargo's test temp folder, to compare
+//! releases.
+
+#![cfg(unix)]
+
+use std::net::SocketAddr;
+use std::process::Command;
+
+use ahjo_testkit::{process::Node, tmux::Server};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// An intent in an agent's words, and the commands that answer it.
+type Query = (&'static str, &'static [&'static str]);
+
+/// Intents the vocabulary was tuned on.
+const TUNED: &[Query] = &[
+    ("restart the daemon", &["service_restart"]),
+    ("kill terminal", &["session_delete"]),
+    ("end the agent session", &["session_delete"]),
+    (
+        "workflow pipeline status",
+        &["relay_show", "run_show", "run_list", "relay_list"],
+    ),
+    (
+        "notes knowledge wiki",
+        &["brain_search", "brain_list_collections", "brain_read"],
+    ),
+    ("search the knowledge base", &["brain_search"]),
+    (
+        "upcoming scheduled runs",
+        &["scheduled_list", "scheduled_show"],
+    ),
+    ("cron job", &["scheduled_create", "scheduled_list"]),
+    ("pause the recurring prompt", &["scheduled_pause"]),
+    ("read lines of a file", &["file_read"]),
+    ("logs of a service", &["service_read"]),
+    ("approve the gate", &["run_approve"]),
+    ("git diff", &["file_diff", "file_list_changes"]),
+    ("uncommitted changes", &["file_list_changes", "file_diff"]),
+    ("agent waiting for input", &["session_show", "session_list"]),
+    ("answer the agent's question", &["session_reply"]),
+    ("start a coding agent on a task", &["session_launch"]),
+    ("hand off work to claude", &["session_launch"]),
+    (
+        "type into a terminal",
+        &["session_send", "session_send_keys"],
+    ),
+    ("find a file by name", &["file_search_paths"]),
+    ("grep text in files", &["file_search"]),
+    (
+        "see the screenshot an agent made",
+        &["file_list_images", "file_read_image"],
+    ),
+    ("file a bug", &["issue_create"]),
+    ("list open tickets", &["issue_list"]),
+    ("machine cpu and memory", &["host_show"]),
+    ("quota left on claude", &["harness_show_quota"]),
+    ("add a hook", &["harness_create_hook"]),
+    ("edit a skill", &["harness_read", "harness_write"]),
+    ("rename a session", &["session_edit"]),
+    ("copy a file to another folder", &["file_copy"]),
+    ("move a file", &["file_move"]),
+    ("delete a brain page", &["brain_delete"]),
+    ("save a brain page", &["brain_write"]),
+    ("abort the run", &["run_abort"]),
+    ("wait for the run to finish", &["run_wait"]),
+    ("list projects", &["project_list", "project_search"]),
+    ("which page is the app showing", &["view_show"]),
+    ("show config", &["config_show"]),
+    ("saved agents track record", &["agent_show", "agent_record"]),
+    ("create a relay", &["relay_create"]),
+    ("merge the run's branch", &["run_land"]),
+];
+
+/// Intents written after the vocabulary was, to see that it generalises.
+const HELD_OUT: &[Query] = &[
+    ("stop the systemd unit", &["service_stop"]),
+    ("show me running agents", &["session_list", "session_show"]),
+    (
+        "what did the agent print",
+        &["session_read", "session_show"],
+    ),
+    ("send a message to a session", &["session_send"]),
+    ("press enter in the pane", &["session_send_keys"]),
+    ("delete a scheduled prompt", &["scheduled_delete"]),
+    ("run the scheduled prompt now", &["scheduled_send"]),
+    ("list relay runs", &["run_list"]),
+    ("why is my run blocked", &["run_show"]),
+    ("reject the gate", &["run_reject"]),
+    ("resume a blocked run", &["run_resume"]),
+    ("read a brain page", &["brain_read"]),
+    ("recent brain commits", &["brain_list_changes"]),
+    ("list the files in a folder", &["file_list"]),
+    ("recently changed files", &["file_list_recent"]),
+    ("create a new folder", &["file_create_folder"]),
+    ("remove a file", &["file_delete"]),
+    ("write text to a file", &["file_write"]),
+    ("search issues", &["issue_search"]),
+    ("show a bead", &["issue_show"]),
+    (
+        "which harnesses are installed",
+        &["harness_show", "agent_list"],
+    ),
+    ("switch a hook off", &["harness_switch_hook"]),
+    ("create a saved agent", &["agent_create"]),
+    ("open a page in the app", &["view_open"]),
+    ("find a project folder", &["project_search"]),
+    ("service status", &["service_show", "service_list"]),
+    ("validate a relay", &["relay_validate"]),
+    ("export the relay toml", &["relay_export"]),
+    ("comment on a relay", &["relay_comment"]),
+    ("resolve a comment", &["relay_resolve"]),
+    ("search the scrollback of all sessions", &["session_search"]),
+    ("copy a session", &["session_copy"]),
+    ("turn mouse mode on", &["session_edit_mouse"]),
+    ("host facts", &["host_show"]),
+    ("mark the report seen", &["session_mark_seen"]),
+];
+
+const BASELINE: &str = include_str!("mcp_quality.json");
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mcp_stays_cheap_to_carry_and_finds_what_agents_ask_for() {
+    let Some((_tmux, node)) = fresh_node("ahjo-mcp-quality") else {
+        return;
+    };
+    let address = node.address;
+    let mut measured = json!({ "sets": {}, "discovery": {} });
+
+    for set in ahjo::TOOL_SETS {
+        let path = format!("/mcp/{}", set.name);
+        let (_, listed) = post(address, &path, request("tools/list", json!({}))).await;
+        let tools = listed["result"]["tools"].as_array().unwrap().len();
+        let list_bytes = listed["result"].to_string().len();
+        let (_, said) = post(address, &path, request("initialize", json!({}))).await;
+        let instructions = said["result"]["instructions"].as_str().unwrap();
+        measured["sets"][set.name] = json!({
+            "tools": tools,
+            "list_bytes": list_bytes,
+            "instructions_bytes": instructions.len(),
+            "tokens_estimate": (list_bytes + instructions.len()) / 4,
+        });
+        // What a client may show alone is whole sentences.
+        let first: String = instructions.chars().take(512).collect();
+        let shown = first.split("\n\n").next().unwrap();
+        assert!(
+            shown.trim_end().ends_with('.'),
+            "{path}: the first 512 characters end mid-sentence: {shown}"
+        );
+    }
+
+    for (name, queries) in [("tuned", TUNED), ("held_out", HELD_OUT)] {
+        let (mut at1, mut at3, mut precision, mut bytes) = (0, 0, 0.0, 0);
+        let mut missed = Vec::new();
+        for (query, answers) in queries {
+            let (found, size) = search(address, query).await;
+            bytes += size;
+            let top: Vec<&str> = found.iter().take(3).map(String::as_str).collect();
+            at1 += usize::from(top.first().is_some_and(|n| answers.contains(n)));
+            let hits = top.iter().filter(|n| answers.contains(n)).count();
+            at3 += usize::from(hits > 0);
+            if hits == 0 {
+                missed.push(format!("{query} -> {top:?}"));
+            }
+            if !top.is_empty() {
+                precision += hits as f64 / top.len() as f64;
+            }
+        }
+        let n = queries.len() as f64;
+        measured["discovery"][name] = json!({
+            "queries": queries.len(),
+            "recall_at_1": round(at1 as f64 / n),
+            "recall_at_3": round(at3 as f64 / n),
+            "precision_at_3": round(precision / n),
+            "mean_answer_bytes": bytes / queries.len(),
+            "missed": missed,
+        });
+    }
+
+    let report = serde_json::to_string_pretty(&measured).unwrap();
+    std::fs::write(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcp_quality.measured.json"),
+        &report,
+    )
+    .unwrap();
+    if std::env::var("AHJO_MCP_BASELINE").as_deref() == Ok("write") {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_quality.json");
+        let mut kept = measured.clone();
+        for name in ["tuned", "held_out"] {
+            kept["discovery"][name]
+                .as_object_mut()
+                .unwrap()
+                .remove("missed");
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&kept).unwrap() + "\n").unwrap();
+        return;
+    }
+    let baseline: Value = serde_json::from_str(BASELINE).unwrap();
+    let mut worse = Vec::new();
+    for set in ahjo::TOOL_SETS {
+        let (now, was) = (&measured["sets"][set.name], &baseline["sets"][set.name]);
+        for key in ["tools", "list_bytes", "instructions_bytes"] {
+            let (now, was) = (now[key].as_u64().unwrap(), was[key].as_u64().unwrap_or(0));
+            // Small growth passes; more is a decision to record.
+            if now * 100 > was * 105 {
+                worse.push(format!("{} {key}: {was} -> {now}", set.name));
+            }
+        }
+    }
+    for name in ["tuned", "held_out"] {
+        let (now, was) = (&measured["discovery"][name], &baseline["discovery"][name]);
+        for key in ["recall_at_1", "recall_at_3", "precision_at_3"] {
+            let (now, was) = (now[key].as_f64().unwrap(), was[key].as_f64().unwrap_or(0.0));
+            if now + 1e-9 < was {
+                worse.push(format!("discovery {name} {key}: {was} -> {now}"));
+            }
+        }
+    }
+    assert!(
+        worse.is_empty(),
+        "the MCP got worse than tests/mcp_quality.json:\n{}\nmeasured:\n{report}\n\
+         If this is intended, rerun with AHJO_MCP_BASELINE=write and say why in the commit.",
+        worse.join("\n")
+    );
+}
+
+/// A client of the 2026-07-28 revision needs no `initialize`; a client of
+/// an older one still has it, on the same endpoint.
+#[tokio::test(flavor = "multi_thread")]
+async fn both_protocol_eras_are_served_on_one_endpoint() {
+    let Some((_tmux, node)) = fresh_node("ahjo-mcp-eras") else {
+        return;
+    };
+    let address = node.address;
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    for path in ["/mcp", "/mcp/assistant", "/mcp/chatgpt"] {
+        let (status, found) = post(
+            address,
+            path,
+            request("server/discover", json!({ "_meta": meta })),
+        )
+        .await;
+        assert_eq!(status, 200, "{path} {found}");
+        let result = &found["result"];
+        assert_eq!(result["supportedVersions"], json!(["2026-07-28"]));
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(
+            result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            "ahjo"
+        );
+        assert!(result["instructions"].as_str().is_some());
+
+        let (status, listed) = post(
+            address,
+            path,
+            request("tools/list", json!({ "_meta": meta })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(listed["result"]["cacheScope"], "private");
+        assert!(listed["result"]["ttlMs"].as_u64().is_some());
+        let modern: Vec<Value> = names(&listed);
+
+        // The older era: initialize, then the same tools, in the same order.
+        let (status, said) = post(
+            address,
+            path,
+            request("initialize", json!({ "protocolVersion": "2025-11-25" })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(said["result"]["protocolVersion"], "2025-11-25");
+        let (_, listed) = post(address, path, request("tools/list", json!({}))).await;
+        assert!(listed["result"].get("resultType").is_none());
+        assert_eq!(names(&listed), modern, "{path}");
+    }
+
+    // A revision it does not speak is named with the ones it does.
+    let (status, refused) = post(
+        address,
+        "/mcp/assistant",
+        request(
+            "tools/list",
+            json!({ "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2099-01-01",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }}),
+        ),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(refused["error"]["code"], -32022);
+    assert_eq!(refused["error"]["data"]["supported"], json!(["2026-07-28"]));
+    // Older methods are not the new era's.
+    let (status, ping) = post(
+        address,
+        "/mcp/assistant",
+        request("ping", json!({ "_meta": meta })),
+    )
+    .await;
+    assert_eq!(
+        (status, ping["error"]["code"].clone()),
+        (404, json!(-32601))
+    );
+}
+
+/// A change retried with its idempotency key after the answer was lost
+/// happens once, called directly or through `swarm_change`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retried_change_with_its_key_happens_once() {
+    let Some((tmux, node)) = fresh_node("ahjo-mcp-once") else {
+        return;
+    };
+    let address = node.address;
+    let listed = post(address, "/mcp", request("tools/list", json!({})))
+        .await
+        .1;
+    let schema = |name: &str| {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()["inputSchema"]
+            .clone()
+    };
+    // Offered where a repeat would do it again, not where it would not.
+    assert!(schema("scheduled_create")["properties"]["idempotency_key"].is_object());
+    assert!(schema("file_create_folder")["properties"]["idempotency_key"].is_null());
+    assert!(schema("file_list")["properties"]["idempotency_key"].is_null());
+
+    tmux.new_session("worker", 80, 24);
+    let create = |name: &str, key: &str| {
+        json!({ "name": name, "prompt": "check in", "sessions": ["worker"],
+                "every": 60, "paused": true, "idempotency_key": key })
+    };
+    let call = |arguments: Value| {
+        request(
+            "tools/call",
+            json!({ "name": "scheduled_create", "arguments": arguments }),
+        )
+    };
+    let (_, first) = post(address, "/mcp", call(create("daily", "k1"))).await;
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let (_, again) = post(address, "/mcp", call(create("daily", "k1"))).await;
+    assert_eq!(again["result"], first["result"]);
+    let (_, conflict) = post(address, "/mcp", call(create("weekly", "k1"))).await;
+    let said: Value =
+        serde_json::from_str(conflict["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(said["code"], "idempotency_conflict", "{conflict}");
+
+    // Through swarm_change, the key goes among the command's arguments.
+    let relayed = request(
+        "tools/call",
+        json!({ "name": "swarm_change", "arguments": {
+            "command": "scheduled_create", "arguments": create("hourly", "k2"),
+        }}),
+    );
+    let (_, first) = post(address, "/mcp/assistant", relayed.clone()).await;
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let (_, again) = post(address, "/mcp/assistant", relayed).await;
+    assert_eq!(again["result"], first["result"]);
+
+    let (_, listed) = post(
+        address,
+        "/mcp",
+        request(
+            "tools/call",
+            json!({ "name": "scheduled_list", "arguments": {} }),
+        ),
+    )
+    .await;
+    let made = listed["result"]["structuredContent"].to_string();
+    assert_eq!(
+        (
+            made.matches("\"daily\"").count(),
+            made.matches("\"hourly\"").count()
+        ),
+        (1, 1),
+        "{made}"
+    );
+    drop(tmux);
+}
+
+fn round(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+fn request(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
+}
+
+fn names(listed: &Value) -> Vec<Value> {
+    listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].clone())
+        .collect()
+}
+
+/// `swarm_search`'s names for `query` on the assistant set, and the size
+/// of its answer.
+async fn search(address: SocketAddr, query: &str) -> (Vec<String>, usize) {
+    let (_, answer) = post(
+        address,
+        "/mcp/assistant",
+        request(
+            "tools/call",
+            json!({ "name": "swarm_search", "arguments": { "query": query } }),
+        ),
+    )
+    .await;
+    let result = &answer["result"];
+    let found = result["structuredContent"]["commands"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{query}: {answer}"))
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_owned())
+        .collect();
+    (found, result["content"][0]["text"].as_str().unwrap().len())
+}
+
+/// One JSON-RPC message to `path`: the HTTP status and the answer.
+async fn post(address: SocketAddr, path: &str, message: Value) -> (u16, Value) {
+    let body = message.to_string();
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+/// A node of the test's own with its own tmux server and a files root;
+/// `None` where there is no tmux.
+fn fresh_node(label: &str) -> Option<(Server, Node)> {
+    let tmux = Server::start_in(label)?;
+    let config = tmux.dir().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[terminals]\nsocket = {:?}\n[files]\nroots = [{:?}]\n",
+            tmux.socket_path(),
+            tmux.dir()
+        ),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ahjo"));
+    command.args(["serve", "--config"]).arg(&config);
+    let node = Node::start(&mut command, "127.0.0.1:0".parse().unwrap());
+    Some((tmux, node))
+}

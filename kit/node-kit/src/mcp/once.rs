@@ -1,0 +1,330 @@
+//! Idempotency keys: a change retried after its answer was lost happens
+//! once. A call that names a key runs to the end even if its caller goes
+//! away; a repeat with the same key and arguments gets the first call's
+//! answer, success or failure, waiting for it if it is still running. The
+//! node keeps keys for a day in memory: a restart forgets them.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use ahjo_core::Error;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::{Command, Effect};
+
+/// The argument that carries a key.
+pub const KEY: &str = "idempotency_key";
+
+/// How long a key is remembered.
+const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How many keys are remembered at most; the oldest go first.
+const MOST: usize = 4096;
+
+type Outcome = Option<Result<Value, Error>>;
+
+struct Kept {
+    arguments: Value,
+    at: Instant,
+    outcome: watch::Receiver<Outcome>,
+}
+
+/// The keys this node remembers, by command and key.
+#[derive(Default)]
+pub(crate) struct Once {
+    kept: Mutex<HashMap<(&'static str, String), Kept>>,
+}
+
+impl Once {
+    /// Runs `command` with `arguments`, at most once per key they name.
+    /// `run` is how it runs (the node's own call path), given the
+    /// arguments without the key.
+    pub(crate) async fn run<F, Fut>(
+        &self,
+        command: &Command,
+        mut arguments: Value,
+        run: F,
+    ) -> Result<Value, Error>
+    where
+        F: FnOnce(Value) -> Fut,
+        Fut: Future<Output = Result<Value, Error>> + Send + 'static,
+    {
+        let key = match arguments.as_object_mut().and_then(|a| a.remove(KEY)) {
+            None | Some(Value::Null) => return run(arguments).await,
+            Some(Value::String(key)) if !key.is_empty() && key.len() <= 200 => key,
+            Some(_) => {
+                return Err(Error::new(
+                    "invalid_argument",
+                    format!("{KEY} is a string of 1 to 200 characters"),
+                ));
+            }
+        };
+        if command.effect.reads() {
+            return run(arguments).await;
+        }
+        let waiting = {
+            let mut kept = self.kept.lock().unwrap();
+            let now = Instant::now();
+            kept.retain(|_, k| now.duration_since(k.at) < KEPT);
+            match kept.get(&(command.name, key.clone())) {
+                Some(first) if first.arguments != arguments => {
+                    return Err(Error::new(
+                        "idempotency_conflict",
+                        format!(
+                            "{KEY} {key} was used for {} with other arguments; use a new key \
+                             for a different request",
+                            command.name
+                        ),
+                    ));
+                }
+                Some(first) => Err(first.outcome.clone()),
+                None => {
+                    if kept.len() >= MOST
+                        && let Some(oldest) = kept
+                            .iter()
+                            .min_by_key(|(_, k)| k.at)
+                            .map(|(at, _)| at.clone())
+                    {
+                        kept.remove(&oldest);
+                    }
+                    let (tell, outcome) = watch::channel(None);
+                    kept.insert(
+                        (command.name, key),
+                        Kept {
+                            arguments: arguments.clone(),
+                            at: now,
+                            outcome,
+                        },
+                    );
+                    Ok(tell)
+                }
+            }
+        };
+        match waiting {
+            // The first call: it runs on its own task, so it finishes and
+            // its answer is kept even if this caller goes.
+            Ok(tell) => {
+                // The task runs under the call's transport, as the call did.
+                let running = super::carry(run(arguments));
+                let outcome = tokio::spawn(async move {
+                    let outcome = running.await;
+                    tell.send_replace(Some(outcome.clone()));
+                    outcome
+                })
+                .await;
+                outcome.unwrap_or_else(|error| {
+                    Err(Error::new("internal", format!("the call stopped: {error}")))
+                })
+            }
+            Err(mut outcome) => {
+                let answered = outcome.wait_for(Option::is_some).await;
+                match answered {
+                    Ok(answer) => answer.clone().expect("waited for an answer"),
+                    Err(_) => Err(Error::new(
+                        "internal",
+                        "the first call with this key stopped without an answer",
+                    )),
+                }
+            }
+        }
+    }
+}
+
+/// Whether a command's schema offers a key: one whose repeat would do it
+/// again, and `swarm_change`, which runs any change.
+pub(crate) fn takes_key(command: &Command) -> bool {
+    command.effect == Effect::Writes || command.name == super::sets::CHANGE
+}
+
+/// The key's place in a tool's input schema.
+pub(crate) fn property() -> Value {
+    json!({
+        "type": "string",
+        "description": "Any unique string, to make a retry safe: repeating the call with the \
+            same key and arguments within a day returns the first call's answer instead of \
+            doing it again, even while it is still running.",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+
+    fn command(effect: Effect) -> Command {
+        Command::typed("lamp_light", effect, |_: Empty| async { Ok(json!({})) })
+    }
+
+    /// Runs `lamp_light` through `once`, counting real runs, each taking
+    /// `pause`.
+    async fn light(
+        once: &Once,
+        effect: Effect,
+        arguments: Value,
+        runs: &Arc<AtomicUsize>,
+        pause: Duration,
+    ) -> Result<Value, Error> {
+        let runs = runs.clone();
+        once.run(&command(effect), arguments, move |arguments| async move {
+            tokio::time::sleep(pause).await;
+            let n = runs.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(json!({ "run": n, "got": arguments }))
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_repeat_with_its_key_gets_the_first_answer_without_running_again() {
+        let (once, runs) = (Once::default(), Arc::new(AtomicUsize::new(0)));
+        let ask = json!({ "level": 2, KEY: "k1" });
+        let first = light(&once, Effect::Writes, ask.clone(), &runs, Duration::ZERO).await;
+        let again = light(&once, Effect::Writes, ask, &runs, Duration::ZERO).await;
+        assert_eq!(first, again);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        // The command never sees the key.
+        assert_eq!(first.unwrap()["got"], json!({ "level": 2 }));
+        // No key, or another key, runs again.
+        light(
+            &once,
+            Effect::Writes,
+            json!({ "level": 2 }),
+            &runs,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
+        light(
+            &once,
+            Effect::Writes,
+            json!({ "level": 2, KEY: "k2" }),
+            &runs,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn the_same_key_with_other_arguments_is_refused() {
+        let (once, runs) = (Once::default(), Arc::new(AtomicUsize::new(0)));
+        light(
+            &once,
+            Effect::Writes,
+            json!({ "level": 2, KEY: "k" }),
+            &runs,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
+        let other = light(
+            &once,
+            Effect::Writes,
+            json!({ "level": 3, KEY: "k" }),
+            &runs,
+            Duration::ZERO,
+        )
+        .await;
+        assert_eq!(other.unwrap_err().code, "idempotency_conflict");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        let bad = light(
+            &once,
+            Effect::Writes,
+            json!({ KEY: 7 }),
+            &runs,
+            Duration::ZERO,
+        )
+        .await;
+        assert_eq!(bad.unwrap_err().code, "invalid_argument");
+    }
+
+    #[tokio::test]
+    async fn a_repeat_while_the_first_still_runs_waits_for_its_answer() {
+        let once = Arc::new(Once::default());
+        let runs = Arc::new(AtomicUsize::new(0));
+        let ask = json!({ KEY: "slow" });
+        let first = {
+            let (once, runs, ask) = (once.clone(), runs.clone(), ask.clone());
+            tokio::spawn(async move {
+                light(
+                    &once,
+                    Effect::Writes,
+                    ask,
+                    &runs,
+                    Duration::from_millis(200),
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let second = light(&once, Effect::Writes, ask, &runs, Duration::ZERO).await;
+        assert_eq!(first.await.unwrap(), second);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_keyed_call_finishes_after_its_caller_goes() {
+        let (once, runs) = (Once::default(), Arc::new(AtomicUsize::new(0)));
+        let ask = json!({ KEY: "lost" });
+        // The caller gives up before the answer comes: the lost response.
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(20),
+            light(
+                &once,
+                Effect::Writes,
+                ask.clone(),
+                &runs,
+                Duration::from_millis(100),
+            ),
+        )
+        .await;
+        assert!(gave_up.is_err());
+        let retried = light(&once, Effect::Writes, ask, &runs, Duration::ZERO).await;
+        assert_eq!(retried.unwrap()["run"], 1);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_read_ignores_its_key() {
+        let (once, runs) = (Once::default(), Arc::new(AtomicUsize::new(0)));
+        for _ in 0..2 {
+            light(
+                &once,
+                Effect::Reads,
+                json!({ KEY: "r" }),
+                &runs,
+                Duration::ZERO,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    /// A keyed call runs on a task of its own; the files area's guards
+    /// still see that an agent made it.
+    #[tokio::test]
+    async fn a_keyed_call_keeps_its_transport() {
+        use crate::mcp::{TRANSPORT, Transport, transport};
+        let once = Once::default();
+        let seen = TRANSPORT
+            .scope(
+                Transport::Mcp,
+                once.run(&command(Effect::Writes), json!({ KEY: "t" }), |_| async {
+                    Ok(json!(format!("{:?}", transport())))
+                }),
+            )
+            .await;
+        assert_eq!(seen.unwrap(), json!("Some(Mcp)"));
+    }
+}

@@ -39,6 +39,8 @@ pub struct ToolSet {
     /// Its tools carry their output schemas, for a client that reads them
     /// (ChatGPT checks `structuredContent` against them).
     pub output_schemas: bool,
+    /// What `swarm_search` knows people call the commands' words.
+    pub vocabulary: Vocabulary,
 }
 
 pub const SEARCH: &str = "swarm_search";
@@ -48,8 +50,11 @@ pub const CHANGE: &str = "swarm_change";
 /// The tools a set may name that are not commands.
 pub const SET_TOOLS: &[&str] = &[SEARCH, READ, CHANGE];
 
-/// How many commands `swarm_search` answers with at most.
-const FOUND: usize = 12;
+/// Words a binary teaches `swarm_search`: each pair is a word people use
+/// and the word Swarm's command names use for it (`ticket`, `issue`). A
+/// word may stand for several (`agent` is a session and a saved agent); a
+/// phrase of several words matches as a whole (`hand off`).
+pub type Vocabulary = &'static [(&'static str, &'static str)];
 
 /// Refuses sets that share a name with each other, an area or the node's
 /// own server, that name a tool no listing has, or name one twice.
@@ -86,13 +91,26 @@ pub fn check(sets: &[ToolSet], areas: &[Listing]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Find Swarm commands by words and see how to call them through this server.
+/// Find the Swarm command for what you want done, in your own words (e.g. "close a bug", "what needs my attention"), or by its exact name. Each match says why it matched, what it does, its arguments and whether to run it with swarm_read or swarm_change.
 #[derive(Deserialize, JsonSchema)]
 struct SearchCommands {
-    /// Words for what you want to do, e.g. "approve gate" or "scheduled prompts". Omit to list every command.
+    /// What you want to do, in plain words, or a command's exact name. Omit to list the areas and their commands.
     query: Option<String>,
-    /// Full adds each command's input schema. Defaults to brief.
+    /// Only commands that read (run with swarm_read) or that change something (swarm_change).
+    effect: Option<SearchEffect>,
+    /// Only one area's commands, by its noun, e.g. issue, session, file, brain, relay, run, scheduled, service.
+    area: Option<String>,
+    /// Full adds each match's input schema. Defaults to brief, which gives a one-line argument summary.
     detail: Option<SearchDetail>,
+    /// The next_cursor of the previous answer, to see more matches.
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum SearchEffect {
+    Read,
+    Change,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -104,32 +122,47 @@ enum SearchDetail {
 
 #[derive(Serialize, JsonSchema)]
 struct CommandsFound {
+    /// Best first.
     commands: Vec<CommandMatch>,
+    /// The areas and their commands, when there was no query or nothing matched.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    areas: Vec<AreaCommands>,
+    /// How many commands matched in all.
+    total: usize,
+    /// Pass as cursor to see the next matches; absent on the last page.
     #[serde(skip_serializing_if = "Option::is_none")]
-    hint: Option<&'static str>,
+    next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    more: Option<usize>,
+    hint: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(untagged)]
-enum CommandMatch {
-    Name(&'static str),
-    Match {
-        name: &'static str,
-        does: &'static str,
-        run_with: &'static str,
-        description: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        input_schema: Option<Value>,
-    },
+struct CommandMatch {
+    name: &'static str,
+    /// reads, writes, sets or destroys.
+    does: &'static str,
+    /// swarm_read or swarm_change.
+    run_with: &'static str,
+    description: String,
+    /// Its arguments in one line: required ones first, optional ones with ?, choices with |.
+    arguments: String,
+    /// Which of your words matched which part of the command.
+    why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_schema: Option<Value>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct AreaCommands {
+    area: &'static str,
+    commands: Vec<&'static str>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 struct Relay {
-    /// The command's name, e.g. run_show.
+    /// The command's name, as swarm_search gives it, e.g. run_show.
     command: String,
-    /// Its arguments by name, as swarm_search with detail full lists them.
+    /// Its arguments by name, as swarm_search's arguments line or full detail lists them.
     arguments: Option<Map<String, Value>>,
 }
 
@@ -148,29 +181,38 @@ struct ChangeCommand {
 }
 
 /// The set's own tool, if the name is one of its relays or its search.
-pub(super) fn own(name: &str, every: &Arc<[Command]>, node: &NodeId) -> Option<Command> {
-    let (every, node) = (every.clone(), node.clone());
+pub(super) fn own(
+    name: &str,
+    every: &Arc<[Command]>,
+    node: &NodeId,
+    vocabulary: Vocabulary,
+    once: &Arc<super::once::Once>,
+) -> Option<Command> {
+    let (every, node, once) = (every.clone(), node.clone(), once.clone());
     Some(match name {
         SEARCH => Command::typed(SEARCH, Effect::Reads, move |args: SearchCommands| {
-            let found = find(&every, args);
-            async move { Ok(found) }
+            let found = find(&every, vocabulary, args);
+            async move { found }
         }),
         READ => Command::typed(READ, Effect::Reads, move |args: ReadCommand| {
-            let (every, node) = (every.clone(), node.clone());
-            async move { run(&every, &node, true, args.relay).await }
+            let (every, node, once) = (every.clone(), node.clone(), once.clone());
+            async move { run(&every, &node, &once, true, args.relay).await }
         }),
         CHANGE => Command::typed(CHANGE, Effect::Destroys, move |args: ChangeCommand| {
-            let (every, node) = (every.clone(), node.clone());
-            async move { run(&every, &node, false, args.relay).await }
+            let (every, node, once) = (every.clone(), node.clone(), once.clone());
+            async move { run(&every, &node, &once, false, args.relay).await }
         }),
         _ => return None,
     })
 }
 
-/// Run the named command as tools/call would, if its effect matches the relay.
+/// Run the named command as tools/call would, if its effect matches the
+/// relay. A key given to `swarm_change` itself is kept by the call that
+/// runs it ([`super::once`]); one among the arguments, by this.
 async fn run(
     every: &[Command],
     node: &NodeId,
+    once: &super::once::Once,
     reads: bool,
     args: Relay,
 ) -> Result<Map<String, Value>, Error> {
@@ -205,7 +247,7 @@ async fn run(
     }
     let mut inner = Value::Object(args.arguments.unwrap_or_default());
     super::target(node, &mut inner)?;
-    let outcome = (command.call)(inner).await;
+    let outcome = once.run(command, inner, |args| (command.call)(args)).await;
     super::call_log::relayed(
         if reads { READ } else { CHANGE },
         name,
@@ -219,83 +261,363 @@ async fn run(
     })
 }
 
-/// `swarm_search`: the commands whose name or description holds the
-/// query's words, best first; every name with no query.
-fn find(every: &[Command], args: SearchCommands) -> CommandsFound {
-    let words = words(args.query.as_deref().unwrap_or_default());
-    if words.is_empty() {
-        return CommandsFound {
-            commands: every
-                .iter()
-                .map(|command| CommandMatch::Name(command.name))
-                .collect(),
-            hint: Some(
-                "Ask again with words for what you want, to see what each does and how to run it.",
-            ),
-            more: None,
-        };
-    }
+/// How many matches one `swarm_search` answer gives at most.
+const PAGE: usize = 8;
+
+/// Words that say nothing about which command is meant.
+const FILLER: &[&str] = &[
+    "a", "an", "the", "to", "of", "for", "in", "on", "at", "by", "with", "and", "or", "is", "are",
+    "be", "my", "me", "i", "it", "its", "this", "that", "what", "which", "how", "do", "does",
+    "can", "could", "please", "from", "into", "about", "some", "any", "there", "their", "them",
+    "we", "our", "you", "your", "so", "as", "up", "want", "wants", "should", "would", "did",
+];
+
+/// One word or phrase of a query and the command words it stands for.
+struct Term {
+    said: String,
+    means: Vec<&'static str>,
+    /// The word itself, matched by its stem.
+    word: Option<String>,
+}
+
+/// `swarm_search`: a command by its exact name; else the commands whose
+/// noun, verb or description holds the query's words or what the
+/// vocabulary says they mean, best first, a page at a time; else the
+/// areas and their commands, so a caller always has a next step.
+fn find(
+    every: &[Command],
+    vocabulary: Vocabulary,
+    args: SearchCommands,
+) -> Result<CommandsFound, Error> {
+    let offset = match args.cursor.as_deref() {
+        None => 0,
+        Some(cursor) => cursor.parse::<usize>().map_err(|_| {
+            Error::new(
+                "invalid_argument",
+                format!("cursor {cursor} is not one swarm_search gave; ask again without it"),
+            )
+        })?,
+    };
     let full = matches!(args.detail, Some(SearchDetail::Full));
-    let mut scored: Vec<(usize, usize, &Command)> = every
+    let area = args.area.as_deref().map(|a| a.trim().to_lowercase());
+    let candidates: Vec<&Command> = every
         .iter()
-        .enumerate()
-        .filter_map(|(at, command)| {
-            let name = command.name.replace('_', " ");
-            let description = command.description.to_lowercase();
-            let score: usize = words
-                .iter()
-                .map(|word| {
-                    if found(&name, word) {
-                        3
-                    } else if found(&description, word) {
-                        1
-                    } else {
-                        0
-                    }
-                })
-                .sum();
-            (score > 0).then_some((score, at, command))
+        .filter(|c| {
+            args.effect
+                .is_none_or(|e| (e == SearchEffect::Read) == c.effect.reads())
+                && area.as_deref().is_none_or(|area| noun(c.name) == area)
         })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let more = scored.len().saturating_sub(FOUND);
-    let commands = scored
-        .iter()
-        .take(FOUND)
-        .map(|(_, _, command)| CommandMatch::Match {
-            name: command.name,
-            does: command.effect.word(),
-            run_with: if command.effect.reads() { READ } else { CHANGE },
-            description: command.description.to_string(),
-            input_schema: full.then(|| (command.schema)()),
-        })
+    let query = args
+        .query
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    // A command's exact name, as `issue_edit`, `issue edit` or `issue-edit`.
+    let exact = query.replace([' ', '-'], "_");
+    if let Some(command) = candidates.iter().find(|c| c.name == exact) {
+        return Ok(CommandsFound {
+            commands: vec![matched(command, "its name".into(), true)],
+            areas: Vec::new(),
+            total: 1,
+            next_cursor: None,
+            hint: None,
+        });
+    }
+    let terms = terms(&query, vocabulary);
+    let ranked: Vec<(&Command, String)> = if terms.is_empty() {
+        if area.is_none() && args.effect.is_none() {
+            return Ok(CommandsFound {
+                commands: Vec::new(),
+                areas: areas(&candidates),
+                total: 0,
+                next_cursor: None,
+                hint: Some(
+                    "Ask again with what you want done in plain words, or with area, to see \
+                     what each command does and how to run it."
+                        .into(),
+                ),
+            });
+        }
+        let why = match &area {
+            Some(area) => format!("in the {area} area"),
+            None => "its effect".to_owned(),
+        };
+        candidates.iter().map(|c| (*c, why.clone())).collect()
+    } else {
+        // A word that names few commands says more than one that names
+        // many: `screenshot` over `agent`.
+        let weights: Vec<f64> = terms
+            .iter()
+            .map(|term| {
+                let named = candidates
+                    .iter()
+                    .filter(|c| hit(c, term).is_some())
+                    .count()
+                    .max(1);
+                1.0 + (candidates.len().max(1) as f64 / named as f64).ln()
+            })
+            .collect();
+        let mut scored: Vec<(f64, usize, &Command, String)> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(at, command)| {
+                let (score, why) = score(command, &terms, &weights);
+                (score > 0.0).then(|| (score, at, *command, why.join(", ")))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        // A match much weaker than the best is noise for this query: once
+        // a noun and a verb matched, the noun alone is not enough.
+        if let Some(best) = scored.first().map(|s| s.0) {
+            scored.retain(|s| s.0 * 3.0 >= best * 2.0);
+        }
+        scored.into_iter().map(|(_, _, c, why)| (c, why)).collect()
+    };
+    if ranked.is_empty() {
+        let within = match &area {
+            Some(area) if candidates.is_empty() => {
+                format!(" There is no area {area}: these are the ones there are.")
+            }
+            _ => String::new(),
+        };
+        return Ok(CommandsFound {
+            commands: Vec::new(),
+            areas: areas(&every.iter().collect::<Vec<_>>()),
+            total: 0,
+            next_cursor: None,
+            hint: Some(format!(
+                "No command matched \"{query}\".{within} Ask again with another word for it, \
+                 an area's name from this list, or a command's exact name."
+            )),
+        });
+    }
+    let total = ranked.len();
+    if offset > total {
+        return Err(Error::new(
+            "invalid_argument",
+            format!("cursor {offset} is past the {total} matches; ask again without it"),
+        ));
+    }
+    let commands: Vec<CommandMatch> = ranked
+        .into_iter()
+        .skip(offset)
+        .take(PAGE)
+        .map(|(command, why)| matched(command, why, full))
         .collect();
-    CommandsFound {
+    let next = offset + commands.len();
+    Ok(CommandsFound {
         commands,
+        areas: Vec::new(),
+        total,
+        next_cursor: (next < total).then(|| next.to_string()),
         hint: None,
-        more: Some(more),
+    })
+}
+
+fn matched(command: &Command, why: String, full: bool) -> CommandMatch {
+    let schema = (command.schema)();
+    CommandMatch {
+        name: command.name,
+        does: command.effect.word(),
+        run_with: if command.effect.reads() { READ } else { CHANGE },
+        description: command.description.to_string(),
+        arguments: arguments(&schema),
+        why,
+        input_schema: full.then_some(schema),
     }
 }
 
-/// The words a query looks for: lowercase, without the short ones that
-/// every description holds, unless they are all it has.
-fn words(query: &str) -> Vec<String> {
-    let all: Vec<String> = query
+/// The areas, by the noun their commands start with, in the node's order.
+fn areas(commands: &[&Command]) -> Vec<AreaCommands> {
+    let mut areas: Vec<AreaCommands> = Vec::new();
+    for command in commands {
+        let area = noun(command.name);
+        match areas.iter_mut().find(|a| a.area == area) {
+            Some(found) => found.commands.push(command.name),
+            None => areas.push(AreaCommands {
+                area,
+                commands: vec![command.name],
+            }),
+        }
+    }
+    areas
+}
+
+/// The noun a command's name starts with: `issue` of `issue_edit`.
+fn noun(name: &'static str) -> &'static str {
+    name.split('_').next().unwrap_or(name)
+}
+
+/// How well `command` answers `terms`, each weighed as given; and which
+/// word matched where.
+fn score(command: &Command, terms: &[Term], weights: &[f64]) -> (f64, Vec<String>) {
+    let mut total = 0.0;
+    let mut why = Vec::new();
+    for (term, weight) in terms.iter().zip(weights) {
+        let Some((points, part)) = hit(command, term) else {
+            continue;
+        };
+        total += points as f64 * weight;
+        why.push(if part == term.said {
+            part
+        } else {
+            format!("{} → {part}", term.said)
+        });
+    }
+    (total, why)
+}
+
+/// Where `term` meets `command`, best first: a noun (the name's first
+/// word, or the thing a longer name ends with, as `quota` of
+/// `harness_show_quota`) counts 4, a verb 3, a word of its description 1.
+fn hit(command: &Command, term: &Term) -> Option<(usize, String)> {
+    let matches = |word: &str| {
+        term.means.iter().any(|m| same(m, word))
+            || term.word.as_deref().is_some_and(|said| same(said, word))
+    };
+    let words: Vec<&str> = command.name.split('_').collect();
+    let object = (words.len() > 2).then(|| words[words.len() - 1]);
+    if let Some(noun) = std::iter::once(words[0]).chain(object).find(|w| matches(w)) {
+        return Some((4, noun.to_owned()));
+    }
+    if let Some(verb) = words[1..].iter().find(|w| matches(w)) {
+        return Some((3, (*verb).to_owned()));
+    }
+    let description = command.description.to_lowercase();
+    description
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|w| !w.is_empty() && matches(w))
+        .map(|word| (1, format!("\"{word}\" in its description")))
+}
+
+/// The query's terms: the vocabulary's phrases it holds, then each other
+/// word that says something, with what the vocabulary says it means.
+fn terms(query: &str, vocabulary: Vocabulary) -> Vec<Term> {
+    let words: Vec<&str> = query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
         .collect();
-    let long: Vec<String> = all.iter().filter(|w| w.len() > 2).cloned().collect();
-    if long.is_empty() { all } else { long }
+    let mut rest = format!(" {} ", words.join(" "));
+    let mut terms: Vec<Term> = Vec::new();
+    for (said, means) in vocabulary.iter().filter(|(said, _)| said.contains(' ')) {
+        let phrase = format!(" {said} ");
+        if rest.contains(&phrase) || terms.iter().any(|t| t.said == *said) {
+            rest = rest.replace(&phrase, " ");
+            match terms.iter_mut().find(|t| t.said == *said) {
+                Some(term) => term.means.push(means),
+                None => terms.push(Term {
+                    said: (*said).to_owned(),
+                    means: vec![means],
+                    word: None,
+                }),
+            }
+        }
+    }
+    let left: Vec<&str> = rest.split_whitespace().collect();
+    let saying: Vec<&str> = left
+        .iter()
+        .copied()
+        .filter(|w| !FILLER.contains(w))
+        .collect();
+    // A query of filler words alone still means something.
+    let saying = if saying.is_empty() && terms.is_empty() {
+        left
+    } else {
+        saying
+    };
+    for word in saying {
+        let means = vocabulary
+            .iter()
+            .filter(|(said, _)| !said.contains(' ') && same(said, word))
+            .map(|(_, means)| *means)
+            .collect();
+        terms.push(Term {
+            said: word.to_owned(),
+            means,
+            word: Some(word.to_owned()),
+        });
+    }
+    terms
 }
 
-/// Whether `text` holds `word`, or its singular (`relays`, `relay`).
-fn found(text: &str, word: &str) -> bool {
-    text.contains(word)
-        || (word.len() > 3
-            && word
-                .strip_suffix('s')
-                .is_some_and(|stem| text.contains(stem)))
+/// Whether two words are one word in another form: `tickets`, `ticket`;
+/// `scheduled`, `schedule`; `running`, `run`.
+fn same(a: &str, b: &str) -> bool {
+    a == b || stem(a) == stem(b)
+}
+
+fn stem(word: &str) -> String {
+    let mut stem = word.to_owned();
+    for (suffix, with) in [("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")] {
+        if stem.len() > suffix.len() + 2 && stem.ends_with(suffix) {
+            stem.truncate(stem.len() - suffix.len());
+            stem.push_str(with);
+            break;
+        }
+    }
+    // `runn` of running, `stopp` of stopped.
+    let bytes = stem.as_bytes();
+    if bytes.len() > 3 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
+        stem.pop();
+    }
+    if stem.len() > 3 && stem.ends_with('e') {
+        stem.pop();
+    }
+    stem
+}
+
+/// A command's arguments in one line: required ones first, optional ones
+/// marked `?`, a few choices as `=a|b`.
+fn arguments(schema: &Value) -> String {
+    let Some(properties) = schema["properties"].as_object().filter(|p| !p.is_empty()) else {
+        return "none".to_owned();
+    };
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut names: Vec<&String> = properties.keys().collect();
+    names.sort_by_key(|name| !required.contains(&name.as_str()));
+    names
+        .into_iter()
+        .map(|name| {
+            let mut part = name.clone();
+            if !required.contains(&name.as_str()) {
+                part.push('?');
+            }
+            let choices = choices(&properties[name]);
+            if !choices.is_empty() && choices.len() <= 8 {
+                part.push('=');
+                part.push_str(&choices.join("|"));
+            }
+            part
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The string values a schema allows, if it lists them.
+fn choices(schema: &Value) -> Vec<String> {
+    let mut found: Vec<String> = schema["enum"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if let Some(value) = schema["const"].as_str() {
+        found.push(value.to_owned());
+    }
+    for key in ["anyOf", "oneOf"] {
+        for branch in schema[key].as_array().into_iter().flatten() {
+            found.extend(choices(branch));
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -312,40 +634,167 @@ mod tests {
         command
     }
 
+    const WORDS: Vocabulary = &[
+        ("ticket", "issue"),
+        ("close", "edit"),
+        ("hand off", "launch"),
+    ];
+
     fn search(every: &[Command], args: Value) -> Value {
-        json!(find(every, serde_json::from_value(args).unwrap()))
+        json!(find(every, WORDS, serde_json::from_value(args).unwrap()).unwrap())
     }
 
-    #[test]
-    fn commands_are_found_by_their_words_names_first() {
-        let every = [
-            command("run_status", Effect::Reads, "Read a run and its gates."),
-            command(
-                "gate_approve",
-                Effect::Writes,
-                "Approve a pending user gate.",
-            ),
-            command("relay_list", Effect::Reads, "List the relays."),
-        ];
-        let found = search(&every, json!({ "query": "approve a gate" }));
-        let names: Vec<&str> = found["commands"]
+    fn names(found: &Value) -> Vec<&str> {
+        found["commands"]
             .as_array()
             .unwrap()
             .iter()
             .map(|c| c["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["gate_approve", "run_status"]);
+            .collect()
+    }
+
+    fn every() -> Vec<Command> {
+        vec![
+            command("run_show", Effect::Reads, "Read a run and its gates."),
+            command(
+                "run_approve",
+                Effect::Writes,
+                "Approve a pending user gate.",
+            ),
+            command("relay_list", Effect::Reads, "List the relays."),
+            command("issue_list", Effect::Reads, "List issues."),
+            command("issue_edit", Effect::Sets, "Change an issue's fields."),
+            command(
+                "session_launch",
+                Effect::Writes,
+                "Start an agent on a brief.",
+            ),
+        ]
+    }
+
+    #[test]
+    fn commands_are_found_by_noun_and_verb_and_say_why() {
+        let every = every();
+        let found = search(&every, json!({ "query": "approve a run" }));
+        assert_eq!(names(&found), ["run_approve"], "{found}");
         assert_eq!(found["commands"][0]["run_with"], "swarm_change");
-        assert_eq!(found["commands"][1]["run_with"], "swarm_read");
+        assert_eq!(found["commands"][0]["why"], "approve, run");
         assert!(found["commands"][0].get("input_schema").is_none());
+        assert_eq!(found["commands"][0]["arguments"], "none");
+
+        // The vocabulary's words, a phrase among them, and word forms.
+        let found = search(&every, json!({ "query": "close the tickets" }));
+        assert_eq!(names(&found), ["issue_edit"], "{found}");
+        assert_eq!(found["commands"][0]["why"], "close → edit, tickets → issue");
+        let found = search(&every, json!({ "query": "hand off work" }));
+        assert_eq!(names(&found)[0], "session_launch", "{found}");
+
         let full = search(&every, json!({ "query": "relays", "detail": "full" }));
-        assert_eq!(full["commands"][0]["name"], "relay_list");
+        assert_eq!(names(&full), ["relay_list"]);
         assert_eq!(full["commands"][0]["input_schema"]["type"], "object");
-        let all = search(&every, json!({}));
-        assert_eq!(
-            all["commands"],
-            json!(["run_status", "gate_approve", "relay_list"])
-        );
         assert!(serde_json::from_value::<SearchCommands>(json!({ "detail": "most" })).is_err());
+    }
+
+    #[test]
+    fn an_exact_name_is_looked_up_with_its_schema() {
+        for query in ["issue_edit", "issue edit", "Issue-Edit"] {
+            let found = search(&every(), json!({ "query": query }));
+            assert_eq!(names(&found), ["issue_edit"], "{query}");
+            assert_eq!(found["commands"][0]["input_schema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn filters_narrow_by_effect_and_area() {
+        let every = every();
+        let reads = search(&every, json!({ "query": "issue", "effect": "read" }));
+        assert_eq!(names(&reads), ["issue_list"]);
+        let area = search(&every, json!({ "area": "run" }));
+        assert_eq!(names(&area), ["run_show", "run_approve"]);
+        assert_eq!(area["commands"][0]["why"], "in the run area");
+    }
+
+    #[test]
+    fn nothing_found_lists_the_areas_with_a_next_step() {
+        let every = every();
+        for query in [json!({}), json!({ "query": "make coffee" })] {
+            let found = search(&every, query);
+            assert_eq!(found["commands"], json!([]));
+            assert_eq!(found["areas"][0]["area"], "run");
+            assert_eq!(
+                found["areas"][0]["commands"],
+                json!(["run_show", "run_approve"])
+            );
+            assert!(found["hint"].as_str().unwrap().contains("Ask again"));
+        }
+        let nowhere = search(&every, json!({ "query": "list", "area": "lamp" }));
+        assert!(
+            nowhere["hint"]
+                .as_str()
+                .unwrap()
+                .contains("There is no area lamp")
+        );
+    }
+
+    #[test]
+    fn pages_hold_every_match_once() {
+        let every: Vec<Command> = (0..20)
+            .map(|i| {
+                let name: &'static str = Box::leak(format!("lamp_list{i}").into_boxed_str());
+                command(name, Effect::Reads, "List lamps.")
+            })
+            .collect();
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut args = json!({ "query": "lamps" });
+            if let Some(cursor) = &cursor {
+                args["cursor"] = json!(cursor);
+            }
+            let found = search(&every, args);
+            assert_eq!(found["total"], 20);
+            seen.extend(names(&found).into_iter().map(str::to_owned));
+            match found.get("next_cursor") {
+                Some(next) => cursor = Some(next.as_str().unwrap().to_owned()),
+                None => break,
+            }
+        }
+        let expected: Vec<String> = (0..20).map(|i| format!("lamp_list{i}")).collect();
+        assert_eq!(seen, expected);
+        let wrong = find(
+            &every,
+            WORDS,
+            serde_json::from_value(json!({ "query": "lamps", "cursor": "x" })).unwrap(),
+        );
+        assert_eq!(wrong.err().unwrap().code, "invalid_argument");
+    }
+
+    #[test]
+    fn word_forms_meet() {
+        for (a, b) in [
+            ("tickets", "ticket"),
+            ("scheduled", "schedule"),
+            ("running", "run"),
+            ("stopped", "stop"),
+            ("issues", "issue"),
+            ("replies", "reply"),
+        ] {
+            assert!(same(a, b), "{a} {b}");
+        }
+        assert!(!same("run", "relay"));
+    }
+
+    #[test]
+    fn arguments_read_in_one_line() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "title": { "type": "string" },
+                "kind": { "enum": ["bug", "task"] },
+                "ref": { "type": "string" },
+            },
+            "required": ["ref"],
+        });
+        assert_eq!(arguments(&schema), "ref, title?, kind?=bug|task");
     }
 }
