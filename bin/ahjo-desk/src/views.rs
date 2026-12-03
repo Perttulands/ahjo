@@ -93,6 +93,7 @@ impl Render for DeskApp {
             div()
                 .size_full()
                 .flex()
+                .child(self.rail(&t, cx))
                 .children(self.list_column(&t, wide, window, cx))
                 .child(div().flex_1().min_w_0().h_full().child(main))
                 .into_any_element()
@@ -198,7 +199,8 @@ impl DeskApp {
     /// The button that puts the list away or brings it back.
     fn list_button(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = !self.config.fold_list;
-        icon_button(t, "list-toggle", Icon::Sidebar, false)
+        icon_button(t, "list-toggle", Icon::Sidebar, open)
+            .debug_selector(|| "list-toggle".into())
             .tooltip(kit::tip(if open {
                 "Put the list away · Ctrl+B"
             } else {
@@ -335,7 +337,7 @@ impl DeskApp {
             )
             .into_any_element(),
         };
-        // With the list away, its way back and the menu stand at the top.
+        // With the list away, Update stands at the top.
         div()
             .size_full()
             .relative()
@@ -348,9 +350,7 @@ impl DeskApp {
                         .left(px(GAP_SMALL))
                         .flex()
                         .gap(px(2.))
-                        .child(self.list_button(t, cx))
-                        .children(self.update_button(t, cx))
-                        .child(self.menu_button(t, cx)),
+                        .children(self.update_button(t, cx)),
                 )
             })
             .into_any_element()
@@ -365,9 +365,6 @@ impl DeskApp {
         let queue = self.listed();
         let many = self.many_desks();
         let answered_list = self.list == List::Answered;
-        // With several desks the rail stands beside the rows.
-        let rail = (self.desks.len() > 1).then(|| self.rail(t, cx));
-        let width = width - if rail.is_some() { tokens::RAIL } else { 0. };
         let by_project = !answered_list && self.config.order == crate::desk::Order::ByProject;
         // Each desk's theme in its world, made once for all its rows.
         let worlds: Vec<Option<Theme>> = self
@@ -579,7 +576,7 @@ impl DeskApp {
             .flex()
             .flex_col()
             .child(
-                div().flex_1().min_h_0().flex().children(rail).child(
+                div().flex_1().min_h_0().flex().child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -639,9 +636,11 @@ impl DeskApp {
             .into_any_element()
     }
 
-    /// The rail beside the list: a tile for every desk, its painting and
-    /// how many of its asks wait, and one for them all. A tile shows that
-    /// desk's asks alone; chosen again, every desk's.
+    /// The rail at the window's left, there whether the list is out or
+    /// away: at its top the list's way out and back, under it a tile for
+    /// every desk (its painting and how many of its asks wait) and one for
+    /// them all, when there are several; the menu at its foot. A tile
+    /// shows that desk's asks alone; chosen again, every desk's.
     fn rail(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tile = |id: gpui::ElementId, on: bool| {
             div()
@@ -733,19 +732,47 @@ impl DeskApp {
                 )
                 .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_only(Some(d), cx)))
         });
+        let tiles: Vec<_> = tiles.collect();
+        let several = self.desks.len() > 1;
         div()
+            .id("rail")
             .flex_none()
             .w(px(tokens::RAIL))
             .h_full()
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(GAP))
-            .py(px(tokens::LIST_PAD + 2.))
+            .bg(t.bg)
             .border_r_1()
             .border_color(t.divider)
-            .child(all)
-            .children(tiles)
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(tokens::TOOLS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(self.list_button(t, cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(GAP))
+                    .pt(px(tokens::LIST_PAD + 2.))
+                    .when(several, |d| d.child(all).children(tiles)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .pb(px(GAP_SMALL))
+                    .child(self.menu_button(t, cx)),
+            )
             .into_any_element()
     }
 
@@ -889,7 +916,6 @@ impl DeskApp {
                         )),
                     ),
             )
-            .child(self.menu_button(t, cx))
     }
 
     // ---- The conversation ----
@@ -980,11 +1006,10 @@ impl DeskApp {
             .border_color(t.divider)
             .text_size(px(META))
             .text_color(t.text2)
-            // With the list away, its way back and the menu stand here.
+            // With the list away, Update stands here; the list's way back
+            // and the menu stay on the rail.
             .when(folded, |d| {
-                d.child(self.list_button(t, cx))
-                    .children(self.update_button(t, cx))
-                    .child(self.menu_button(t, cx))
+                d.children(self.update_button(t, cx))
                     .child(div().w(px(GAP_SMALL)))
             })
             // In a narrow window the words give way, never the button. The

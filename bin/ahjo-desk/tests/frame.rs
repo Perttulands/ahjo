@@ -201,3 +201,31 @@ fn the_page_keys_move_a_list_height_and_home_and_end_reach_the_ends(cx: &mut gpu
     assert_eq!(at(cx).0, Some(0), "stopping at the top");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The list put away by its own Close comes back from the rail, which
+/// stays at the window's edge whatever the list does: closing the list
+/// once left no way back the user could see.
+#[gpui::test]
+fn the_list_put_away_comes_back_from_the_rail(cx: &mut gpui::TestAppContext) {
+    let desk = FakeDesk::start(vec![doc_ask("AH1", "A document.")]);
+    let dir = scratch("list-back");
+    let (app, cx) = open(&desk, &dir, cx);
+    until(cx, "the list", |cx| bounds(cx, "list-left").is_some());
+    let toggle = bounds(cx, "list-toggle").expect("the list's button on the rail");
+    click(cx, "list-close");
+    until(cx, "the list to go", |cx| bounds(cx, "list-left").is_none());
+    assert!(
+        app.read_with(cx, |a, _| a.config.fold_list),
+        "put away, and kept so"
+    );
+    assert_eq!(
+        bounds(cx, "list-toggle"),
+        Some(toggle),
+        "its way back stays where it was, on the rail"
+    );
+    click(cx, "list-toggle");
+    until(cx, "the list to come back", |cx| {
+        bounds(cx, "list-left").is_some()
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
