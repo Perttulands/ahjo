@@ -140,7 +140,7 @@ _Avoid_: dock, drawer, side panel, edge panel, beside view, view beside, beside 
 **Plugin**:
 An outside program the config names in `[plugins]` with the address of a
 page it serves. Swarm shows that page in the panel and tells it the session
-in focus; it never starts or watches the program (ADR 0007).
+in focus and the theme; it never starts or watches the program (ADR 0007).
 _Avoid_: add-on
 
 **Side section**:

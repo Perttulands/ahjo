@@ -5,7 +5,8 @@ of its runtime beside the terminals, knowing which session the user is on.
 Nothing about totems may be built into Ahjo (Totem's ADR 0002), and Swarm is
 built from a few general pieces (`VISION.md`). So Swarm got one general
 piece, a plugin point, and Totem is its first plugin. Settled with the user
-in ahjo-k5m4 on 2026-12-03.
+in ahjo-k5m4 on 2026-12-03. The second fact, the theme, was added the same
+day (ahjo-cv3a), once Totem's first page had to invent its own palette.
 
 ## Decision
 
@@ -31,9 +32,14 @@ in ahjo-k5m4 on 2026-12-03.
   kit's web view, loaded from the plugin's own address. On Linux it opens in
   the system's browser, once each time the user opens it, as a web page in
   Files does there (ADR 0006).
-- **Swarm tells the page one fact: the session in focus.** When the page
-  loads and whenever the focused terminal window shows another session, the
-  page hears the session's node, tmux id and name. Nothing else passes either way.
+- **Swarm tells the page two facts: the session in focus and the theme.**
+  When the page loads and whenever the focused terminal window shows another
+  session, the page hears the session's node, tmux id and name. When the page
+  loads and whenever the user chooses another theme, it hears the theme's
+  surfaces, text colours, type faces and sizes and the five meaning colours
+  (`DESIGN.md`, Look and feel). A plugin stands on Swarm's ground and brings
+  its own world: what it does with them is its own. Nothing else passes
+  either way.
 - **Every capability has a command.** `ahjo plugin list` says what the
   config names; `ahjo plugin open <name>` shows one in the open app's panel.
   Alt+U opens or puts away the panel's plugin from any page.
@@ -50,8 +56,8 @@ a page without a tab, as the brain's is: it owns the chord and shows the
 plugin's page in the panel, and it reads the focused session from the
 Sessions page's read model (`SessionList::focused`).
 
-On Windows the page is told the fact in the page itself, by a script the
-app runs there:
+On Windows the page is told each fact in the page itself, by a script the
+app runs there, the theme first:
 
 - `window.ahjo.session` is `{ node, id, name }`, or `null` while no
   terminal window shows a session; it is unset until the first
@@ -60,7 +66,35 @@ app runs there:
   across a tmux restart; `id` is tmux's (`$3`), which does not, or `null`
   before the node has listed the session;
 - an `ahjo-session` event on `window` carries the same as its `detail` each
-  time it changes, and once after every load.
+  time it changes, and once after every load;
+- `window.ahjo.theme` is the theme the app is drawn in, under the theme's
+  own token names; it is unset until the first `ahjo-theme` event, which
+  comes once the page has loaded, before the first `ahjo-session`:
+
+  | Key | What it is |
+  |---|---|
+  | `name`, `light` | the theme as the `theme` setting names it (`night`), and whether it is dark ink on a light ground |
+  | `bg`, `surface`, `raised`, `divider` | the surfaces from the ground up, and the line between them |
+  | `text`, `text2`, `dim` | what is read, what stands beside it, what steps back |
+  | `accent`, `done`, `error`, `needs`, `running` | the five meanings: action and focus, done, failed, needs the user, running |
+  | `family`, `display`, `display_weight`, `reading` | the faces by family name: rows and fields, names and labels with their weight, prose |
+  | `size_text`, `size_note`, `size_small`, `size_tiny` | body text and its smaller companions |
+  | `size_page`, `size_title`, `size_glance`, `size_empty`, `size_group`, `size_read`, `read_leading` | a page's name, a thing's name, a number read at a glance, an empty place's words, a group label, prose and its line height as a share of its size |
+
+  A colour is `"#rrggbb"`; a size is a number of CSS pixels before the
+  app's zoom, which the web view takes with the window;
+- every value but `name` and `light` is also a variable on the document's
+  root, `--ahjo-` and the key with `-` for `_` (`--ahjo-bg`,
+  `--ahjo-size-text`, `--ahjo-display-weight`), a size with its `px` and a
+  face quoted, so a style sheet uses them with no script and a fallback of
+  its own for a plain browser: `color: var(--ahjo-text, #e4ebf5)`;
+- an `ahjo-theme` event on `window` carries the theme as its `detail` each
+  time the user chooses another, and once after every load.
+
+The faces are named, not carried: a page that wants a face it may not find
+on the system brings the file itself, or names a fallback after it. A
+meaning colour means in the page what it means in Swarm, and nothing else
+there takes one.
 
 The page has no authority over Ahjo through the panel. It reaches Ahjo the
 way any program on the machine does: its own program runs `ahjo` commands.
@@ -73,6 +107,12 @@ way any program on the machine does: its own program runs `ahjo` commands.
   page and one fact are enough for Totem's first need (reattach a totem to
   the session in focus) and cost Swarm one area. Each later addition is a
   contract other programs will lean on, so it waits for a second user.
+- **The theme did not wait.** Without it every plugin's page invents a
+  palette and looks foreign beside Swarm in all but one theme, and a page
+  that guesses the meaning colours breaks the one rule colour has
+  (`DESIGN.md`). The first page showed it on its first day. The names are
+  the theme's own, so the contract adds no vocabulary; a token renamed in
+  the kit keeps its name here.
 - **A page, not a tab.** A tab is one of Swarm's own purposes (`DESIGN.md`);
   a plugin is someone else's, used while working in a terminal, which is
   what the panel is for (ADR 0001).
@@ -94,7 +134,9 @@ Each of these waits until a second plugin needs it:
 - marks on a session in the rail (Totem's `TOTEM-01`);
 - entries in a session's menu (Totem's "Attach a totem");
 - a plugin's commands forwarded as MCP tools, as the brain bridge's are;
-- more facts for the page than the session in focus, and any way for the
-  page to call Ahjo;
+- more facts for the page than the session in focus and the theme (of the
+  theme: the terminal's and code's colours, the art, a project's world), and
+  any way for the page to call Ahjo;
 - Ahjo starting or watching a plugin's program;
-- the focused session on Linux, where the page is in the browser.
+- the focused session and the theme on Linux, where the page is in the
+  browser and draws in its own fallbacks.

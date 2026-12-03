@@ -128,10 +128,13 @@ relays, overview and plugins. Fleet is planned as an area after the first releas
   serves `plugin_list` and `plugin_open`, which shows a plugin through view
   control. Its app side is a page without a tab that owns Alt+U and shows the
   plugin's page in the panel, in the kit's web view from the plugin's own
-  address as the app's computer reaches it (the browser on Linux), and tells the page the session in focus
+  address as the app's computer reaches it (the browser on Linux), and tells the page two facts, each when it
+  loads and when it changes: the session in focus
   (`SessionList::focused`) as `window.ahjo.session` and an `ahjo-session`
-  event. Ahjo never starts or watches a plugin's program, and the page gets
-  no way to call Ahjo.
+  event, and the theme (the kit's `Theme` global, read only: surfaces, text,
+  type and the five meaning colours) as `window.ahjo.theme`, `--ahjo-…`
+  variables on the document's root and an `ahjo-theme` event. Ahjo never
+  starts or watches a plugin's program, and the page gets no way to call Ahjo.
 - **Settings.** Settings is not an area. The shell's Settings page lists the
   settings that pages declare.
 

@@ -1,4 +1,5 @@
-//! The one fact a plugin's page is told (ADR 0007): the session in focus.
+//! The first fact a plugin's page is told (ADR 0007): the session in focus.
+//! The second, the theme, is in `look`.
 
 use ahjo_terminals_contract::SessionList;
 use serde::Serialize;

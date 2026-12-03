@@ -1,8 +1,9 @@
 //! The plugins area's part in Swarm (ADR 0007): a page without a tab that
 //! owns Alt+U and shows a plugin's page in the window's panel, told the
-//! session in focus.
+//! session in focus and the theme.
 
 mod fact;
+mod look;
 mod panel;
 
 pub use fact::{Fact, fact, told};

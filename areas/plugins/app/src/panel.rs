@@ -4,6 +4,7 @@
 //! time it opens, and said with the address when it does not.
 
 use crate::fact::{self, Fact, READY, READY_SCRIPT};
+use crate::look;
 use ahjo_app_kit::Host;
 use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::panel::PanelView;
@@ -47,8 +48,12 @@ pub struct Panel {
     /// Each plugin's web view, kept while the app runs so switching back
     /// finds its page as it was.
     surfaces: HashMap<String, WebSurface>,
-    /// What every page was last told.
+    /// The session every page was last told. The theme needs no such
+    /// memory: it is told whenever it is set.
     told: Option<Fact>,
+    /// What was run in which plugin's page, in order.
+    #[cfg(test)]
+    ran: Vec<(String, String)>,
     sessions: Option<Entity<SessionList>>,
     /// Stands for the page's keyboard: an Escape it leaves comes here.
     focus: FocusHandle,
@@ -64,10 +69,12 @@ impl Panel {
             cx.observe(sessions, |panel, _, cx| panel.tell_all(cx))
                 .detach();
         }
+        cx.observe_global::<Theme>(|panel, cx| panel.tell_theme(cx))
+            .detach();
         let (heard, hearing) = async_channel::unbounded::<String>();
         cx.spawn(async move |this, cx| {
             while let Ok(name) = hearing.recv().await {
-                if this.update(cx, |panel, _| panel.tell(&name)).is_err() {
+                if this.update(cx, |panel, cx| panel.tell(&name, cx)).is_err() {
                     return;
                 }
             }
@@ -80,6 +87,8 @@ impl Panel {
             pending: None,
             surfaces: HashMap::new(),
             told: None,
+            #[cfg(test)]
+            ran: vec![],
             sessions,
             focus: cx.focus_handle(),
             check: 0,
@@ -91,24 +100,44 @@ impl Panel {
         fact::fact(self.sessions.as_ref()?.read(cx))
     }
 
-    /// The fact changed: every page hears it.
+    /// Runs `script` in plugin `name`'s page, when it has one.
+    fn run(&mut self, name: &str, script: &str) {
+        let Some(surface) = self.surfaces.get(name) else {
+            return;
+        };
+        surface.run(script);
+        #[cfg(test)]
+        self.ran.push((name.into(), script.into()));
+    }
+
+    fn run_in_all(&mut self, script: &str) {
+        let mut names: Vec<String> = self.surfaces.keys().cloned().collect();
+        names.sort();
+        for name in names {
+            self.run(&name, script);
+        }
+    }
+
+    /// The session in focus changed: every page hears it.
     fn tell_all(&mut self, cx: &mut Context<Self>) {
         let fact = self.fact(cx);
         if fact == self.told {
             return;
         }
         self.told = fact;
-        let script = fact::told(self.told.as_ref());
-        for surface in self.surfaces.values() {
-            surface.run(&script);
-        }
+        self.run_in_all(&fact::told(self.told.as_ref()));
     }
 
-    /// Plugin `name`'s page loaded: it hears the fact.
-    fn tell(&mut self, name: &str) {
-        if let Some(surface) = self.surfaces.get(name) {
-            surface.run(&fact::told(self.told.as_ref()));
-        }
+    /// The app is drawn in another theme: every page hears it.
+    fn tell_theme(&mut self, cx: &mut Context<Self>) {
+        self.run_in_all(&look::told(theme(cx)));
+    }
+
+    /// Plugin `name`'s page loaded: it hears both facts, the theme first,
+    /// so what it draws on hearing the session is drawn in it.
+    fn tell(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.run(name, &look::told(theme(cx)));
+        self.run(name, &fact::told(self.told.as_ref()));
     }
 
     /// Reads the plugins the serving node's config names, then shows one
@@ -378,6 +407,65 @@ impl Render for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ahjo_app_kit::theme::Direction;
+    use gpui::TestAppContext;
+
+    /// A page for the shell to show.
+    struct Toy;
+    impl ahjo_app_kit::Page for Toy {
+        const ID: &'static str = "sessions";
+        const TITLE: &'static str = "Terminals";
+    }
+    impl Render for Toy {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+    fn toy(host: Host, window: &mut Window, cx: &mut App) -> ahjo_app_kit::Mounted {
+        ahjo_app_kit::mount(host, window, cx, |_, _, _| Toy)
+    }
+
+    /// Linux has no web view, so the pages here are surfaces never opened
+    /// and the test reads what the panel ran in each. That a web view's
+    /// page takes it is seen in the Windows app.
+    #[gpui::test]
+    fn a_page_is_told_the_theme_when_it_loads_and_when_the_theme_changes(cx: &mut TestAppContext) {
+        cx.update(ahjo_app_shell::prepare);
+        let (shell, cx) =
+            cx.add_window_view(|window, cx| ahjo_app_shell::start(&[toy], None, None, window, cx));
+        let hub = shell.read_with(cx, |s, _| s.hub().clone());
+        let host = Host::new(&hub).for_page("plugins", &[]);
+        let panel = cx.update(|window, cx| cx.new(|cx| Panel::new(host, window, cx)));
+        panel.update(cx, |panel, _| {
+            for name in ["alpha", "beta"] {
+                panel.surfaces.insert(name.into(), WebSurface::default());
+            }
+        });
+        let night = look::told(&Theme::new(Direction::Night));
+        let saga = look::told(&Theme::new(Direction::Saga));
+        let no_session = fact::told(None);
+        assert_ne!(night, saga);
+        let ran = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            panel.update(cx, |panel, _| std::mem::take(&mut panel.ran))
+        };
+        let said = |name: &str, script: &String| (name.to_string(), script.clone());
+
+        // Alpha's page loads: it hears the theme drawn now, then the session.
+        panel.read_with(cx, |panel, _| panel.heard.try_send("alpha".into()).unwrap());
+        assert_eq!(ran(cx), [said("alpha", &night), said("alpha", &no_session)]);
+
+        // The user chooses another theme: every page hears it, unasked.
+        hub.update(cx, |hub, cx| {
+            hub.settings.theme = Direction::Saga.key().into();
+            hub.apply_theme(cx);
+        });
+        assert_eq!(ran(cx), [said("alpha", &saga), said("beta", &saga)]);
+
+        // A page that loads afterwards hears the theme chosen since.
+        panel.read_with(cx, |panel, _| panel.heard.try_send("beta".into()).unwrap());
+        assert_eq!(ran(cx), [said("beta", &saga), said("beta", &no_session)]);
+    }
 
     #[test]
     fn a_page_answers_where_something_takes_the_connection() {
