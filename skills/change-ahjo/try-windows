@@ -64,6 +64,12 @@ usage: try-windows [<commit>] [--page <page>]... [--step <step>]... [--app swarm
   --app     which apps to start (default all three)
   --config  a table added to the scratch node's config.toml, such as
             --config $'[plugins.totem]\npage = "http://127.0.0.1:8417/attach"'
+  --relays  a folder copied as the scratch node's relays (its relays,
+            runs/ and artifacts/, as ~/.config/ahjo/relays keeps them), so
+            Relays shows real runs
+  --root    a folder the scratch node's Files may also read, such as the
+            attempt folders of the runs --relays brings (read only by the
+            node; nothing is written there)
   --out     where the screenshots go (default
             ~/.cache/ahjo-dev/try-shots/<commit>-<time>)
 
@@ -72,12 +78,14 @@ logs, the node's log and what eval steps read.
 EOF
 }
 
-commit=origin/main pages=() walk=() apps=() extra=() out=""
+commit=origin/main pages=() walk=() apps=() extra=() roots=() relays="" out=""
 while [ $# -gt 0 ]; do
   case $1 in
     --page) pages+=("$2"); shift 2 ;;
     --step) walk+=("$2"); shift 2 ;;
     --config) extra+=("$2"); shift 2 ;;
+    --relays) relays=$2; shift 2 ;;
+    --root) roots+=("$2"); shift 2 ;;
     --app) apps+=("$2"); shift 2 ;;
     --out) out=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -302,11 +310,15 @@ listen = "127.0.0.1:$port"
 [terminals]
 socket = "$S/tmux.sock"
 [files]
-roots = ["$S/files"]
+roots = ["$S/files"$(for r in "${roots[@]}"; do printf ', "%s"' "$r"; done)]
 [brain]
 corpus = "$S/brain"
 EOF
 for lines in "${extra[@]}"; do printf '%s\n' "$lines" >> "$S/xdg/ahjo/config.toml"; done
+if [ -n "$relays" ]; then
+  [ -d "$relays" ] || die "no such relays folder: $relays"
+  cp -r "$relays" "$S/xdg/ahjo/relays"
+fi
 HOME=$S "$TMUX_BIN" -S "$S/tmux.sock" new-session -d -s build -c "$S/files" \
   "for i in \$(seq 1 40); do echo \"   Compiling ahjo-crate-\$i v0.0.1\"; done; exec bash --norc"
 HOME=$S "$TMUX_BIN" -S "$S/tmux.sock" new-session -d -s agent -c "$S/files" \

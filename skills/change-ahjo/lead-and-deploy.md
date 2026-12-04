@@ -51,7 +51,12 @@ Brain on the user's desktop with settings, logs and caches in a scratch
 `%APPDATA%` and `%LOCALAPPDATA%` (their theme and size are copied, nothing of
 theirs is written). Each `--page` is what `ahjo view open` takes, a `--path`
 relative to the scratch files; `--app` limits the apps, and `--config` adds a table to the scratch
-node's `config.toml`, such as a `[plugins.<name>]` to try a plugin. The screenshots,
+node's `config.toml`, such as a `[plugins.<name>]` to try a plugin. A Relays
+try needs runs to show: `--relays <dir>` seeds the scratch node's relays
+from a copy of `~/.config/ahjo/relays` (its `relays`, `runs` and `artifacts`
+folders, a few MB), and `--root <path>` lets its Files read the attempt
+folders and seats those runs point to (`relays/folder-attempts`,
+`relays/seats`), read only. The screenshots,
 `swarm-<page>.png`, `desk.png` and `brain.png`, go to the folder it prints,
 with the build and node logs. It stops only what it started, by process
 id, on any exit. A try takes about a minute when the try builds are warm;
