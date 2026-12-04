@@ -1090,7 +1090,7 @@ impl Coordinator {
         pick: UserPick,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let seat = pick.seat.as_bytes();
+        let seat = pick.seat_id.as_bytes();
         if pick.requested_seq == 0
             || (!seat.is_empty()
                 && (seat.len() > 64
@@ -1124,8 +1124,8 @@ impl Coordinator {
         if !pick.step.is_empty() {
             data["pick"]["step_id"] = pick.step.clone().into();
         }
-        if !pick.seat.is_empty() {
-            data["seat"] = pick.seat.clone().into();
+        if !pick.seat_id.is_empty() {
+            data["seat_id"] = pick.seat_id.clone().into();
         }
         let event = RunEvent {
             kind: "user_verdict_recorded".into(),

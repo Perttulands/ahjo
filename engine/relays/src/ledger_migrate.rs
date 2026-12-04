@@ -541,7 +541,7 @@ fn rename_wire_words(event: &mut Value) -> io::Result<bool> {
         for (old, new) in [
             ("edge_id", "wire_id"),
             ("routed_edges", "routed_wires"),
-            ("relayed_by", "seat"),
+            ("relayed_by", "seat_id"),
         ] {
             match rename_json_field(fields, old, new) {
                 Ok(renamed) => changed |= renamed,
@@ -1218,7 +1218,7 @@ mod tests {
         assert_eq!(events[0]["schema"], LEDGER_SCHEMA);
         assert_eq!(events[0]["data"]["input_refs"][0]["wire_id"], "w1");
         assert_eq!(events[1]["data"]["routed_wires"][0], "w1");
-        assert_eq!(events[2]["data"]["seat"], "seat_lead");
+        assert_eq!(events[2]["data"]["seat_id"], "seat_lead");
         assert!(!upgraded.contains("edge") && !upgraded.contains("relayed_by"));
 
         let both = format!(

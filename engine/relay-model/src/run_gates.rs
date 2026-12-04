@@ -26,7 +26,7 @@ pub enum GateState {
         verdict: String,
         by: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        seat: Option<String>,
+        seat_id: Option<String>,
     },
     NotReached,
 }

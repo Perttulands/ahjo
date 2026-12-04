@@ -12,7 +12,7 @@ impl Coordinator {
         request: UserVerdict,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let seat = request.seat.as_bytes();
+        let seat = request.seat_id.as_bytes();
         if request.requested_seq == 0
             || !["pass", "fail"].contains(&request.verdict.as_str())
             || (!seat.is_empty()
@@ -45,7 +45,7 @@ impl Coordinator {
             card_id: gate.into(),
             timestamp: now(),
             actor: actor.into(),
-            data: json!({"requested_seq":request.requested_seq,"verdict":request.verdict,"reason":request.reason,"decided_by":actor,"seat":request.seat}).as_object().unwrap().clone(),
+            data: json!({"requested_seq":request.requested_seq,"verdict":request.verdict,"reason":request.reason,"decided_by":actor,"seat_id":request.seat_id}).as_object().unwrap().clone(),
             ..Default::default()
         };
         let appended = self.ledger(run)?.append_checked(event, |events| {

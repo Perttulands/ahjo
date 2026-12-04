@@ -107,7 +107,7 @@ pub struct UserVerdict {
     pub verdict: String,
     pub reason: String,
     /// The seat ID of the seat whose agent typed a verdict the actor made.
-    pub seat: String,
+    pub seat_id: String,
     pub actor: String,
 }
 
@@ -123,7 +123,7 @@ pub struct UserPick {
     pub attempt: i64,
     pub reason: String,
     /// The seat ID of the seat whose agent typed a pick the actor made.
-    pub seat: String,
+    pub seat_id: String,
     pub actor: String,
 }
 

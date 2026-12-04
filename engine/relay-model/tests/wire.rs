@@ -97,12 +97,12 @@ fn requests_read_back_whole() {
     }));
     assert_eq!(resume.mode, ResumeMode::Redispatch);
     let verdict = reads_back::<UserVerdict>(json!({
-        "requested_seq": 2, "verdict": "pass", "reason": "fine", "seat": "",
+        "requested_seq": 2, "verdict": "pass", "reason": "fine", "seat_id": "",
         "actor": "user"
     }));
     assert_eq!(verdict.reason, "fine");
     reads_back::<UserPick>(json!({
-        "requested_seq": 2, "attempt": 1, "reason": "best", "seat": "w1",
+        "requested_seq": 2, "attempt": 1, "reason": "best", "seat_id": "w1",
         "actor": "user"
     }));
 }

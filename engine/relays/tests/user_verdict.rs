@@ -38,7 +38,7 @@ fn verdicts_are_atomic_and_preserve_response() {
                         requested_seq: 3,
                         verdict: "pass".into(),
                         reason: "  yes\n".into(),
-                        seat: "seat-1".into(),
+                        seat_id: "seat-1".into(),
                         ..Default::default()
                     },
                 )
@@ -56,7 +56,7 @@ fn verdicts_are_atomic_and_preserve_response() {
     let events = ledger.read().unwrap();
     assert_eq!(events.len(), 4);
     assert_eq!(events[3].data["reason"], "  yes\n");
-    assert_eq!(events[3].data["seat"], "seat-1");
+    assert_eq!(events[3].data["seat_id"], "seat-1");
     let error = coordinator
         .record_verdict(
             "run_test",
@@ -64,7 +64,7 @@ fn verdicts_are_atomic_and_preserve_response() {
             UserVerdict {
                 requested_seq: 3,
                 verdict: "pass".into(),
-                seat: "-bad".into(),
+                seat_id: "-bad".into(),
                 ..Default::default()
             },
         )

@@ -60,9 +60,9 @@ impl Coordinator {
                             .filter(|s| !s.is_empty())
                             .unwrap_or(&answer.actor)
                             .into(),
-                        seat: answer
+                        seat_id: answer
                             .data
-                            .get("seat")
+                            .get("seat_id")
                             .and_then(Value::as_str)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned),

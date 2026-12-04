@@ -80,9 +80,9 @@ macro_rules! decision {
             pub seq: u64,
             $(pub $field: $type,)*
             pub reason: Option<String>,
-            /// The seat whose agent types the decision for the actor, as
+            /// The id of the seat whose agent types the decision for the actor, as
             /// when the user answers in a seat's session.
-            pub seat: Option<String>,
+            pub seat_id: Option<String>,
             /// Who acted: `user` for the user, otherwise an agent, as
             /// `agent:<name>` or a bare name; `agent:ahjo` when left out.
             pub actor: Option<String>,

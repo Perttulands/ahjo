@@ -914,7 +914,8 @@ impl RelaysPage {
             )
             .child(strip)
             .child(div().flex_1())
-            .child(zoom_bar);
+            // Nothing to lay out leaves nothing for the zoom to set.
+            .when(!rows.is_empty(), |d| d.child(zoom_bar));
 
         // The body: heads, then the rows or each attempt's sheet.
         let w = f32::from(room.size.width);
@@ -930,6 +931,26 @@ impl RelaysPage {
             ),
         };
         let mut heads_row = div().flex().items_stretch().gap(px(GAP)).px(px(GAP));
+        // Sheets have no gutter: the sentence every verdict shares goes
+        // above the heads, once, as the heads leave it out.
+        let shared_line = (!gutter)
+            .then(|| heads.shared.clone())
+            .flatten()
+            .map(|(n, of, said)| {
+                div()
+                    .px(px(GAP))
+                    .pt(px(size::HEAD_PAD))
+                    .text_size(px(size::SMALL))
+                    .text_color(t.dim)
+                    .child(format!("{n} of {of} verdicts also say"))
+                    .child(
+                        div()
+                            .text_color(t.text2)
+                            .font_family(t.ty.reading)
+                            .line_clamp(REASON_LINES_NARROW)
+                            .child(said),
+                    )
+            });
         if gutter {
             heads_row = heads_row.child(
                 div()
@@ -970,12 +991,10 @@ impl RelaysPage {
             .px(px(GAP))
             .pb(px(size::PAD));
         match shape {
+            _ if rows.is_empty() => content = content.child(self.nothing(&lanes, t)),
             Shape::Lanes { .. } => {
                 for row in &rows {
                     content = content.child(self.grid_row(row, &lanes, lane_w, t, cx));
-                }
-                if rows.is_empty() {
-                    content = content.child(self.nothing(&lanes, t));
                 }
             }
             Shape::Sheets { per_lane } => {
@@ -1014,6 +1033,7 @@ impl RelaysPage {
                             .flex_col()
                             .h_full()
                             .min_w_full()
+                            .children(shared_line)
                             .child(heads_row)
                             .child(
                                 pane::scroll("attempts-rows")

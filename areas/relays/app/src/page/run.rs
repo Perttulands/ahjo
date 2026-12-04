@@ -923,7 +923,7 @@ impl RelaysPage {
                     seq,
                     reason,
                     actor: Some("user".into()),
-                    seat: None,
+                    seat_id: None,
                 },
                 cx,
             );
@@ -935,7 +935,7 @@ impl RelaysPage {
                     seq,
                     reason,
                     actor: Some("user".into()),
-                    seat: None,
+                    seat_id: None,
                 },
                 cx,
             );
@@ -970,7 +970,7 @@ impl RelaysPage {
                 step,
                 reason,
                 actor: Some("user".into()),
-                seat: None,
+                seat_id: None,
             },
             cx,
         );
