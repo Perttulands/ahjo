@@ -2,8 +2,9 @@
 //! launcher's search roots, found three levels deep, as CHROTE's workspace
 //! walk finds them, so a fragment of a name finds it (`kor` is
 //! `/srv/games/korpi`). The stores are the register: each may give its
-//! project a name and a status (`custom.project.name`, and
-//! `custom.project.status` paused or retired), which `bd` reads from it.
+//! project a name, a one-line about and a status (`custom.project.name`,
+//! `custom.project.about`, and `custom.project.status` paused or retired),
+//! which `bd` reads from it.
 //!
 //! Walked when asked, never on a timer: the first ask walks; a later one
 //! answers the last walk at once and, if it is older than [`FRESH`], walks
@@ -43,6 +44,7 @@ const SET_ASIDE: &[&str] = &[
     "backups",
     "archive",
     "archived",
+    "archives",
     "attic",
     "retired",
     "scratch",
@@ -55,7 +57,8 @@ const SET_ASIDE: &[&str] = &[
 ];
 
 /// Whether the walk neither lists nor enters a folder by this name:
-/// dot-folders, dependencies, Windows' AppData and set-aside folders,
+/// dot-folders (a tool's state or a hidden copy, never where a project
+/// lives: one that should be listed moves out of its dot-folder), dependencies, Windows' AppData and set-aside folders,
 /// worktrees among them (checkouts of a project already listed).
 fn skipped(name: &str) -> bool {
     if name.starts_with('.') || name == "node_modules" || name.eq_ignore_ascii_case("appdata") {
@@ -67,9 +70,13 @@ fn skipped(name: &str) -> bool {
 }
 
 /// A project is a folder holding a Beads store; a Git repository alone is
-/// not one.
+/// not one, and neither is a `.beads` folder without a store in it, such as
+/// the one `bd` keeps in a home for its own events.
 fn holds_project(dir: &Path) -> bool {
-    dir.join(".beads").is_dir()
+    let beads = dir.join(".beads");
+    ["metadata.json", "embeddeddolt", "dolt"]
+        .iter()
+        .any(|part| beads.join(part).exists())
 }
 
 /// Every project from `dir` down to the depth limit. A symlinked folder is
@@ -111,6 +118,7 @@ pub fn find(roots: &[PathBuf]) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Register {
     name: Option<String>,
+    about: Option<String>,
     status: Option<ProjectStatus>,
 }
 
@@ -169,6 +177,7 @@ async fn register(bd: &str, folder: &str) -> Result<Register, String> {
     };
     Ok(Register {
         name: value("custom.project.name"),
+        about: value("custom.project.about"),
         status: value("custom.project.status")
             .map(|word| word.parse())
             .transpose()?,
@@ -302,6 +311,7 @@ impl Projects {
                 .name
                 .unwrap_or_else(|| folder_name(&path).to_owned()),
             status: register.status,
+            about: register.about,
             git: Path::new(&path).join(".git").symlink_metadata().is_ok(),
             unreadable,
             path,
@@ -367,12 +377,18 @@ mod tests {
             ("old-backup/thing", ".beads"),
             ("web/node_modules/pkg", ".beads"),
             (".cache/thing", ".beads"),
+            ("private-archives/history-restored", ".beads"),
             ("plain/folder", "readme"),
             // A Git repository with no store is no project.
             ("code/git-only", ".git"),
         ] {
             std::fs::create_dir_all(root.join(dir).join(marker)).unwrap();
+            if marker == ".beads" {
+                std::fs::write(root.join(dir).join(".beads/metadata.json"), "{}").unwrap();
+            }
         }
+        // bd's own per-user folder in a home holds events, not a store.
+        std::fs::create_dir_all(root.join("home/.beads/eventsData")).unwrap();
         let found = find(std::slice::from_ref(&root));
         let names: Vec<String> = found
             .iter()
@@ -398,6 +414,7 @@ mod tests {
             path: path.into(),
             name: name.unwrap_or(folder_name(path)).into(),
             status,
+            about: None,
             git: false,
             unreadable: None,
         }
@@ -477,9 +494,13 @@ mod tests {
         let projects = Projects::new(launcher, bd.display().to_string(), None);
         let path = folder.display().to_string();
 
-        store("1", r#"{"custom.project.name": "Store"}"#);
+        store(
+            "1",
+            r#"{"custom.project.name": "Store", "custom.project.about": " What it is. "}"#,
+        );
         let first = projects.project(path.clone()).await;
         assert_eq!((first.name.as_str(), first.status), ("Store", None));
+        assert_eq!(first.about.as_deref(), Some("What it is."));
         assert_eq!(projects.project(path.clone()).await, first);
         assert_eq!(reads(), 1, "an unchanged store is not read again");
 
@@ -519,6 +540,7 @@ mod tests {
         assert!(skipped("retired-2026-10-19"));
         assert!(skipped("AppData"));
         assert!(skipped("ahjo-worktrees"));
+        assert!(skipped("private-archives"));
         assert!(!skipped("tmpl"));
         assert!(!skipped("korpi"));
     }

@@ -1128,6 +1128,7 @@ async fn launcher_lists_accessible_folders_and_explains_missing_ones() {
     std::fs::create_dir(node.other.join("inside")).unwrap();
     let project = node.folder.join("project");
     std::fs::create_dir_all(project.join(".beads")).unwrap();
+    std::fs::write(project.join(".beads/metadata.json"), "{}").unwrap();
     let projects = node.call("project_list", json!({})).await.unwrap();
     let listed = projects["projects"]
         .as_array()

@@ -74,6 +74,7 @@ impl Agents {
         let projects = dir.join("projects");
         for project in ["games/korpi", "korpikuusi", "games/kauri"] {
             std::fs::create_dir_all(projects.join(project).join(".beads")).unwrap();
+            std::fs::write(projects.join(project).join(".beads/metadata.json"), "{}").unwrap();
         }
         std::fs::create_dir_all(projects.join("games/korpi/.git")).unwrap();
         let stand_in = dir.join("stand-in");
@@ -123,6 +124,7 @@ fn screen(answer: &Value) -> &str {
 /// Gives `folder`'s store a config, as the stand-in `bd` prints it.
 fn register(folder: &Path, config: Value) {
     std::fs::create_dir_all(folder.join(".beads")).unwrap();
+    std::fs::write(folder.join(".beads/metadata.json"), "{}").unwrap();
     std::fs::write(folder.join(".beads/config.json"), config.to_string()).unwrap();
 }
 

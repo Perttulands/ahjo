@@ -364,6 +364,10 @@ pub struct ProjectSummary {
     /// project, or one whose store could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ProjectStatus>,
+    /// What the project is, in one line, as its store says
+    /// (`custom.project.about`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// The folder is a Git repository too.
     pub git: bool,
     /// Why its store could not be read: its name and status are unknown,
