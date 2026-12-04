@@ -139,14 +139,9 @@ fn a_web_address_in_the_words_is_a_link(cx: &mut gpui::TestAppContext) {
     );
 
     let ui = cx.update(|window, _| window.ui_scale());
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         app.update(cx, |a, cx| {
-            a.context_menu(
-                Target::Words(String::new()),
-                link.map(|v| v / ui),
-                window,
-                cx,
-            )
+            a.context_menu(Target::Words(String::new()), link.map(|v| v / ui), cx)
         })
     });
     cx.run_until_parked();

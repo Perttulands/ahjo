@@ -439,13 +439,7 @@ impl DeskApp {
                     .id(("words", i))
                     .debug_selector(move || format!("words-{i}"));
                 Some(if active {
-                    field
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            DeskApp::on_right(Target::Field(self.words.clone()), cx),
-                        )
-                        .child(self.words.clone())
-                        .into_any_element()
+                    field.child(self.words.clone()).into_any_element()
                 } else {
                     field
                         .cursor_text()
@@ -664,10 +658,6 @@ impl DeskApp {
             div()
                 .px(px(tokens::CARD_PAD_X))
                 .pt(px(tokens::FIELD_PAD_Y + 2.))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    DeskApp::on_right(Target::Field(self.words.clone()), cx),
-                )
                 .child(self.words.clone())
                 .into_any_element()
         };

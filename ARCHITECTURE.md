@@ -701,6 +701,11 @@ the real list.
     (`Pick::Act`), after the first click took the row. A folder that opens
     and closes on a click, in Files' tree and its recent folders, ignores
     the second click, so a double click leaves it open.
+  - **A right click** opens the menu of what is under the pointer, or
+    nothing. A text field opens its own edit menu (Cut, Copy, Paste, Select
+    all, Undo, Redo) in every app, over whatever it stands in, on the
+    window's frame (`frame::of`). The launcher offers nothing on a right
+    click, so the page's layout menu under it does not open.
 - **Scroll areas.** Use `pane::scroll` for a column, `scroll_x` for a strip and
   `scroll_both` for a picture or a board. Each draws its own thumb, which is
   dragged, and a press in the track beside it pages toward the press. Each
@@ -786,7 +791,7 @@ means `widgets::pane`.
 | Pick list | a list whose rows are taken by a click or Enter: rows known by key, one lit row moved by the pointer's motion or the keys and brought into view after a key, a press that leaves the keyboard in the field owning the list, a click that takes (`Pick::Take`) and a double click's second release (`Pick::Act`). The page keeps a `Highlight`, or its own lit row through `Rows::new` | `widgets::pick::Highlight`, `pick::Rows`, `pick::Pick`, `pane::pick_row` |
 | Calendar | timed things on a week of days and hours: each placed in its day and time, side by side where they overlap, the too frequent in a band under the heads, now drawn across today, the past veiled, a press on an empty time answered with that slot, and a thing the page lets move dragged to another time, outlined where it would land and answered with its key and the slot it is dropped on | `widgets::calendar::Calendar`, `calendar::Frame`, `calendar::Item`, `calendar::Moving` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
-| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb. A right click on it opens `TextField::edit_rows` (Cut, Copy, Paste, Select all, Undo, Redo) as a menu where it was clicked | `widgets::field::TextField` (`widgets::undo`) |
+| Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb. A right click on it opens its edit menu (Cut, Copy, Paste, Select all, Undo, Redo) where it was clicked, in every app | `widgets::field::TextField` (`widgets::undo`) |
 | Code | a file's text: line numbers, syntax colours, find, and edits when asked | `widgets::code::Code` |
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Fitted name | a name in a row too narrow for it at times (a session in the list, a window's tab): whole when it fits, else its first words, `…` and its last, cut only as far as its laid-out width needs, so it grows back when its room does; letters a search found stay marked | `widgets::fit::words`, `fit::fit` |

@@ -301,11 +301,28 @@ impl TextField {
             .map(|p| Bounds::new(p, sz(CARET, lh)))
     }
 
+    /// A right click on the field: the field takes the keyboard and its
+    /// [`TextField::edit_rows`] open as a menu where the click was, in
+    /// every app, so the menu gives the keyboard back to it. What the
+    /// field stands in offers nothing of its own over it.
+    fn edit_menu(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(frame) = crate::frame::of(window, cx) else {
+            return;
+        };
+        cx.stop_propagation();
+        window.focus(&self.focus, cx);
+        // Its rows read the field, which is busy hearing the press.
+        let (field, at) = (cx.entity(), e.position);
+        window.defer(cx, move |_, cx| {
+            let rows = Self::edit_rows(&field, cx);
+            frame.update(cx, |f, cx| f.menu("field", rows, at, false, cx));
+        });
+    }
+
     /// What a right click on the field offers: Cut, Copy and Paste,
     /// Select all, Undo and Redo, each refused with its reason when it
-    /// would do nothing. The page opens them where the click was, the
-    /// field taking the keyboard first, so the menu gives it back.
-    pub fn edit_rows(field: &Entity<TextField>, cx: &App) -> Vec<crate::menu::MenuRow> {
+    /// would do nothing ([`TextField::edit_menu`]).
+    fn edit_rows(field: &Entity<TextField>, cx: &App) -> Vec<crate::menu::MenuRow> {
         use crate::menu::MenuRow;
         let f = field.read(cx);
         let chosen = !f.selected.is_empty();
@@ -1366,6 +1383,7 @@ impl Render for TextField {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::edit_menu))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))

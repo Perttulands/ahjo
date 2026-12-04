@@ -790,6 +790,19 @@ fn render_toast(t: &Theme, toast: &Toast, most: f32) -> AnyElement {
     }
 }
 
+/// Each window's frame, as its stack was last drawn: what a kit element
+/// that opens a menu of its own (a text field's right click) opens it on.
+#[derive(Default)]
+struct Frames(HashMap<gpui::WindowId, gpui::WeakEntity<AppFrame>>);
+
+impl gpui::Global for Frames {}
+
+/// The frame of `window`, once its stack has been drawn.
+pub fn of(window: &Window, cx: &App) -> Option<Entity<AppFrame>> {
+    let id = window.window_handle().window_id();
+    cx.try_global::<Frames>()?.0.get(&id)?.upgrade()
+}
+
 /// What is on the stack over `cover`, bottom first, each over what opened
 /// before it: the layers covering it, and with the window the popups.
 /// Each goes where `cover` is drawn: a page's box (relative) or the
@@ -800,6 +813,16 @@ pub fn stack(
     window: &Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    if cover == Cover::Window {
+        let id = window.window_handle().window_id();
+        let frames = &mut cx.default_global::<Frames>().0;
+        if frames
+            .get(&id)
+            .is_none_or(|f| f.upgrade().as_ref() != Some(frame))
+        {
+            frames.insert(id, frame.downgrade());
+        }
+    }
     let surfaces: Vec<Surface> = frame.read(cx).stack.iter().cloned().collect();
     let mut out = vec![];
     for (depth, s) in surfaces.into_iter().enumerate() {

@@ -49,6 +49,24 @@ fn a_note_is_written_beside_the_spot_right_clicked(cx: &mut gpui::TestAppContext
         "the card is beside the pin: {card:?} by {pin:?}"
     );
     cx.simulate_input("Too dark here");
+    // A right click in the note's words is the words' own: Cut, Copy and
+    // Paste, not what the picture under the card offers.
+    let field = centre(cx, "note-field");
+    right_click(cx, field);
+    assert!(
+        cx.debug_bounds("menu-label-Copy").is_some(),
+        "the field's menu"
+    );
+    assert!(
+        cx.debug_bounds("menu-label-Note here").is_none(),
+        "not the picture's"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("note-card").is_some(),
+        "Escape closes the menu only"
+    );
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(
@@ -90,11 +108,7 @@ fn a_right_click_on_a_passage_offers_the_pens(cx: &mut gpui::TestAppContext) {
     let (app, cx) = open(&desk, &dir, cx);
     let tap = text.find("opens").unwrap();
     let at = centre(cx, "paper");
-    cx.update(|window, cx| {
-        app.update(cx, |a, cx| {
-            a.context_menu(Target::Paper(tap), at, window, cx)
-        })
-    });
+    cx.update(|_, cx| app.update(cx, |a, cx| a.context_menu(Target::Paper(tap), at, cx)));
     cx.run_until_parked();
     let sentence = text.find("It **").unwrap()..text.find("step.").unwrap() + 5;
     assert_eq!(

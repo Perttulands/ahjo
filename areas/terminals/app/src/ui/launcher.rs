@@ -938,6 +938,10 @@ impl Render for Launcher {
         let now = harness.clone();
         kit::panel(&t)
             .track_focus(&self.focus)
+            // A right click belongs to what is under the pointer: a
+            // field's own edit menu, or nothing in the launcher; never
+            // the layout menu of the window it stands in.
+            .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(move |l, e: &gpui::KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let plain_alt = k.modifiers.alt && !k.modifiers.control && !k.modifiers.shift;

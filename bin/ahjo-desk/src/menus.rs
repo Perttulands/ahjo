@@ -9,8 +9,7 @@ use crate::marks::{self, Tool};
 use crate::model::{Form, MediaKind};
 use crate::paper;
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::widgets::field::TextField;
-use gpui::{App, ClipboardItem, Context, Entity, Focusable, MouseDownEvent, Pixels, Point, Window};
+use gpui::{App, ClipboardItem, Context, MouseDownEvent, Pixels, Point, Window};
 
 /// What owns the Desk's right-click menus on its frame.
 const CONTEXT: &str = "desk-context";
@@ -41,8 +40,6 @@ pub enum Target {
     Ask(Key),
     /// A desk's tile on the rail, or the tile for every desk.
     Desk(Option<usize>),
-    /// A field he writes in.
-    Field(Entity<TextField>),
     /// Words shown in the conversation: an agent's, his, a comment.
     Words(String),
 }
@@ -54,20 +51,14 @@ impl DeskApp {
         target: Target,
         cx: &mut Context<Self>,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+        cx.listener(move |app, e: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
-            app.context_menu(target.clone(), e.position, window, cx);
+            app.context_menu(target.clone(), e.position, cx);
         })
     }
 
     /// Opens the menu for `target` at `at`.
-    pub fn context_menu(
-        &mut self,
-        target: Target,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn context_menu(&mut self, target: Target, at: Point<Pixels>, cx: &mut Context<Self>) {
         // A link under the pointer, and words selected in the
         // conversation, come first.
         let mut rows = self.prose_rows(at, &target);
@@ -80,11 +71,6 @@ impl DeskApp {
             Target::Item(i) => self.item_rows(i, cx),
             Target::Ask(key) => self.ask_rows(key, cx),
             Target::Desk(d) => self.desk_rows(d, cx),
-            Target::Field(f) => {
-                // The field takes the keyboard, so the menu gives it back.
-                f.update(cx, |f, cx| window.focus(&f.focus_handle(cx), cx));
-                TextField::edit_rows(&f, cx)
-            }
             Target::Words(words) => vec![copy_row("Copy these words", words)],
         });
         if rows.is_empty() {

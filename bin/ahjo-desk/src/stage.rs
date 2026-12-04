@@ -405,10 +405,7 @@ impl DeskApp {
                                 .border_1()
                                 .border_color(t.divider)
                                 .rounded(px(tokens::RADIUS))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    DeskApp::on_right(Target::Field(field.clone()), cx),
-                                )
+                                .debug_selector(|| "note-field".into())
                                 .child(field),
                         ),
                 )
@@ -696,7 +693,7 @@ impl DeskApp {
                         at: app.on_picture(e.position, false),
                         mark: app.mark_under(e.position, true),
                     };
-                    app.context_menu(target, e.position, window, cx);
+                    app.context_menu(target, e.position, cx);
                 }),
             )
             // The middle button moves the picture whatever the tool.

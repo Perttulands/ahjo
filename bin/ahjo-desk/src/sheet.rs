@@ -772,10 +772,6 @@ impl DeskApp {
                         .min_w(px(200.))
                         .border_b_1()
                         .border_color(k.grade)
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            DeskApp::on_right(Target::Field(self.pen.clone()), cx),
-                        )
                         .child(self.pen.clone()),
                 )
                 .child(
@@ -1151,10 +1147,10 @@ fn piece(
         // offers the pens for it.
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+            cx.listener(move |app, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if let Some(at) = source_under(&right.0, &right.1, e.position) {
-                    app.context_menu(Target::Paper(at), e.position, window, cx);
+                    app.context_menu(Target::Paper(at), e.position, cx);
                 }
             }),
         )
