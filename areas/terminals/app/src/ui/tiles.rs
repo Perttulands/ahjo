@@ -492,7 +492,7 @@ impl Terminals {
             return;
         };
         let shares: Vec<u16> = parts.iter().map(|p| p.0).collect();
-        if e.click_count >= 2 {
+        if kit::second_press(e) {
             self.divider = None;
             if let Some((_, parts)) = self.settings.workspace.layout_mut().group_mut(path) {
                 for p in parts.iter_mut() {
@@ -999,7 +999,7 @@ impl Terminals {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    if e.click_count == 2 && closable {
+                    if kit::second_press(e) && closable {
                         s.act(Act::Maximize(i), window, cx);
                     }
                 }),

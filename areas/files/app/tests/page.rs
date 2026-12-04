@@ -845,6 +845,31 @@ fn a_recent_folder_opens_to_its_files_and_a_find_covers_where_you_stand(cx: &mut
     until(cx, "the line closed", |cx| {
         cx.debug_bounds("recent-render-4.txt").is_none()
     });
+    // A double click opens it and leaves it open: its second click does
+    // not shut what its first opened.
+    let at = cx.debug_bounds("recent-batch/").unwrap().center();
+    for count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: count,
+        });
+    }
+    until(cx, "the line open after a double click", |cx| {
+        cx.debug_bounds("recent-render-4.txt").is_some()
+    });
+    click(cx, "recent-batch/");
+    until(cx, "the line closed again", |cx| {
+        cx.debug_bounds("recent-render-4.txt").is_none()
+    });
 
     // Standing in a folder under a hidden one, a find covers it; from
     // elsewhere the hidden folder stays out.

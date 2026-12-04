@@ -693,6 +693,14 @@ the real list.
     A panel laid over a canvas that zooms on the wheel (the Brain's
     results, inbox and page over its map) also keeps the wheel when its list
     fits, so the map under it does not zoom.
+  - **A double click** asks more of what the first click did and never
+    undoes it (`kit::second_press`): a grip goes back to its natural width,
+    a divider evens its windows, a window's head maximizes it, Desk's
+    picture fits or shows at its size. Where it acts on what is pressed it
+    acts on the second press; a list's row acts on the second release
+    (`Pick::Act`), after the first click took the row. A folder that opens
+    and closes on a click, in Files' tree and its recent folders, ignores
+    the second click, so a double click leaves it open.
 - **Scroll areas.** Use `pane::scroll` for a column, `scroll_x` for a strip and
   `scroll_both` for a picture or a board. Each draws its own thumb, which is
   dragged, and a press in the track beside it pages toward the press. Each

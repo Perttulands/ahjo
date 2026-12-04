@@ -574,6 +574,17 @@ mod tests {
     }
 }
 
+/// Whether a press is a double click's second, on the one rule every
+/// element keeps: the first press or click does what one does, and the
+/// second asks more of the same thing (a grip back to its natural width,
+/// a divider evened, a window head maximized, a picture fitted). It never
+/// undoes what the first did, and a third press is not a second double
+/// click. Where the double click acts on what is pressed, it acts on the
+/// press; a list's row acts on the release ([`super::pick::Pick::Act`]).
+pub fn second_press(e: &gpui::MouseDownEvent) -> bool {
+    e.click_count == 2
+}
+
 /// Which edge of what it sizes a grip stands on. Dragged away from what it
 /// sizes, it widens it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -650,7 +661,7 @@ pub fn grip(
         .child(line)
         .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {
             cx.stop_propagation();
-            if e.click_count == 2 {
+            if second_press(e) {
                 press.update(cx, |h, _| *h = None);
                 on_reset(now, Phase::Reset, window, cx);
                 return;

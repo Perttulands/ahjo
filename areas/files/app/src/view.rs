@@ -498,6 +498,7 @@ impl FilesPage {
                     ),
                 };
                 let path = c.path.clone();
+                let is_folder = c.files.is_some();
                 let selector = format!("recent-{name}");
                 self.file_row(
                     t,
@@ -532,6 +533,12 @@ impl FilesPage {
                 )
                 .on_click(cx.listener(move |p, e: &gpui::ClickEvent, w, cx| {
                     p.set_pick(Pick::Recent(path.clone()), cx);
+                    // A click opens or closes a folder; a double click's
+                    // second would shut what its first opened, as on the
+                    // tree's folders.
+                    if is_folder && e.click_count() > 1 {
+                        return;
+                    }
                     p.activate_as(e.click_count() > 1, w, cx);
                 }))
                 .into_any_element()

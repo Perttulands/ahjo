@@ -671,7 +671,7 @@ impl DeskApp {
                             None => {}
                         }
                     }
-                    if e.click_count == 2 {
+                    if kit::second_press(e) {
                         if app.view.fit {
                             let s = app.scale_now(natural, window);
                             app.zoom_at(1. / s, Some(e.position), natural, window);
