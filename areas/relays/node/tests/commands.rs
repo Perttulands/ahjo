@@ -42,6 +42,7 @@ const EXPECTED: &[&str] = &[
     "run_abort",
     "run_land",
     "run_delete",
+    "run_read",
 ];
 
 /// The relay's revision as it is now, for an edit.
@@ -370,7 +371,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
         run_verbs,
         [
             "list", "show", "wait", "approve", "reject", "pick", "resume", "abort", "land",
-            "delete"
+            "delete", "read"
         ]
     );
     for (noun, verb) in [

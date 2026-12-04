@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AgentSeat, GateDecision, PublicEvent, Relay, ResumeMode, RunAttempts, RunEvidence, RunGate,
-    RunInput, RunOutput, RunSendBack, RunSummary,
+    RunInput, RunOutput, RunSendBack, RunSummary, SeatConversation,
 };
 
 /// List runs, optionally for one relay, and optionally only those that
@@ -135,6 +135,26 @@ pub struct RunLand {
     pub run: String,
     #[serde(default)]
     pub force: bool,
+}
+
+/// Read what a seat's agent did in one attempt, from its harness's own
+/// conversation: its words in order, each with the actions it took under
+/// them (a tool and what it acted on), and the conversation's raw files.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunConversation {
+    pub run: String,
+    pub step: String,
+    /// The seat; the step's only seat when omitted.
+    pub seat: Option<String>,
+    /// The attempt; the seat's last when omitted.
+    pub attempt: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RunConversationShown {
+    pub node: String,
+    pub conversation: SeatConversation,
 }
 
 /// Delete a finished run, its outputs and work it kept. Land a repository run first.
@@ -298,6 +318,7 @@ ahjo_core::typed_commands! {
     RunAbort => "run_abort", RunChanged;
     RunLand => "run_land", RunLanded;
     RunDelete => "run_delete", RunDeleted;
+    RunConversation => "run_read", RunConversationShown;
 }
 
 fn is_zero(n: &usize) -> bool {

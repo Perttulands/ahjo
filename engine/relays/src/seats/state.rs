@@ -95,7 +95,7 @@ pub(super) fn idle_reason(
         }
     };
     format!(
-        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {REMINDERS} reminders. Open its terminal to see where it stopped, then resume the run.{said}"
+        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {REMINDERS} reminders. Open its session, or read what it did in the step's panel, to see where it stopped, then resume the run.{said}"
     )
 }
 
@@ -351,7 +351,7 @@ mod tests {
         // Nothing said: the reason is as before.
         assert_eq!(
             idle_reason(true, "  ", None),
-            "seat_idle_without_sentinel: the agent stopped without saying it was done, even after 2 reminders. Open its terminal to see where it stopped, then resume the run."
+            "seat_idle_without_sentinel: the agent stopped without saying it was done, even after 2 reminders. Open its session, or read what it did in the step's panel, to see where it stopped, then resume the run."
         );
     }
     #[test]

@@ -12,6 +12,7 @@ mod gate_panel;
 mod manage;
 mod navigator;
 mod run;
+mod run_conversation;
 mod run_panel;
 mod run_step;
 mod run_view;

@@ -127,6 +127,17 @@ relays, overview and plugins. Fleet is planned as an area after the first releas
   and issues, worked out when asked from those areas' list commands, run
   through the one API (One API). It keeps nothing, and names a part whose
   area is off, fails or does not answer in 5 s as unavailable.
+- **Relays' conversations.** `run_read` (`ahjo run read`) tells what a
+  seat's agent did in one attempt, read from its harness's own conversation (Claude
+  Code's or Codex's file): its words in order, each with the actions it took
+  under them. The node reads only the files the run's ledger names when the
+  seat took its brief (`seat_prompt_consumed`), where the harness keeps
+  them, and parses them itself, so an app on another machine needs only the
+  command; the raw file opens in Files. Nothing is copied into the run:
+  a conversation runs to tens of megabytes (pictures, tool output) against a
+  run's few hundred kilobytes, and how long a harness keeps it is the
+  user's harness setting (Claude Code's `cleanupPeriodDays`). One the
+  harness has removed is told as gone.
 - **Plugins.** The plugins area is Swarm's plugin point
   ([ADR 0007](docs/adr/0007-a-plugin-is-a-page-in-the-panel.md)). Its node
   side reads `[plugins]`, a table per plugin with the `page` it serves, and

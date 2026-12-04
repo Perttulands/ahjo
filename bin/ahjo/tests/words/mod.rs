@@ -322,6 +322,11 @@ struct Allowed {
 
 const ALLOWED: &[Allowed] = &[
     Allowed {
+        source: "engine/relays/src/conversation_story.rs",
+        phrase: "task",
+        why: "Claude Code's own name for its helper-agent tool, which a conversation is read for",
+    },
+    Allowed {
         source: "bin/ahjo/src/lib.rs",
         phrase: "work item",
         why: "the search vocabulary maps the words people use to the command names' words",

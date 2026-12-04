@@ -19,6 +19,7 @@ mod layout;
 mod relay;
 mod run;
 mod run_attempts;
+mod run_conversation;
 mod run_evidence;
 mod run_gates;
 mod run_projection;
@@ -59,6 +60,7 @@ pub use run_attempts::{
     AttemptVerdict, CommandStop, EvidenceItem, EvidenceText, RunAttempts, StepAttempt,
     StepAttempts, StepPort,
 };
+pub use run_conversation::{Action, Said, SeatConversation};
 pub use run_evidence::{RunArtifact, RunBrief, RunEvidence, RunProblem, WrittenFile};
 pub use run_gates::{
     DecisionInput, DecisionLimit, DecisionRoute, DecisionTarget, DecisionTargetKind, GateDecision,

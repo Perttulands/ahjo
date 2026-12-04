@@ -74,6 +74,7 @@ impl RelaysPage {
                 .tooltip(kit::tip(format!("Attempt {number}: {word}")))
                 .on_click(cx.listener(move |page, _, _, cx| {
                     page.run.columns.chosen.insert(step_id.clone(), number);
+                    page.read_conversations(cx);
                     cx.notify();
                 })),
             );

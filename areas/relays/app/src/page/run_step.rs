@@ -1,7 +1,8 @@
 //! A step's panel on a run's board: who sits in each of its seats and what
 //! its session shows now, a way to open the session or write to it, then
-//! one attempt at a time, its newest first: what it came to, and how it
-//! worked (`step_columns`).
+//! one attempt at a time, its newest first: what it came to, how it
+//! worked (`step_columns`), and what each seat's agent did in it once its
+//! session has closed (`run_read`).
 use super::*;
 use crate::store::run_state::{self, CardState};
 use crate::store::seats::{self, Seat, State};
@@ -90,6 +91,7 @@ impl RelaysPage {
             .iter()
             .map(|seat| (seat.node.clone(), seat.session.clone()))
             .collect();
+        self.read_conversations(cx);
         self.run.seats.screens.retain(|key, _| keys.contains(key));
         self.run.seats.messages.retain(|key, _| keys.contains(key));
         for (seat, key) in live.iter().zip(keys) {
@@ -237,7 +239,29 @@ impl RelaysPage {
                 .find(|s| s.step == id && s.seat == seat.id);
             part = part.child(self.seat_card(t, relay, seat, sat, state, cx));
         }
-        Some(part.child(self.attempts_log(t, id, cx)))
+        part = part.child(self.attempts_log(t, id, cx));
+        // A closed seat tells what its agent did in the attempt shown,
+        // from its conversation.
+        for seat in self.told_seats(id) {
+            let who = step
+                .seats
+                .iter()
+                .find(|s| s.id == seat)
+                .filter(|_| step.seats.len() > 1)
+                .map(|s| self.seat_name(s));
+            part = part.child(self.seat_conversation(t, id, &seat, who, cx));
+        }
+        Some(part)
+    }
+
+    /// A seat as the panel names it: its agent, or its label for a plain
+    /// agent.
+    pub(super) fn seat_name(&self, seat: &ahjo_relays_contract::Seat) -> String {
+        if seat.agent.trim().is_empty() {
+            words::seat_label(seat).to_owned()
+        } else {
+            words::agent_name(&seat.agent)
+        }
     }
 
     /// One seat: its agent with the harness's mark, what it runs on, and
@@ -257,11 +281,7 @@ impl RelaysPage {
             .as_ref()
             .and_then(|catalog| catalog.agents.iter().find(|a| a.id == seat.agent));
         let settings = seat.settings(agent);
-        let name = if seat.agent.trim().is_empty() {
-            words::seat_label(seat).to_owned()
-        } else {
-            words::agent_name(&seat.agent)
-        };
+        let name = self.seat_name(seat);
         let (word, colour) = match (sat.map(|s| s.state), step) {
             (None, _) => ("not started", t.dim),
             (Some(State::Live), Some(CardState::Running)) => ("working", t.running),

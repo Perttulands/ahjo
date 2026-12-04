@@ -20,6 +20,9 @@ pub(super) struct RunUi {
     pub(super) seats: super::run_step::SeatFollow,
     /// Which attempt each step's panel shows, and what is opened in it.
     pub(super) columns: super::step_columns::Columns,
+    /// What the open step's closed seats did, read from their
+    /// conversations.
+    pub(super) conversations: super::run_conversation::Conversations,
     pub(super) reveal_step: Option<String>,
     pub(super) frozen: Option<Relay>,
     pub(super) starting: bool,
@@ -94,6 +97,7 @@ impl RunUi {
             inspect: None,
             seats: Default::default(),
             columns: Default::default(),
+            conversations: Default::default(),
             reveal_step: None,
             frozen: None,
             starting: false,
@@ -224,6 +228,7 @@ impl RelaysPage {
         self.run.attempts_at = None;
         self.run.pending_attempt = None;
         self.run.evidence = Default::default();
+        self.run.conversations = Default::default();
         self.run.gates.clear();
         self.run.reasons.clear();
         self.run.error = None;
@@ -1069,6 +1074,7 @@ impl RelaysPage {
                                 window.read_at = at;
                             }
                             page.run.attempts = Some(attempts);
+                            page.read_conversations(cx);
                             if let Some((step_id, compare)) = page.run.pending_attempt.take()
                                 && let (Some(data), Some((node, _))) =
                                     (&page.run.attempts, &page.state.selected)

@@ -224,5 +224,47 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
         brief.text.contains("Routed input and feedback:\n"),
         "{brief:?}"
     );
+
+    // What the agent did reads back from the same conversation: what it
+    // was sent, the command it ran, then its words with the done line.
+    let told = coordinator
+        .conversation(&run, "fmn_work", None, None)
+        .unwrap();
+    assert_eq!(
+        (
+            told.seat_id.as_str(),
+            told.attempt,
+            told.attempts.as_slice()
+        ),
+        ("seat_work", 1, &[1][..])
+    );
+    assert_eq!(told.files.len(), 1, "{told:?}");
+    assert!(told.missing.is_empty(), "{told:?}");
+    let shape: Vec<(&str, Vec<(&str, &str)>)> = told
+        .said
+        .iter()
+        .map(|said| {
+            (
+                said.by.as_str(),
+                said.actions
+                    .iter()
+                    .map(|a| (a.tool.as_str(), a.target.as_str()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("user", vec![]),
+            ("agent", vec![("Bash", "true")]),
+            ("agent", vec![])
+        ],
+        "{told:?}"
+    );
+    assert!(told.said[0].text.starts_with("Read the file "), "{told:?}");
+    assert!(told.said[2].text.contains("AHJO-DONE"), "{told:?}");
+    let unknown = coordinator.conversation(&run, "fmn_work", Some("seat_none"), None);
+    assert_eq!(unknown.unwrap_err().code, "unknown_seat");
     node.stop().await;
 }
