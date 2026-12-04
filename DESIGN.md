@@ -118,8 +118,8 @@ panel, follows these rules:
 - It never covers the work and never moves anything.
 - It takes the keyboard only when the user opens it.
 - When it takes the keyboard, it puts the keyboard into what they came for.
-  Example: when Alt+L opens the list, the search gets the keyboard; when Alt+L
-  reopens a page, the reader gets it.
+  Example: when Ctrl+Shift+B opens the list, the search gets the keyboard;
+  when Ctrl+Shift+B reopens a page, the reader gets it.
 - It never holds on to the keyboard. A click on the work takes the keyboard
   back to the work.
 - When it closes, the keyboard goes back to the work.

@@ -233,7 +233,7 @@ impl HarnessPage {
 impl Page for HarnessPage {
     const ID: &'static str = "harness";
     const TITLE: &'static str = "Harness";
-    const KEY: Option<char> = Some('A');
+    const F_KEY: Option<u8> = Some(3);
     const AREA: Option<&'static str> = Some("harness");
     const KINDS: ahjo_core::frame::Kinds = &[0x80..=0x8f];
     const CHANNELS: &'static [u8] = &[WATCH];

@@ -1,5 +1,5 @@
 //! The brain area's part in Swarm: the Brain panel over the terminals
-//! (Alt+L), to search the brain, read a page, follow its links and send it
+//! (Ctrl+Shift+B), to search the brain, read a page, follow its links and send it
 //! to a session. Reading at length and editing live in Ahjo Brain.
 mod page;
 mod prose;

@@ -167,7 +167,7 @@ pub struct Issue {
     /// it since it opened.
     pub(crate) panel_picking: bool,
     panel_project: Option<String>,
-    /// The panel's find, which has the keyboard when Alt+B opens it, and
+    /// The panel's find, which has the keyboard when Ctrl+Shift+J opens it, and
     /// what holds the keyboard in the panel once the find is left.
     panel_search: Entity<TextField>,
     pub(crate) panel_focus: FocusHandle,
@@ -223,7 +223,7 @@ pub struct Issue {
 impl Page for Issue {
     const ID: &'static str = NAME;
     const TITLE: &'static str = "Issues";
-    const KEY: Option<char> = Some('O');
+    const F_KEY: Option<u8> = Some(4);
     const AREA: Option<&'static str> = Some(NAME);
     const KINDS: ahjo_core::frame::Kinds = &[SNAPSHOT..=SNAPSHOT];
     const CHANNELS: &'static [u8] = &[WATCH];
@@ -282,30 +282,31 @@ impl Page for Issue {
     }
     fn chords(&self, _: &App) -> Vec<ahjo_app_kit::chords::Chord> {
         let me = self.me.clone();
-        let close = self.me.clone();
+        let send = self.me.clone();
         let report = self.me.clone();
         let (layout, search, pick) = (self.me.clone(), self.me.clone(), self.me.clone());
         let fold = self.me.clone();
         vec![
-            ahjo_app_kit::chords::Chord::new("r", "Report", move |window, cx| {
+            ahjo_app_kit::chords::Chord::new("Report an issue", move |window, cx| {
                 let _ = report.update(cx, |work, cx| work.open_report(window, cx));
             })
-            .alt("r", Some(false))
+            .ctrl_shift("r")
             .everywhere(),
-            ahjo_app_kit::chords::Chord::new("i", "Close the item", move |_, cx| {
-                let _ = close.update(cx, |work, cx| {
-                    if work.host.panel_shows(beside::CARD, cx) {
-                        work.host.put_panel_away(cx);
-                    }
-                });
+            // J for the journal, as games keep it: Issues beside, or the
+            // item beside put away.
+            ahjo_app_kit::chords::Chord::new(
+                "Issues beside, or put the item beside away",
+                move |window, cx| {
+                    let _ = me.update(cx, |work, cx| work.toggle_panel(window, cx));
+                },
+            )
+            .ctrl_shift("j")
+            .everywhere(),
+            // While the page shows, Send hands over the item in hand.
+            ahjo_app_kit::chords::Chord::new("Send the item to a session", move |window, cx| {
+                let _ = send.update(cx, |work, cx| work.send(window, cx));
             })
-            .alt("i", Some(false))
-            .everywhere(),
-            ahjo_app_kit::chords::Chord::new("b", "Issues beside", move |window, cx| {
-                let _ = me.update(cx, |work, cx| work.toggle_panel(window, cx));
-            })
-            .alt("b", Some(false))
-            .everywhere(),
+            .ctrl_shift("enter"),
             // The keys the page takes itself, so the keys panel lists them.
             ahjo_app_kit::chords::Chord::on_page(
                 "V",
@@ -1171,12 +1172,12 @@ impl Issue {
     }
 
     /// The list's keys: ↑↓ or j/k walk it, `/` searches, `p` chooses the
-    /// project, Esc clears the search; Alt+S hands over and Alt+Left goes
-    /// back along the trail.
+    /// project, Esc clears the search; Alt+Left goes back along the trail,
+    /// as in a browser (Send, Ctrl+Shift+Enter, is the page's chord).
     pub fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = k.modifiers;
-        if self.alt_key(e, window, cx) {
+        if self.alt_key(e, cx) {
             return;
         }
         if m.control && !m.alt && k.key == "c" && self.copy_prose(cx) {
@@ -1236,21 +1237,15 @@ impl Issue {
         }
     }
 
-    /// The page's Alt keys, wherever focus is on it: Alt+S sends, Alt+Left
-    /// goes back. Whether the key was one.
-    pub fn alt_key(
-        &mut self,
-        e: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// The page's Alt key, wherever focus is on it: Alt+Left goes back, as
+    /// in a browser. Whether the key was one.
+    pub fn alt_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &e.keystroke;
         let m = k.modifiers;
         if !m.alt || m.control || m.platform || m.shift {
             return false;
         }
         match k.key.as_str() {
-            "s" => self.send(window, cx),
             "left" => self.back(cx),
             _ => return false,
         }

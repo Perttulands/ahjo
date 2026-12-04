@@ -9,7 +9,7 @@ did not mean.
 
 ## Decision
 
-- **From a session** (its window's Send, Alt+S in its terminal, Peek's Send, its
+- **From a session** (its window's Send, Ctrl+Shift+Enter in its terminal, Peek's Send, its
   menu): Send is aimed at that session, which is listed with the others. The
   line naming that session goes along only when another session is picked
   instead.

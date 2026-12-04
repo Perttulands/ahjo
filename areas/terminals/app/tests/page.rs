@@ -634,7 +634,7 @@ fn other_pages_read_the_sessions_and_open_views_beside_them(cx: &mut TestAppCont
 
 /// The session in focus, which other pages read (a plugin's page is told
 /// it, ADR 0007), follows the keyboard as well as the pointer: a window
-/// added and focused by its chord shows none, and Alt+W back to alpha's
+/// added and focused by its chord shows none, and Ctrl+Tab back to alpha's
 /// window names alpha again.
 #[gpui::test]
 fn the_session_in_focus_follows_the_keyboard(cx: &mut TestAppContext) {
@@ -652,11 +652,11 @@ fn the_session_in_focus_follows_the_keyboard(cx: &mut TestAppContext) {
     until(cx, "alpha in focus", |cx| {
         focused(cx).as_deref() == Some("alpha")
     });
-    cx.simulate_keystrokes("alt-+");
+    cx.simulate_keystrokes("ctrl-shift-=");
     until(cx, "the new empty window in focus", |cx| {
         focused(cx).is_none()
     });
-    cx.simulate_keystrokes("alt-w");
+    cx.simulate_keystrokes("ctrl-tab");
     until(cx, "alpha in focus again", |cx| {
         focused(cx).as_deref() == Some("alpha")
     });
@@ -671,11 +671,11 @@ fn the_session_in_focus_follows_the_keyboard(cx: &mut TestAppContext) {
     until(cx, "beta, attached in the second window, in focus", |cx| {
         focused(cx).as_deref() == Some("beta")
     });
-    cx.simulate_keystrokes("alt-w");
+    cx.simulate_keystrokes("ctrl-tab");
     until(cx, "alpha in focus by the keyboard", |cx| {
         focused(cx).as_deref() == Some("alpha")
     });
-    cx.simulate_keystrokes("alt-w");
+    cx.simulate_keystrokes("ctrl-tab");
     until(cx, "beta in focus by the keyboard", |cx| {
         focused(cx).as_deref() == Some("beta")
     });
@@ -778,7 +778,7 @@ fn every_way_into_the_panel_squeezes_the_windows_and_gives_them_back(cx: &mut Te
     };
 
     // Overview lies over the windows and changes no size.
-    cx.simulate_keystrokes("alt-v");
+    cx.simulate_keystrokes("ctrl-shift-m");
     cx.run_until_parked();
     assert!(cx.debug_bounds("overview-grid").is_some(), "Overview drawn");
     sized(cx, "with Overview open");
@@ -803,29 +803,29 @@ fn every_way_into_the_panel_squeezes_the_windows_and_gives_them_back(cx: &mut Te
     click(cx, "panel-close".into());
     closed(cx, "its Close");
 
-    // Send (Alt+S): Escape closes it.
-    cx.simulate_keystrokes("alt-s");
+    // Send (Ctrl+Shift+Enter): Escape closes it.
+    cx.simulate_keystrokes("ctrl-shift-enter");
     opened(cx, "send-drawer", "Send");
     cx.simulate_keystrokes("escape");
     closed(cx, "Escape in Send");
 
-    // The output search (Alt+H): its key closes it.
-    cx.simulate_keystrokes("alt-h");
+    // The output search (Ctrl+Shift+F): its key closes it.
+    cx.simulate_keystrokes("ctrl-shift-f");
     opened(cx, "find-drawer", "the output search");
-    cx.simulate_keystrokes("alt-h");
-    closed(cx, "Alt+H again");
+    cx.simulate_keystrokes("ctrl-shift-f");
+    closed(cx, "Ctrl+Shift+F again");
 
-    // Files (Alt+E), and Send opened over it: one shows, Back goes back.
-    cx.simulate_keystrokes("alt-e");
+    // Files (Ctrl+Shift+I), and Send opened over it: one shows, Back goes back.
+    cx.simulate_keystrokes("ctrl-shift-i");
     opened(cx, "files-list", "Files");
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     opened(cx, "send-drawer", "Send over Files");
     assert!(cx.debug_bounds("files-list").is_none(), "only Send shows");
     click(cx, "panel-back".into());
     opened(cx, "files-list", "Files back from Send");
     assert!(cx.debug_bounds("send-drawer").is_none());
-    cx.simulate_keystrokes("alt-e");
-    closed(cx, "Alt+E in Files");
+    cx.simulate_keystrokes("ctrl-shift-i");
+    closed(cx, "Ctrl+Shift+I in Files");
 
     // A picture the session printed, clicked: it shows in Files.
     let command = format!("printf '\\033[2J\\033[Hmade {}\\n'", picture.display());
@@ -862,17 +862,17 @@ fn every_way_into_the_panel_squeezes_the_windows_and_gives_them_back(cx: &mut Te
     );
     // The shell took the Esc as a prefix; a fresh line for what follows.
     cx.simulate_keystrokes("ctrl-c");
-    cx.simulate_keystrokes("alt-e");
-    closed(cx, "Alt+E");
+    cx.simulate_keystrokes("ctrl-shift-i");
+    closed(cx, "Ctrl+Shift+I");
 
-    // Work (Alt+B): its key closes it.
+    // Issues (Ctrl+Shift+J): its key closes it.
     focus_term(cx);
-    cx.simulate_keystrokes("alt-b");
+    cx.simulate_keystrokes("ctrl-shift-j");
     opened(cx, "issue-panel", "the Work panel");
-    cx.simulate_keystrokes("alt-b");
-    closed(cx, "Alt+B again");
+    cx.simulate_keystrokes("ctrl-shift-j");
+    closed(cx, "Ctrl+Shift+J again");
 
-    // A work item the session printed, clicked: Alt+I closes it.
+    // A work item the session printed, clicked: Ctrl+Shift+J puts it away.
     tmux(
         &running,
         &[
@@ -899,8 +899,8 @@ fn every_way_into_the_panel_squeezes_the_windows_and_gives_them_back(cx: &mut Te
     let at = item(cx).expect("printed");
     cx.simulate_click(at, Modifiers::none());
     opened(cx, "issue-beside", "a printed work item");
-    cx.simulate_keystrokes("alt-i");
-    closed(cx, "Alt+I");
+    cx.simulate_keystrokes("ctrl-shift-j");
+    closed(cx, "Ctrl+Shift+J");
 
     // A diagram the session printed, clicked: its chip takes it away.
     let command = "printf '\\033[2J\\033[Hflowchart LR\\n    A[Build] --> B[Test]\\n\\ndone\\n'";
@@ -1080,7 +1080,7 @@ fn what_lies_over_the_windows_takes_every_click_inside_it(cx: &mut TestAppContex
         "closed, the terminal has the keyboard back"
     );
 
-    // A panel opened by its key has the keyboard in its find. Files: Alt+O,
+    // A panel opened by its key has the keyboard in its find. Files: Ctrl+Shift+O,
     // type, Enter opens the file found; Esc closes it.
     std::fs::write(running.fixture.join(format!("{MARK}-note.txt")), "found\n").unwrap();
     let cd = format!("cd {}", running.fixture.display());
@@ -1095,7 +1095,7 @@ fn what_lies_over_the_windows_takes_every_click_inside_it(cx: &mut TestAppContex
             })
         })
     });
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     until(cx, "the Files panel", |cx| {
         cx.debug_bounds("files-search").is_some()
     });
@@ -1125,7 +1125,7 @@ fn what_lies_over_the_windows_takes_every_click_inside_it(cx: &mut TestAppContex
     // Work: what is typed goes to its find, so the first Esc clears it and
     // the second closes the panel.
     {
-        let (keys, drawn) = ("alt-b", "issue-panel-search");
+        let (keys, drawn) = ("ctrl-shift-j", "issue-panel-search");
         cx.simulate_keystrokes(keys);
         until(cx, drawn, |cx| cx.debug_bounds(drawn).is_some());
         cx.simulate_input(MARK);
@@ -1152,9 +1152,9 @@ fn what_lies_over_the_windows_takes_every_click_inside_it(cx: &mut TestAppContex
         window.focus(&focus, cx);
     });
     for (keys, drawn) in [
-        ("alt-s", "send-drawer"),
-        ("alt-h", "find-drawer"),
-        ("alt-v", "overview-grid"),
+        ("ctrl-shift-enter", "send-drawer"),
+        ("ctrl-shift-f", "find-drawer"),
+        ("ctrl-shift-m", "overview-grid"),
     ] {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
@@ -2422,16 +2422,30 @@ fn late_launch_success_does_not_replace_a_newer_failure(cx: &mut TestAppContext)
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
-/// The shell routes the leader and Escape while a real terminal is attached.
+/// Shortcuts off from the keys panel, as a person turns them off.
+fn keys_off(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("ctrl-shift-k");
+    cx.run_until_parked();
+    cx.simulate_input("shortcuts off");
+    cx.simulate_keystrokes("enter");
+    until(cx, "keys off", |cx| {
+        shell.read_with(cx, |s, cx| !s.hub().read(cx).settings.keys)
+    });
+}
+
+/// The shell routes chords and Escape while a real terminal is attached:
+/// Ctrl+Shift and a chord's letter is the app's, every Alt key, AltGr and
+/// a Ctrl+Shift letter no chord takes reach the program, and with
+/// shortcuts off only Ctrl+Shift+K, the way back, is the app's.
 #[gpui::test]
-fn leader_and_escape_route_around_an_attached_terminal(cx: &mut TestAppContext) {
+fn chords_and_escape_route_around_an_attached_terminal(cx: &mut TestAppContext) {
     let Some(running) = start("terminals-keys-journey") else {
         return;
     };
     let (shell, cx, settings) = open_with_alpha(&running, "keys-journey", cx);
     let page = PAGE.with(|p| p.borrow().clone()).unwrap();
-    cx.simulate_keystrokes("ctrl-shift-space s");
-    until(cx, "leader opens Send", |cx| {
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    until(cx, "Ctrl+Shift+Enter opens Send", |cx| {
         cx.debug_bounds("send-body").is_some()
     });
     cx.simulate_keystrokes("escape");
@@ -2439,66 +2453,115 @@ fn leader_and_escape_route_around_an_attached_terminal(cx: &mut TestAppContext) 
         cx.debug_bounds("send-body").is_none()
     });
     assert!(!page.read_with(cx, |p, cx| p.is_open("send", cx)));
-    let escape_file = running.fixture.join("escape-byte");
-    tmux(
-        &running,
-        &[
-            "send-keys",
-            "-t",
-            "alpha",
-            &format!(
-                "stty raw -echo; dd bs=1 count=1 of='{}' 2>/dev/null; stty sane",
-                escape_file.display()
-            ),
-            "Enter",
-        ],
-    );
-    until(cx, "terminal waiting for a byte", |_| {
+    // What the program reads: its first eleven bytes.
+    let read = |cx: &mut VisualTestContext, name: &str| {
+        let file = running.fixture.join(name);
         tmux(
             &running,
             &[
-                "display-message",
-                "-p",
+                "send-keys",
                 "-t",
                 "alpha",
-                "#{pane_current_command}",
+                &format!(
+                    "stty raw -echo; dd bs=1 count=11 of='{}' 2>/dev/null; stty sane",
+                    file.display()
+                ),
+                "Enter",
             ],
-        )
-        .trim()
-            == "dd"
-    });
-    cx.simulate_keystrokes("escape");
-    until(cx, "Escape reaches the terminal", |_| {
-        std::fs::read(&escape_file).is_ok_and(|b| b == [27])
-    });
-    // A Finnish keyboard produces plus without Shift.
-    cx.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke {
-            key: "+".into(),
-            key_char: Some("+".into()),
-            modifiers: Modifiers {
-                alt: true,
-                ..Modifiers::none()
+        );
+        until(cx, "terminal waiting for bytes", |_| {
+            tmux(
+                &running,
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    "alpha",
+                    "#{pane_current_command}",
+                ],
+            )
+            .trim()
+                == "dd"
+        });
+        file
+    };
+    // A key as a platform reports it; `typed` where the platform says it
+    // types a character, as Windows does for AltGr.
+    let key = |cx: &mut VisualTestContext, key: &str, ch: &str, modifiers: Modifiers, typed| {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                key: key.into(),
+                key_char: Some(ch.into()),
+                modifiers,
             },
-        },
-        is_held: false,
-        prefer_character_input: false,
+            is_held: false,
+            prefer_character_input: typed,
+        });
+        cx.run_until_parked();
+    };
+    let file = read(cx, "program-bytes");
+    // Escape, the shell's Alt+B and Alt+F and Claude Code's Alt+P, a
+    // Ctrl+Shift letter no chord takes (Ctrl+X to the program), and AltGr+2
+    // on a Finnish keyboard on Windows (Ctrl+Alt), whose @ arrives as text.
+    cx.simulate_keystrokes("escape alt-b alt-f alt-p ctrl-shift-x");
+    let altgr = Modifiers {
+        control: true,
+        alt: true,
+        ..Modifiers::none()
+    };
+    key(cx, "2", "@", altgr, true);
+    cx.simulate_input("@..");
+    until(cx, "every key reaches the program", |_| {
+        std::fs::read(&file).is_ok_and(|b| b == b"\x1b\x1bb\x1bf\x1bp\x18@..")
     });
-    until(cx, "Finnish Alt-plus adds a window", |cx| {
+    assert_eq!(
+        page.read_with(cx, |p, _| p.settings.workspace.windows().len()),
+        1,
+        "no key above was a chord"
+    );
+    // A Finnish keyboard types Ctrl+Shift and the Plus key as Ctrl+?, the
+    // platform dropping Shift from the key while it is held: a window is
+    // added. Ctrl and the Plus key alone zooms the terminal instead.
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::none()
+    };
+    cx.update(|window, _| {
+        window.set_modifiers(Modifiers {
+            shift: true,
+            ..ctrl
+        })
+    });
+    key(cx, "?", "?", ctrl, false);
+    cx.update(|window, _| window.set_modifiers(Modifiers::none()));
+    until(cx, "Finnish Ctrl+Shift+Plus adds a window", |cx| {
         page.read_with(cx, |p, _| p.settings.workspace.windows().len() == 2)
     });
-    cx.simulate_keystrokes("ctrl-shift-space k");
-    until(cx, "keys off", |cx| {
-        shell.read_with(cx, |s, cx| !s.hub().read(cx).settings.keys)
-    });
-    cx.simulate_keystrokes("alt-s");
+    key(cx, "+", "+", ctrl, false);
+    assert_eq!(
+        page.read_with(cx, |p, _| p.settings.workspace.windows().len()),
+        2,
+        "Ctrl and the Plus key is the zoom's"
+    );
+    keys_off(&shell, cx);
+    cx.simulate_keystrokes("ctrl-shift-enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("send-body").is_none());
+    // The way back answers with shortcuts off: the panel opens with
+    // Shortcuts on first.
+    cx.simulate_keystrokes("ctrl-shift-k");
+    until(cx, "the keys panel", |cx| {
+        cx.debug_bounds("keys-zoom").is_some()
+    });
+    cx.simulate_keystrokes("enter");
+    until(cx, "keys on", |cx| {
+        shell.read_with(cx, |s, cx| s.hub().read(cx).settings.keys)
+    });
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
 #[gpui::test]
-fn peek_keyboard_dismisses_and_restores_focus_after_a_leader_action(cx: &mut TestAppContext) {
+fn peek_keyboard_dismisses_and_restores_focus_after_a_chord(cx: &mut TestAppContext) {
     let Some(running) = start("peek-keyboard-focus") else {
         return;
     };
@@ -2507,7 +2570,7 @@ fn peek_keyboard_dismisses_and_restores_focus_after_a_leader_action(cx: &mut Tes
     until(cx, "beta listed", |cx| {
         page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
     });
-    cx.simulate_keystrokes("ctrl-shift-space /");
+    cx.simulate_keystrokes("ctrl-shift-p");
     cx.simulate_input("beta");
     cx.simulate_keystrokes("enter");
     until(cx, "keyboard opens Peek", |cx| {
@@ -2531,7 +2594,7 @@ fn peek_keyboard_dismisses_and_restores_focus_after_a_leader_action(cx: &mut Tes
 
     // Its close control closes it as Shift+Escape does, and the keys go
     // back to the terminal.
-    cx.simulate_keystrokes("ctrl-shift-space /");
+    cx.simulate_keystrokes("ctrl-shift-p");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("beta");
     cx.simulate_keystrokes("enter");
@@ -2548,23 +2611,23 @@ fn peek_keyboard_dismisses_and_restores_focus_after_a_leader_action(cx: &mut Tes
         shown(cx).contains("peek-close-restored")
     });
 
-    cx.simulate_keystrokes("ctrl-shift-space /");
+    cx.simulate_keystrokes("ctrl-shift-p");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("beta");
     cx.simulate_keystrokes("enter");
     until(cx, "keyboard reopens Peek", |cx| {
         cx.debug_bounds("peek-attach").is_some()
     });
-    cx.simulate_keystrokes("ctrl-shift-space s");
-    until(cx, "leader opens Send over Peek", |cx| {
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    until(cx, "Ctrl+Shift+Enter opens Send over Peek", |cx| {
         cx.debug_bounds("send-drawer").is_some()
     });
     cx.simulate_keystrokes("escape");
     until(cx, "Escape returns to Peek", |cx| {
         cx.debug_bounds("send-drawer").is_none() && cx.debug_bounds("peek-attach").is_some()
     });
-    cx.simulate_keystrokes("ctrl-shift-space v");
-    until(cx, "leader opens Overview over Peek", |cx| {
+    cx.simulate_keystrokes("ctrl-shift-m");
+    until(cx, "Ctrl+Shift+M opens Overview over Peek", |cx| {
         cx.debug_bounds("overview-grid").is_some()
     });
     cx.simulate_keystrokes("escape");
@@ -2575,10 +2638,10 @@ fn peek_keyboard_dismisses_and_restores_focus_after_a_leader_action(cx: &mut Tes
     until(cx, "Shift+Escape then closes Peek", |cx| {
         cx.debug_bounds("peek-attach").is_none()
     });
-    cx.simulate_input("echo peek-leader-restored");
+    cx.simulate_input("echo peek-chord-restored");
     cx.simulate_keystrokes("enter");
     until(cx, "typing returns after nested layer", |cx| {
-        shown(cx).contains("peek-leader-restored")
+        shown(cx).contains("peek-chord-restored")
     });
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
@@ -2673,7 +2736,7 @@ fn a_mouse_down_anywhere_outside_peek_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn overview_keyboard_dismisses_selects_and_routes_leader(cx: &mut TestAppContext) {
+fn overview_keyboard_dismisses_selects_and_routes_chords(cx: &mut TestAppContext) {
     let Some(running) = start("terminals-overview-keys") else {
         return;
     };
@@ -2683,7 +2746,7 @@ fn overview_keyboard_dismisses_selects_and_routes_leader(cx: &mut TestAppContext
         page.read_with(cx, |p, _| p.fleet.all.len() == 2)
     });
 
-    cx.simulate_keystrokes("alt-v");
+    cx.simulate_keystrokes("ctrl-shift-m");
     until(cx, "overview open", |cx| {
         cx.debug_bounds("overview-grid").is_some()
     });
@@ -2692,17 +2755,17 @@ fn overview_keyboard_dismisses_selects_and_routes_leader(cx: &mut TestAppContext
         cx.debug_bounds("overview-grid").is_none()
     });
 
-    cx.simulate_keystrokes("alt-v");
+    cx.simulate_keystrokes("ctrl-shift-m");
     until(cx, "overview reopened", |cx| {
         cx.debug_bounds("overview-grid").is_some()
     });
-    cx.simulate_keystrokes("ctrl-shift-space v");
-    until(cx, "leader closes overview", |cx| {
+    cx.simulate_keystrokes("ctrl-shift-m");
+    until(cx, "Ctrl+Shift+M closes overview", |cx| {
         cx.debug_bounds("overview-grid").is_none()
     });
 
     // Its close control closes it, and the keys go back to the window.
-    cx.simulate_keystrokes("alt-v");
+    cx.simulate_keystrokes("ctrl-shift-m");
     until(cx, "overview reopened for its close control", |cx| {
         cx.debug_bounds("overview-grid").is_some()
     });
@@ -2716,7 +2779,7 @@ fn overview_keyboard_dismisses_selects_and_routes_leader(cx: &mut TestAppContext
         shown(cx).contains("overview-close-restored")
     });
 
-    cx.simulate_keystrokes("alt-v");
+    cx.simulate_keystrokes("ctrl-shift-m");
     until(cx, "overview reopened for selection", |cx| {
         cx.debug_bounds("overview-grid").is_some()
     });
@@ -2941,7 +3004,7 @@ fn clicking_a_marked_session_clears_its_mark(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
-/// Alt+N with all eight windows of the tab holding a session opens the
+/// Ctrl+Shift+N with all eight windows of the tab holding a session opens the
 /// launcher in a new tab and leaves those windows as they were.
 #[gpui::test]
 fn the_launcher_opens_a_new_tab_when_the_windows_are_full(cx: &mut TestAppContext) {
@@ -2966,7 +3029,7 @@ fn the_launcher_opens_a_new_tab_when_the_windows_are_full(cx: &mut TestAppContex
             }
         })
     });
-    cx.simulate_keystrokes("alt-n");
+    cx.simulate_keystrokes("ctrl-shift-n");
     page.read_with(cx, |p, _| {
         let ws = &p.settings.workspace;
         assert_eq!((ws.count, ws.active), (2, 1), "a new tab is shown");
@@ -3459,7 +3522,7 @@ fn terminal_send_carries_source_reference_to_another_session(cx: &mut TestAppCon
     until(cx, "beta listed", |cx| {
         page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
     });
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     until(cx, "Send opened from terminal", |cx| {
         cx.debug_bounds("send-go").is_some()
     });
@@ -3524,7 +3587,7 @@ fn alpha_screen(running: &Running) -> String {
     tmux(running, &["capture-pane", "-p", "-t", "alpha"])
 }
 
-/// Send opened from a session (its window's Send, Alt+S in its terminal)
+/// Send opened from a session (its window's Send, Ctrl+Shift+Enter in its terminal)
 /// is aimed at that session, lists it with the others, and sends into its
 /// pane: the session it came from never has to be picked.
 #[gpui::test]
@@ -3552,8 +3615,8 @@ fn send_opened_from_a_session_is_aimed_at_it_and_delivers_there(cx: &mut TestApp
     until(cx, "the drawer to close once sent", |cx| {
         cx.debug_bounds("send-go").is_none()
     });
-    // Alt+S in alpha's terminal opens it the same way.
-    cx.simulate_keystrokes("alt-s");
+    // Ctrl+Shift+Enter in alpha's terminal opens it the same way.
+    cx.simulate_keystrokes("ctrl-shift-enter");
     until(cx, "Send aimed at alpha again", |cx| {
         cx.debug_bounds("send-aimed-alpha").is_some()
     });
@@ -3999,7 +4062,7 @@ fn files_dropped_on_a_window_open_send_and_its_draft_outlives_escape(cx: &mut Te
         cx.debug_bounds("send-go").is_none()
     });
     cx.simulate_click(body.center(), Modifiers::none());
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     until(cx, "Send open again", |cx| {
         cx.debug_bounds("send-aimed-alpha").is_some()
     });
@@ -4042,7 +4105,7 @@ fn absent_tab_chord_does_not_reach_the_terminal(cx: &mut TestAppContext) {
         .trim()
             == "dd"
     });
-    cx.simulate_keystrokes("alt-2");
+    cx.simulate_keystrokes("ctrl-2");
     cx.simulate_input("x");
     until(cx, "ordinary input reaches terminal", |_| {
         std::fs::read(&received).is_ok_and(|b| b == b"x")
@@ -4089,13 +4152,10 @@ fn absent_tab_chord_does_not_reach_the_terminal(cx: &mut TestAppContext) {
         .trim()
             == "dd"
     });
-    cx.simulate_keystrokes("ctrl-shift-space k");
-    until(cx, "keys off", |cx| {
-        shell.read_with(cx, |s, cx| !s.hub().read(cx).settings.keys)
-    });
-    cx.simulate_keystrokes("alt-2");
-    until(cx, "keys off passes Alt to terminal", |_| {
-        std::fs::read(&raw).is_ok_and(|b| b == [27])
+    keys_off(&shell, cx);
+    cx.simulate_keystrokes("ctrl-2");
+    until(cx, "keys off passes Ctrl+2 to the terminal", |_| {
+        std::fs::read(&raw).is_ok_and(|b| b == [0])
     });
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
@@ -4121,7 +4181,7 @@ fn search_shows_and_marks_a_wrapped_history_match(cx: &mut TestAppContext) {
         shown(cx).contains("matchneedle")
     });
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
-    cx.simulate_keystrokes("alt-h");
+    cx.simulate_keystrokes("ctrl-shift-f");
     until(cx, "search drawer opened over the windows", |cx| {
         cx.debug_bounds("find-drawer").is_some()
     });
@@ -4211,7 +4271,7 @@ fn send_makes_room_beside_a_lone_window(cx: &mut TestAppContext) {
     let body = |cx: &mut VisualTestContext| page.read_with(cx, |p, _| p.geo.borrow()[0].body);
     until(cx, "terminal geometry", |cx| body(cx).is_some());
     let whole = body(cx).unwrap().size.width;
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     until(cx, "the window narrowed left of the drawer", |cx| {
         let Some(drawer) = cx.debug_bounds("send-drawer") else {
             return false;
@@ -4230,7 +4290,7 @@ fn send_makes_room_beside_a_lone_window(cx: &mut TestAppContext) {
 /// The Files panel stands at the right of the windows, which give it room.
 /// Ctrl+B is never the app's: a focused terminal keeps it (tmux's prefix,
 /// an agent's background key), so the panel stays, and so does it where
-/// nothing takes the key; Alt+E puts it away and the window widens.
+/// nothing takes the key; Ctrl+Shift+I puts it away and the window widens.
 #[gpui::test]
 fn the_files_panel_goes_and_comes_with_its_keys_and_ctrl_b_is_never_the_apps(
     cx: &mut TestAppContext,
@@ -4248,7 +4308,7 @@ fn the_files_panel_goes_and_comes_with_its_keys_and_ctrl_b_is_never_the_apps(
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
     let body = |cx: &mut VisualTestContext| page.read_with(cx, |p, _| p.geo.borrow()[0].body);
     until(cx, "terminal geometry", |cx| body(cx).is_some());
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     until(cx, "the panel at the windows' right", |cx| {
         let Some(panel) = cx.debug_bounds("panel-right") else {
             return false;
@@ -4272,7 +4332,7 @@ fn the_files_panel_goes_and_comes_with_its_keys_and_ctrl_b_is_never_the_apps(
         cx.debug_bounds("panel-right").is_some(),
         "the terminal took Ctrl+B"
     );
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     until(cx, "the panel gone and the window wider", |cx| {
         cx.debug_bounds("panel-right").is_none() && body(cx).is_some_and(|b| b.size.width > beside)
     });
@@ -4516,7 +4576,7 @@ fn send_anyway_gives_a_shell_the_line_naming_a_session(cx: &mut TestAppContext) 
     until(cx, "beta listed", |cx| {
         page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
     });
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     let beta = format!("send-target-{}::beta", running.node);
     let row: &'static str = Box::leak(beta.clone().into_boxed_str());
     until(cx, "beta offered", |cx| cx.debug_bounds(row).is_some());
@@ -4547,7 +4607,7 @@ fn alt_enter_sends_anyway_from_the_message(cx: &mut TestAppContext) {
     until(cx, "beta listed", |cx| {
         page.read_with(cx, |p, _| p.fleet.all.iter().any(|s| s.name == "beta"))
     });
-    cx.simulate_keystrokes("alt-s");
+    cx.simulate_keystrokes("ctrl-shift-enter");
     let beta = format!("send-target-{}::beta", running.node);
     let row: &'static str = Box::leak(beta.clone().into_boxed_str());
     until(cx, "beta offered", |cx| cx.debug_bounds(row).is_some());

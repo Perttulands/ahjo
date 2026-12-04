@@ -20,12 +20,11 @@ pub trait Page: Render + Sized + 'static {
     const TITLE: &'static str;
     /// Whether it has a tab. A page without one is never shown: it lives
     /// by its chords and the views it lends beside other pages (Swarm's
-    /// brain area has only its Alt+L panel over the terminals).
+    /// brain area has only its Ctrl+Shift+B panel over the terminals).
     const TAB: bool = true;
-    /// The key that shows it from anywhere: a letter is Alt+Shift and the
-    /// letter, or the leader then the capital; any other key is Alt and
-    /// the key, or the leader then the key.
-    const KEY: Option<char> = None;
+    /// The function key that, with Ctrl, shows it from anywhere: the
+    /// tabs' order, Ctrl+F1 the first.
+    const F_KEY: Option<u8> = None;
     /// The node area it needs: the tab is hidden while every node reached
     /// has that area off.
     const AREA: Option<&'static str> = None;
@@ -114,7 +113,8 @@ pub struct Meta {
     pub title: &'static str,
     /// Whether it has a tab and can be shown ([`Page::TAB`]).
     pub tab: bool,
-    pub key: Option<char>,
+    /// Ctrl and this function key shows it ([`Page::F_KEY`]).
+    pub f_key: Option<u8>,
     pub area: Option<&'static str>,
     pub kinds: Kinds,
     pub channels: &'static [u8],
@@ -150,7 +150,7 @@ pub fn mount<P: Page>(
             id: P::ID,
             title: P::TITLE,
             tab: P::TAB,
-            key: P::KEY,
+            f_key: P::F_KEY,
             area: P::AREA,
             kinds: P::KINDS,
             channels: P::CHANNELS,

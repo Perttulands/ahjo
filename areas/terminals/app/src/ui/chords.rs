@@ -31,9 +31,9 @@ pub enum Action {
 
 /// Every chord acting on `page`, its `tabs` first, as CHROTE lists them.
 fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
-    let chord = |leader: &'static str, label: &str, action: Action| {
+    let chord = |label: &str, action: Action| {
         let page = page.clone();
-        Chord::new(leader, label, move |window, cx| {
+        Chord::new(label, move |window, cx| {
             let _ = page.update(cx, |p, cx| p.run(action, window, cx));
         })
         .everywhere()
@@ -47,53 +47,47 @@ fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
             } else {
                 format!("Sessions tab {} (not open)", i + 1)
             };
-            chord(key, &label, Action::Tab(i)).alt(key, None)
+            chord(&label, Action::Tab(i)).ctrl(key)
         })
         .collect();
+    // The letters games use: M the map, Space to what calls for you, E
+    // the menu of what is in front of you.
     all.extend([
-        chord("w", "Next window", Action::NextWindow).alt("w", Some(false)),
-        chord("W", "Previous window", Action::PreviousWindow).alt("w", Some(true)),
-        chord("=", "Add a window", Action::AddWindow)
-            .alt("+", None)
-            .or_layout(&["="]),
-        chord("-", "Remove the last empty window", Action::RemoveWindow).alt("-", None),
+        chord("Next window", Action::NextWindow).ctrl("tab"),
+        chord("Previous window", Action::PreviousWindow).ctrl_shift("tab"),
+        // The Plus key types + on a US keyboard with Shift, and ? on a
+        // Finnish one; Ctrl and the Plus key alone is the zoom.
+        chord("Add a window", Action::AddWindow)
+            .ctrl_shift("+")
+            .or_layout(&["=", "?"]),
+        chord("Remove the last empty window", Action::RemoveWindow)
+            .ctrl_shift("-")
+            .or_layout(&["_"]),
         chord(
-            "/",
-            "Session search; Enter peeks the match",
+            "Find a session by name; Enter peeks the match",
             Action::SearchSessions,
         )
-        .alt("p", Some(false)),
-        chord("n", "Launcher in the focused window", Action::Launcher).alt("n", Some(false)),
-        chord("tab", "Sessions panel", Action::Sessions).alt("a", Some(false)),
-        chord("s", "Send from the focused session", Action::Send).alt("s", Some(false)),
-        // Ahjo's own, on letters CHROTE leaves free: V for view, H for
-        // history (Alt+F is the shell's forward-word).
-        chord("v", "Overview of every session", Action::Overview).alt("v", Some(false)),
-        chord("h", "Search every session's output", Action::Find).alt("h", Some(false)),
-        // J for jump: answering a toast without finding its row.
-        chord(
-            "j",
-            "Go to the session that asks or reported",
-            Action::Reported,
-        )
-        .alt("j", Some(false)),
-        // M for menu: everything a right click offers, from the keyboard.
-        chord("m", "Menu of the focused window", Action::Menu).alt("m", Some(false)),
+        .ctrl_shift("p"),
+        chord("Launcher in the focused window", Action::Launcher).ctrl_shift("n"),
+        chord("Sessions panel", Action::Sessions).ctrl_shift("s"),
+        chord("Send from the focused session", Action::Send).ctrl_shift("enter"),
+        chord("Overview of every session", Action::Overview).ctrl_shift("m"),
+        chord("Find text in every session's output", Action::Find).ctrl_shift("f"),
+        chord("Go to the session that asks or reported", Action::Reported).ctrl_shift("space"),
+        chord("Menu of the focused window", Action::Menu).ctrl_shift("e"),
     ]);
-    // Views on Alt+Shift and a digit, as an RTS keeps control groups: Alt
-    // and a digit are the tabs, and Ctrl+Alt is AltGr, which types @ { [
-    // on a Finnish keyboard. With Shift the platform sends the digit's
-    // shifted character, which the layouts differ on; where they clash (&
-    // and ( ) the Finnish one wins.
+    // Views on Ctrl+Shift and a digit, as an RTS keeps control groups:
+    // Ctrl and a digit are the tabs. With Shift the platform sends the
+    // digit's shifted character, which the layouts differ on; where they
+    // clash (( and )) the Finnish one wins.
     for (k, (digit, shifted)) in VIEW_KEYS.iter().enumerate() {
         let key = k as u8 + 1;
         all.push(
             chord(
-                "",
                 &format!("View {key}: show it, or keep this tab there"),
                 Action::View(key),
             )
-            .alt(digit, Some(true))
+            .ctrl_shift(digit)
             .or_layout(shifted),
         );
     }
@@ -109,11 +103,11 @@ fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
     all
 }
 
-/// The keys of the tabs, Alt+1 to Alt+6.
+/// The keys of the tabs, Ctrl+1 to Ctrl+6.
 const TAB_KEYS: [&str; crate::store::workspace::MAX_TABS] = ["1", "2", "3", "4", "5", "6"];
 
-/// The keys of the views, Alt+Shift+1 to 9: each digit, and the characters
-/// Shift gives it on a Finnish keyboard and on a US one.
+/// The keys of the views, Ctrl+Shift+1 to 9: each digit, and the
+/// characters Shift gives it on a Finnish keyboard and on a US one.
 const VIEW_KEYS: [(&str, &[&str]); crate::store::views::VIEW_KEYS as usize] = [
     ("1", &["!"]),
     ("2", &["\"", "@"]),
@@ -156,7 +150,7 @@ impl Terminals {
                     self.histories.clear();
                 } else {
                     self.report(
-                        "No empty window to remove; Alt+M offers Close window.",
+                        "No empty window to remove; Ctrl+Shift+E offers Close window.",
                         false,
                         None,
                     );
@@ -287,114 +281,90 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ahjo_app_kit::chords::{KeyLike, after_leader, direct, filter, rows};
+    use ahjo_app_kit::chords::{KeyLike, Keyboard, Verdict, filter, route, rows};
 
-    fn alt(key: &str, ch: &str, shift: bool) -> KeyLike {
+    fn ctrl(key: &str, ch: &str, shift: bool) -> KeyLike {
         KeyLike {
             key: key.into(),
-            ch: Some(ch.into()),
-            alt: true,
+            ch: (!ch.is_empty()).then(|| ch.into()),
+            ctrl: true,
             shift,
             ..Default::default()
         }
     }
 
-    fn bare(key: &str, ch: &str) -> KeyLike {
-        KeyLike {
-            key: key.into(),
-            ch: Some(ch.into()),
-            ..Default::default()
+    const ON: Keyboard = Keyboard {
+        on: true,
+        surfaces: false,
+        kept: false,
+    };
+
+    fn label(k: &KeyLike, all: &[Chord]) -> Option<String> {
+        match route(k, &ON, all) {
+            Verdict::Direct(r) => Some(r.label),
+            _ => None,
         }
     }
 
-    /// Every terminal chord in CHROTE's useAppChords.ts, Alt form and
-    /// leader key, and what Ahjo does with it. `None` is the app's or no
-    /// page's. Work owns leader B / Alt+B (column rather than a separate
-    /// Beads tab), leader I / Alt+I (close its beside card), and leader R /
-    /// Alt+R (report). The shell owns leader ? / Alt+K and leader K.
-    /// Files owns leader O / Alt+O instead of CHROTE's leader F / Alt+O,
-    /// leaving Alt+F to the shell. There is no Agents tab or resident, so
-    /// their G and Enter chords have no action.
+    /// The map chosen on the desk (AH63): Ctrl and a digit or Tab, Ctrl+Shift
+    /// and the letter a game uses. `None` is the program's or another
+    /// page's. Issues owns J and R, Files I and O, the Brain B, the plugin
+    /// panel U, the shell K and the pages' function keys.
     #[test]
-    fn every_chrote_chord_has_its_place() {
+    fn every_key_of_the_map_has_its_chord() {
         let all = chords(&WeakEntity::new_invalid(), 6);
-        let direct_map = [
-            ("i", false, None),
-            ("enter", false, None),
-            ("c", false, None),
-            ("r", false, None),
-            ("w", false, Some("Next window")),
-            ("w", true, Some("Previous window")),
-            ("=", false, Some("Add a window")),
-            // A Finnish keyboard types + unshifted.
-            ("+", false, Some("Add a window")),
-            ("-", false, Some("Remove the last empty window")),
-            ("n", false, Some("Launcher in the focused window")),
-            ("a", false, Some("Sessions panel")),
-            ("s", false, Some("Send from the focused session")),
+        let map = [
+            ("tab", false, Some("Next window")),
+            ("tab", true, Some("Previous window")),
+            ("+", true, Some("Add a window")),
+            // The Plus key with Shift on a Finnish keyboard.
+            ("?", true, Some("Add a window")),
+            ("_", true, Some("Remove the last empty window")),
+            (
+                "p",
+                true,
+                Some("Find a session by name; Enter peeks the match"),
+            ),
+            ("n", true, Some("Launcher in the focused window")),
+            ("s", true, Some("Sessions panel")),
+            ("enter", true, Some("Send from the focused session")),
+            ("m", true, Some("Overview of every session")),
+            ("f", true, Some("Find text in every session's output")),
+            (
+                "space",
+                true,
+                Some("Go to the session that asks or reported"),
+            ),
+            ("e", true, Some("Menu of the focused window")),
             ("2", false, Some("Sessions tab 2")),
             ("6", false, Some("Sessions tab 6")),
-            ("j", false, Some("Go to the session that asks or reported")),
-            // Alt+F is the shell's forward-word.
-            ("f", false, None),
+            // Ctrl and the Plus key, Ctrl+- and Ctrl+0 are the zoom's.
+            ("+", false, None),
+            ("-", false, None),
+            ("0", false, None),
+            ("enter", false, None),
+            ("space", false, None),
+            ("c", true, None),
         ];
-        for (key, shift, want) in direct_map {
-            let ch = if shift {
-                key.to_uppercase()
-            } else {
-                key.to_string()
-            };
-            let got = direct(&alt(key, &ch, shift), &all).map(|r| r.label);
-            assert_eq!(got.as_deref(), want, "Alt+{key} shift={shift}");
+        for (key, shift, want) in map {
+            let got = label(&ctrl(key, "", shift), &all);
+            assert_eq!(got.as_deref(), want, "Ctrl+{key} shift={shift}");
         }
-        let leader_map = [
-            ("c", None),
-            ("w", Some("Next window")),
-            ("W", Some("Previous window")),
-            ("=", Some("Add a window")),
-            ("-", Some("Remove the last empty window")),
-            ("/", Some("Session search; Enter peeks the match")),
-            ("n", Some("Launcher in the focused window")),
-            ("s", Some("Send from the focused session")),
-            ("3", Some("Sessions tab 3")),
-            ("j", Some("Go to the session that asks or reported")),
-            ("i", None),
-            ("r", None),
-        ];
-        for (ch, want) in leader_map {
-            let got = after_leader(&bare(&ch.to_lowercase(), ch), &all).map(|r| r.label);
-            assert_eq!(got.as_deref(), want, "leader {ch}");
+        // Ctrl and a letter is the program's, every one of them.
+        for key in 'a'..='z' {
+            let key = key.to_string();
+            assert_eq!(label(&ctrl(&key, "", false), &all), None, "Ctrl+{key}");
         }
-        assert_eq!(
-            after_leader(&bare("tab", "\t"), &all)
-                .map(|r| r.label)
-                .as_deref(),
-            Some("Sessions panel")
-        );
-        assert!(
-            after_leader(&bare("enter", "\r"), &all).is_none(),
-            "no resident yet"
-        );
-        // Peek's close key is listed to find and pick, and runs from no
-        // leader key.
-        let rows = ahjo_app_kit::chords::rows(&all);
-        let close = rows
-            .iter()
-            .find(|r| r.label == "Close Peek")
-            .expect("listed");
-        assert_eq!(close.caps, ["Shift+Esc"]);
-        assert_eq!(close.leader, "");
     }
 
-    /// Alt+Shift and a digit reach the app as the digit's shifted
-    /// character, the layout's own: each view takes its Finnish and its US
-    /// one, and none of them is another chord's.
+    /// Ctrl+Shift and a digit reach the app as the digit's shifted
+    /// character, the layout's own, Shift held: each view takes its
+    /// Finnish and its US one, and none of them is another chord's.
     #[test]
-    fn views_answer_alt_shift_and_a_digit_on_either_layout() {
+    fn views_answer_ctrl_shift_and_a_digit_on_either_layout() {
         let all = chords(&WeakEntity::new_invalid(), 6);
-        let view = |key: &str| {
-            direct(&alt(key, key, false), &all)
-                .map(|r| r.label.split(':').next().unwrap().to_string())
+        let view = |key: &str, shift| {
+            label(&ctrl(key, key, shift), &all).map(|l| l.split(':').next().unwrap().to_string())
         };
         for (ch, want) in [
             ("!", "View 1"),
@@ -406,37 +376,29 @@ mod tests {
             ("/", "View 7"),
             ("(", "View 8"),
             (")", "View 9"),
+            ("9", "View 9"),
         ] {
-            assert_eq!(view(ch).as_deref(), Some(want), "Alt+{ch}");
+            assert_eq!(view(ch, true).as_deref(), Some(want), "Ctrl+Shift+{ch}");
         }
-        // Windows sends 9 with Shift as it is.
-        let nine = direct(&alt("9", "9", true), &all).unwrap();
-        assert!(nine.label.starts_with("View 9"));
-        assert_eq!(nine.caps, ["Alt", "Shift", "9"]);
-        // Alt and a digit stay the tabs; AltGr (Ctrl+Alt) stays the layout's.
-        assert_eq!(view("2").as_deref(), Some("Sessions tab 2"));
-        let altgr = KeyLike {
-            ctrl: true,
-            ..alt("2", "@", false)
-        };
-        assert!(direct(&altgr, &all).is_none());
-        assert_eq!(
-            direct(&alt("m", "m", false), &all).unwrap().label,
-            "Menu of the focused window"
-        );
+        // Without Shift, a digit is a tab and the characters are the
+        // program's (Ctrl+/ is undo in Emacs and readline).
+        assert_eq!(view("2", false).as_deref(), Some("Sessions tab 2"));
+        assert_eq!(view("/", false), None);
+        let nine = rows(&all)
+            .into_iter()
+            .find(|r| r.label.starts_with("View 9"))
+            .unwrap();
+        assert_eq!(nine.caps, ["Ctrl", "Shift", "9"]);
     }
 
     #[test]
     fn a_tab_past_the_shown_ones_is_a_no_op_chord() {
         let all = chords(&WeakEntity::new_invalid(), 1);
         assert_eq!(
-            direct(&alt("2", "2", false), &all).unwrap().label,
-            "Sessions tab 2 (not open)"
+            label(&ctrl("2", "", false), &all).as_deref(),
+            Some("Sessions tab 2 (not open)")
         );
-        assert_eq!(
-            direct(&alt("1", "1", false), &all).unwrap().caps,
-            ["Alt", "1"]
-        );
+        assert_eq!(rows(&all)[0].caps, ["Ctrl", "1"]);
     }
 
     #[test]
@@ -444,7 +406,7 @@ mod tests {
         let r = rows(&chords(&WeakEntity::new_invalid(), 3));
         assert_eq!(r[0].label, "Sessions tab 1");
         assert_eq!(filter(&r, "window add").len(), 1);
-        // Previous window, and the nine views.
-        assert_eq!(filter(&r, "alt shift").len(), 10);
+        let close = r.iter().find(|r| r.label == "Close Peek").expect("listed");
+        assert_eq!(close.caps, ["Shift+Esc"]);
     }
 }

@@ -2145,7 +2145,7 @@ fn read_definition(
 impl Page for RelaysPage {
     const ID: &'static str = "relays";
     const TITLE: &'static str = "Relays";
-    const KEY: Option<char> = Some('M');
+    const F_KEY: Option<u8> = Some(5);
     const AREA: Option<&'static str> = Some("relays");
     const KINDS: ahjo_core::frame::Kinds = ahjo_relays_contract::PAGE_KINDS;
     const CHANNELS: &'static [u8] = &[WATCH];

@@ -326,7 +326,7 @@ pub fn asks(s: &Session) -> bool {
     waiting(s).is_some() || news(s).is_some_and(|e| e.kind == EventKind::NeedsInput)
 }
 
-/// Where Alt+J goes: a session with a question on its screen, then one
+/// Where Ctrl+Shift+Space goes: a session with a question on its screen, then one
 /// whose agent reported it needs input, the latest first, then the one
 /// whose agent reported last and has not been looked at. Never the session
 /// the user is on, `here`.

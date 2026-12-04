@@ -401,8 +401,7 @@ pub fn caps(t: &Theme, list: &[String]) -> Div {
         if i > 0 {
             row = row.child(div().text_color(t.dim).text_size(px(size::NOTE)).child("+"));
         }
-        // Every cap but the key itself is a modifier (Alt, Shift, the
-        // leader).
+        // Every cap but the key itself is a modifier (Ctrl, Shift).
         row = row.child(cap(t, c, i + 1 < list.len()));
     }
     row

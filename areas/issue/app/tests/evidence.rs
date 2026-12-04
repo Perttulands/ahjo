@@ -1,5 +1,5 @@
 //! A report carries what the window showed: the user opens a page
-//! and a panel with a session focused, presses Alt+R, types a title and
+//! and a panel with a session focused, presses Ctrl+Shift+R, types a title and
 //! files; the issue names the page, the panel and the session with its
 //! last lines, and points to the window's picture on the node. Removed,
 //! nothing goes with it. Linux and macOS only; skips without tmux unless
@@ -203,7 +203,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
         cx.debug_bounds("panel-close").is_some()
     });
 
-    cx.simulate_keystrokes("alt-r");
+    cx.simulate_keystrokes("ctrl-shift-r");
     until(cx, "what goes with it", |cx| {
         cx.debug_bounds("report-evidence").is_some()
     });
@@ -247,7 +247,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     );
 
     // Removed, nothing goes with the next one.
-    cx.simulate_keystrokes("alt-r");
+    cx.simulate_keystrokes("ctrl-shift-r");
     until(cx, "what goes with it", |cx| {
         cx.debug_bounds("report-evidence").is_some()
     });

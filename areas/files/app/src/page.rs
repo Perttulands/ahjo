@@ -7,6 +7,7 @@ use crate::{
 use ahjo_app_kit::widgets::cursor;
 use ahjo_app_kit::{
     Answers, Ask, Host, Page,
+    chords::Chord,
     frame::Status,
     host::Request,
     link::client::LinkState,
@@ -374,7 +375,7 @@ fn code_of(body: &[u8]) -> Option<String> {
 impl Page for FilesPage {
     const ID: &'static str = "files";
     const TITLE: &'static str = "Files";
-    const KEY: Option<char> = Some('F');
+    const F_KEY: Option<u8> = Some(2);
     const AREA: Option<&'static str> = Some("files");
     const ANSWERS: &'static [Answers] = &[Answers::OpenPath, Answers::Reveal("path")];
     const SETTINGS: &'static [ahjo_app_kit::Setting] = &[
@@ -392,23 +393,60 @@ impl Page for FilesPage {
         )
         .note("Beside the open files: the folder tree, what changed by session, or nothing."),
     ];
-    fn chords(&self, _: &App) -> Vec<ahjo_app_kit::chords::Chord> {
+    fn chords(&self, _: &App) -> Vec<Chord> {
         let me = self.me.clone();
+        let page_key = |act: fn(&mut FilesPage, &mut Window, &mut Context<FilesPage>)| {
+            let me = self.me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |p, cx| act(p, window, cx));
+            }
+        };
         vec![
-            ahjo_app_kit::chords::Chord::new("o", "Files panel, to find a file", {
+            // O to open: find a file and open it.
+            Chord::new("Find a file and open it", {
                 let me = me.clone();
                 move |window, cx| {
                     let _ = me.update(cx, |page, cx| page.toggle_panel(true, window, cx));
                 }
             })
-            .alt("o", Some(false))
+            .ctrl_shift("o")
             .everywhere(),
-            // VS Code's Explorer key.
-            ahjo_app_kit::chords::Chord::new("e", "Files panel", move |window, cx| {
+            // I for the inventory, as games keep it.
+            Chord::new("Files panel", move |window, cx| {
                 let _ = me.update(cx, |page, cx| page.toggle_panel(false, window, cx));
             })
-            .alt("e", Some(false))
+            .ctrl_shift("i")
             .everywhere(),
+            // The editor's keys, as VS Code has them: while the page
+            // shows they are its own, over the app's on the same keys
+            // (`files_key` takes them).
+            Chord::new(
+                "Next file tab, held: switch",
+                page_key(|p, w, cx| p.step_tab(1, w, cx)),
+            )
+            .ctrl("tab")
+            .taken_by_page(),
+            Chord::new(
+                "Previous file tab, held: switch",
+                page_key(|p, w, cx| p.step_tab(-1, w, cx)),
+            )
+            .ctrl_shift("tab")
+            .taken_by_page(),
+            Chord::new("Folders", page_key(|p, w, cx| p.focus_folders(w, cx)))
+                .ctrl_shift("e")
+                .taken_by_page(),
+            Chord::new(
+                "Go to a symbol in the file",
+                page_key(|p, w, cx| p.find_with("@", w, cx)),
+            )
+            .ctrl_shift("o")
+            .taken_by_page(),
+            Chord::new(
+                "Search in files",
+                page_key(|p, w, cx| p.search_files(w, cx)),
+            )
+            .ctrl_shift("f")
+            .taken_by_page(),
         ]
     }
     fn focus(&self, _: &App) -> Option<FocusHandle> {
@@ -801,10 +839,11 @@ impl FilesPage {
         panel
     }
 
-    /// Alt+E, and Alt+O for its find: the Files panel opens, or is put
-    /// away. Opened for its find, it shows the focused session's folder
-    /// and the find has the keyboard. On the Files page, whose list holds
-    /// the same, Alt+O finds there.
+    /// Ctrl+Shift+I, and Ctrl+Shift+O for its find: the Files panel opens,
+    /// or is put away. Opened for its find, it shows the focused session's
+    /// folder and the find has the keyboard. On the Files page, whose list
+    /// holds the same, the find there (picked from the keys panel: the
+    /// page's own Ctrl+Shift+O goes to a symbol).
     fn toggle_panel(&mut self, find: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.clone() else {
             return;
@@ -900,7 +939,7 @@ impl FilesPage {
         });
         self.show_panel(cx);
     }
-    /// Esc and Alt+E in the panel: put away, its unsaved edits asked
+    /// Esc and Ctrl+Shift+I in the panel: put away, its unsaved edits asked
     /// about first.
     pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if ahjo_app_kit::panel::PanelView::may_close(self, window, cx) {

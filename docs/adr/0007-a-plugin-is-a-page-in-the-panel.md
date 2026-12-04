@@ -42,7 +42,7 @@ day (ahjo-cv3a), once Totem's first page had to invent its own palette.
   either way.
 - **Every capability has a command.** `ahjo plugin list` says what the
   config names; `ahjo plugin open <name>` shows one in the open app's panel.
-  Alt+U opens or puts away the panel's plugin from any page.
+  Ctrl+Shift+U opens or puts away the panel's plugin from any page.
 - **A plugin that does not answer is said.** When nothing answers at its
   address, the panel says so with the address instead of a blank page.
 

@@ -29,9 +29,6 @@ const MORE_MARK: &str = " …";
 /// The keys a chord was typed with draw over everything, the frame's
 /// notices and stack ([`frame::NOTICES`], [`frame::STACK`]) too.
 const ECHO: usize = 1000;
-/// What the leader says with keys off.
-pub(crate) const KEYS_OFF_HINT: &str =
-    "Shortcuts are off: Keys off, at the tab bar's right, turns them on.";
 
 /// Which pages' tabs stand on the bar and which wait under More.
 struct Fit {
@@ -232,9 +229,9 @@ impl Shell {
                     .px(px(END_PAD))
                     .text_color(if keys_on { t.text2 } else { t.accent })
                     .tooltip(kit::tip(if keys_on {
-                        "Every shortcut  Alt+K"
+                        "Every shortcut  Ctrl+Shift+K"
                     } else {
-                        "Ahjo Swarm's shortcuts are off: every key goes to the terminal. Click to turn them on."
+                        "Ahjo Swarm's shortcuts are off: every key goes to the terminal but Ctrl+Shift+K. Click to turn them on."
                     }))
                     .child(keys_words)
                     .on_click(cx.listener(move |s, _, window, cx| {
@@ -254,7 +251,7 @@ impl Shell {
                                 MenuRow::new("Every shortcut", move |window, cx| {
                                     let _ = shell.update(cx, |s, cx| s.toggle_keys(window, cx));
                                 })
-                                .chord("Alt+K"),
+                                .chord("Ctrl+Shift+K"),
                                 MenuRow::rule(),
                                 MenuRow::new("Shortcuts on", move |_, cx| {
                                     let _ = shell2.update(cx, |s, cx| s.set_keys(Some(!on), cx));
@@ -273,15 +270,6 @@ impl Shell {
         self.hub.update(cx, |h, cx| {
             let on = on.unwrap_or(!h.settings.keys);
             h.settings.keys = on;
-            let hint = h
-                .frame
-                .read(cx)
-                .status
-                .as_ref()
-                .filter(|s| s.text == KEYS_OFF_HINT);
-            if let Some(at) = hint.filter(|_| on).map(|s| s.at) {
-                h.withdraw(at, cx);
-            }
             h.save(cx);
             h.toast(if on { "Shortcuts on" } else { "Shortcuts off" }, cx);
         });
@@ -408,7 +396,7 @@ impl Shell {
                         // The edge's press opens it; the button says so.
                         kit::button(t, "side-open", "›", kit::Kind::Quiet)
                             .debug_selector(|| "side-open".into())
-                            .tooltip(kit::tip("Show sessions  Alt+A")),
+                            .tooltip(kit::tip("Show sessions  Ctrl+Shift+S")),
                     )
                     .children(sections.into_iter().map(|view| {
                         div()

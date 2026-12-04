@@ -1,7 +1,7 @@
 //! A plugin's page in the panel (ADR 0007), against a testkit node whose
 //! config names two plugins: one whose program takes connections and one
 //! whose does not. On Linux the page opens in the browser, so this shows
-//! the panel's head, its switch, what it says and Alt+U; the web view and
+//! the panel's head, its switch, what it says and Ctrl+Shift+U; the web view and
 //! what it tells the page are seen in the Windows app.
 
 use ahjo_app_kit::link::client::LinkState;
@@ -103,8 +103,8 @@ fn a_plugin_shows_in_the_panel_and_one_that_does_not_answer_says_so(cx: &mut Tes
         "plugins have no tab"
     );
 
-    // Alt+U shows the first plugin beside the page, its program reached.
-    cx.simulate_keystrokes("alt-u");
+    // Ctrl+Shift+U shows the first plugin beside the page, its program reached.
+    cx.simulate_keystrokes("ctrl-shift-u");
     until(cx, "alpha in the panel", |cx| {
         cx.debug_bounds("panel-right").is_some() && cx.debug_bounds(opened_alpha).is_some()
     });
@@ -116,8 +116,8 @@ fn a_plugin_shows_in_the_panel_and_one_that_does_not_answer_says_so(cx: &mut Tes
         cx.debug_bounds(beta_silent).is_some()
     });
 
-    // Alt+U puts it away; an agent's plugin open brings one back.
-    cx.simulate_keystrokes("alt-u");
+    // Ctrl+Shift+U puts it away; an agent's plugin open brings one back.
+    cx.simulate_keystrokes("ctrl-shift-u");
     until(cx, "the panel put away", |cx| {
         cx.debug_bounds("panel-right").is_none()
     });

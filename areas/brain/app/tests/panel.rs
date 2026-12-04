@@ -1,4 +1,4 @@
-//! The Brain panel over the terminals (Alt+L): it searches a testkit
+//! The Brain panel over the terminals (Ctrl+Shift+B): it searches a testkit
 //! node's brain as you type, reads a page in place, follows its link,
 //! sends the page as `ahjo brain send` words it, and closes with the
 //! keyboard back where it was.
@@ -162,13 +162,13 @@ fn the_panel_searches_reads_follows_sends_and_gives_the_keyboard_back(cx: &mut T
     assert!(
         ahjo_app_kit::chords::rows(&chords)
             .iter()
-            .any(|row| row.label == "Brain"),
-        "Alt+L is listed among the keys"
+            .any(|row| row.label == "Brain panel"),
+        "Ctrl+Shift+B is listed among the keys"
     );
 
-    // Alt+L opens the panel beside the terminals, what arrived lately
+    // Ctrl+Shift+B opens the panel beside the terminals, what arrived lately
     // listed and the search taking the keys at once.
-    cx.simulate_keystrokes("alt-l");
+    cx.simulate_keystrokes("ctrl-shift-b");
     until(cx, "the Brain panel", |cx| {
         cx.debug_bounds("panel-right").is_some() && cx.debug_bounds("brain-arrival-0").is_some()
     });
@@ -235,7 +235,7 @@ fn the_panel_searches_reads_follows_sends_and_gives_the_keyboard_back(cx: &mut T
 
     // Opened again it is as it was left; in the search, Esc clears what
     // is typed, then closes.
-    cx.simulate_keystrokes("alt-l");
+    cx.simulate_keystrokes("ctrl-shift-b");
     until(cx, "the panel again, on the page read", |cx| {
         cx.debug_bounds("brain-reading-notes/first.md").is_some()
     });
@@ -253,14 +253,14 @@ fn the_panel_searches_reads_follows_sends_and_gives_the_keyboard_back(cx: &mut T
     });
     assert!(toy_focused(cx));
 
-    // Alt+L toggles it, the keyboard following.
-    cx.simulate_keystrokes("alt-l");
+    // Ctrl+Shift+B toggles it, the keyboard following.
+    cx.simulate_keystrokes("ctrl-shift-b");
     until(cx, "the panel reopened", |cx| {
         cx.debug_bounds("panel-right").is_some()
     });
     assert!(!toy_focused(cx));
-    cx.simulate_keystrokes("alt-l");
-    until(cx, "the panel closed by Alt+L", |cx| {
+    cx.simulate_keystrokes("ctrl-shift-b");
+    until(cx, "the panel closed by Ctrl+Shift+B", |cx| {
         cx.debug_bounds("panel-right").is_none()
     });
     assert!(toy_focused(cx));

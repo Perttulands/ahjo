@@ -1,5 +1,5 @@
 //! Views on the number keys and the layout's own menus: keeping and
-//! recalling an arrangement (Alt+Shift+1 to 9, as an RTS keeps control
+//! recalling an arrangement (Ctrl+Shift+1 to 9, as an RTS keeps control
 //! groups), the views on the tab bar, and what a window's menu offers for
 //! the window: a new session, split, maximize, close.
 
@@ -14,7 +14,7 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, point,
 
 /// The chord a view is kept on, as menus show it.
 pub fn view_chord(key: u8) -> String {
-    format!("Alt+Shift+{key}")
+    format!("Ctrl+Shift+{key}")
 }
 
 /// The rows of a window's menu that act on the window: a new session in
@@ -80,7 +80,7 @@ pub fn views_menu(ws: &Workspace) -> Vec<MenuItem> {
         .collect();
     if rows.is_empty() {
         rows.push(MenuItem::note(
-            "No views yet. A view keeps this tab's windows and sessions on Alt+Shift+1 to 9.",
+            "No views yet. A view keeps this tab's windows and sessions on Ctrl+Shift+1 to 9.",
         ));
     }
     let keep = (1..=VIEW_KEYS)
@@ -288,7 +288,7 @@ impl Terminals {
         )
     }
 
-    /// The focused window's menu, from the keyboard (Alt+M): its session's
+    /// The focused window's menu, from the keyboard (Ctrl+Shift+E): its session's
     /// with the layout's rows, or the layout's alone.
     pub fn focused_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ws = &self.settings.workspace;

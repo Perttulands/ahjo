@@ -17,7 +17,7 @@ use gpui::{
     App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window,
 };
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long the keys a chord was typed with stay on screen.
 const ECHO: Duration = Duration::from_millis(900);
@@ -28,8 +28,6 @@ pub struct Shell {
     pub(crate) pages: Vec<Mounted>,
     pub(crate) shown: Option<usize>,
     pub(crate) focus: FocusHandle,
-    leader: Option<Instant>,
-    leader_task: Option<Task<()>>,
     pub(crate) echo: Option<Vec<String>>,
     echo_task: Option<Task<()>>,
     pub(crate) keys: Entity<KeysPanel>,
@@ -41,9 +39,9 @@ pub struct Shell {
     channels_on: HashSet<&'static str>,
     /// The user chose to close the window over unsaved work.
     leaving: bool,
-    /// Each page's own chord, made once from its key: the page, the
-    /// leader's key, the Alt key and whether Shift goes with Alt.
-    page_keys: Vec<(usize, &'static str, &'static str, bool)>,
+    /// Each page's own chord, made once from its key: the page and its
+    /// function key's name.
+    page_keys: Vec<(usize, &'static str)>,
     /// The fades after a page or a theme is chosen.
     pub(crate) veils: crate::veil::Veils,
     /// The wheel's part of a step toward the app's zoom.
@@ -111,7 +109,7 @@ pub fn check(pages: &[Meta]) -> Result<(), Error> {
                     format!("two pages are both {}", a.id),
                 ));
             }
-            if a.key.is_some() && a.key == b.key {
+            if a.f_key.is_some() && a.f_key == b.f_key {
                 return Err(Error::new(
                     "key_twice",
                     format!("{} and {} take the same key", a.id, b.id),
@@ -149,21 +147,14 @@ pub fn check_chords(pages: &[(&'static str, Vec<Chord>)]) -> Result<(), Error> {
     Ok(())
 }
 
-/// A page's key as its chord takes it: the leader's key, the Alt key, and
-/// whether Shift goes with Alt. A letter is Alt+Shift and the letter, or
-/// the leader then the capital; any other key is Alt and the key.
-fn page_key(key: char) -> (&'static str, &'static str, bool) {
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    if key.is_ascii_alphabetic() {
-        (
-            leak(key.to_ascii_uppercase().to_string()),
-            leak(key.to_ascii_lowercase().to_string()),
-            true,
-        )
-    } else {
-        let key = leak(key.to_string());
-        (key, key, false)
-    }
+/// The function keys a page's key names, Ctrl+F1 to Ctrl+F12.
+const F_KEYS: [&str; 12] = [
+    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+];
+
+/// A page's function key as its chord takes it; `None` past F12.
+fn page_key(n: u8) -> Option<&'static str> {
+    F_KEYS.get(usize::from(n).checked_sub(1)?).copied()
 }
 
 impl Shell {
@@ -192,8 +183,7 @@ impl Shell {
         let page_keys = pages
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| Some((i, page_key(p.meta.key?))))
-            .map(|(i, (leader, alt, shift))| (i, leader, alt, shift))
+            .filter_map(|(i, p)| Some((i, page_key(p.meta.f_key?)?)))
             .collect();
         if let Some(first) = pages.iter().position(|p| p.meta.tab) {
             cx.defer_in(window, move |s, window, cx| s.show(first, window, cx));
@@ -206,8 +196,6 @@ impl Shell {
             pages,
             shown: None,
             focus: cx.focus_handle(),
-            leader: None,
-            leader_task: None,
             echo: None,
             echo_task: None,
             keys,
@@ -476,20 +464,25 @@ impl Shell {
     /// live everywhere, then the shown page's, which win a key both take.
     pub fn chords(&self, cx: &mut Context<Self>) -> Vec<Chord> {
         let shell = cx.entity().downgrade();
-        let hub = self.hub.downgrade();
-        let mut all = vec![
-            Chord::new("?", "Every shortcut", move |window, cx| {
-                let _ = shell.update(cx, |s, cx| s.toggle_keys(window, cx));
-            })
-            .alt("k", Some(false)),
-            Chord::new("k", "Shortcuts off", move |_, cx| {
-                let _ = hub.update(cx, |h, cx| {
-                    h.settings.keys = false;
-                    h.save(cx);
-                    h.toast("Shortcuts off", cx);
-                });
-            }),
-        ];
+        let shell2 = shell.clone();
+        let on = self.hub.read(cx).settings.keys;
+        let panel = Chord::new("Every shortcut", move |window, cx| {
+            let _ = shell.update(cx, |s, cx| s.toggle_keys(window, cx));
+        })
+        .ctrl_shift("k")
+        .with_keys_off();
+        let switch = Chord::new(
+            if on { "Shortcuts off" } else { "Shortcuts on" },
+            move |_, cx| {
+                let _ = shell2.update(cx, |s, cx| s.set_keys(Some(!on), cx));
+            },
+        );
+        // With shortcuts off the way back is the first row, Enter away.
+        let mut all = if on {
+            vec![panel, switch]
+        } else {
+            vec![switch, panel]
+        };
         // Zoom is no chord but the same keys everywhere; picked here it
         // acts where the keyboard was.
         for (keys, label, stroke) in [
@@ -503,18 +496,18 @@ impl Shell {
                 }
             }));
         }
-        for &(i, leader, alt, shift) in &self.page_keys {
+        for &(i, f_key) in &self.page_keys {
             let shell = cx.entity().downgrade();
-            all.push(
-                Chord::new(
-                    leader,
-                    format!("Show {}", self.pages[i].meta.title),
-                    move |window, cx| {
-                        let _ = shell.update(cx, |s, cx| s.show(i, window, cx));
-                    },
-                )
-                .alt(alt, Some(shift)),
-            );
+            let meta = self.pages[i].meta;
+            let mut chord = Chord::new(format!("Show {}", meta.title), move |window, cx| {
+                let _ = shell.update(cx, |s, cx| s.show(i, window, cx));
+            })
+            .ctrl(f_key);
+            // Settings is also where other apps keep it, on Ctrl+,.
+            if meta.id == crate::settings_page::ID {
+                chord = chord.ctrl(",");
+            }
+            all.push(chord);
         }
         for (i, page) in self.pages.iter().enumerate() {
             if self.shown != Some(i) {
@@ -553,72 +546,32 @@ impl Shell {
     /// Every key passes here first, wherever focus is; `chords::route`
     /// decides what becomes of it.
     pub fn capture_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let k = KeyLike::of(e);
         let frame = self.hub.read(cx).frame.clone();
-        if frame::menu_key(&frame, &k, window, cx) {
+        if frame::menu_key(&frame, &KeyLike::of(e), window, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
         }
+        let k = KeyLike::held(e, window);
         let all = self.chords(cx);
         let hub = self.hub.read(cx);
         let top = hub.frame.read(cx).stack.top();
         let keyboard = Keyboard {
             on: hub.settings.keys,
-            leader: self.leader,
             surfaces: top.is_some_and(|s| s.escape_closes()),
             kept: top.is_some_and(|s| !s.escape_closes()),
         };
-        match chords::route(&k, &keyboard, &all, Instant::now()) {
+        match chords::route(&k, &keyboard, &all) {
             Verdict::Pass => {}
             Verdict::Dismiss => {
                 cx.stop_propagation();
-                if chords::leader_waiting(self.leader, Instant::now()) {
-                    self.leader = None;
-                }
                 frame::dismiss_top(&frame, window, cx);
-            }
-            Verdict::KeysOffHint => {
-                // The leader still answers with keys off, to say how to turn
-                // them back on, and nothing else.
-                self.host.report(
-                    ahjo_app_kit::frame::Status::new(crate::chrome::KEYS_OFF_HINT),
-                    cx,
-                );
-            }
-            Verdict::OpenLeader => {
-                cx.stop_propagation();
-                self.open_leader(window, cx);
-            }
-            Verdict::AfterLeader(row) => {
-                self.leader = None;
-                self.keys.update(cx, |k, cx| k.set_leader(false, cx));
-                // A key no chord takes starts the panel's search.
-                if let Some(row) = row {
-                    cx.stop_propagation();
-                    let key = if row.leader == "tab" {
-                        "Tab".to_string()
-                    } else {
-                        row.leader.to_uppercase()
-                    };
-                    // The first chord is the panel's own, which stays.
-                    if row.chord != 0 {
-                        self.host.close_layer(crate::keys::LAYER, cx);
-                    }
-                    self.run(
-                        all[row.chord].run.clone(),
-                        vec![chords::LEADER_LABEL.into(), key],
-                        window,
-                        cx,
-                    );
-                }
             }
             Verdict::Direct(row) => {
                 if e.prefer_character_input {
                     return;
                 }
                 cx.stop_propagation();
-                self.leader = None;
                 self.run(all[row.chord].run.clone(), row.caps, window, cx);
             }
         }
@@ -636,24 +589,6 @@ impl Shell {
     ) {
         self.show_echo(caps, cx);
         window.defer(cx, move |window, cx| run(window, cx));
-    }
-
-    /// The leader: the keys panel opens, and the next bare key runs a chord.
-    fn open_leader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leader = Some(Instant::now());
-        self.show_echo(vec![chords::LEADER_LABEL.into()], cx);
-        self.open_keys(window, cx);
-        self.keys.update(cx, |k, cx| k.set_leader(true, cx));
-        self.leader_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(chords::LEADER_WINDOW).await;
-            let _ = this.update(cx, |s, cx| {
-                if !chords::leader_waiting(s.leader, Instant::now()) {
-                    s.leader = None;
-                    s.keys.update(cx, |k, cx| k.set_leader(false, cx));
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     /// Shows a shortcut's keys for a moment, when the user asked to
@@ -689,7 +624,7 @@ mod tests {
             id,
             title: id,
             tab: true,
-            key: None,
+            f_key: None,
             area: None,
             kinds,
             channels: &[],
@@ -723,40 +658,44 @@ mod tests {
         let e = check(&[twice]).unwrap_err();
         assert_eq!(e.message, "a declares its setting loud twice");
         let keyed = |id, key| Meta {
-            key: Some(key),
+            f_key: Some(key),
             ..meta(id, &[])
         };
-        assert!(check(&[keyed("a", 'A'), keyed("b", 'B')]).is_ok());
-        let e = check(&[keyed("a", 'A'), keyed("b", 'A')]).unwrap_err();
+        assert!(check(&[keyed("a", 1), keyed("b", 2)]).is_ok());
+        let e = check(&[keyed("a", 1), keyed("b", 1)]).unwrap_err();
         assert_eq!(e.message, "a and b take the same key");
     }
 
     #[test]
-    fn a_page_key_is_alt_shift_and_its_letter_or_alt_and_its_key() {
-        assert_eq!(page_key('A'), ("A", "a", true));
-        assert_eq!(page_key(','), (",", ",", false));
+    fn a_page_key_is_ctrl_and_its_function_key() {
+        assert_eq!(page_key(1), Some("f1"));
+        assert_eq!(page_key(8), Some("f8"));
+        assert_eq!(page_key(0), None);
+        assert_eq!(page_key(13), None);
     }
 
     #[test]
     fn chords_two_pages_keep_everywhere_refuse_to_share_a_key() {
-        let chord = |leader, label: &str| Chord::new(leader, label, |_, _| {});
+        let chord = |label: &str| Chord::new(label, |_, _| {});
         let a = vec![
-            chord("t", "Tabs").everywhere().alt("1", None),
-            chord("x", "Only here"),
+            chord("Tabs").everywhere().ctrl("1"),
+            chord("Only here").ctrl_shift("x"),
         ];
         let fine = vec![
-            chord("u", "Up").everywhere().alt("2", Some(false)),
-            chord("t", "Its own t, only while shown"),
+            chord("Up").everywhere().ctrl("2"),
+            chord("Its own x, only while shown").ctrl_shift("x"),
         ];
         assert!(check_chords(&[("a", a.clone()), ("b", fine)]).is_ok());
-        let by_leader = vec![chord("t", "Toast").everywhere()];
-        let e = check_chords(&[("a", a.clone()), ("b", by_leader)]).unwrap_err();
+        let same = vec![chord("Toast").everywhere().ctrl("1")];
+        let e = check_chords(&[("a", a.clone()), ("b", same)]).unwrap_err();
         assert_eq!(e.code, "chords_twice");
         assert_eq!(e.message, "a's Tabs and b's Toast take the same key");
-        let by_alt = vec![chord("y", "One").everywhere().alt("1", Some(true))];
-        assert!(check_chords(&[("a", a.clone()), ("b", by_alt)]).is_err());
-        let shifted = vec![chord("y", "Shifted").everywhere().alt("w", Some(true))];
-        let plain = vec![chord("z", "Plain").everywhere().alt("w", Some(false))];
+        let shifted = vec![chord("Shifted").everywhere().ctrl_shift("tab")];
+        let plain = vec![chord("Plain").everywhere().ctrl("tab")];
         assert!(check_chords(&[("a", shifted), ("b", plain)]).is_ok());
+        // A layout's character is the key it is typed with.
+        let plus = vec![chord("Add").everywhere().ctrl_shift("+").or_layout(&["?"])];
+        let question = vec![chord("Ask").everywhere().ctrl_shift("?")];
+        assert!(check_chords(&[("a", plus), ("b", question)]).is_err());
     }
 }

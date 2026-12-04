@@ -1258,7 +1258,7 @@ impl Terminals {
         }
         let live = self.fleet.session(key).is_some();
         if live {
-            items.push(MenuItem::new("Send…", Act::Send(key.clone())).chord("Alt+S"));
+            items.push(MenuItem::new("Send…", Act::Send(key.clone())).chord("Ctrl+Shift+Enter"));
             items.push(MenuItem::new("Peek", Act::Peek(key.clone())));
         } else if matches!(
             self.fleet.tile(Some(&Binding {
@@ -1296,7 +1296,7 @@ impl Terminals {
 
     pub fn tile_menu(&self, i: usize, key: &Key, pane: u32) -> Vec<MenuItem> {
         let mut items = vec![
-            MenuItem::new("Send…", Act::Send(key.clone())).chord("Alt+S"),
+            MenuItem::new("Send…", Act::Send(key.clone())).chord("Ctrl+Shift+Enter"),
             MenuItem::new("Peek", Act::Peek(key.clone())),
             MenuItem::new("Scroll back", Act::History(i)),
         ];

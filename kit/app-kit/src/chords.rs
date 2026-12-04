@@ -1,63 +1,70 @@
 //! The keyboard (CHROTE's keys/chords.ts and useAppChords.ts). A focused
-//! terminal gets every key, so Ahjo takes one modifier: Alt. A registered
-//! Alt chord runs wherever focus is; every other Alt combination reaches
-//! the program, and so does AltGr (Ctrl+Alt on Windows), which a Finnish
-//! layout needs for `@`, `$`, `{` and `}`. The leader, Ctrl+Shift+Space,
-//! opens the keys panel and takes one bare key for 1.5 s. Keys off means
-//! nothing is intercepted, except the leader's own way back.
+//! terminal gets every key, so Ahjo takes only keys a program loses
+//! nothing by: Ctrl+Shift and a letter, which a terminal sends as the same
+//! byte as Ctrl and the letter, so the program still has the key without
+//! Shift; and Ctrl with a digit, Tab, a function key or `,`. A chord
+//! never takes Alt, which is the shell's word keys and many programs'
+//! own (Alt+B, Alt+F, Alt+P), nor plain Ctrl and a letter (Ctrl+B is
+//! tmux's, Ctrl+C, Ctrl+R and Ctrl+J are the shell's). AltGr arrives as
+//! Ctrl+Alt on Windows, which a Finnish layout needs for `@`, `$`, `{` and
+//! `}`, so a key with Alt is never a chord. Keys off means nothing is
+//! taken, except the keys panel's own key, the way back. The letters are
+//! the ones games use: M the map (Overview), J the journal (Issues), I
+//! the inventory (Files), K the keys.
 //!
 //! [`route`] is the one decision every key passes: the shell only carries
 //! out its verdict.
 
 use gpui::{App, Window};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 /// What a chord does.
 pub type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A chord a page or the shell registers: its leader key, its Alt key if
-/// it has one, what the keys panel calls it, and what it does.
+/// A chord a page or the shell registers: its keys, what the keys panel
+/// calls it, and what it does.
 #[derive(Clone)]
 pub struct Chord {
-    /// The bare key after the leader.
-    pub leader: &'static str,
-    pub direct: Option<Direct>,
+    /// The keys that run it; the first is the one the panel shows first.
+    /// None: it is listed and run from the keys panel only.
+    pub keys: Vec<Keys>,
     pub label: String,
     pub run: Run,
     /// Live while any page shows, not only its own.
     pub everywhere: bool,
     /// A key the page takes itself while it has the keyboard, as written
     /// ("V", "N"): listed in the keys panel with the page's chords, and run
-    /// from there by a click. It has no leader key.
+    /// from there by a click.
     pub on_page: Option<&'static str>,
+    /// Its keys are the page's own while it shows: they reach the page
+    /// rather than an app chord on the same keys.
+    pub page_takes: bool,
+    /// It answers its keys with shortcuts off too: the way back.
+    pub keys_off: bool,
 }
 
 impl Chord {
-    pub fn new(
-        leader: &'static str,
-        label: impl Into<String>,
-        run: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn new(label: impl Into<String>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
-            leader,
-            direct: None,
+            keys: vec![],
             label: label.into(),
             run: Rc::new(run),
             everywhere: false,
             on_page: None,
+            page_takes: false,
+            keys_off: false,
         }
     }
 
     /// A key the page takes itself while it has the keyboard (`keys` as
-    /// the panel shows it, "V"): no leader key, no Alt key; the panel
-    /// lists it so every key of the page is found in one place.
+    /// the panel shows it, "V"): the panel lists it so every key of the
+    /// page is found in one place.
     pub fn on_page(
         keys: &'static str,
         label: impl Into<String>,
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        let mut c = Self::new("", label, run);
+        let mut c = Self::new(label, run);
         c.on_page = Some(keys);
         c
     }
@@ -68,50 +75,107 @@ impl Chord {
         self
     }
 
-    /// Alt and `key`, Shift as `shift` says (`None` where the layout
-    /// decides whether the key needs Shift).
-    pub fn alt(mut self, key: &'static str, shift: Option<bool>) -> Self {
-        self.direct = Some(Direct {
+    /// Ctrl+Shift and `key`.
+    pub fn ctrl_shift(mut self, key: &'static str) -> Self {
+        self.keys.push(Keys {
+            shift: true,
             key,
-            shift,
             layout: &[],
         });
         self
     }
 
-    /// Other keys a layout types the Alt key's character with: each is
-    /// that layout's own character, so it matches with whatever Shift it
-    /// takes (Alt+Shift+2 reaches the app as Alt+" or Alt+@).
+    /// Ctrl and `key`, which is never a letter: Ctrl and a letter is the
+    /// program's.
+    pub fn ctrl(mut self, key: &'static str) -> Self {
+        assert!(
+            !(key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic())),
+            "Ctrl+{key} is the program's; a chord on a letter takes Ctrl+Shift"
+        );
+        self.keys.push(Keys {
+            shift: false,
+            key,
+            layout: &[],
+        });
+        self
+    }
+
+    /// Other characters layouts type the last key with: each is that
+    /// layout's own, typed with the same Shift (Ctrl+Shift+2 reaches the
+    /// app as Ctrl+" or Ctrl+@).
     pub fn or_layout(mut self, layout: &'static [&'static str]) -> Self {
-        if let Some(d) = &mut self.direct {
-            d.layout = layout;
+        if let Some(k) = self.keys.last_mut() {
+            k.layout = layout;
         }
         self
     }
-}
 
-impl Chord {
-    /// Whether one key could run both: the same key after the leader, or
-    /// the same Alt key where Shift does not tell them apart.
+    /// Its keys reach the page, which takes them itself, rather than an
+    /// app chord on the same keys while the page shows.
+    pub fn taken_by_page(mut self) -> Self {
+        self.page_takes = true;
+        self
+    }
+
+    /// It answers with shortcuts off too.
+    pub fn with_keys_off(mut self) -> Self {
+        self.keys_off = true;
+        self
+    }
+
+    /// Whether one key could run both.
     pub fn clashes(&self, other: &Chord) -> bool {
-        let direct = match (&self.direct, &other.direct) {
-            (Some(a), Some(b)) => {
-                a.key == b.key && (a.shift.is_none() || b.shift.is_none() || a.shift == b.shift)
-            }
-            _ => false,
-        };
-        (!self.leader.is_empty() && self.leader == other.leader)
-            || direct
+        self.keys
+            .iter()
+            .any(|a| other.keys.iter().any(|b| a.overlaps(b)))
             || (self.on_page.is_some() && self.on_page == other.on_page)
     }
 }
 
-pub const LEADER_LABEL: &str = "Ctrl+Shift+Space";
-/// How long the leader waits for its key with nothing pressed.
-pub const LEADER_WINDOW: Duration = Duration::from_millis(1500);
+/// Keys that run a chord: Ctrl, Shift as `shift` says, and `key`, or a
+/// character a layout types that key with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keys {
+    pub shift: bool,
+    pub key: &'static str,
+    pub layout: &'static [&'static str],
+}
+
+impl Keys {
+    fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        std::iter::once(self.key).chain(self.layout.iter().copied())
+    }
+
+    fn overlaps(&self, other: &Keys) -> bool {
+        self.shift == other.shift
+            && self
+                .names()
+                .any(|a| other.names().any(|b| a.eq_ignore_ascii_case(b)))
+    }
+
+    fn matches(&self, k: &KeyLike) -> bool {
+        k.ctrl
+            && !k.alt
+            && !k.platform
+            && k.shift == self.shift
+            && self.names().any(|w| same_key(w, k))
+    }
+
+    /// Key caps for the panel and the echo, modifier first.
+    pub fn caps(&self) -> Vec<String> {
+        let mut caps = vec!["Ctrl".to_string()];
+        if self.shift {
+            caps.push("Shift".into());
+        }
+        caps.push(cap(self.key));
+        caps
+    }
+}
 
 /// A key as the platform reports it: `key` is the layout's key name in
 /// lower case ("a", "=", "+", "enter", "tab"), `ch` the character it types.
+/// `shift` is whether Shift is held: the platforms drop it from a key
+/// whose shifted character they report instead (Ctrl+Shift+2 as Ctrl+@).
 #[derive(Clone, Debug, Default)]
 pub struct KeyLike {
     pub key: String,
@@ -135,14 +199,13 @@ impl KeyLike {
             platform: k.modifiers.platform,
         }
     }
-}
 
-#[derive(Clone, Copy, Debug)]
-pub struct Direct {
-    key: &'static str,
-    /// `None` where the layout decides whether the key needs Shift.
-    shift: Option<bool>,
-    layout: &'static [&'static str],
+    /// The key a key-down event reports, Shift as the window holds it.
+    pub fn held(e: &gpui::KeyDownEvent, window: &Window) -> Self {
+        let mut k = Self::of(e);
+        k.shift |= window.modifiers().shift;
+        k
+    }
 }
 
 /// A chord as the keys panel lists it.
@@ -150,10 +213,11 @@ pub struct Direct {
 pub struct Row {
     /// Which chord, in the order they were registered.
     pub chord: usize,
-    /// Key caps for the panel and the echo, modifier first.
+    /// Key caps for the echo, modifier first: the keys that ran it, or its
+    /// first.
     pub caps: Vec<String>,
-    /// The bare key after the leader.
-    pub leader: String,
+    /// Every key that runs it, as the panel writes them.
+    pub keys: String,
     pub label: String,
 }
 
@@ -162,39 +226,38 @@ fn cap(key: &str) -> String {
         "+" | "=" => "Plus".into(),
         "-" => "Minus".into(),
         "tab" => "Tab".into(),
+        "enter" => "Enter".into(),
+        "space" => "Space".into(),
         k => k.to_uppercase(),
     }
 }
 
-fn direct_caps(d: &Direct) -> Vec<String> {
-    let mut caps = vec!["Alt".to_string()];
-    if d.shift == Some(true) {
-        caps.push("Shift".into());
+fn row(i: usize, c: &Chord) -> Row {
+    let caps = match (c.keys.first(), c.on_page) {
+        (Some(k), _) => k.caps(),
+        (None, Some(keys)) => vec![keys.to_string()],
+        (None, None) => vec![],
+    };
+    let keys = if c.keys.is_empty() {
+        caps.join("+")
+    } else {
+        c.keys
+            .iter()
+            .map(|k| k.caps().join("+"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    Row {
+        chord: i,
+        caps,
+        keys,
+        label: c.label.clone(),
     }
-    caps.push(cap(d.key));
-    caps
 }
 
 /// Every chord in scope, for the keys panel, in the order registered.
 pub fn rows(chords: &[Chord]) -> Vec<Row> {
-    chords
-        .iter()
-        .enumerate()
-        .map(|(i, c)| Row {
-            chord: i,
-            caps: match (&c.direct, c.on_page) {
-                (Some(d), _) => direct_caps(d),
-                (None, Some(keys)) => vec![keys.to_string()],
-                (None, None) => vec![],
-            },
-            leader: c.leader.into(),
-            label: c.label.clone(),
-        })
-        .collect()
-}
-
-pub fn is_leader(k: &KeyLike) -> bool {
-    k.ctrl && k.shift && !k.alt && !k.platform && k.key == "space"
+    chords.iter().enumerate().map(|(i, c)| row(i, c)).collect()
 }
 
 fn same_key(wanted: &str, k: &KeyLike) -> bool {
@@ -205,43 +268,22 @@ fn same_key(wanted: &str, k: &KeyLike) -> bool {
     k.key == wanted || ch == wanted
 }
 
-/// The Alt chord a key is, or `None` if the key belongs to the page.
-/// Of two chords on one key, the later registered wins.
-pub fn direct(k: &KeyLike, chords: &[Chord]) -> Option<Row> {
-    if !k.alt || k.ctrl || k.platform {
-        return None;
-    }
-    let i = chords.iter().rposition(|c| {
-        c.direct.as_ref().is_some_and(|d| {
-            (d.shift.is_none_or(|s| s == k.shift) && same_key(d.key, k))
-                || d.layout.iter().any(|w| same_key(w, k))
-        })
-    })?;
-    rows(chords).into_iter().nth(i)
-}
-
-/// The chord a bare key after the leader runs: an exact key beats a
-/// case-insensitive one, which is how `w` and `W` are two chords.
-pub fn after_leader(k: &KeyLike, chords: &[Chord]) -> Option<Row> {
-    let all = rows(chords);
-    let typed = match k.ch.as_deref() {
-        Some(c) if !c.is_empty() && k.key != "tab" => c.to_string(),
-        _ => k.key.clone(),
-    };
-    if let Some(r) = all.iter().find(|r| r.leader == typed) {
-        return Some(r.clone());
-    }
-    all.into_iter()
-        .find(|r| r.leader.eq_ignore_ascii_case(&typed))
+/// The chord a key runs, with the keys it was typed with, or `None` if the
+/// key belongs to the page. Of two chords on one key, the later registered
+/// wins.
+pub fn direct(k: &KeyLike, chords: &[Chord]) -> Option<(usize, Vec<String>)> {
+    let i = chords
+        .iter()
+        .rposition(|c| c.keys.iter().any(|keys| keys.matches(k)))?;
+    let keys = chords[i].keys.iter().find(|keys| keys.matches(k))?;
+    Some((i, keys.caps()))
 }
 
 /// What the app's keyboard is doing when a key arrives.
 #[derive(Clone, Copy, Debug)]
 pub struct Keyboard {
-    /// Keys on: chords and the leader are the app's.
+    /// Keys on: chords are the app's.
     pub on: bool,
-    /// When the leader was pressed, if it was.
-    pub leader: Option<Instant>,
     /// A layer is open, so Escape is its.
     pub surfaces: bool,
     /// The top layer keeps Escape for its content (a terminal's program),
@@ -252,103 +294,78 @@ pub struct Keyboard {
 /// What becomes of a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Escape: the leader stops waiting, or the top layer closes.
+    /// Escape: the top layer closes.
     Dismiss,
-    OpenLeader,
-    /// The leader with keys off: it only says how to turn them on.
-    KeysOffHint,
-    /// The leader's bare key: its chord, or `None` for a key the panel's
-    /// search takes.
-    AfterLeader(Option<Row>),
     Direct(Row),
     /// The focused control's, or the page's.
     Pass,
 }
 
-/// Whether the leader still waits for its key.
-pub fn leader_waiting(pressed: Option<Instant>, now: Instant) -> bool {
-    pressed.is_some_and(|t| now.saturating_duration_since(t) < LEADER_WINDOW)
-}
-
-/// A modifier's own press is not the leader's next key: holding Shift to
-/// reach `?` or `W` must not end the wait.
-fn is_modifier(key: &str) -> bool {
-    matches!(
-        key,
-        "shift" | "control" | "alt" | "platform" | "function" | "capslock" | "altgr"
-    )
-}
-
 /// The one decision for every key, wherever focus is.
-pub fn route(k: &KeyLike, s: &Keyboard, chords: &[Chord], now: Instant) -> Verdict {
-    let waiting = s.on && leader_waiting(s.leader, now);
+pub fn route(k: &KeyLike, s: &Keyboard, chords: &[Chord]) -> Verdict {
     let plain = !k.alt && !k.ctrl && !k.shift && !k.platform;
-    if plain && k.key == "escape" && (waiting || s.surfaces) {
+    if plain && k.key == "escape" && s.surfaces {
         return Verdict::Dismiss;
     }
     let only_shift = k.shift && !k.alt && !k.ctrl && !k.platform;
     if only_shift && k.key == "escape" && s.kept {
         return Verdict::Dismiss;
     }
-    if is_leader(k) {
-        return if s.on {
-            Verdict::OpenLeader
-        } else {
-            Verdict::KeysOffHint
-        };
+    match direct(k, chords) {
+        Some((i, _)) if chords[i].page_takes => Verdict::Pass,
+        Some((i, caps)) if s.on || chords[i].keys_off => Verdict::Direct(Row {
+            caps,
+            ..row(i, &chords[i])
+        }),
+        _ => Verdict::Pass,
     }
-    if !s.on {
-        return Verdict::Pass;
-    }
-    // Asked before the leader's key, as in CHROTE: holding Alt means the
-    // direct chord, so Alt+K is the panel even while a bare `k` would be
-    // keys off.
-    if let Some(row) = direct(k, chords) {
-        return Verdict::Direct(row);
-    }
-    if waiting && !is_modifier(&k.key) {
-        return Verdict::AfterLeader(after_leader(k, chords));
-    }
-    Verdict::Pass
 }
 
 /// Rows whose label or keys hold every word typed, in any order, a
 /// slipped letter forgiven; best first, in the table's order with nothing
 /// typed.
 pub fn filter(list: &[Row], query: &str) -> Vec<Row> {
-    crate::text::fuzzy::filter(query, list, |r| {
-        vec![r.label.clone(), r.caps.join("+"), r.leader.clone()]
-    })
-    .into_iter()
-    .map(|found| list[found.index].clone())
-    .collect()
+    crate::text::fuzzy::filter(query, list, |r| vec![r.label.clone(), r.keys.clone()])
+        .into_iter()
+        .map(|found| list[found.index].clone())
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Chords of the shapes pages register: a letter, one with and without
-    /// Shift, a key layouts type differently, leader-only keys, `tab`, and
-    /// numbered tabs.
+    /// Chords of the shapes pages register: Ctrl and a digit, Ctrl+Shift
+    /// and a letter, one key with and without Shift, a key layouts type
+    /// differently, a chord with two keys, the way back, and a page's own.
     fn table() -> Vec<Chord> {
-        let c = |leader, label: &str| Chord::new(leader, label, |_, _| {});
+        let c = |label: &str| Chord::new(label, |_, _| {});
         let mut list: Vec<Chord> = ["1", "2", "3", "4", "5", "6"]
             .into_iter()
-            .map(|n| c(n, &format!("Tab {n}")).alt(n, Some(false)))
+            .map(|n| c(&format!("Tab {n}")).ctrl(n))
             .collect();
         list.extend([
-            c("?", "Keybindings").alt("k", Some(false)),
-            c("k", "Keys off"),
-            c("w", "Next window").alt("w", Some(false)),
-            c("W", "Previous window").alt("w", Some(true)),
-            c("=", "Add a window").alt("+", None).or_layout(&["="]),
-            c("-", "Remove a window").alt("-", None),
-            c("/", "Session search"),
-            c("n", "Launcher").alt("n", Some(false)),
-            c("tab", "Sessions panel").alt("a", Some(false)),
+            c("Every shortcut").ctrl_shift("k").with_keys_off(),
+            c("Shortcuts off"),
+            c("Next window").ctrl("tab"),
+            c("Previous window").ctrl_shift("tab"),
+            c("Add a window").ctrl_shift("+").or_layout(&["=", "?"]),
+            c("Remove a window").ctrl_shift("-").or_layout(&["_"]),
+            c("Launcher").ctrl_shift("n"),
+            c("View 2").ctrl_shift("2").or_layout(&["\"", "@"]),
+            c("Settings").ctrl("f8").ctrl(","),
         ]);
         list
+    }
+
+    fn ctrl(key: &str, ch: &str, shift: bool) -> KeyLike {
+        KeyLike {
+            key: key.into(),
+            ch: (!ch.is_empty()).then(|| ch.into()),
+            ctrl: true,
+            shift,
+            ..Default::default()
+        }
     }
 
     fn alt(key: &str, ch: &str, shift: bool) -> KeyLike {
@@ -361,91 +378,6 @@ mod tests {
         }
     }
 
-    fn label(r: Option<Row>) -> Option<String> {
-        r.map(|r| r.label)
-    }
-
-    fn is(v: &Verdict, want: &str) -> bool {
-        matches!(v, Verdict::Direct(r) | Verdict::AfterLeader(Some(r)) if r.label == want)
-    }
-
-    #[test]
-    fn alt_chords_find_their_chord() {
-        let t = table();
-        let got = |k| label(direct(&k, &t));
-        assert_eq!(got(alt("n", "n", false)).as_deref(), Some("Launcher"));
-        assert_eq!(got(alt("w", "W", true)).as_deref(), Some("Previous window"));
-        assert_eq!(got(alt("2", "2", false)).as_deref(), Some("Tab 2"));
-        assert_eq!(got(alt("=", "=", false)).as_deref(), Some("Add a window"));
-        // A Finnish keyboard types + unshifted.
-        assert_eq!(got(alt("+", "+", false)).as_deref(), Some("Add a window"));
-        assert_eq!(
-            got(alt("-", "-", false)).as_deref(),
-            Some("Remove a window")
-        );
-        assert_eq!(
-            direct(&alt("k", "k", false), &t).unwrap().caps,
-            ["Alt", "K"]
-        );
-    }
-
-    #[test]
-    fn a_page_key_is_listed_and_left_to_the_page() {
-        let mut t = table();
-        t.push(Chord::on_page("V", "Layout", |_, _| {}));
-        t.push(Chord::on_page("N", "New prompt", |_, _| {}));
-        let rows = rows(&t);
-        let v = rows.iter().find(|r| r.label == "Layout").unwrap();
-        assert_eq!(v.caps, ["V"], "listed with the key the page takes");
-        assert_eq!(v.leader, "");
-        assert!(direct(&alt("v", "v", false), &t).is_none());
-        assert!(label(after_leader(&bare("v", "v"), &t)).as_deref() != Some("Layout"));
-        let (layout, new) = (&t[t.len() - 2], &t[t.len() - 1]);
-        assert!(!layout.clashes(new), "two page keys share no leader");
-        assert!(layout.clashes(&Chord::on_page("V", "Other", |_, _| {})));
-        assert!(!t[0].clashes(layout));
-    }
-
-    #[test]
-    fn other_keys_are_the_programs() {
-        let t = table();
-        // Alt+F is the shell's forward-word; Alt+7 has no chord.
-        assert!(direct(&alt("f", "f", false), &t).is_none());
-        assert!(direct(&alt("7", "7", false), &t).is_none());
-        // AltGr arrives as Ctrl+Alt: Finnish @ is AltGr+2.
-        let altgr = KeyLike {
-            ctrl: true,
-            ..alt("2", "@", false)
-        };
-        assert!(direct(&altgr, &t).is_none());
-        let plain = KeyLike {
-            key: "n".into(),
-            ch: Some("n".into()),
-            ..Default::default()
-        };
-        assert!(direct(&plain, &t).is_none());
-    }
-
-    #[test]
-    fn the_leader_takes_a_bare_key() {
-        let t = table();
-        let leader = KeyLike {
-            key: "space".into(),
-            ctrl: true,
-            shift: true,
-            ..Default::default()
-        };
-        assert!(is_leader(&leader));
-        let got = |key: &str, ch: &str| label(after_leader(&bare(key, ch), &t));
-        assert_eq!(got("/", "/").as_deref(), Some("Session search"));
-        assert_eq!(got("w", "W").as_deref(), Some("Previous window"));
-        assert_eq!(got("w", "w").as_deref(), Some("Next window"));
-        assert_eq!(got("k", "k").as_deref(), Some("Keys off"));
-        assert_eq!(got("tab", "\t").as_deref(), Some("Sessions panel"));
-        assert_eq!(got("3", "3").as_deref(), Some("Tab 3"));
-        assert!(got("x", "x").is_none());
-    }
-
     fn bare(key: &str, ch: &str) -> KeyLike {
         KeyLike {
             key: key.into(),
@@ -456,15 +388,98 @@ mod tests {
 
     const KEYBOARD: Keyboard = Keyboard {
         on: true,
-        leader: None,
         surfaces: false,
         kept: false,
     };
 
+    fn label(k: &KeyLike, t: &[Chord]) -> Option<String> {
+        match route(k, &KEYBOARD, t) {
+            Verdict::Direct(r) => Some(r.label),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_chords_find_their_chord() {
+        let t = table();
+        let got = |k: KeyLike| label(&k, &t);
+        assert_eq!(got(ctrl("n", "", true)).as_deref(), Some("Launcher"));
+        assert_eq!(got(ctrl("N", "", true)).as_deref(), Some("Launcher"));
+        assert_eq!(got(ctrl("tab", "", false)).as_deref(), Some("Next window"));
+        assert_eq!(
+            got(ctrl("tab", "", true)).as_deref(),
+            Some("Previous window")
+        );
+        assert_eq!(got(ctrl("2", "", false)).as_deref(), Some("Tab 2"));
+        // The platforms report Ctrl+Shift+2 as the layout's character,
+        // Shift held: " on a Finnish keyboard, @ on a US one.
+        assert_eq!(got(ctrl("\"", "\"", true)).as_deref(), Some("View 2"));
+        assert_eq!(got(ctrl("@", "@", true)).as_deref(), Some("View 2"));
+        assert_eq!(got(ctrl("2", "", true)).as_deref(), Some("View 2"));
+        // Ctrl+Shift and the Plus key: + on a US keyboard, ? on a Finnish.
+        assert_eq!(got(ctrl("+", "+", true)).as_deref(), Some("Add a window"));
+        assert_eq!(got(ctrl("?", "?", true)).as_deref(), Some("Add a window"));
+        assert_eq!(got(ctrl("=", "=", true)).as_deref(), Some("Add a window"));
+        assert_eq!(
+            got(ctrl("_", "_", true)).as_deref(),
+            Some("Remove a window")
+        );
+        // Two keys, one chord.
+        assert_eq!(got(ctrl("f8", "", false)).as_deref(), Some("Settings"));
+        assert_eq!(got(ctrl(",", ",", false)).as_deref(), Some("Settings"));
+        let Verdict::Direct(r) = route(&ctrl(",", ",", false), &KEYBOARD, &t) else {
+            panic!("Ctrl+, is Settings");
+        };
+        assert_eq!(r.caps, ["Ctrl", ","], "the keys typed, for the echo");
+        assert_eq!(r.keys, "Ctrl+F8 or Ctrl+,");
+    }
+
+    #[test]
+    fn zoom_and_plain_ctrl_keys_stay_where_they_were() {
+        let t = table();
+        // Ctrl and the Plus key, Ctrl+= and Ctrl+- zoom; no chord has them.
+        for k in [
+            ctrl("+", "+", false),
+            ctrl("=", "=", false),
+            ctrl("-", "-", false),
+            ctrl("0", "", false),
+        ] {
+            assert_eq!(route(&k, &KEYBOARD, &t), Verdict::Pass, "{k:?}");
+        }
+        // Ctrl and a letter is the program's: Ctrl+B is tmux's prefix,
+        // Ctrl+N the shell's next line.
+        for key in ["b", "n", "k", "c", "r", "j"] {
+            assert_eq!(route(&ctrl(key, "", false), &KEYBOARD, &t), Verdict::Pass);
+        }
+        // An unbound Ctrl+Shift letter goes on to the terminal.
+        assert_eq!(route(&ctrl("x", "", true), &KEYBOARD, &t), Verdict::Pass);
+    }
+
+    #[test]
+    #[should_panic(expected = "the program's")]
+    fn a_chord_on_plain_ctrl_and_a_letter_is_refused() {
+        let _ = Chord::new("Mine", |_, _| {}).ctrl("b");
+    }
+
+    #[test]
+    fn every_alt_key_is_the_programs() {
+        let t = table();
+        // Alt+B and Alt+F are the shell's word keys, Alt+P Claude Code's
+        // model switch; the old Alt chords are gone with them.
+        for key in ["b", "f", "p", "n", "k", "1", "2", "+", "-", "tab", "enter"] {
+            for shift in [false, true] {
+                assert_eq!(
+                    route(&alt(key, key, shift), &KEYBOARD, &t),
+                    Verdict::Pass,
+                    "Alt+{key} shift={shift}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn altgr_on_a_finnish_layout_types_into_the_terminal() {
         let t = table();
-        let now = Instant::now();
         // Windows reports AltGr as Ctrl+Alt: @ { [ ] } \ $ on 2 7 8 9 0 + 4.
         let finnish = [
             ("2", "@"),
@@ -476,113 +491,94 @@ mod tests {
             ("4", "$"),
         ];
         for (key, ch) in finnish {
-            let altgr = KeyLike {
-                ctrl: true,
-                ..alt(key, ch, false)
-            };
-            assert_eq!(
-                route(&altgr, &KEYBOARD, &t, now),
-                Verdict::Pass,
-                "AltGr+{key}"
-            );
+            for shift in [false, true] {
+                let altgr = KeyLike {
+                    ctrl: true,
+                    ..alt(key, ch, shift)
+                };
+                assert_eq!(route(&altgr, &KEYBOARD, &t), Verdict::Pass, "AltGr+{key}");
+            }
             // X11 reports the character with no Alt at all.
-            assert_eq!(route(&bare(key, ch), &KEYBOARD, &t, now), Verdict::Pass);
+            assert_eq!(route(&bare(key, ch), &KEYBOARD, &t), Verdict::Pass);
         }
-        // Plain Alt on the same keys is still the app's.
-        assert!(is(
-            &route(&alt("2", "2", false), &KEYBOARD, &t, now),
-            "Tab 2"
-        ));
-        assert!(is(
-            &route(&alt("+", "+", false), &KEYBOARD, &t, now),
-            "Add a window"
-        ));
     }
 
     #[test]
-    fn the_leader_waits_a_moment_for_one_key() {
+    fn keys_off_leaves_every_key_to_the_terminal_but_the_way_back() {
         let t = table();
-        let at = Instant::now();
-        let waiting = Keyboard {
-            leader: Some(at),
-            ..KEYBOARD
-        };
-        let soon = at + Duration::from_millis(1499);
-        let late = at + LEADER_WINDOW;
-        let route = |k: &KeyLike, now| route(k, &waiting, &t, now);
-        assert!(is(&route(&bare("n", "n"), soon), "Launcher"));
-        assert_eq!(route(&bare("n", "n"), late), Verdict::Pass);
-        // A key it doesn't list goes to the panel's search.
-        assert_eq!(route(&bare("x", "x"), soon), Verdict::AfterLeader(None));
-        // Holding Shift to reach W is not the next key.
-        assert_eq!(route(&bare("shift", ""), soon), Verdict::Pass);
-        let shift_w = KeyLike {
-            shift: true,
-            ..bare("w", "W")
-        };
-        assert!(is(&route(&shift_w, soon), "Previous window"));
-        // Holding Alt means the direct chord: Alt+K is the panel, not keys off.
-        assert!(matches!(
-            route(&alt("k", "k", false), soon),
-            Verdict::Direct(r) if r.label == "Keybindings"
-        ));
-        // Escape stops the wait; once it is over, Escape is the page's.
-        assert_eq!(route(&bare("escape", ""), soon), Verdict::Dismiss);
-        assert_eq!(route(&bare("escape", ""), late), Verdict::Pass);
-    }
-
-    #[test]
-    fn keys_off_leaves_every_key_to_the_terminal() {
-        let t = table();
-        let now = Instant::now();
         let off = Keyboard {
             on: false,
-            leader: Some(now),
             ..KEYBOARD
         };
-        assert_eq!(route(&alt("n", "n", false), &off, &t, now), Verdict::Pass);
-        assert_eq!(route(&alt("1", "1", false), &off, &t, now), Verdict::Pass);
-        assert_eq!(route(&bare("k", "k"), &off, &t, now), Verdict::Pass);
-        let leader = KeyLike {
-            key: "space".into(),
-            ctrl: true,
-            shift: true,
-            ..Default::default()
-        };
-        assert_eq!(route(&leader, &off, &t, now), Verdict::KeysOffHint);
-        assert_eq!(route(&leader, &KEYBOARD, &t, now), Verdict::OpenLeader);
+        assert_eq!(route(&ctrl("n", "", true), &off, &t), Verdict::Pass);
+        assert_eq!(route(&ctrl("1", "", false), &off, &t), Verdict::Pass);
+        assert_eq!(route(&ctrl("tab", "", false), &off, &t), Verdict::Pass);
+        assert!(matches!(
+            route(&ctrl("k", "", true), &off, &t),
+            Verdict::Direct(r) if r.label == "Every shortcut"
+        ));
         // An open layer still closes on Escape.
         let open = Keyboard {
             surfaces: true,
             ..off
         };
-        assert_eq!(route(&bare("escape", ""), &open, &t, now), Verdict::Dismiss);
+        assert_eq!(route(&bare("escape", ""), &open, &t), Verdict::Dismiss);
+    }
+
+    #[test]
+    fn a_page_key_is_listed_and_left_to_the_page() {
+        let mut t = table();
+        t.push(Chord::on_page("V", "Layout", |_, _| {}));
+        t.push(Chord::on_page("N", "New prompt", |_, _| {}));
+        let rows = rows(&t);
+        let v = rows.iter().find(|r| r.label == "Layout").unwrap();
+        assert_eq!(v.caps, ["V"], "listed with the key the page takes");
+        assert_eq!(route(&bare("v", "v"), &KEYBOARD, &t), Verdict::Pass);
+        let (layout, new) = (&t[t.len() - 2], &t[t.len() - 1]);
+        assert!(!layout.clashes(new));
+        assert!(layout.clashes(&Chord::on_page("V", "Other", |_, _| {})));
+        assert!(!t[0].clashes(layout));
+    }
+
+    #[test]
+    fn a_page_shown_keeps_its_own_keys() {
+        let mut t = table();
+        // The Files page's Ctrl+Tab switches its file tabs while it shows.
+        t.push(
+            Chord::new("Switch file tabs", |_, _| {})
+                .ctrl("tab")
+                .taken_by_page(),
+        );
+        assert_eq!(route(&ctrl("tab", "", false), &KEYBOARD, &t), Verdict::Pass);
+        assert_eq!(
+            label(&ctrl("tab", "", true), &t).as_deref(),
+            Some("Previous window")
+        );
+        assert!(
+            t[t.len() - 1].clashes(&t[8]),
+            "the same keys as Next window"
+        );
     }
 
     #[test]
     fn escape_reaches_the_terminal_only_when_nothing_is_open() {
         let t = table();
-        let now = Instant::now();
         let open = Keyboard {
             surfaces: true,
             ..KEYBOARD
         };
-        assert_eq!(route(&bare("escape", ""), &open, &t, now), Verdict::Dismiss);
-        assert_eq!(
-            route(&bare("escape", ""), &KEYBOARD, &t, now),
-            Verdict::Pass
-        );
+        assert_eq!(route(&bare("escape", ""), &open, &t), Verdict::Dismiss);
+        assert_eq!(route(&bare("escape", ""), &KEYBOARD, &t), Verdict::Pass);
         let shifted = KeyLike {
             shift: true,
             ..bare("escape", "")
         };
-        assert_eq!(route(&shifted, &open, &t, now), Verdict::Pass);
+        assert_eq!(route(&shifted, &open, &t), Verdict::Pass);
     }
 
     #[test]
     fn shift_escape_closes_a_layer_that_keeps_escape_wherever_focus_is() {
         let t = table();
-        let now = Instant::now();
         // Peek on top: plain Escape is its program's, Shift+Escape closes it.
         let peek = Keyboard {
             kept: true,
@@ -592,18 +588,21 @@ mod tests {
             shift: true,
             ..bare("escape", "")
         };
-        assert_eq!(route(&bare("escape", ""), &peek, &t, now), Verdict::Pass);
-        assert_eq!(route(&shifted, &peek, &t, now), Verdict::Dismiss);
+        assert_eq!(route(&bare("escape", ""), &peek, &t), Verdict::Pass);
+        assert_eq!(route(&shifted, &peek, &t), Verdict::Dismiss);
         // Keys off do not stop the way out.
         let off = Keyboard { on: false, ..peek };
-        assert_eq!(route(&shifted, &off, &t, now), Verdict::Dismiss);
+        assert_eq!(route(&shifted, &off, &t), Verdict::Dismiss);
     }
 
     #[test]
     fn the_panel_lists_in_order_and_filters_by_words() {
         let r = rows(&table());
         assert_eq!(r[0].label, "Tab 1");
+        assert_eq!(r[0].keys, "Ctrl+1");
         assert_eq!(filter(&r, "window add").len(), 1);
-        assert_eq!(filter(&r, "alt shift").len(), 1);
+        assert_eq!(filter(&r, "ctrl shift tab").len(), 1);
+        let off = r.iter().find(|r| r.label == "Shortcuts off").unwrap();
+        assert!(off.caps.is_empty(), "run from the panel only");
     }
 }

@@ -46,7 +46,7 @@ const APP: &[Setting] = &[
     Setting::text("node", "Node", DEFAULT_NODE)
         .note("The node this app talks to, as http://host:port. Enter connects."),
     Setting::toggle("keys", "Shortcuts", true)
-        .note("Ahjo Swarm's shortcuts take their keys before the terminal does."),
+        .note("Ahjo Swarm's shortcuts are Ctrl+Shift and a letter, and Ctrl with a digit, Tab or a function key; they take their keys before the terminal does, and every Alt key is the terminal's. Off, only Ctrl+Shift+K still answers."),
     Setting::toggle("show_keys", "Show shortcut keys", false)
         .note("Each shortcut's keys show at the foot of the window for a moment."),
     Setting::choice("panel_edge", "Panel", "right", &[("right", "Right"), ("left", "Left")])
@@ -97,7 +97,7 @@ pub struct SettingsPage {
 impl Page for SettingsPage {
     const ID: &'static str = ID;
     const TITLE: &'static str = "Settings";
-    const KEY: Option<char> = Some(',');
+    const F_KEY: Option<u8> = Some(8);
     const ANSWERS: &'static [Answers] = &[Answers::Reveal("setting")];
 
     /// The fields show what is kept now, and the node's config is read.

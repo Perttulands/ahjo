@@ -446,7 +446,7 @@ impl Terminals {
             .into_any_element()
     }
 
-    /// The shell handles Escape and leader chords before they reach this layer.
+    /// The shell handles Escape and chords before they reach this layer.
     fn overview_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.modifiers.modified() {
             return;
@@ -736,7 +736,7 @@ mod tests {
         let keep = &row(views, "Keep this tab as view").sub;
         assert_eq!(keep.len(), 9);
         assert_eq!(keep[2].act, Some(Act::SaveView(3)));
-        assert_eq!(keep[2].chord.as_deref(), Some("Alt+Shift+3"));
+        assert_eq!(keep[2].chord.as_deref(), Some("Ctrl+Shift+3"));
         assert!(views.iter().all(|m| m.label != "Delete view"));
         ws.save_view(3, Some("Morning"));
         let menu = tab_menu(&ws, 0);

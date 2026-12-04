@@ -1,5 +1,5 @@
 //! The plugins area's part in Swarm (ADR 0007): a page without a tab that
-//! owns Alt+U and shows a plugin's page in the window's panel, told the
+//! owns Ctrl+Shift+U and shows a plugin's page in the window's panel, told the
 //! session in focus and the theme.
 
 mod fact;
@@ -42,10 +42,10 @@ impl Page for PluginsPage {
     fn chords(&self, _: &App) -> Vec<Chord> {
         let panel = self.panel.downgrade();
         vec![
-            Chord::new("u", "Plugin", move |window, cx| {
+            Chord::new("Plugin panel", move |window, cx| {
                 let _ = panel.update(cx, |panel, cx| panel.toggle(window, cx));
             })
-            .alt("u", Some(false))
+            .ctrl_shift("u")
             .everywhere(),
         ]
     }

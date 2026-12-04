@@ -70,7 +70,7 @@ we can build. Swarm keeps no compatibility with the old tools.
 Swarm must cover these areas:
 
 - **Sessions.** The launcher; sessions, tabs and windows; Send to Session;
-  leader chords; sizes that stay readable; agent events.
+  keys that leave the terminal its own; sizes that stay readable; agent events.
 - **Files and Work.** What agents wrote and what work is open, shown beside
   the sessions.
 - **Harness and saved agents.** What shapes an agent started in a folder: its
@@ -122,6 +122,6 @@ Both apps look like Swarm, and Swarm does not build them in. Like any local
 page the user names, either may be a plugin in Swarm's panel.
 
 Swarm has no Brain tab. Swarm's agents reach the brain through `ahjo brain`.
-In Swarm, Alt+L opens a Brain panel at the window's edge, beside the
+In Swarm, Ctrl+Shift+B opens a Brain panel at the window's edge, beside the
 terminals. In that panel you can search the brain, read a page and send the
 page to a session.

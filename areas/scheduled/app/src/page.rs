@@ -157,7 +157,7 @@ impl Page for ScheduledPage {
     const ID: &'static str = crate::NAME;
     const TITLE: &'static str = "Operations";
     /// The Scheduled page's key, kept: the hand already knows it.
-    const KEY: Option<char> = Some('S');
+    const F_KEY: Option<u8> = Some(6);
     const AREA: Option<&'static str> = Some(crate::NAME);
     const KINDS: ahjo_core::frame::Kinds = &[CHANGED..=CHANGED];
     const CHANNELS: &'static [u8] = &[WATCH];

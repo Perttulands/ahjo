@@ -1,5 +1,5 @@
 //! The brain area's part in Swarm: a page without a tab that owns the
-//! Alt+L chord, and the Brain it shows in the window's panel. The
+//! Ctrl+Shift+B chord, and the Brain it shows in the window's panel. The
 //! panel's requests live here; its state and drawing stay apart.
 use crate::state::{self, Brain, SETTLE_MS};
 use ahjo_app_kit::widgets::select::Selectable;
@@ -34,10 +34,10 @@ impl Page for BrainPage {
     fn chords(&self, _: &App) -> Vec<Chord> {
         let panel = self.panel.downgrade();
         vec![
-            Chord::new("l", "Brain", move |window, cx| {
+            Chord::new("Brain panel", move |window, cx| {
                 let _ = panel.update(cx, |panel, cx| panel.toggle(window, cx));
             })
-            .alt("l", Some(false))
+            .ctrl_shift("b")
             .everywhere(),
         ]
     }
@@ -130,7 +130,7 @@ impl Panel {
         self.host.panel_shows(PANEL, cx)
     }
 
-    /// Alt+L: the Brain shows in the window's panel, beside the page, with
+    /// Ctrl+Shift+B: the Brain shows in the window's panel, beside the page, with
     /// the search taking the keys; or the panel is put away again.
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_open(cx) {

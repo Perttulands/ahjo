@@ -1,7 +1,7 @@
 //! Send to Session, the one way to send a reference (CHROTE's `SendDrawer`): in the
 //! window's panel, beside whatever page asked for it, which makes room for
 //! it, so it never covers a session. Opened from a session (its window's Send, Peek's, its menu's,
-//! Alt+S in its terminal) it is aimed at that session, listed with the
+//! Ctrl+Shift+Enter in its terminal) it is aimed at that session, listed with the
 //! others; the line naming it goes only to another session picked instead.
 //! Another page opens it through [`Terminals::open_send_with`] with a reference to
 //! what it was showing, aimed at the session the ask names; an ask naming
@@ -138,7 +138,7 @@ pub enum Attachment {
 
 impl Terminals {
     /// Opens Send from session `session` (a window's Send, Peek's, its
-    /// menu's, Alt+S in its terminal), aimed at it. The line naming it
+    /// menu's, Ctrl+Shift+Enter in its terminal), aimed at it. The line naming it
     /// goes along only to another session picked instead.
     pub fn open_send(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let reference = Some(self.session_reference(&session));

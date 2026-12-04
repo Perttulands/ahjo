@@ -159,7 +159,7 @@ impl Panel {
         .detach();
     }
 
-    /// Alt+U: the panel shows the last plugin shown, or the first; or it
+    /// Ctrl+Shift+U: the panel shows the last plugin shown, or the first; or it
     /// is put away.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.host.panel_shows(PANEL, cx) {

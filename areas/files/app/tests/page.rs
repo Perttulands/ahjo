@@ -187,7 +187,7 @@ fn modified(path: &std::path::Path, seconds_ago: u64) {
         .unwrap();
 }
 
-/// Alt+O opens the Files panel on the page shown, its find to hand: the
+/// Ctrl+Shift+O opens the Files panel on the page shown, its find to hand: the
 /// one Files panel, which a printed path opens too, and which browses,
 /// sends and remembers.
 #[gpui::test]
@@ -219,7 +219,7 @@ fn the_files_panel_browses_sends_and_remembers_on_any_page(cx: &mut TestAppConte
     assert!(shell.update(cx, |s, cx| {
         ahjo_app_kit::chords::rows(&s.chords(cx))
             .iter()
-            .any(|row| row.label == "Files panel, to find a file")
+            .any(|row| row.label == "Find a file and open it")
     }));
     // Wide enough that the file's head holds Send.
     shell.update(cx, |s, cx| {
@@ -227,7 +227,7 @@ fn the_files_panel_browses_sends_and_remembers_on_any_page(cx: &mut TestAppConte
             .update(cx, |h, cx| h.set_panel_width(480., false, cx))
     });
     assert!(cx.debug_bounds("panel-right").is_none(), "nothing open yet");
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     slid(cx);
     tree(cx, "file-row-folder");
     assert_eq!(
@@ -258,7 +258,7 @@ fn the_files_panel_browses_sends_and_remembers_on_any_page(cx: &mut TestAppConte
     let panel_open =
         |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.hub().read(cx).panel.open);
     // With the keyboard in the panel, its key puts it away.
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     slid(cx);
     until(cx, "closed", |cx| {
         cx.debug_bounds("file-view-note.txt").is_none()
@@ -270,7 +270,7 @@ fn the_files_panel_browses_sends_and_remembers_on_any_page(cx: &mut TestAppConte
     );
     // The keyboard was in the panel: it comes back to the page, so the
     // panel's key still brings it back, showing the file it held.
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     slid(cx);
     until(cx, "remembered file", |cx| {
         cx.debug_bounds("file-view-note.txt").is_some() && cx.debug_bounds("files-send").is_some()
@@ -280,15 +280,15 @@ fn the_files_panel_browses_sends_and_remembers_on_any_page(cx: &mut TestAppConte
     until(cx, "back to the tree, the file picked", |cx| {
         cx.debug_bounds("picked-note.txt").is_some() && cx.debug_bounds("files-send").is_none()
     });
-    // Alt+O over a file opened brings the find over the list; again, with
+    // Ctrl+Shift+O over a file opened brings the find over the list; again, with
     // the find in hand, it puts the panel away.
     click(cx, "file-row-note.txt");
     tree(cx, "file-view-note.txt");
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     until(cx, "the find over the list", |cx| {
         cx.debug_bounds("files-search").is_some() && cx.debug_bounds("file-view-note.txt").is_none()
     });
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     slid(cx);
     until(cx, "put away", |cx| {
         cx.debug_bounds("panel-right").is_none()
@@ -359,7 +359,7 @@ fn a_printed_path_opens_the_one_files_panel_and_the_windows_make_room(cx: &mut T
     });
     // Opened for its find: at the session's folder, picked.
     assert!(cx.debug_bounds("panel-right").is_none(), "nothing open yet");
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     slid(cx);
     until(cx, "the panel at the session's folder", |cx| {
         cx.debug_bounds("file-row-note.txt").is_some() && cx.debug_bounds("picked-sub").is_some()
@@ -392,7 +392,7 @@ fn a_printed_path_opens_the_one_files_panel_and_the_windows_make_room(cx: &mut T
         cx.debug_bounds("file-view-note.txt").is_some()
             && cx.debug_bounds("files-code-top-9").is_some()
     });
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     slid(cx);
     until(cx, "the panel closed", |cx| {
         cx.debug_bounds("panel-right").is_none()
@@ -987,7 +987,7 @@ fn a_breadcrumb_menu_shows_the_folder_and_opens_what_is_in_it(cx: &mut TestAppCo
         s.hub()
             .update(cx, |h, cx| h.set_panel_width(640., false, cx))
     });
-    cx.simulate_keystrokes("alt-o");
+    cx.simulate_keystrokes("ctrl-shift-o");
     slid(cx);
     tree(cx, "file-row-iris");
     click(cx, "file-row-iris");
@@ -1037,7 +1037,7 @@ fn a_breadcrumb_menu_shows_the_folder_and_opens_what_is_in_it(cx: &mut TestAppCo
         cx.debug_bounds("file-view-b.txt").is_some()
     });
 
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     slid(cx);
     until(cx, "panel away", |cx| {
         cx.debug_bounds("panel-right").is_none()
@@ -3385,7 +3385,7 @@ fn every_file_act_in_the_files_panel_reaches_the_disk(cx: &mut TestAppContext) {
             !ahjo_app_kit::Host::new(s.hub()).nodes(cx).is_empty()
         })
     });
-    cx.simulate_keystrokes("alt-e");
+    cx.simulate_keystrokes("ctrl-shift-i");
     until(cx, "the panel beside the toy page, marked", |cx| {
         cx.debug_bounds("panel-right").is_some()
             && cx.debug_bounds("file-row-sub").is_some()

@@ -1,4 +1,4 @@
-//! Issues in the window's panel (Alt+B), beside any page: the focused
+//! Issues in the window's panel (Ctrl+Shift+J), beside any page: the focused
 //! session's project's open work as the page's tree, or an item from it
 //! read in place, Back going back to the tree.
 use crate::Issue;
@@ -59,10 +59,14 @@ impl Issue {
     }
 
     /// Shows the work in the window's panel, its find holding the
-    /// keyboard, or puts the panel away.
+    /// keyboard, or puts the panel away, or the item shown beside.
     pub(crate) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel_open(cx) {
             self.close_panel(cx);
+            return;
+        }
+        if self.host.panel_shows(crate::beside::CARD, cx) {
+            self.host.put_panel_away(cx);
             return;
         }
         let Some(work) = self.me.upgrade() else {

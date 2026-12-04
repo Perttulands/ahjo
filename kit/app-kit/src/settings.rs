@@ -25,7 +25,7 @@ pub const DEFAULT_NODE: &str = "http://127.0.0.1:7301";
 #[serde(default, remote = "Self")]
 pub struct Settings {
     pub node: String,
-    /// Keys on: chords and the leader are intercepted.
+    /// Keys on: chords are intercepted.
     pub keys: bool,
     /// A shortcut's keys show at the foot of the window as it runs: for
     /// showing someone the app, so off unless turned on.

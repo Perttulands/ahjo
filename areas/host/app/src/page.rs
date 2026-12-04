@@ -381,7 +381,7 @@ impl HostPage {
 impl Page for HostPage {
     const ID: &'static str = "host";
     const TITLE: &'static str = "Host";
-    const KEY: Option<char> = Some('H');
+    const F_KEY: Option<u8> = Some(7);
     const AREA: Option<&'static str> = Some("host");
     const KINDS: ahjo_core::frame::Kinds = &[HOST_STATE..=HOST_EVENT];
     const CHANNELS: &'static [u8] = &[HOST];

@@ -98,7 +98,7 @@ The areas are terminals, files, issue, brain, host, scheduled, harness,
 relays, overview and plugins. Fleet is planned as an area after the first release.
 
 - **Brain in Swarm.** The brain area appears in Swarm only as the Brain that
-  Alt+L opens in the window's one panel, beside the terminals. A page without a
+  Ctrl+Shift+B opens in the window's one panel, beside the terminals. A page without a
   tab provides it. The brain is read at length and edited in Ahjo Brain. The
   brain area's node side serves the `ahjo brain` commands and the panel.
   Its writes and removals go through the brain service too (`write`, and `delete`, a
@@ -131,7 +131,7 @@ relays, overview and plugins. Fleet is planned as an area after the first releas
   ([ADR 0007](docs/adr/0007-a-plugin-is-a-page-in-the-panel.md)). Its node
   side reads `[plugins]`, a table per plugin with the `page` it serves, and
   serves `plugin_list` and `plugin_open`, which shows a plugin through view
-  control. Its app side is a page without a tab that owns Alt+U and shows the
+  control. Its app side is a page without a tab that owns Ctrl+Shift+U and shows the
   plugin's page in the panel, in the kit's web view from the plugin's own
   address as the app's computer reaches it (the browser on Linux), and tells the page two facts, each when it
   loads and when it changes: the session in focus
@@ -444,7 +444,7 @@ one entity that implements `app-kit`'s `Page`. The `Page` declares:
 - the asks it answers;
 - its chords.
 
-The shell owns the window, the tab bar, the dismissal stack, the leader, the
+The shell owns the window, the tab bar, the dismissal stack, the keys panel, the
 status line and the node connection. The shell refuses pages that share an id
 or a frame kind, that take a kind `core` reserves, or whose `everywhere` chords
 share a key. The error names both pages. `bin/ahjo-swarm/tests/pages.rs` mounts
@@ -487,6 +487,26 @@ the real list.
   example, the Sessions page, which belongs to the terminals area, draws its
   workspace tabs there. A chord marked `everywhere` works from every page, as
   CHROTE's terminal chords do. When it acts, it brings its page forward.
+- **Keys.** Every key passes `chords::route` before the focused control sees
+  it, so a chord's keys never reach a terminal. A chord therefore takes only
+  keys a program loses nothing by: Ctrl+Shift and a letter, which a terminal
+  sends as the same byte as Ctrl and the letter, and Ctrl with a digit, Tab, a
+  function key or `,`. It never takes Alt, which is the shell's word keys and
+  programs' own (Alt+B, Alt+F, Claude Code's Alt+P), and never plain Ctrl and
+  a letter (Ctrl+B is tmux's, Ctrl+C, Ctrl+R and Ctrl+J the shell's); the kit
+  refuses a chord on Ctrl and a letter. A key with Alt is never a chord, so
+  AltGr, which Windows reports as Ctrl+Alt and a Finnish layout needs for `@`,
+  `$`, `{` and `}`, reaches the terminal. The letters are the ones games use:
+  Ctrl+Shift+M the map (Overview), J the journal (Issues), I the inventory
+  (Files), K the keys panel; Ctrl+1 to 6 are the tabs, Ctrl+Shift and a digit
+  the views, Ctrl+Tab the windows, Ctrl+F1 to F8 the pages in tab order
+  (`Page::F_KEY`). The keys panel (Ctrl+Shift+K) lists every chord live and
+  runs one by a click. With shortcuts off nothing is taken but Ctrl+Shift+K,
+  the way back. While a page shows, a chord it marks `taken_by_page` leaves
+  its keys to the page over an app chord on the same keys: on Files, Ctrl+Tab
+  and Ctrl+Shift+E, F and O are the editor's, as in VS Code. Inside a surface
+  that holds no terminal a page may keep a platform's Alt key (Alt+Left goes
+  back, as in a browser).
 - **Asks.** Pages never depend on each other. Instead, a page sends an `Ask`.
   - An ask is plain data: send a reference, open a path, reveal a thing, or
     launch a session in a folder on a node.
@@ -525,7 +545,7 @@ the real list.
   right edge, unless the shell's setting says left.
 
   The panel shows: a file (Files, in one column: its list or the file opened
-  from it), an item's card, Issues' work (Alt+B), the Brain (Alt+L), Send, the
+  from it), an item's card, Issues' work (Ctrl+Shift+J), the Brain (Ctrl+Shift+B), Send, the
   output search, a diagram, a relay's open card, and a plugin's page.
 
   A page shows content there with `Host::show_panel`. It passes a `PanelView`,

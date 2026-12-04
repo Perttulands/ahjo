@@ -1,6 +1,6 @@
 //! The keys panel: every chord live now, searchable, each one a click
-//! away. It opens with the leader or its own chord, as a layer over the
-//! window.
+//! away. It opens with its own chord, Ctrl+Shift+K, which also answers
+//! with shortcuts off, as a layer over the window.
 
 use ahjo_app_kit::Host;
 use ahjo_app_kit::chords::{self, Chord, Row};
@@ -14,19 +14,15 @@ use gpui::{
 
 /// The panel's layer on the stack.
 pub const LAYER: &str = "keys";
-/// The panel, and its key columns: the Alt chord, then the key after the
-/// leader.
+/// The panel, and its column of keys.
 const PANEL_W: f32 = 680.;
-const ALT_W: f32 = 120.;
-const LEADER_W: f32 = 150.;
+const KEYS_W: f32 = 270.;
 
 pub struct KeysPanel {
     host: Host,
     search: Entity<TextField>,
     chords: Vec<Chord>,
     cursor: usize,
-    /// The leader waits for its key.
-    leader: bool,
     scroll: gpui::ScrollHandle,
     _search: Subscription,
 }
@@ -64,7 +60,6 @@ impl KeysPanel {
             search,
             chords: vec![],
             cursor: 0,
-            leader: false,
             scroll: Default::default(),
             _search: sub,
         }
@@ -77,11 +72,6 @@ impl KeysPanel {
             self.cursor = 0;
             self.search.update(cx, |f, cx| f.set("", false, cx));
         }
-        cx.notify();
-    }
-
-    pub fn set_leader(&mut self, waiting: bool, cx: &mut Context<Self>) {
-        self.leader = waiting;
         cx.notify();
     }
 
@@ -102,12 +92,7 @@ impl KeysPanel {
 
     fn row(&self, i: usize, r: &Row, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx).clone();
-        let alt = r.caps.join("+");
-        let leader = match r.leader.as_str() {
-            "" => String::new(),
-            "tab" => "Tab".into(),
-            k => k.to_string(),
-        };
+        let keys = r.keys.clone();
         let row = r.clone();
         div()
             .id(("keyrow", i))
@@ -123,14 +108,7 @@ impl KeysPanel {
             .when(selected, |d| d.bg(t.raised))
             .hover(|d| d.bg(t.accent_soft()))
             .child(pane::cell(r.label.clone()))
-            .child(div().w(px(ALT_W)).flex_none().child(alt))
-            .child(
-                div()
-                    .w(px(LEADER_W))
-                    .flex_none()
-                    .text_color(t.dim)
-                    .child(leader),
-            )
+            .child(div().w(px(KEYS_W)).flex_none().child(keys))
             .on_click(cx.listener(move |k, _, window, cx| k.pick(&row, window, cx)))
             .into_any_element()
     }
@@ -155,7 +133,7 @@ impl Render for KeysPanel {
         if rows.is_empty() {
             list = list.child(pane::empty(&t, "No shortcut matches.", None));
         }
-        // The columns' names: the leader's own keys, written once here.
+        // The columns' names.
         let head = div()
             .h(px(size::ROW))
             .px(px(size::ROW_PAD))
@@ -164,18 +142,8 @@ impl Render for KeysPanel {
             .gap(px(size::HEAD_GAP))
             .text_size(px(size::SMALL))
             .text_color(t.dim)
-            .child(
-                div()
-                    .flex_1()
-                    .child(if self.leader { "Press a key" } else { "" }),
-            )
-            .child(div().w(px(ALT_W)).flex_none().child("Key"))
-            .child(
-                div()
-                    .w(px(LEADER_W))
-                    .flex_none()
-                    .child(format!("After {}", chords::LEADER_LABEL)),
-            );
+            .child(div().flex_1())
+            .child(div().w(px(KEYS_W)).flex_none().child("Keys"));
         // In the shell's card, which draws its frame and close control.
         div().id("keys-panel").child(
             div()

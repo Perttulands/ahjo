@@ -92,7 +92,7 @@ fn brain_send_reaches_a_real_session(cx: &mut TestAppContext) {
     until(cx, "attach", |cx| cx.debug_bounds("peek-attach").is_some());
     click(cx, "peek-attach");
     until(cx, "session screen", |cx| !shown(cx).trim().is_empty());
-    cx.simulate_keystrokes("alt-l");
+    cx.simulate_keystrokes("ctrl-shift-b");
     until(cx, "the page among the arrivals", |cx| {
         cx.debug_bounds("brain-arrived-notes/page.md").is_some()
     });

@@ -2032,7 +2032,7 @@ impl Terminals {
 impl Page for Terminals {
     const ID: &'static str = crate::PAGE;
     const TITLE: &'static str = "Sessions";
-    const KEY: Option<char> = Some('T');
+    const F_KEY: Option<u8> = Some(1);
     const AREA: Option<&'static str> = Some(crate::AREA);
     const KINDS: Kinds = ahjo_terminals_contract::KINDS;
     const ANSWERS: &'static [Answers] =

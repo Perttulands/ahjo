@@ -95,7 +95,7 @@ impl Render for Issue {
             .on_key_down(cx.listener(|w, e: &gpui::KeyDownEvent, window, cx| {
                 if w.focus.is_focused(window) {
                     w.key(e, window, cx);
-                } else if !w.alt_key(e, window, cx)
+                } else if !w.alt_key(e, cx)
                     && e.keystroke.key == "escape"
                     && w.escape_search(window, cx)
                 {

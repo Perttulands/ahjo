@@ -148,13 +148,13 @@ impl Page for Alpha {
     fn chords(&self, _: &gpui::App) -> Vec<Chord> {
         let me = self.me.clone();
         vec![
-            Chord::new("t", "Toy chord", move |_, cx| {
+            Chord::new("Toy chord", move |_, cx| {
                 let _ = me.update(cx, |p, cx| {
                     p.chord += 1;
                     cx.notify();
                 });
             })
-            .alt("t", Some(false)),
+            .ctrl_shift("t"),
         ]
     }
 }
@@ -603,21 +603,24 @@ fn two_toy_pages_plug_in_through_their_host(cx: &mut TestAppContext) {
     assert_eq!(refused.code, "published_twice");
     assert_eq!(b.read_with(cx, |b, cx| b.heard.read(cx).0), 1);
 
-    // Its chord, by Alt and by the leader; quietly, unless the user
-    // asked to see the keys.
-    cx.simulate_keystrokes("alt-t");
+    // Its chord, by Ctrl+Shift and its letter; quietly, unless the user
+    // asked to see the keys. Alt and the letter is the page's.
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("key-echo").is_none(),
         "no keys shown by default"
     );
-    cx.simulate_keystrokes("ctrl-shift-space t");
+    cx.simulate_keystrokes("alt-t ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(a.read_with(cx, |a, _| a.chord), 1);
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert_eq!(a.read_with(cx, |a, _| a.chord), 2);
     shell.update(cx, |s, cx| {
         s.hub().update(cx, |h, _| h.settings.show_keys = true)
     });
-    cx.simulate_keystrokes("alt-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("key-echo").is_some(),
