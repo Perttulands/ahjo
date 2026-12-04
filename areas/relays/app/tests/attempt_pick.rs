@@ -259,3 +259,49 @@ fn showing_another_run_closes_the_attempts_popup(cx: &mut TestAppContext) {
     assert_eq!(open(cx), 0, "Escape closes the attempts' popup");
     assert!(cx.debug_bounds("attempts-window").is_none());
 }
+/// The attempts cover the run's page: a press on the cover where the
+/// page's own Send and Graph are under it reaches neither of them.
+#[gpui::test]
+fn a_press_on_the_attempts_never_reaches_the_page_under_them(cx: &mut TestAppContext) {
+    let running = start();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let client = NodeClient::new(Some(&format!("{}/", running.url))).unwrap();
+    let run_id = run_to_pick_gate(&rt, &client);
+    let (shell, cx) = window(cx, running.url.clone(), "attempt-cover");
+    reveal(&shell, &running.id, &run_id, cx);
+    until(cx, "the run's head", |cx| {
+        cx.debug_bounds("run-send").is_some() && cx.debug_bounds("run-graph").is_some()
+    });
+    let send = cx.debug_bounds("run-send").unwrap().center();
+    let graph = cx.debug_bounds("run-graph").unwrap().center();
+    open_attempts(cx);
+    let stack = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.hub().read(cx).frame.read(cx).stack.iter().count()
+        })
+    };
+    let before = stack(cx);
+    for at in [send, graph] {
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        stack(cx),
+        before,
+        "nothing opened from the page under the attempts"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("attempts-window").is_none());
+    assert!(
+        [
+            "run-step-fmn_work-done",
+            "run-step-fmn_work-blocked",
+            "run-step-fmn_work-running",
+            "run-step-fmn_work-pending",
+        ]
+        .iter()
+        .any(|selector| cx.debug_bounds(selector).is_some()),
+        "the page under the attempts still shows its steps, not its graph"
+    );
+}

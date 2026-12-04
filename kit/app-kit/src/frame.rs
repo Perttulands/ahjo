@@ -901,7 +901,10 @@ fn render_layer(frame: &Entity<AppFrame>, layer: Layer, cx: &mut App) -> AnyElem
     };
     match layer.shape {
         Shape::InPlace => layer.view.into_any_element(),
+        // A cover hides the room, so it takes every press in it: what is
+        // under it never hears one.
         Shape::Cover => drops(div().absolute().inset_0())
+            .occlude()
             .child(record(frame, layer.name.clone(), cx))
             .child(layer.view)
             .child(
