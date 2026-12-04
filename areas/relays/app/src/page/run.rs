@@ -309,8 +309,14 @@ impl RelaysPage {
         {
             self.read_evidence(&node, &run_id, run.event_count, cx);
         }
-        // The board links what each attempt took and gave.
-        if self.run.attempts_at.is_none_or(|at| at < run.event_count) {
+        // Read again as the run moves on once read: for the attempts view,
+        // or the board, which links what each attempt took and gave. A
+        // finished run moves no more, so it is read once.
+        let read = match self.run.attempts_at {
+            Some(at) => at < run.event_count,
+            None => self.run.graph,
+        };
+        if read {
             self.attempts(cx);
         }
         self.follow_seats(true, cx);

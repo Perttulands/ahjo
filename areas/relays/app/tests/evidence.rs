@@ -481,9 +481,11 @@ fn the_board_links_a_steps_brief_and_outputs_beside_it(cx: &mut TestAppContext) 
     click(cx, "board-attempt-fmn_work-1");
     opened(cx, "board-link-fmn_work-1-0", output(1));
     opened(cx, "board-link-fmn_work-0-0", brief(1));
-    // The gate's verdict on the attempt shown reads whole.
+    // The gate's verdict on the attempt shown reads whole beside the board,
+    // as a file does, not over it.
     click(cx, "board-verdict-gate_review");
-    until(cx, "the verdict read whole", |cx| {
-        cx.debug_bounds("attempt-reader").is_some()
+    until(cx, "the verdict read whole beside the board", |cx| {
+        cx.debug_bounds("text-panel").is_some() && cx.debug_bounds("relay-canvas").is_some()
     });
+    assert!(cx.debug_bounds("attempt-reader").is_none());
 }

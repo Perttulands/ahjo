@@ -19,6 +19,7 @@ mod run_timeline;
 mod run_view;
 mod staffing;
 mod step_columns;
+mod text_panel;
 mod validation;
 use crate::store::{Frame, Store, canvas as board, undo};
 use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};

@@ -192,6 +192,7 @@ impl RelaysPage {
                 }))
                 .on_click(cx.listener(|page, _, _, cx| {
                     page.run.graph = !page.run.graph;
+                    page.show_graph(cx);
                     cx.notify();
                 })),
             );

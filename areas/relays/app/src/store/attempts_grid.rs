@@ -86,6 +86,20 @@ pub fn join(folder: &str, name: &str) -> String {
 
 /// An attempt's things, and whether a path it names is still being read.
 /// `looked` answers what reading a path found, `None` until it is read.
+/// What an output is called: its label, else its port.
+pub fn label_of(o: &AttemptOutput) -> &str {
+    if o.label.is_empty() {
+        &o.port_id
+    } else {
+        &o.label
+    }
+}
+
+/// A folder's files that are shown: not the hidden ones.
+pub fn shown(files: &[(String, u64)]) -> impl Iterator<Item = &(String, u64)> {
+    files.iter().filter(|(n, _)| !n.starts_with('.'))
+}
+
 pub fn items<'a>(
     attempt: &StepAttempt,
     looked: impl Fn(&str) -> Option<&'a Looked>,
@@ -93,23 +107,17 @@ pub fn items<'a>(
     let mut items = Vec::new();
     let mut reading = false;
     for o in &attempt.outputs {
-        let label = if o.label.is_empty() {
-            &o.port_id
-        } else {
-            &o.label
-        };
+        let label = label_of(o);
         match path_of(o) {
             Some(path) => match looked(&path) {
                 Some(Looked::Folder(files)) => {
-                    items.extend(files.iter().filter(|(n, _)| !n.starts_with('.')).map(
-                        |(name, bytes)| Item {
-                            name: name.clone(),
-                            kind: kind_of(name),
-                            path: join(&path, name),
-                            text: String::new(),
-                            bytes: *bytes,
-                        },
-                    ));
+                    items.extend(shown(files).map(|(name, bytes)| Item {
+                        name: name.clone(),
+                        kind: kind_of(name),
+                        path: join(&path, name),
+                        text: String::new(),
+                        bytes: *bytes,
+                    }));
                 }
                 Some(Looked::File) => items.push(Item {
                     name: name_in(&path).to_owned(),
@@ -121,7 +129,7 @@ pub fn items<'a>(
                 None => reading = true,
             },
             None => items.push(Item {
-                name: label.clone(),
+                name: label.to_owned(),
                 kind: Kind::Text,
                 path: String::new(),
                 text: o.text.text.clone(),

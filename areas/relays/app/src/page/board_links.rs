@@ -12,7 +12,6 @@ use crate::store::evidence::Image;
 use ahjo_app_kit::theme::Theme;
 use ahjo_relays_contract::{Relay, StepAttempt, StepAttempts};
 use gpui::{AnyElement, ObjectFit, SharedString, Stateful, img};
-use std::collections::HashSet;
 
 /// The most attempt numbers a card shows, the latest.
 const MOST_NUMBERS: usize = 7;
@@ -51,8 +50,8 @@ impl RelaysPage {
             seat,
         );
         let cwd = self.selected_run().map(|r| r.cwd.as_str()).unwrap_or("");
-        let looked = &self.run.grid.looked;
-        links::rows(briefs, links::outputs(attempt, cwd, |p| looked.get(p)))
+        let grid = &self.run.grid;
+        links::rows(briefs, links::outputs(attempt, cwd, |p| grid.looked(p)))
     }
 
     /// The room a step's links take under it: its tallest attempt's, so
@@ -68,20 +67,21 @@ impl RelaysPage {
             .unwrap_or(0.)
     }
 
-    /// Reads what the board's links show: what each output's path is, and
-    /// the small pictures of each step's chosen attempt.
+    /// Reads what the board's links show, for the attempt each step shows:
+    /// what its outputs' paths are, and their small pictures. The attempts
+    /// view reads the other attempts' when it opens.
     pub(super) fn board_read(&mut self, cx: &mut Context<Self>) {
         let (Some((node, _)), Some(run)) = (self.state.selected.clone(), self.run.selected.clone())
         else {
             return;
         };
-        let Some(attempts) = &self.run.attempts else {
+        let Some(relay) = self.run.frozen.clone().or_else(|| self.state.relay.clone()) else {
             return;
         };
-        let paths: Vec<(String, bool)> = attempts
-            .steps
+        let steps: Vec<String> = relay.steps.iter().map(|s| s.id.clone()).collect();
+        let paths: Vec<(String, bool)> = steps
             .iter()
-            .flat_map(|s| &s.attempts)
+            .filter_map(|step| self.board_attempt(step))
             .flat_map(|a| {
                 let working = a.status == "running";
                 a.outputs.iter().filter_map(move |o| {
@@ -91,10 +91,6 @@ impl RelaysPage {
             .collect();
         let at = self.run.attempts_at.unwrap_or_default();
         self.look_at(&node, &run, paths, at, cx);
-        let Some(relay) = self.run.frozen.clone().or_else(|| self.state.relay.clone()) else {
-            return;
-        };
-        let steps: Vec<String> = relay.steps.iter().map(|s| s.id.clone()).collect();
         let mut pictures = Vec::new();
         for step in &steps {
             let Some(attempt) = self.board_attempt(step) else {
@@ -110,7 +106,7 @@ impl RelaysPage {
             }
         }
         for path in pictures {
-            if !self.run.grid.thumbs.contains_key(&path) {
+            if self.run.grid.thumb(&path).is_none() {
                 self.read_picture(
                     &node,
                     &run,
@@ -119,6 +115,14 @@ impl RelaysPage {
                     cx,
                 );
             }
+        }
+    }
+
+    /// The board shown for the first time in a run reads its attempts,
+    /// whose links it shows.
+    pub(super) fn show_graph(&mut self, cx: &mut Context<Self>) {
+        if self.run.graph && self.run.attempts_at.is_none() {
+            self.attempts(cx);
         }
     }
 
@@ -142,7 +146,16 @@ impl RelaysPage {
         match opens {
             Opens::Path(path) => self.open_beside(&node, path, cx),
             Opens::Text(title, text) => {
-                self.open_reader(title.clone(), text.clone(), String::new(), cx)
+                let panel =
+                    cx.new(|_| super::text_panel::TextPanel::new(title.clone(), text.clone()));
+                let host = self.host.clone();
+                cx.defer(move |cx| {
+                    host.show_panel(
+                        ahjo_app_kit::panel::Panel::new(super::text_panel::TEXT, panel)
+                            .on_its_page(),
+                        cx,
+                    );
+                });
             }
         }
     }
@@ -161,10 +174,7 @@ impl RelaysPage {
             return None;
         }
         let shown = self.board_attempt(step).map(|a| a.attempt);
-        let waiting: HashSet<String> = self
-            .selected_run()
-            .map(|r| r.waiting_gates.iter().map(|g| g.gate_id.clone()).collect())
-            .unwrap_or_default();
+        let waiting = self.waiting();
         let mut row = div().flex().items_center().gap(px(TAB_GAP * z));
         for a in attempts
             .iter()
@@ -311,7 +321,7 @@ impl RelaysPage {
                             cx.stop_propagation();
                             p.open_link(&opens, cx);
                         }));
-                    if let Some(Image::Ready(image)) = self.run.grid.thumbs.get(path) {
+                    if let Some(Image::Ready(image)) = self.run.grid.thumb(path) {
                         picture = picture
                             .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover));
                     }
@@ -376,16 +386,12 @@ impl RelaysPage {
         let judged = relay.steps.iter().find_map(|s| {
             let attempt = self.board_attempt(&s.id)?;
             let verdict = links::verdict_of(attempt, &card.id)?;
-            Some((attempt.attempt, verdict))
+            Some((attempt, verdict))
         })?;
         let (attempt, verdict) = judged;
-        let link = links::verdict(verdict, attempt);
-        let colour = match verdict.verdict.as_str() {
-            _ if verdict.pending => t.needs,
-            "pass" => t.pass,
-            "fail" => t.fail,
-            _ => t.text2,
-        };
+        let outcome = links::gate_outcome(attempt, &card.id, &self.waiting());
+        let link = links::verdict(verdict, attempt.attempt, words::outcome_word(outcome));
+        let colour = super::attempts_grid::tone(outcome, t);
         let z = view.zoom();
         let (x, y) = view.position(card.x + row.x, top);
         let selector = format!("board-verdict-{}", card.id);

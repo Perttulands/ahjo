@@ -3,8 +3,10 @@
 //! sent, what the chosen attempt gave, and its gate's verdict. Each link
 //! opens a file beside the board, or reads a text that has no file.
 
-use super::attempts_grid::{Kind as ItemKind, Looked, join, kind_of, path_of};
+use super::attempts::{Outcome, outcome};
+use super::attempts_grid::{Kind as ItemKind, Looked, join, kind_of, label_of, path_of, shown};
 use ahjo_relays_contract::{AttemptVerdict, RunEvidence, StepAttempt};
+use std::collections::HashSet;
 
 /// One line of links, at the board's scale of one.
 pub const LINE: f32 = 17.;
@@ -120,11 +122,7 @@ pub fn outputs<'a>(
     let mut rows = Vec::new();
     let one = |words: String, opens: Opens| Row::Words(vec![Link { words, opens }]);
     for o in &attempt.outputs {
-        let label = if o.label.is_empty() {
-            &o.port_id
-        } else {
-            &o.label
-        };
+        let label = label_of(o);
         let Some(path) = path_of(o) else {
             rows.push(one(
                 format!("{label} · {}", first_line(&o.text.text)),
@@ -150,10 +148,8 @@ pub fn outputs<'a>(
             words: name.clone(),
             opens: Opens::Path(join(&path, name)),
         };
-        let (pictures, others): (Vec<_>, Vec<_>) = files
-            .iter()
+        let (pictures, others): (Vec<_>, Vec<_>) = shown(files)
             .map(|(name, _)| name)
-            .filter(|name| !name.starts_with('.'))
             .partition(|name| kind_of(name) == ItemKind::Picture);
         if !pictures.is_empty() {
             rows.push(Row::Pictures(
@@ -176,13 +172,13 @@ pub fn outputs<'a>(
     rows
 }
 
-/// A gate's verdict on an attempt, read whole: its reason and evidence.
-pub fn verdict(v: &AttemptVerdict, attempt: i64) -> Link {
+/// A gate's verdict on an attempt, read whole: its reason and evidence,
+/// after `word`, what the attempt came to at that gate.
+pub fn verdict(v: &AttemptVerdict, attempt: i64, word: &str) -> Link {
     let mut text = v.reason.text.trim().to_owned();
     for e in &v.evidence {
         text += &format!("\n• {}", e.text.text);
     }
-    let word = if v.pending { "waiting" } else { &v.verdict };
     let title = if v.gate_title.is_empty() {
         &v.gate_id
     } else {
@@ -192,6 +188,16 @@ pub fn verdict(v: &AttemptVerdict, attempt: i64) -> Link {
         words: format!("{word} · {}", first_line(&v.reason.text)),
         opens: Opens::Text(format!("{title} · attempt {attempt}"), text),
     }
+}
+
+/// What the attempt came to at one gate, in the words and colours the
+/// attempts use (`waiting` names the gates that wait for the user).
+pub fn gate_outcome(attempt: &StepAttempt, gate: &str, waiting: &HashSet<String>) -> Outcome {
+    let mut at_gate = attempt.clone();
+    at_gate
+        .verdicts
+        .retain(|v| v.gate_id == gate && !v.superseded);
+    outcome(&at_gate, waiting)
 }
 
 /// The gate's latest verdict on the attempt, if it judged it.
@@ -327,10 +333,10 @@ mod tests {
 
     #[test]
     fn a_folder_output_links_itself_its_first_pictures_and_files_and_the_rest() {
-        let folder = "/work/media/round-4";
-        let a = attempt(4, vec![output("Round folder", folder, "")]);
+        let folder = "/work/media/attempt-4";
+        let a = attempt(4, vec![output("Shots folder", folder, "")]);
         let unread = outputs(&a, "/work", |_| None);
-        assert_eq!(words(&unread), ["Round folder · media/round-4"]);
+        assert_eq!(words(&unread), ["Shots folder · media/attempt-4"]);
         let mut files: Vec<(String, u64)> = (1..=6).map(|n| (format!("pose-{n}.png"), 1)).collect();
         files.extend(
             [".hidden", "NOTES.txt", "fly.mp4", "frames.csv", "perf.json"]
@@ -341,7 +347,7 @@ mod tests {
         assert_eq!(
             words(&out),
             [
-                "Round folder · round-4/",
+                "Shots folder · attempt-4/",
                 "[pose-1.png pose-2.png pose-3.png pose-4.png]",
                 "NOTES.txt",
                 "fly.mp4",
@@ -399,5 +405,26 @@ mod tests {
         assert_eq!(chosen(&all, None).map(|a| a.attempt), Some(3));
         assert_eq!(chosen(&all, Some(9)).map(|a| a.attempt), Some(3));
         assert!(chosen(&[], Some(1)).is_none());
+    }
+
+    #[test]
+    fn a_gate_says_what_the_attempt_came_to_there_as_its_number_does() {
+        let verdict = |gate: &str, word: &str, pending: bool| {
+            serde_json::from_value::<AttemptVerdict>(serde_json::json!({
+                "gate_id": gate, "evaluation_seq": 1, "verdict": word,
+                "pending": pending, "reason": {"text": "", "bytes": 0}, "evidence": []
+            }))
+            .unwrap()
+        };
+        let mut a = attempt(1, vec![]);
+        a.verdicts = vec![verdict("review", "", true), verdict("other", "fail", false)];
+        let none = HashSet::new();
+        let waiting = HashSet::from(["review".to_owned()]);
+        // Its judge works on it, unless the gate waits for the user.
+        assert_eq!(gate_outcome(&a, "review", &none), Outcome::Judging);
+        assert_eq!(gate_outcome(&a, "review", &waiting), Outcome::Waiting);
+        // Another gate's verdict is not this one's.
+        a.verdicts[0] = verdict("review", "pass", false);
+        assert_eq!(gate_outcome(&a, "review", &none), Outcome::Pass);
     }
 }

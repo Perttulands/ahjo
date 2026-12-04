@@ -67,9 +67,9 @@ const GLYPH: f32 = 16.;
 /// pictures and texts read, the number across and the open large picture.
 #[derive(Default)]
 pub(super) struct Grid {
-    pub(super) looked: HashMap<String, Looked>,
+    looked: HashMap<String, Looked>,
     listing: HashSet<String>,
-    pub(super) thumbs: HashMap<String, Image>,
+    thumbs: HashMap<String, Image>,
     full: HashMap<String, Image>,
     texts: HashMap<String, Option<String>>,
     /// The size each picture or text was read at: one that grew or shrank
@@ -96,6 +96,18 @@ pub(super) struct Grid {
     /// What the reader shows: its title, its words and the file it is.
     reader: Option<(String, String, String)>,
     pub(super) open: bool,
+}
+
+impl Grid {
+    /// What reading an output's path found, once read.
+    pub(super) fn looked(&self, path: &str) -> Option<&Looked> {
+        self.looked.get(path)
+    }
+
+    /// A picture's small copy, once asked for.
+    pub(super) fn thumb(&self, path: &str) -> Option<&Image> {
+        self.thumbs.get(path)
+    }
 }
 
 /// A view drawing one of the page's layers.
@@ -293,7 +305,7 @@ impl RelaysPage {
         }
     }
 
-    fn waiting(&self) -> HashSet<String> {
+    pub(super) fn waiting(&self) -> HashSet<String> {
         self.selected_run()
             .map(|r| r.waiting_gates.iter().map(|g| g.gate_id.clone()).collect())
             .unwrap_or_default()
@@ -414,7 +426,7 @@ impl RelaysPage {
                 },
                 cx,
             );
-            let run = run.to_owned();
+            let (node, run) = (node.to_owned(), run.to_owned());
             cx.spawn(async move |this, cx| {
                 let looked = match asked.await {
                     Ok(listed) => match listed.content {
@@ -434,7 +446,7 @@ impl RelaysPage {
                 };
                 let _ = this.update(cx, |page, cx| {
                     page.run.grid.listing.remove(&path);
-                    if !page.grid_is_for(&run) {
+                    if !page.grid_is_for(&node, &run) {
                         return;
                     }
                     page.run.grid.looked.insert(path, looked);
@@ -448,9 +460,10 @@ impl RelaysPage {
     }
 
     /// What is read for the attempts view or the board belongs to the run
-    /// shown.
-    fn grid_is_for(&self, run: &str) -> bool {
+    /// shown, on its node.
+    fn grid_is_for(&self, node: &str, run: &str) -> bool {
         self.run.selected.as_deref() == Some(run)
+            && self.state.selected.as_ref().is_some_and(|(n, _)| n == node)
     }
 
     pub(super) fn read_picture(
@@ -480,7 +493,7 @@ impl RelaysPage {
             cx,
         );
         let svg = cx.svg_renderer();
-        let (run, path) = (run.to_owned(), path.to_owned());
+        let (node, run, path) = (node.to_owned(), run.to_owned(), path.to_owned());
         cx.spawn(async move |this, cx| {
             let image = match asked.await {
                 Ok(answer) if answer.ok() => {
@@ -498,7 +511,7 @@ impl RelaysPage {
                 Err(error) => Image::Failed(error.message),
             };
             let _ = this.update(cx, |page, cx| {
-                if page.grid_is_for(&run) {
+                if page.grid_is_for(&node, &run) {
                     store(&mut page.run.grid, most.is_some()).insert(path, image);
                     cx.notify();
                 }
@@ -519,7 +532,7 @@ impl RelaysPage {
             },
             cx,
         );
-        let (run, path) = (run.to_owned(), path.to_owned());
+        let (node, run, path) = (node.to_owned(), run.to_owned(), path.to_owned());
         cx.spawn(async move |this, cx| {
             let text = match asked.await {
                 Ok(read) => match read.content {
@@ -529,7 +542,7 @@ impl RelaysPage {
                 Err(_) => None,
             };
             let _ = this.update(cx, |page, cx| {
-                if page.grid_is_for(&run) {
+                if page.grid_is_for(&node, &run) {
                     page.run.grid.texts.insert(path, text);
                     cx.notify();
                 }
@@ -764,13 +777,7 @@ impl RelaysPage {
         cx.notify();
     }
 
-    pub(super) fn open_reader(
-        &mut self,
-        title: String,
-        text: String,
-        path: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_reader(&mut self, title: String, text: String, path: String, cx: &mut Context<Self>) {
         self.run.grid.reader = Some((title, text, path));
         let view = drawn(&cx.entity(), Self::reader_view, cx);
         let page = cx.entity().downgrade();
