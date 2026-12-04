@@ -210,6 +210,9 @@ pub const MARK_EDGE: f32 = 2.;
 pub const PIN: f32 = 7.;
 pub const BADGE: f32 = 22.;
 pub const BADGE_TEXT: f32 = CAP_TEXT;
+/// The count of asks waiting on a rail tile's corner, ring included.
+pub const COUNT: f32 = 20.;
+pub const COUNT_TEXT: f32 = 11.;
 
 /// Decoded video frames kept for stepping back and scrubbing, in bytes.
 pub const VIDEO_CACHE: usize = 640 << 20;

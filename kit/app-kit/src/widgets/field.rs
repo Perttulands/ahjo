@@ -259,6 +259,13 @@ impl TextField {
         self.max_lines = Some(lines.max(1));
     }
 
+    /// Changes the text's size on a field already made, as a theme whose
+    /// reading face wants another size is worn; it takes effect at the
+    /// next draw.
+    pub fn set_text_size(&mut self, size: f32) {
+        self.text_size = size;
+    }
+
     /// Prose in the theme's reading face rather than the mono face.
     pub fn reading(mut self) -> Self {
         self.reading = true;

@@ -401,12 +401,17 @@ impl DeskApp {
             } else {
                 vec![ask.id.clone()]
             };
-            if ask.round() > 1 {
-                meta.push(format!("round {}", ask.round()));
+            // Agents often title a later round with it already.
+            let round = format!("round {}", ask.round());
+            if ask.round() > 1 && !ask.title.to_lowercase().contains(&round) {
+                meta.push(round);
             }
             // How many options or questions says what kind of ask it is.
             match ask.form() {
-                Form::Grill => meta.push(counted(ask.questions.len(), "question")),
+                // "Answered 2 of 2" says it once answered.
+                Form::Grill if !(answered_list && ask.answer.is_some()) => {
+                    meta.push(counted(ask.questions.len(), "question"))
+                }
                 Form::Open if !ask.options.is_empty() => {
                     meta.push(counted(ask.options.len(), "option"))
                 }
@@ -426,8 +431,8 @@ impl DeskApp {
             {
                 meta.push("clip".into());
             }
-            // What he has said on it, drawn as the panel draws it: the
-            // options he chose lifted, his words in quotes. His marks are
+            // What he has said on it: the options he chose, his words in
+            // quotes. His marks are
             // counted in words; their numbered pins belong on the picture,
             // where they point at something (AH14: no little circles).
             let (gist, when) = match &ask.answer {
@@ -499,65 +504,64 @@ impl DeskApp {
                             .hover(|d| d.bg(t.accent_soft()))
                     })
                     .cursor_pointer()
-                    // The words down the row: its title, what he said, and
-                    // the quiet line at its foot; the picture beside them.
+                    // The title and what he said beside the picture, and
+                    // the quiet line across the row's foot, where it has
+                    // room enough not to be cut.
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(GAP_SMALL))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
                             .flex()
-                            .flex_col()
-                            .justify_between()
-                            .gap(px(4.))
-                            .child(
-                                // The list scans in one face, whatever the
-                                // rows' worlds (AH58).
-                                div()
-                                    .line_clamp(3)
-                                    .text_ellipsis()
-                                    .font_family(FAMILY)
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(tokens::ROW_TITLE))
-                                    .line_height(relative(1.35))
-                                    .child(ask.title.clone()),
-                            )
-                            .children(
-                                (!gist.picks.is_empty() || !gist.words.is_empty())
-                                    .then(|| said_line(rt, &gist)),
-                            )
+                            .gap(px(GAP))
                             .child(
                                 div()
-                                    .flex()
+                                    .flex_1()
                                     .min_w_0()
-                                    .text_size(px(CAP_TEXT))
-                                    .text_color(rt.text2)
-                                    .child(div().min_w_0().truncate().child(meta.join(" · ")))
-                                    .child(div().flex_none().whitespace_nowrap().child(
-                                        if meta.is_empty() {
-                                            when
-                                        } else {
-                                            format!(" · {when}")
-                                        },
-                                    )),
-                            ),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(
+                                        // The list scans in one face,
+                                        // whatever the rows' worlds (AH58).
+                                        div()
+                                            .line_clamp(3)
+                                            .text_ellipsis()
+                                            .font_family(FAMILY)
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_size(px(tokens::ROW_TITLE))
+                                            .line_height(relative(1.35))
+                                            .child(ask.title.clone()),
+                                    )
+                                    .children(
+                                        (!gist.picks.is_empty() || !gist.words.is_empty())
+                                            .then(|| said_line(rt, &gist)),
+                                    ),
+                            )
+                            .when_some(thumb, |d, (image, (w, h))| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(tokens::ROW_THUMB_W))
+                                        .h(px(tokens::ROW_THUMB_H))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(tokens::RADIUS))
+                                        .overflow_hidden()
+                                        // The whole picture at its own
+                                        // shape, sized here: a portrait
+                                        // showed only its top half.
+                                        .child(
+                                            img(image)
+                                                .w(px(w))
+                                                .h(px(h))
+                                                .object_fit(ObjectFit::Fill),
+                                        ),
+                                )
+                            }),
                     )
-                    .when_some(thumb, |d, (image, (w, h))| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .self_center()
-                                .w(px(tokens::ROW_THUMB_W))
-                                .h(px(tokens::ROW_THUMB_H))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(tokens::RADIUS))
-                                .overflow_hidden()
-                                // The whole picture at its own shape, sized
-                                // here: a portrait showed only its top half.
-                                .child(img(image).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill)),
-                        )
-                    })
+                    .child(meta_line(rt, &meta, when))
                     .on_mouse_down(
                         MouseButton::Right,
                         DeskApp::on_right(Target::Ask(key.clone()), cx),
@@ -718,27 +722,33 @@ impl DeskApp {
             } else {
                 String::new()
             };
-            tile(("rail-desk", d).into(), self.only == Some(d))
+            let tile = tile(("rail-desk", d).into(), self.only == Some(d))
                 .debug_selector(move || format!("rail-desk-{d}"))
                 .when(!matches!(desk.reach, Reach::Ok), |d| {
                     d.opacity(tokens::AWAY)
                 })
                 .child(face)
+                .tooltip(kit::tip(format!("{name}: {state}{key}")))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    DeskApp::on_right(Target::Desk(Some(d)), cx),
+                )
+                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_only(Some(d), cx)));
+            // The count stands over the tile, ring and all: inside it, the
+            // chosen tile's ring was drawn across the number.
+            div()
+                .relative()
+                .flex_none()
+                .child(tile)
                 .when(waiting > 0, |d| {
                     d.child(
                         div()
                             .absolute()
                             .right(px(-GAP_SMALL))
                             .bottom(px(-GAP_SMALL))
-                            .child(number(t, waiting, t.needs)),
+                            .child(waiting_count(t, waiting)),
                     )
                 })
-                .tooltip(kit::tip(format!("{name}: {state}{key}")))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    DeskApp::on_right(Target::Desk(Some(d)), cx),
-                )
-                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_only(Some(d), cx)))
         });
         let tiles: Vec<_> = tiles.collect();
         let several = self.desks.len() > 1;
@@ -1144,11 +1154,7 @@ impl DeskApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let by = if round.asked_by.is_empty() {
-            "The agent"
-        } else {
-            round.asked_by.as_str()
-        };
+        let by = crate::panel::named_asker(round).unwrap_or("The agent");
         // An answered ask's own round reads as the ask, not as history.
         let past = !now
             && self
@@ -1821,31 +1827,56 @@ fn fades(scroll: &gpui::ScrollHandle, ground: Hsla) -> Vec<Div> {
 fn said_line(t: &Theme, g: &Gist) -> Div {
     div()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(GAP_SMALL))
-        .children(g.picks.iter().map(|name| {
-            crate::panel::lifted(t, true)
-                .rounded(px(tokens::RADIUS))
-                .px(px(GAP_SMALL))
-                .max_w_full()
-                .font_family(t.ty.reading)
-                .text_size(px(META))
-                .line_height(relative(1.35))
+        .flex_col()
+        .gap(px(2.))
+        .font_family(t.ty.reading)
+        .text_size(px(META))
+        .line_height(relative(1.35))
+        // The options he chose, in one line and in the ink; a box around
+        // each stacked them down the row like a list of buttons.
+        .children((!g.picks.is_empty()).then(|| {
+            div()
+                .min_w_0()
+                .line_clamp(2)
+                .text_ellipsis()
                 .text_color(t.text)
-                .child(name.clone())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("✓ {}", g.picks.join(" · ")))
         }))
         .children((!g.words.is_empty()).then(|| {
             div()
                 .min_w_0()
                 .line_clamp(3)
                 .text_ellipsis()
-                .font_family(t.ty.reading)
-                .text_size(px(META))
-                .line_height(relative(1.35))
                 .text_color(t.text2)
                 .child(format!("“{}”", g.words))
         }))
+}
+
+/// A row's quiet line: its parts kept whole, a part that does not fit
+/// going down a line rather than cut to a stub, and how long it has
+/// waited last.
+fn meta_line(t: &Theme, meta: &[String], when: String) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        // A space's width, so a part's dot sits evenly between words.
+        .gap_x(px(CAP_TEXT * 0.6))
+        .text_size(px(CAP_TEXT))
+        .text_color(t.text2)
+        .children(
+            meta.iter()
+                .cloned()
+                .chain(std::iter::once(when))
+                .enumerate()
+                .map(|(i, part)| {
+                    div().whitespace_nowrap().child(if i == 0 {
+                        part
+                    } else {
+                        format!("· {part}")
+                    })
+                }),
+        )
 }
 
 /// `n` things, the word in the plural from two.
@@ -1970,6 +2001,31 @@ pub(crate) fn chip(
         .children(state.map(|c| div().size(px(6.)).rounded_full().bg(c)))
         // A name longer than the column ends in an ellipsis, not past it.
         .child(div().min_w_0().truncate().child(words.to_string()))
+}
+
+/// How many asks wait on a desk, on its tile's corner: a pill that grows
+/// with its digits, ringed in the rail's ground so it stands off the
+/// painting (a circle held "10" past its edge).
+fn waiting_count(t: &Theme, n: usize) -> Div {
+    div()
+        .flex_none()
+        .h(px(tokens::COUNT))
+        // Sized by its digits: drawn in a corner, it would not grow.
+        .w(px(tokens::COUNT
+            + tokens::COUNT_TEXT
+                * 0.6
+                * (n.to_string().len() - 1) as f32))
+        .rounded_full()
+        .border_2()
+        .border_color(t.bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.needs)
+        .text_color(t.term_bg)
+        .text_size(px(tokens::COUNT_TEXT))
+        .font_weight(FontWeight::BOLD)
+        .child(n.to_string())
 }
 
 /// A number on a mark's ink, as the surface draws it.

@@ -2365,6 +2365,7 @@ impl DeskApp {
         self.base = theme_picker::drawn(d);
         self.worn = None;
         cx.set_global(self.base.clone());
+        self.fit_reading(cx);
         cx.refresh_windows();
     }
 
@@ -2385,6 +2386,19 @@ impl DeskApp {
             None => self.base.clone(),
         };
         cx.set_global(t);
+        self.fit_reading(cx);
+    }
+
+    /// His words are written at the size the worn reading face reads at:
+    /// Korpi's Garamond at the kit's body size read as small print.
+    fn fit_reading(&mut self, cx: &mut Context<Self>) {
+        let read = ahjo_app_kit::theme::theme(cx).ty.read;
+        for f in [&self.words, &self.mark_note] {
+            f.update(cx, |f, cx| {
+                f.set_text_size(read);
+                cx.notify();
+            });
+        }
     }
 
     pub fn set_order(&mut self, order: desk::Order, cx: &mut Context<Self>) {
