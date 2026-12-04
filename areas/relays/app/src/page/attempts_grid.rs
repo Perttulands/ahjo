@@ -45,7 +45,7 @@ const TEXT_MOST: f32 = 170.;
 const REASON_LINES: usize = 3;
 const REASON_LINES_NARROW: usize = 6;
 /// Narrower than this a head says less.
-const HEAD_NARROW: f32 = 170.;
+const HEAD_NARROW: f32 = 140.;
 const HEAD_WIDE: f32 = 300.;
 /// The longest side a thing's picture is kept at in the columns.
 const THUMB_MOST: u32 = 960;
@@ -57,7 +57,7 @@ const MAGNIFY_MOST: f32 = 8.;
 /// The film strip under the large picture.
 const STRIP_H: f32 = 64.;
 /// The glyph of a gate's verdict.
-const GLYPH: f32 = 14.;
+const GLYPH: f32 = 16.;
 
 /// What the view keeps: what reading the outputs' paths found, the
 /// pictures and texts read, the number across and the open large picture.
@@ -155,27 +155,29 @@ fn glyph(o: Outcome, t: &Theme) -> AnyElement {
         g.borrow_mut()
             .entry(key)
             .or_insert_with(|| {
+                // A gatehouse with crenels, its arch open below.
                 let frame = format!(
-                    r#"<path d="M2 22 V6 h3 v2 h3 V6 h8 v2 h3 V6 h3 v16" fill="none" stroke="{c}" stroke-width="1.6"/>"#
+                    r#"<path d="M2 23 V3 h4 v3 h3 V3 h6 v3 h3 V3 h4 v20 H17 V14 a5 5 0 0 0 -10 0 V23 Z" fill="{c}"/>"#
                 );
-                let grate = |drop: f32| {
+                // The portcullis in the arch, lowered `down` of its way.
+                let grate = |down: f32| {
+                    let y = 9. + 14. * down;
                     let mut s = String::new();
-                    for x in [8.5, 12., 15.5] {
+                    for x in [9., 12., 15.] {
                         s += &format!(
-                            r#"<line x1="{x}" y1="11" x2="{x}" y2="{}" stroke="{c}" stroke-width="1.4"/>"#,
-                            11. + drop
+                            r#"<line x1="{x}" y1="9" x2="{x}" y2="{y}" stroke="{c}" stroke-width="1.5"/>"#
                         );
                     }
                     s += &format!(
-                        r#"<line x1="6" y1="{y}" x2="18" y2="{y}" stroke="{c}" stroke-width="1.2"/>"#,
-                        y = 11. + drop * 0.6
+                        r#"<line x1="7" y1="{h}" x2="17" y2="{h}" stroke="{c}" stroke-width="1.5"/>"#,
+                        h = y - 1.
                     );
                     s
                 };
                 let body = match o {
-                    Outcome::Fail => frame + &grate(11.),
-                    Outcome::Pass | Outcome::Picked => frame + &grate(2.5),
-                    Outcome::Judging | Outcome::Waiting => frame + &grate(6.),
+                    Outcome::Fail => frame + &grate(1.),
+                    Outcome::Pass | Outcome::Picked => frame + &grate(0.2),
+                    Outcome::Judging | Outcome::Waiting => frame + &grate(0.55),
                     Outcome::Running => format!(
                         r#"<circle cx="12" cy="13" r="8" fill="none" stroke="{c}" stroke-width="1.6" stroke-dasharray="3 3"/>"#
                     ),
@@ -951,7 +953,6 @@ impl RelaysPage {
         for (i, lane) in lanes.iter().enumerate() {
             heads_row = heads_row.child(self.lane_head(
                 lane,
-                i,
                 &heads.own[i],
                 lane_w,
                 Some(lane.attempt.attempt) == settled,
@@ -1079,7 +1080,6 @@ impl RelaysPage {
     fn lane_head(
         &self,
         lane: &Lane,
-        at: usize,
         own: &str,
         width: f32,
         settled: bool,
@@ -1094,6 +1094,11 @@ impl RelaysPage {
         let narrow = width < HEAD_NARROW;
         let wide = width >= HEAD_WIDE;
         let timing = words::timing(a, time::OffsetDateTime::now_utc());
+        // Narrower, how long it took says more than when it started.
+        let timing = match timing.split_once(" · ") {
+            Some((_, took)) if !wide => took.to_owned(),
+            _ => timing,
+        };
         let evidence: usize = a.verdicts.iter().map(|v| v.evidence.len()).sum();
         let reason = if own.trim().is_empty() {
             match (lane.outcome, a.stop_reason.as_ref()) {
@@ -1171,6 +1176,8 @@ impl RelaysPage {
                 div()
                     .text_size(px(size::SMALL))
                     .text_color(t.dim)
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(timing),
             );
         }
@@ -1263,7 +1270,6 @@ impl RelaysPage {
                     .child("can be picked"),
             );
         }
-        let _ = at;
         head.child(links).into_any_element()
     }
 
@@ -1658,7 +1664,7 @@ impl RelaysPage {
             ));
         // What the gate said of this attempt, and of this picture.
         let mut said = div()
-            .w(px(size::ASIDE))
+            .w(px(size::SIDE))
             .flex_none()
             .flex()
             .flex_col()
