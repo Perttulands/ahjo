@@ -4,20 +4,23 @@
 //! marks the letters that found each row; chips above it narrow by kind.
 //! Up and Down move the lit row, Enter takes it, Tab marks it and moves on
 //! where several can be taken at once, as fzf does; once the user has
-//! marked rows, Enter is done marking and takes no more. A click takes a
-//! row, a click on its box marks it. The owner keeps what is taken and marked and
+//! marked rows, Enter is done marking and takes no more. The rows are the
+//! kit's pick list ([`pick`]): the pointer's motion lights a row too, a
+//! click takes a row and leaves the keyboard in the field, a click on its
+//! box marks it. The owner keeps what is taken and marked and
 //! hears it as [`FinderEvent`]s; the finder keeps the words, the chip and
 //! the lit row.
 
 use crate::text::fuzzy;
 use crate::theme::{Theme, size, theme};
+use crate::widgets::cursor::Step;
 use crate::widgets::field::{FieldEvent, TextField};
 use crate::widgets::kit::{self, Kind};
-use crate::widgets::pane;
+use crate::widgets::pick::{self, Highlight, Pick};
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, Focusable, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Subscription, Window, div, prelude::*, px,
 };
 
 /// One thing the list offers.
@@ -76,17 +79,15 @@ pub struct Finder {
     chosen: Vec<SharedString>,
     /// Several can be marked.
     several: bool,
-    /// The lit row, among the first row and the rows shown.
-    cursor: usize,
-    /// A row is lit only once the user typed or moved: Enter on an
-    /// untouched list takes nothing.
-    moved: bool,
+    /// The lit row, among the first row and the rows shown. None until
+    /// the user typed, moved or pointed: Enter on an untouched list takes
+    /// nothing.
+    lit: Highlight<SharedString>,
     /// The user marked rows since the finder was cleared: while any is
     /// chosen, Enter leaves instead of taking the lit row too.
     marking: bool,
     /// How many rows stand before the list scrolls.
     rows: usize,
-    scroll: ScrollHandle,
     /// The rows' debug selectors start so (`<name>-<id>`).
     name: &'static str,
     _query: Subscription,
@@ -107,11 +108,9 @@ impl Finder {
             chip: None,
             chosen: vec![],
             several: false,
-            cursor: 0,
-            moved: false,
+            lit: Highlight::new(),
             marking: false,
             rows: 8,
-            scroll: ScrollHandle::new(),
             name,
             _query: sub,
         }
@@ -148,7 +147,6 @@ impl Finder {
         self.choices = choices;
         self.chips = chips;
         self.chosen = chosen;
-        self.cursor = self.cursor.min(self.count().saturating_sub(1));
     }
 
     /// Starts again: no words, no chip, nothing lit.
@@ -156,25 +154,33 @@ impl Finder {
         self.query.update(cx, |f, cx| f.set("", false, cx));
         self.words.clear();
         self.chip = None;
-        self.cursor = self.top();
-        self.moved = false;
+        self.lit.set(None);
         self.marking = false;
         cx.notify();
     }
 
-    /// The rows drawn, the first row with them.
-    fn count(&self) -> usize {
-        self.shown().len() + self.first.is_some() as usize
+    /// The ids of the rows drawn, the first row with them, in order.
+    fn order(&self) -> Vec<SharedString> {
+        let first = self.first.iter().map(|c| c.id.clone());
+        first
+            .chain(self.shown().into_iter().map(|(c, _)| c.id.clone()))
+            .collect()
     }
 
-    /// Where the cursor rests: on the best match, below the first row.
-    fn top(&self) -> usize {
-        usize::from(self.first.is_some() && !self.shown().is_empty())
+    /// Where the lit row rests: on the best match, below the first row.
+    fn top(&self) -> Option<SharedString> {
+        let order = self.order();
+        let at = usize::from(self.first.is_some() && order.len() > 1);
+        order.get(at).cloned()
     }
 
-    /// The narrowing by chip changed: the best match is lit again.
+    /// The narrowing by chip changed: the best match is lit again, when
+    /// a row was lit.
     fn narrowed(&mut self) {
-        self.cursor = self.top();
+        if self.lit.lit().is_some() {
+            let top = self.top();
+            self.lit.set(top);
+        }
     }
 
     /// The rows shown, best first, each with the letters that matched in
@@ -200,30 +206,53 @@ impl Finder {
         found.into_iter().map(|(i, h)| (kept[i], h.at)).collect()
     }
 
-    /// The id of the lit row.
+    /// The id of the lit row: the one lit, while it is shown; else, once
+    /// words are typed, the best match.
     fn lit(&self) -> Option<SharedString> {
-        if !self.moved && self.words.trim().is_empty() {
-            return None;
+        let order = self.order();
+        match self.lit.lit_in(&order) {
+            Some(id) => Some(id.clone()),
+            None if !self.words.trim().is_empty() => self.top(),
+            None => None,
         }
-        let first = self.first.iter().map(|c| c.id.clone());
-        let rest = self.shown().into_iter().map(|(c, _)| c.id.clone());
-        first.chain(rest).nth(self.cursor)
+    }
+
+    /// What the user did to a row: the pointer lit it, or a click took it.
+    fn picked(&mut self, pick: &Pick<SharedString>, cx: &mut Context<Self>) {
+        match pick {
+            Pick::Point(id) => {
+                if self.lit.point(id.clone()) {
+                    cx.notify();
+                }
+            }
+            Pick::Take(id) => cx.emit(FinderEvent::Take(id.clone())),
+            Pick::Act(_) => {}
+        }
     }
 
     fn field(&mut self, ev: &FieldEvent, cx: &mut Context<Self>) {
         if *ev == FieldEvent::Changed {
             self.words = self.query.read(cx).text.clone();
         }
-        let n = self.count();
+        let order = self.order();
         let first = self.first.as_ref().map(|c| c.id.clone());
         match ev {
-            FieldEvent::Changed => self.cursor = self.top(),
-            // The first move lights the row the cursor rests on.
-            FieldEvent::Up if self.lit().is_some() => self.cursor = self.cursor.saturating_sub(1),
-            FieldEvent::Down if self.lit().is_some() => {
-                self.cursor = (self.cursor + 1).min(n.saturating_sub(1))
+            FieldEvent::Changed => {
+                let top = self.top();
+                self.lit.set(top);
             }
-            FieldEvent::Up | FieldEvent::Down => self.moved = true,
+            FieldEvent::Up | FieldEvent::Down => match self.lit() {
+                Some(at) => {
+                    self.lit.set(Some(at));
+                    let by = if *ev == FieldEvent::Up { -1 } else { 1 };
+                    self.lit.step(&order, Step::By(by));
+                }
+                // The first move lights the row the list rests on.
+                None => {
+                    let top = self.top();
+                    self.lit.set(top);
+                }
+            },
             FieldEvent::Submit => match self.lit() {
                 Some(_) if self.marking && !self.chosen.is_empty() => cx.emit(FinderEvent::Leave),
                 Some(id) => cx.emit(FinderEvent::Take(id)),
@@ -232,21 +261,21 @@ impl Finder {
             FieldEvent::Tab => match self.lit().filter(|id| Some(id) != first.as_ref()) {
                 Some(id) if self.several => {
                     self.marking = true;
-                    cx.emit(FinderEvent::Mark(id));
-                    self.cursor = (self.cursor + 1).min(n.saturating_sub(1));
+                    cx.emit(FinderEvent::Mark(id.clone()));
+                    self.lit.set(Some(id));
+                    self.lit.step(&order, Step::By(1));
                 }
                 Some(id) => cx.emit(FinderEvent::Take(id)),
                 None => cx.emit(FinderEvent::Leave),
             },
             _ => return,
         }
-        self.scroll.scroll_to_item(self.cursor);
         cx.notify();
     }
 
     fn row(
         &self,
-        i: usize,
+        rows: &pick::Rows<SharedString>,
         c: &Choice,
         at: &[Vec<usize>],
         first: bool,
@@ -254,22 +283,18 @@ impl Finder {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chosen = self.chosen.contains(&c.id);
-        let lit = i == self.cursor && (self.moved || !self.words.trim().is_empty());
         let selector = if first {
             format!("{}-first", self.name)
         } else {
             format!("{}-{}", self.name, c.id)
         };
         let id = c.id.clone();
-        let take = cx.listener(move |_, _, _, cx| cx.emit(FinderEvent::Take(id.clone())));
-        let id = c.id.clone();
         let mark = cx.listener(move |f: &mut Self, _, _, cx: &mut Context<Self>| {
             cx.stop_propagation();
             f.marking = true;
             cx.emit(FinderEvent::Mark(id.clone()));
         });
-        div()
-            .id((self.name, i))
+        rows.row(c.id.clone())
             .debug_selector(move || selector.clone())
             // Rows keep their height; the list scrolls instead.
             .flex_none()
@@ -280,15 +305,13 @@ impl Finder {
             .items_center()
             .gap(px(8.))
             .rounded(px(size::RADIUS))
-            .cursor_pointer()
-            .when(lit, |d| d.bg(t.raised))
-            .when(chosen, |d| d.bg(t.accent_light()))
-            .hover(|d| d.bg(t.accent_soft()))
-            .on_click(take)
+            // Taken or marked: the chosen look of every list's row; the
+            // lit row's fill is the pick list's.
+            .when(chosen && !rows.is_lit(&c.id), |d| d.bg(t.raised))
             .when(self.several && !first, |d| {
                 d.child(
                     div()
-                        .id((self.name, i + 100_000))
+                        .id(SharedString::from(format!("{}-mark-{}", self.name, c.id)))
                         .debug_selector({
                             let s = format!("{}-mark-{}", self.name, c.id);
                             move || s.clone()
@@ -393,23 +416,30 @@ impl Render for Finder {
             .map(|(c, at)| (c.clone(), at))
             .collect();
         let words = self.words.clone();
-        let mut list = pane::scroll((self.name, usize::MAX))
+        let rows = self
+            .lit
+            .rows(
+                format!("{}-rows", self.name),
+                cx,
+                cx.listener(|f, pick, _, cx| f.picked(pick, cx)),
+            )
+            // Lit as Enter would take it: the best match once words are typed.
+            .lit(self.lit())
+            .keeps(&self.query.read(cx).focus_handle(cx));
+        let mut list = rows
+            .scroll()
             .debug_selector({
                 let s = format!("{}-list", self.name);
                 move || s.clone()
             })
-            .track_scroll(&self.scroll)
             .flex_none()
             // Whole rows, so the last one shown is never cut through.
             .max_h(px(self.rows as f32 * size::ROW));
-        let mut i = 0;
         if let Some(first) = self.first.clone() {
-            list = list.child(self.row(i, &first, &[], true, &t, cx));
-            i += 1;
+            list = list.child(self.row(&rows, &first, &[], true, &t, cx));
         }
         for (c, at) in &shown {
-            list = list.child(self.row(i, c, at, false, &t, cx));
-            i += 1;
+            list = list.child(self.row(&rows, c, at, false, &t, cx));
         }
         // The chips, each with how many it holds; only when one of them
         // tells some rows from the others.

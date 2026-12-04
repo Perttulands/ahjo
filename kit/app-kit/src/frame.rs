@@ -1061,6 +1061,36 @@ fn render_menu(
 ) -> AnyElement {
     let t = theme(cx).clone();
     let mut list = div().min_w(px(size::MENU)).py(px(4.)).flex().flex_col();
+    // The row's place: the menu's depth on the stack, the rows that
+    // opened its sub-menus, then its own.
+    let at: String = path.iter().map(|p| format!("{p}-")).collect();
+    // One lit row, moved by the pointer's motion and the keys alike; the
+    // row whose sub-menu stands open stays lit beside it.
+    let lit = menu.cursor.or(menu.open.as_ref().map(|(at, _)| *at));
+    let rows = {
+        let (frame, path) = (frame.clone(), path.to_vec());
+        crate::widgets::pick::Rows::new(
+            format!("menu-{depth}-{at}"),
+            lit,
+            cx,
+            move |pick, window, cx| match pick {
+                crate::widgets::pick::Pick::Point(i) => {
+                    let i = *i;
+                    frame.update(cx, |f, cx| {
+                        if let Some(m) = top_menu(f).and_then(|m| m.at(&path)) {
+                            m.point(i);
+                            cx.notify();
+                        }
+                    })
+                }
+                // A danger row's second click runs it, however soon it
+                // follows the first.
+                crate::widgets::pick::Pick::Take(i) | crate::widgets::pick::Pick::Act(i) => {
+                    menu_pick(&frame, &path, *i, window, cx)
+                }
+            },
+        )
+    };
     for (i, row) in menu.rows.iter().enumerate() {
         if row.is_rule() {
             list = list.child(div().my(px(4.)).child(kit::rule(&t)));
@@ -1076,7 +1106,6 @@ fn render_menu(
                 at.push(i);
                 sub_menu(frame, depth, child, &at, cx)
             });
-        let keyed = menu.cursor == Some(i) || beside.is_some();
         let label = if armed {
             format!("{}? Click again", row.label)
         } else {
@@ -1109,25 +1138,15 @@ fn render_menu(
                     .clone()
                     .map(|c| div().text_size(px(size::SMALL)).text_color(t.dim).child(c)),
             );
-        let (hovered, picked) = (frame.clone(), frame.clone());
-        let (hover_path, pick_path) = (path.to_vec(), path.to_vec());
-        // The row's place: the menu's depth on the stack, the rows that
-        // opened its sub-menus, then its own.
-        let at: String = path.iter().map(|p| format!("{p}-")).collect();
         let selector = format!("menu-row-{at}{i}");
         list = list.child(
-            div()
-                .id(gpui::SharedString::from(format!("menu-{depth}-{at}{i}")))
+            rows.row(i)
                 .debug_selector(move || selector)
-                .relative()
                 .px(px(12.))
                 .flex()
                 .flex_col()
                 .text_color(colour)
-                .when(!inert, |d| {
-                    d.cursor_pointer().hover(|d| d.bg(t.accent_light()))
-                })
-                .when(keyed && !armed, |d| d.bg(t.accent_light()))
+                .when(inert, |d| d.cursor_default())
                 .when(armed, |d| d.bg(alpha(t.error, 0.15)))
                 .child(line)
                 .children(row.hint.clone().map(|h| {
@@ -1139,17 +1158,6 @@ fn render_menu(
                         .text_color(t.dim)
                         .child(h)
                 }))
-                .on_hover(move |on, _, cx| {
-                    if *on {
-                        hovered.update(cx, |f, cx| {
-                            if let Some(m) = top_menu(f).and_then(|m| m.at(&hover_path)) {
-                                m.hover(i);
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .on_click(move |_, window, cx| menu_pick(&picked, &pick_path, i, window, cx))
                 .children(beside),
         );
     }

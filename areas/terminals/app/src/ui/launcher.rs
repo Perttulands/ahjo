@@ -603,12 +603,14 @@ impl Render for Launcher {
         });
         let i = self.index;
         let mut harnesses = div().flex().flex_col().gap(px(8.));
-        for (n, h) in conf.harnesses.iter().enumerate() {
+        for h in &conf.harnesses {
             let selected = h.id == harness;
             let id = h.id.clone();
             harnesses = harnesses.child(
                 div()
-                    .id(("harness", i * 100 + n))
+                    .id(gpui::ElementId::Name(
+                        format!("harness-{i}-{}", h.id).into(),
+                    ))
                     .debug_selector({
                         let id = h.id.clone();
                         move || format!("harness-{i}-{id}")
@@ -632,7 +634,7 @@ impl Render for Launcher {
         let users = (!conf.users.is_empty()).then(|| {
             let mut row = div().flex().gap(px(6.)).flex_wrap();
             let me = String::new();
-            for (n, u) in std::iter::once(&me).chain(conf.users.iter()).enumerate() {
+            for u in std::iter::once(&me).chain(conf.users.iter()) {
                 let chosen = *u == self.user;
                 let value = u.clone();
                 let label = if u.is_empty() {
@@ -642,7 +644,7 @@ impl Render for Launcher {
                 };
                 row = row.child(
                     div()
-                        .id(("user", i * 100 + n))
+                        .id(gpui::ElementId::Name(format!("user-{i}-{u}").into()))
                         .h(px(24.))
                         .px(px(8.))
                         .flex()

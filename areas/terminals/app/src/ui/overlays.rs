@@ -11,9 +11,10 @@ use crate::term::paint::{self, Look};
 use crate::theme::{Theme, size, theme};
 use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::pane;
+use ahjo_app_kit::widgets::pick::{Pick, Rows};
 use gpui::{
-    AnyElement, ContentMask, Context, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    Window, canvas, div, prelude::*, px,
+    AnyElement, ContentMask, Context, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    MouseDownEvent, Window, canvas, div, prelude::*, px,
 };
 use std::collections::HashMap;
 
@@ -290,6 +291,27 @@ impl Terminals {
             grid = grid.child(kit::note(&t, "No sessions.", None));
         }
         let font = (self.settings.font_size - 1.).clamp(size::TERM_MIN.max(11.), 14.);
+        // The cards are a pick list: the pointer's motion moves the card
+        // Enter places, as the arrows do.
+        let cards = Rows::new(
+            "overview-cards",
+            self.overview_order.get(self.overview_cursor).cloned(),
+            cx,
+            cx.listener(|sh, pick: &Pick<Key>, window, cx| match pick {
+                Pick::Point(key) => {
+                    let at = sh.overview_order.iter().position(|k| k == key);
+                    if let Some(at) = at.filter(|at| *at != sh.overview_cursor) {
+                        sh.overview_cursor = at;
+                        cx.notify();
+                    }
+                }
+                Pick::Take(key) => {
+                    sh.close(surface::OVERVIEW, cx);
+                    sh.place(key.clone(), window, cx);
+                }
+                Pick::Act(_) => {}
+            }),
+        );
         for (i, s) in list.iter().enumerate() {
             let key = Key::of(s);
             let pane = s.panes.first().map(|p| p.id);
@@ -348,8 +370,8 @@ impl Terminals {
             let waiting = sessions::waiting(s);
             grid =
                 grid.child(
-                    div()
-                        .id(("ov", i))
+                    cards
+                        .row(key.clone())
                         .debug_selector(move || format!("overview-card-{i}"))
                         .w(px(grid_of.card.0))
                         .h(px(grid_of.card.1))
@@ -362,8 +384,6 @@ impl Terminals {
                         } else {
                             t.divider
                         })
-                        .cursor_pointer()
-                        .hover(|d| d.border_color(t.accent))
                         .child(
                             div()
                                 .h(px(26.))
@@ -403,11 +423,7 @@ impl Terminals {
                                 .p(px(6.))
                                 .bg(t.term_bg)
                                 .child(body),
-                        )
-                        .on_click(cx.listener(move |sh, _, window, cx| {
-                            sh.close(surface::OVERVIEW, cx);
-                            sh.place(key.clone(), window, cx);
-                        })),
+                        ),
                 );
         }
         div()
@@ -498,6 +514,33 @@ impl Terminals {
         let lead = hit_lead(self.host.panel_width(cx), &query);
         if let Some((matches, _)) = &found {
             let cursor = self.find_cursor.min(matches.len().saturating_sub(1));
+            // Known by where they were found: matches stream in while a
+            // click is pressed. The pointer's motion moves the match Enter
+            // opens, as the arrows do.
+            let at = |m: &crate::remote::Match| (m.node.clone(), m.pane, m.line);
+            let order: Vec<(String, u32, u32)> = matches.iter().take(500).map(|m| at(m)).collect();
+            let rows = Rows::new("find-results-rows", order.get(cursor).cloned(), cx, {
+                let order = order.clone();
+                cx.listener(
+                    move |s, pick: &Pick<(String, u32, u32)>, window, cx| match pick {
+                        Pick::Point(m) => {
+                            let i = order.iter().position(|o| o == m);
+                            if let Some(i) = i.filter(|i| *i != s.find_cursor) {
+                                s.find_cursor = i;
+                                cx.notify();
+                            }
+                        }
+                        Pick::Take(m) => {
+                            if let Some(i) = order.iter().position(|o| o == m) {
+                                s.find_cursor = i;
+                                s.open_match(i, window, cx);
+                            }
+                        }
+                        Pick::Act(_) => {}
+                    },
+                )
+            })
+            .keeps(&self.find_query.read(cx).focus_handle(cx));
             for (i, m) in matches.iter().enumerate().take(500) {
                 let name = self
                     .fleet
@@ -506,19 +549,15 @@ impl Terminals {
                     .unwrap_or_else(|| format!("pane {}", m.pane));
                 let device = self.where_is(&m.node).map(|p| p.device).unwrap_or_default();
                 results = results.child(
-                    div()
-                        .id(("match", i))
+                    rows.row(at(m))
                         .debug_selector(move || format!("find-match-{i}"))
                         .px(px(12.))
                         .py(px(6.))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .cursor_pointer()
                         .border_b_1()
                         .border_color(t.divider)
-                        .when(i == cursor, |d| d.bg(t.raised))
-                        .hover(|d| d.bg(t.accent_light()))
                         .child(
                             div()
                                 .flex()
@@ -553,11 +592,7 @@ impl Terminals {
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .child(m.context[2].clone()),
-                        )
-                        .on_click(cx.listener(move |s, _, window, cx| {
-                            s.find_cursor = i;
-                            s.open_match(i, window, cx);
-                        })),
+                        ),
                 );
             }
         }

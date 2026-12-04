@@ -37,7 +37,8 @@ use std::ops::Range;
 /// (`min_h_0`), and shows where it is and that it scrolls: a thin thumb at
 /// its right edge, over its rows, sized to the share shown. The thumb is
 /// dragged, and a press in the track beside it pages toward the press.
-/// Nothing shows while it fits. Size it as its place needs (`flex_1`,
+/// Nothing shows while it fits. It keeps the wheel while it has more to
+/// show, so what it stands in does not scroll with it. Size it as its place needs (`flex_1`,
 /// `size_full`, a `max_h`); it keeps its own place in the list unless the
 /// page holds it with [`Scroll::track_scroll`].
 pub fn scroll(id: impl Into<ElementId>) -> Scroll {
@@ -57,10 +58,30 @@ pub fn long_list<R: IntoElement>(
     rows: impl 'static + Fn(Range<usize>, &mut Window, &mut App) -> Vec<R>,
 ) -> UniformList {
     let id = id.into();
-    let thumb = ListThumb(handle.0.borrow().base_handle.clone(), id.clone());
+    let base = handle.0.borrow().base_handle.clone();
+    let thumb = ListThumb(base.clone(), id.clone());
     uniform_list(id, count, rows)
         .track_scroll(handle)
         .with_decoration(thumb)
+        .on_scroll(keeps_wheel(base, &[Axis::Vertical]))
+}
+
+/// A scroll area keeps the wheel while it has more to show along one of
+/// its `axes`: it moves alone, and what it stands in (a form that scrolls
+/// too, a board that zooms) stays still. One that shows all it holds lets
+/// the wheel pass on. Only the innermost area under the pointer moves, as
+/// a browser's `overscroll-behavior: contain` does: an area scrolled to
+/// its end does not hand the rest of a turn to the page behind it.
+fn keeps_wheel(
+    handle: ScrollHandle,
+    axes: &'static [Axis],
+) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        let most = handle.max_offset();
+        if axes.iter().any(|axis| along(*axis, most) > px(0.5)) {
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// A long list's thumb: its scroll, and the list's id, which keeps the
@@ -172,6 +193,7 @@ impl RenderOnce for Scroll {
         // is, wherever its own place among the rows scrolled to.
         self.div
             .track_scroll(&handle)
+            .on_scroll(keeps_wheel(handle.clone(), self.axes))
             .child(scrollbar(handle, self.axes, held))
     }
 }
@@ -913,6 +935,27 @@ pub fn row(t: &Theme, id: impl Into<ElementId>, chosen: bool) -> Stateful<Div> {
         .hover(|d| d.bg(t.accent_soft()))
 }
 
+/// [`row`] in a pick list ([`crate::widgets::pick`]): the same row,
+/// known by `key`, lit by the pointer's motion or the keys with the pick
+/// list's fill and no hover tint of its own, and taken by a click.
+pub fn pick_row<K: Clone + PartialEq + std::hash::Hash + 'static>(
+    t: &Theme,
+    rows: &crate::widgets::pick::Rows<K>,
+    key: K,
+) -> Stateful<Div> {
+    let lit = rows.is_lit(&key);
+    rows.row(key)
+        .flex_none()
+        .min_h(px(size::ROW))
+        .mx(px(size::ROW_INSET))
+        .px(px(size::ROW_PAD - size::ROW_INSET))
+        .flex()
+        .items_center()
+        .gap(px(size::HEAD_GAP))
+        .rounded(px(size::RADIUS))
+        .text_color(if lit { t.text } else { t.text2 })
+}
+
 /// A row's or a table cell's words: one line, shortened at the end, taking
 /// the room left.
 pub fn cell(text: impl Into<SharedString>) -> Div {
@@ -1246,6 +1289,77 @@ mod tests {
             presses.get(),
             1,
             "away from the edge, the press is the row's"
+        );
+    }
+
+    /// A list that scrolls inside a form that scrolls too, as the
+    /// launcher's folders do in its fields.
+    struct Nested {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+        inner_rows: f32,
+    }
+
+    impl Render for Nested {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                scroll("form")
+                    .track_scroll(&self.outer)
+                    .w(px(200.))
+                    .h(px(400.))
+                    .child(
+                        scroll("list")
+                            .track_scroll(&self.inner)
+                            .flex_none()
+                            .h(px(100.))
+                            .child(div().flex_none().h(px(self.inner_rows))),
+                    )
+                    .child(div().flex_none().h(px(2000.))),
+            )
+        }
+    }
+
+    /// The wheel moves the innermost area under the pointer that has more
+    /// to show, alone, even at its end; one that shows all it holds lets
+    /// the wheel on to the area around it (ahjo-1b8b.3).
+    #[gpui::test]
+    fn the_wheel_moves_only_the_innermost_area_that_scrolls(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let (outer, inner) = (ScrollHandle::new(), ScrollHandle::new());
+        let (view, cx) = cx.add_window_view(|_, _| Nested {
+            outer: outer.clone(),
+            inner: inner.clone(),
+            inner_rows: 300.,
+        });
+        cx.run_until_parked();
+        let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        wheel(cx, -150.);
+        assert_eq!(inner.offset().y, px(-150.), "the list moved");
+        assert_eq!(outer.offset().y, px(0.), "the form stayed");
+        wheel(cx, -150.);
+        assert_eq!(inner.offset().y, px(-200.), "at its end");
+        assert_eq!(
+            outer.offset().y,
+            px(0.),
+            "the form stayed at the list's end too"
+        );
+        view.update(cx, |v, cx| {
+            v.inner_rows = 50.;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        wheel(cx, -150.);
+        assert_eq!(
+            outer.offset().y,
+            px(-150.),
+            "a list that fits lets the form scroll"
         );
     }
 

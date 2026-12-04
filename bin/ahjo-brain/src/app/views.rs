@@ -4,6 +4,7 @@
 
 use super::*;
 use ahjo_app_kit::widgets::cursor;
+use ahjo_app_kit::widgets::pick::{Pick, Rows};
 
 // ---- Overlays over the sky.
 
@@ -109,11 +110,41 @@ impl BrainApp {
         if self.away.is_some() {
             room -= search::AWAY;
         }
+        // One lit row, the one Enter opens: the pointer's motion lights it
+        // as the arrows do.
+        let lit = match self.reading {
+            Some(r) => Some(r),
+            None => self.pick.and_then(|i| self.results.get(i)).map(|f| f.page),
+        };
+        let picks = Rows::new(
+            "results-rows",
+            lit,
+            cx,
+            cx.listener(|me, pick: &Pick<usize>, _, cx| {
+                let at = |me: &Self, p: usize| me.results.iter().position(|f| f.page == p);
+                match pick {
+                    Pick::Point(p) if me.reading.is_none() => {
+                        if let Some(i) = at(me, *p).filter(|i| me.pick != Some(*i)) {
+                            me.pick = Some(i);
+                            cx.notify();
+                        }
+                    }
+                    Pick::Point(_) | Pick::Act(_) => {}
+                    Pick::Take(p) => {
+                        me.pick = at(me, *p);
+                        me.open(*p, cx);
+                    }
+                }
+            }),
+        )
+        .keeps(&self.field.read(cx).focus_handle(cx));
         let rows = self
             .results
             .iter()
-            .enumerate()
-            .map(|(i, f)| self.result_row(i, f, data, t, aside, cx).into_any_element())
+            .map(|f| {
+                self.result_row(&picks, f, data, t, aside, cx)
+                    .into_any_element()
+            })
             .collect::<Vec<_>>();
         let list = pane::scroll("results")
             .py(px(4.))
@@ -195,7 +226,7 @@ impl BrainApp {
 
     pub(super) fn result_row(
         &self,
-        i: usize,
+        picks: &Rows<usize>,
         f: &Found,
         data: &Data,
         t: &Theme,
@@ -206,13 +237,10 @@ impl BrainApp {
         let hue = data.hues[page.subject];
         let p = f.page;
         // Beside an orbit the row marked is the page read.
-        let picked = match self.reading {
-            Some(r) => r == p,
-            None => self.pick == Some(i),
-        };
+        let picked = picks.is_lit(&p);
         let snippet = snippet_text(&f.snippet, &page.summary, hue, t);
-        div()
-            .id(("result", i))
+        picks
+            .row(p)
             // Its own height in the scrolling list, a wrapped title too.
             .flex_none()
             .flex()
@@ -226,13 +254,8 @@ impl BrainApp {
                     .py(px(search::ASIDE_ROW_PAD))
                     .items_center()
             })
+            // The lit row in its page's hue, the sky's colour for it.
             .when(picked, |d| d.bg(alpha(hue, 0.1)))
-            .cursor_pointer()
-            .hover(|s| s.bg(alpha(hue, 0.08)))
-            .on_click(cx.listener(move |me, _, _, cx| {
-                me.pick = Some(i);
-                me.open(p, cx);
-            }))
             .on_hover(cx.listener(move |me, on: &bool, _, cx| {
                 let want = on.then_some(p);
                 if me.hover != want && (*on || me.hover == Some(p)) {

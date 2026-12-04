@@ -3461,6 +3461,131 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
 }
 
 /// The offered recent folder is completed by Tab and used by the fake harness.
+/// A click on a folder row, in a list scrolled by the wheel, goes into that
+/// folder as Tab does, with the press and the release in frames of their
+/// own as a person's click is (AH63, ahjo-1b8b.3). The press once took the
+/// keyboard from the field, so the next frame shrank the list to the
+/// recent folders and the release found no row, or another one. The field
+/// keeps the keyboard, so typing and the arrows go on, and the pointer's
+/// motion and the arrows move one lit row that Enter launches in. The
+/// wheel over the rows moves them alone, not the launcher's fields.
+#[gpui::test]
+fn a_folder_clicked_in_a_scrolled_list_is_gone_into_and_enter_launches_there(
+    cx: &mut TestAppContext,
+) {
+    let Some(running) = start_with_restart_harness("terminals-folder-click", true, true) else {
+        return;
+    };
+    for n in 1..=12 {
+        std::fs::create_dir(running.fixture.join(format!("f{n:02}"))).unwrap();
+    }
+    for inner in ["inner1", "inner2", "other"] {
+        std::fs::create_dir(running.fixture.join("f10").join(inner)).unwrap();
+    }
+    let settings = ahjo_testkit::fresh_dir("folder-click-settings").join("app.json");
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (url, path) = (running.url.clone(), settings.clone());
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[terminals], Some(url), Some(path), window, cx)
+    });
+    until(cx, "fake harness offered", |cx| {
+        cx.debug_bounds("harness-0-fake").is_some()
+    });
+    click(cx, "harness-0-fake".into());
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    cx.update(|window, cx| {
+        page.update(cx, |p, cx| {
+            p.launchers[0].update(cx, |l, cx| l.focus_first(window, cx))
+        })
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&format!("{}/", running.fixture.display()));
+    let row = |name: &str| -> &'static str {
+        let path = running.fixture.join(name);
+        Box::leak(format!("folder-row-0-{}", path.display()).into_boxed_str())
+    };
+    until(cx, "the folders listed", |cx| {
+        cx.debug_bounds(row("f12")).is_some()
+    });
+    let list = cx.debug_bounds("folder-list-0").unwrap();
+    let in_view = |cx: &mut VisualTestContext, name: &str| {
+        cx.debug_bounds(row(name))
+            .is_some_and(|r| list.contains(&r.center()))
+    };
+    assert!(!in_view(cx, "f10"), "f10 starts below the list's fold");
+    let fields = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, cx| p.launchers[0].read(cx).fields_scroll.offset())
+    };
+    let before = fields(cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    until(cx, "f10 scrolled into the list", |cx| in_view(cx, "f10"));
+    assert_eq!(
+        fields(cx),
+        before,
+        "the wheel over the rows moved the fields"
+    );
+    // The wheel is the pointer's doing: the row it brought under the
+    // still pointer is the one lit, as if the pointer had moved there.
+    let under = (1..=12)
+        .map(|n| format!("f{n:02}"))
+        .find(|name| {
+            cx.debug_bounds(row(name))
+                .is_some_and(|r| r.contains(&list.center()))
+        })
+        .expect("a row under the pointer");
+    let label = format!("launch-label-0-Launch fake in {under}");
+    until(cx, "the row under the pointer lit", |cx| {
+        cx.debug_bounds(Box::leak(label.clone().into_boxed_str()))
+            .is_some()
+    });
+
+    let at = cx.debug_bounds(row("f10")).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    // A frame drawn between the press and the release.
+    until(cx, "a frame after the press", |_| true);
+    until(cx, "another frame", |_| true);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+    until(cx, "f10's folders listed", |cx| {
+        cx.debug_bounds(row("f10/inner1")).is_some()
+    });
+    assert!(cx.debug_bounds(row("f12")).is_none(), "f10 was gone into");
+
+    // The field kept the keyboard: typing narrows f10's folders.
+    cx.simulate_input("in");
+    until(cx, "typing narrowed the folders", |cx| {
+        cx.debug_bounds(row("f10/other")).is_none() && cx.debug_bounds(row("f10/inner2")).is_some()
+    });
+    // The pointer lights inner1; Down goes on from it to inner2.
+    let inner1 = cx.debug_bounds(row("f10/inner1")).unwrap().center();
+    cx.simulate_mouse_move(inner1, None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down");
+    until(cx, "the button names the lit folder", |cx| {
+        cx.debug_bounds("launch-label-0-Launch fake in inner2")
+            .is_some()
+    });
+    cx.simulate_keystrokes("enter");
+    let chosen = running.fixture.join("f10").join("inner2");
+    until(cx, "agent started in the folder lit", |_| {
+        std::fs::read_to_string(running.fixture.join("runs")).is_ok_and(|runs| {
+            runs.lines().any(|line| {
+                line.split_once('|').is_some_and(|(folder, _)| {
+                    std::path::Path::new(folder).canonicalize().ok() == chosen.canonicalize().ok()
+                })
+            })
+        })
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
 #[gpui::test]
 fn launcher_completes_recent_folder_before_starting_agent(cx: &mut TestAppContext) {
     let Some(running) = start_with_restart_harness("terminals-folder-journey", true, true) else {

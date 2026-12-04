@@ -3,7 +3,10 @@
 //! launcher's folders; a fragment ranks them with every project on the
 //! node; a path lists the folders
 //! under what is typed, on the launcher's node. Tab completes the lit row
-//! and, once the folder is written out, goes on; the arrows move, Enter takes the lit row or the typed path. The list
+//! and, once the folder is written out, goes on; the arrows move, Enter takes the lit row or the typed path.
+//! A click on a row goes into its folder (AH63), listing its folders, and
+//! the field keeps the keyboard, so Enter launches there; the rows are the
+//! kit's pick list, lit by the pointer's motion or the arrows. The list
 //! takes the room its rows need until typing starts, then keeps the room of
 //! its most rows while the launcher is open, so nothing moves as it fills.
 //! Its rules live in `store::launch`.
@@ -13,17 +16,18 @@ use crate::theme::{size, theme};
 use ahjo_app_kit::Host;
 use ahjo_app_kit::widgets::field::{FieldEvent, TextField};
 use ahjo_app_kit::widgets::finder::marked_letters;
-use ahjo_app_kit::widgets::{kit, pane};
+use ahjo_app_kit::widgets::kit;
+use ahjo_app_kit::widgets::pick::{Highlight, Pick};
 use ahjo_core::NodeId;
 use ahjo_terminals_contract::commands::{ListProjects, ProjectSummary, SessionListFolders};
-use gpui::{Context, Entity, EventEmitter, Window, div, prelude::*, px};
+use gpui::{Context, Entity, EventEmitter, Focusable, Window, div, point, prelude::*, px};
 
 /// Rows the list shows at once, at most.
 const ROWS: usize = 6;
 const ROW_H: f32 = 20.;
 
 pub enum FolderEvent {
-    /// The folder changed, typed or picked.
+    /// The folder a launch takes changed: typed, gone into, or lit.
     Changed,
     /// Enter: launch with the folder as it now stands.
     Submit,
@@ -55,8 +59,11 @@ pub struct FolderField {
     /// Typing turns the list into suggestions; a folder picked, launched
     /// or left alone is not being typed.
     editing: bool,
-    /// The lit row, for the value it was moved on.
-    lit: Option<(String, Option<usize>)>,
+    /// The lit row, by its path.
+    lit: Highlight<String>,
+    /// The value the lit row was moved on: another value lights its own
+    /// first row ([`launch::first_lit`]).
+    lit_for: Option<String>,
     /// The folders read since the field took the keyboard, so a folder
     /// typed again, or one read ahead, lists at once.
     listings: Vec<Listing>,
@@ -100,7 +107,8 @@ impl FolderField {
             offered_user: String::new(),
             home: None,
             editing: false,
-            lit: None,
+            lit: Highlight::new(),
+            lit_for: None,
             listings: Vec::new(),
             reading: Vec::new(),
             projects: None,
@@ -203,11 +211,24 @@ impl FolderField {
         rows
     }
 
-    fn lit(&self, list: &FolderList, rows: usize, cx: &gpui::App) -> Option<usize> {
-        match &self.lit {
-            Some((v, i)) if *v == self.value(cx) => i.map(|i| i.min(rows.saturating_sub(1))),
-            _ => launch::first_lit(list, rows),
+    /// The lit row among `rows`: the one moved to on this value, while it
+    /// is listed, or the list's own first.
+    fn lit(&self, list: &FolderList, rows: &[Suggestion], cx: &gpui::App) -> Option<usize> {
+        if self.lit_for.as_deref() == Some(self.value(cx).as_str()) {
+            // Moved off every row on this value (Up above the first).
+            let path = self.lit.lit()?;
+            if let Some(i) = rows.iter().position(|r| r.path == *path) {
+                return Some(i);
+            }
         }
+        launch::first_lit(list, rows.len())
+    }
+
+    /// Lights row `at` of `rows` for the value now.
+    fn light(&mut self, rows: &[Suggestion], at: Option<usize>, cx: &gpui::App) {
+        self.lit
+            .set(at.and_then(|i| rows.get(i)).map(|r| r.path.clone()));
+        self.lit_for = Some(self.value(cx));
     }
 
     /// The folder a launch takes now: what Enter would take, so the lit
@@ -224,6 +245,7 @@ impl FolderField {
                 // jump under the pointer; emptied, it is Recent again and
                 // only as tall as what it holds.
                 self.grown = !self.field.read(cx).text.is_empty();
+                self.lit.scroll().set_offset(point(px(0.), px(0.)));
                 self.read(cx);
                 cx.emit(FolderEvent::Changed);
             }
@@ -240,16 +262,18 @@ impl FolderField {
             }
             FieldEvent::Up | FieldEvent::Down => {
                 let list = self.list(cx);
-                let rows = self.suggestions(&list, cx).len();
-                let lit = self.lit(&list, rows, cx);
-                let next = launch::step(lit, rows, matches!(ev, FieldEvent::Down), &list);
-                self.lit = Some((self.value(cx), next));
+                let rows = self.suggestions(&list, cx);
+                let lit = self.lit(&list, &rows, cx);
+                let next = launch::step(lit, rows.len(), matches!(ev, FieldEvent::Down), &list);
+                self.light(&rows, next, cx);
+                // What a launch takes moved with it.
+                cx.emit(FolderEvent::Changed);
             }
             FieldEvent::Tab => {
                 let list = self.list(cx);
                 let rows = self.suggestions(&list, cx);
                 let Some(row) = self
-                    .lit(&list, rows.len(), cx)
+                    .lit(&list, &rows, cx)
                     .or(Some(0))
                     .and_then(|i| rows.get(i))
                 else {
@@ -287,15 +311,43 @@ impl FolderField {
     fn chosen_for_enter(&self, cx: &gpui::App) -> String {
         let list = self.list(cx);
         let rows = self.suggestions(&list, cx);
-        match self.lit(&list, rows.len(), cx) {
+        match self.lit(&list, &rows, cx) {
             Some(i) => rows[i].path.clone(),
             None => self.value(cx).trim().to_string(),
         }
     }
 
-    fn pick(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.set(path, cx);
-        cx.emit(FolderEvent::Changed);
+    /// What the user did to a row: the pointer lit it, or a click goes
+    /// into its folder as Tab does, listing what is in it.
+    fn on_pick(&mut self, pick: &Pick<String>, cx: &mut Context<Self>) {
+        let list = self.list(cx);
+        let rows = self.suggestions(&list, cx);
+        match pick {
+            Pick::Point(path) => {
+                let at = rows.iter().position(|r| r.path == *path);
+                if at.is_some() {
+                    self.light(&rows, at, cx);
+                    cx.emit(FolderEvent::Changed);
+                }
+            }
+            Pick::Take(path) => {
+                let Some(row) = rows.iter().find(|r| r.path == *path) else {
+                    return;
+                };
+                let inside = launch::inside_of(&row.complete);
+                self.field.update(cx, |f, cx| f.set(&inside, false, cx));
+                self.editing = true;
+                self.grown = true;
+                self.lit_for = None;
+                self.lit.scroll().set_offset(point(px(0.), px(0.)));
+                self.read(cx);
+                cx.emit(FolderEvent::Changed);
+            }
+            // The second click of a double click lands in the folder the
+            // first went into: one click is one folder deeper.
+            Pick::Act(_) => return,
+        }
+        cx.notify();
     }
 
     /// What the node said is in `dir`, when it has.
@@ -404,7 +456,7 @@ impl Render for FolderField {
         }
         let list = self.list(cx);
         let rows = self.suggestions(&list, cx);
-        let lit = self.lit(&list, rows.len(), cx);
+        let lit = self.lit(&list, &rows, cx);
         let value = self.value(cx);
         let label = match list {
             FolderList::Offered => "Recent",
@@ -416,7 +468,23 @@ impl Render for FolderField {
         } else {
             rows.len().clamp(1, ROWS)
         };
-        let mut body = pane::scroll(("folder-rows", self.id)).h(px(ROW_H * shown_rows as f32));
+        let picks = self
+            .lit
+            .rows(
+                format!("folder-rows-{}", self.id),
+                cx,
+                cx.listener(|f, pick, _, cx| f.on_pick(pick, cx)),
+            )
+            // Lit as Enter would take it: a fragment's best match too.
+            .lit(lit.map(|i| rows[i].path.clone()))
+            .keeps(&self.field.read(cx).focus_handle(cx));
+        let mut body = picks
+            .scroll()
+            .debug_selector({
+                let id = self.id;
+                move || format!("folder-list-{id}")
+            })
+            .h(px(ROW_H * shown_rows as f32));
         if rows.is_empty() {
             body = body.child(kit::note(&t, self.note(&list), None));
         }
@@ -424,8 +492,8 @@ impl Render for FolderField {
             let path = row.path.clone();
             let shown = row.path == value;
             body = body.child(
-                div()
-                    .id(("folder-row", self.id * 1000 + n))
+                picks
+                    .row(path.clone())
                     .debug_selector({
                         let id = self.id;
                         let path = path.clone();
@@ -445,9 +513,6 @@ impl Render for FolderField {
                     } else {
                         t.text2
                     })
-                    .when(lit == Some(n), |d| d.bg(t.accent_soft()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.text))
                     // Its middle gives way: the end of a path says which
                     // folder it is.
                     .child(
@@ -471,8 +536,7 @@ impl Render for FolderField {
                                 .text_color(t.dim)
                                 .child(note),
                         )
-                    })
-                    .on_click(cx.listener(move |f, _, _, cx| f.pick(&path, cx))),
+                    }),
             );
         }
         // Projects the node could not say are not quietly missing.

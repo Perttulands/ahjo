@@ -15,9 +15,10 @@ use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::kit::{GripEdge, Phase};
 use ahjo_app_kit::widgets::markdown;
 use ahjo_app_kit::widgets::pane;
+use ahjo_app_kit::widgets::pick::{Pick, Rows};
 use ahjo_app_kit::widgets::select;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent,
     SharedString, Stateful, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
@@ -583,7 +584,27 @@ impl Issue {
         let open = crate::store::issue::outline::open_counts(&self.board);
         let current = self.project(cx);
         let mut out: Vec<AnyElement> = Vec::new();
-        for (at, p) in self.projects_listed(cx).into_iter().enumerate() {
+        let listed = self.projects_listed(cx);
+        // A pick list: the pointer's motion moves the project Enter takes,
+        // as the arrows do, and the search keeps the keyboard.
+        let rows = Rows::new(
+            "issue-pick",
+            listed.get(self.picked).copied(),
+            cx,
+            cx.listener(|w, pick: &Pick<usize>, window, cx| match pick {
+                Pick::Point(p) => {
+                    let at = w.projects_listed(cx).iter().position(|q| q == p);
+                    if let Some(at) = at.filter(|at| *at != w.picked) {
+                        w.picked = at;
+                        cx.notify();
+                    }
+                }
+                Pick::Take(p) => w.choose_project(*p, window, cx),
+                Pick::Act(_) => {}
+            }),
+        )
+        .keeps(&self.search.read(cx).focus_handle(cx));
+        for p in listed {
             let info = &self.board.projects[p];
             let (meta, colour) = if info.error.is_some() && !info.read {
                 ("not read".to_string(), Some(t.error))
@@ -595,7 +616,7 @@ impl Issue {
             let selector = format!("issue-pick-{}", info.label);
             let why = info.error.clone();
             out.push(
-                pane::row(t, ("issue-pick", at), at == self.picked)
+                pane::pick_row(t, &rows, p)
                     .debug_selector(move || selector)
                     .child(
                         pane::cell(info.label.clone())
@@ -603,7 +624,6 @@ impl Issue {
                     )
                     .child(pane::meta(t, meta, colour))
                     .when_some(why, |d, why| d.tooltip(kit::tip(why)))
-                    .on_click(cx.listener(move |w, _, window, cx| w.choose_project(p, window, cx)))
                     .into_any_element(),
             );
         }

@@ -5,11 +5,12 @@ use crate::page::Panel;
 use crate::state::PageRef;
 use crate::tokens::*;
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, size, theme};
+use ahjo_app_kit::widgets::pick::{Pick, Rows};
 use ahjo_app_kit::widgets::{kit, markdown, pane, select};
 use ahjo_app_kit::zoom::Zoom;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    SharedString, StyledText, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
+    MouseButton, SharedString, StyledText, Window, div, prelude::*, px,
 };
 
 impl Render for Panel {
@@ -159,6 +160,25 @@ impl Panel {
         let b = &self.state;
         let mut out: Vec<AnyElement> = Vec::new();
         let chosen = b.chosen();
+        // The marked row is the list's one lit row: the pointer's motion
+        // lights it as the keys do, and Enter opens it.
+        let rows = Rows::new(
+            "brain-results",
+            b.marked(),
+            cx,
+            cx.listener(|panel, pick: &Pick<String>, window, cx| match pick {
+                Pick::Point(path) => {
+                    let at = panel.state.listed().iter().position(|p| p == path);
+                    if let Some(at) = at.filter(|at| *at != panel.state.selected) {
+                        panel.state.selected = at;
+                        cx.notify();
+                    }
+                }
+                Pick::Take(path) => panel.open(path, window, cx),
+                Pick::Act(_) => {}
+            }),
+        )
+        .keeps(&self.field.read(cx).focus_handle(cx));
         let note = |words: String, colour| pane::label(t, words).text_color(colour);
         if !b.query.is_empty() {
             if let Some(e) = &b.search_error {
@@ -170,7 +190,7 @@ impl Panel {
                 );
             }
             for (i, hit) in b.results.iter().enumerate() {
-                out.push(self.result_row(t, i, hit, chosen == Some(i), cx));
+                out.push(self.result_row(t, &rows, i, hit, chosen == Some(i)));
             }
             return (out, chosen);
         }
@@ -191,16 +211,13 @@ impl Panel {
             let title = format!("brain-arrived-{path}");
             let date = format!("brain-arrived-date-{path}");
             out.push(
-                pane::row(t, ("brain-arrival", j), chosen == Some(j))
+                pane::pick_row(t, &rows, path)
                     .debug_selector(move || format!("brain-arrival-{j}"))
                     .child(pane::cell(a.page.title.clone()).debug_selector(move || title))
                     .child(
                         pane::meta(t, crate::state::when(&a.updated, now), None)
                             .debug_selector(move || date),
                     )
-                    .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
-                        panel.open(&path, window, cx)
-                    }))
                     .into_any_element(),
             );
         }
@@ -212,10 +229,10 @@ impl Panel {
     fn result_row(
         &self,
         t: &Theme,
+        rows: &Rows<String>,
         i: usize,
         hit: &crate::state::Hit,
         chosen: bool,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut snippet = String::new();
         let mut highlights = Vec::new();
@@ -240,7 +257,7 @@ impl Panel {
             let selector = format!("brain-result-kind-{}", hit.kind);
             pane::meta(t, hit.kind.clone(), None).debug_selector(move || selector)
         });
-        pane::row(t, ("brain-result", i), chosen)
+        pane::pick_row(t, rows, path)
             .debug_selector(move || format!("brain-result-{i}"))
             .flex_col()
             .items_start()
@@ -270,9 +287,6 @@ impl Panel {
                         .child(StyledText::new(snippet).with_highlights(highlights)),
                 )
             })
-            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
-                panel.open(&path, window, cx);
-            }))
             .into_any_element()
     }
 

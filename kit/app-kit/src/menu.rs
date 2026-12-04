@@ -93,8 +93,9 @@ impl MenuRow {
 pub struct Menu {
     pub rows: Vec<MenuRow>,
     pub armed: Option<usize>,
-    /// The row the keyboard is on: Up and Down move it, Enter or Right
-    /// picks it. None until a key moves it, or from a key that opened it.
+    /// The lit row (AH63, one highlight): the pointer's motion or Up and
+    /// Down move it, Enter or Right picks it. None until the pointer or a
+    /// key moves it, or from a key that opened it.
     pub cursor: Option<usize>,
     /// The row whose sub-rows stand beside it, as a menu of their own.
     pub open: Option<(usize, Box<Menu>)>,
@@ -151,10 +152,22 @@ impl Menu {
         }
     }
 
-    /// The pointer rests on row `index`: its sub-menu opens beside it, and
-    /// any other row's closes. The keyboard stays where it was.
-    pub fn hover(&mut self, index: usize) {
-        if self.open.as_ref().is_some_and(|(at, _)| *at == index) {
+    /// The pointer moved onto row `index`: it is lit, so the keys go on
+    /// from it and Enter picks it, and its sub-menu opens beside it while
+    /// any other row's closes. Back on the row whose sub-menu stands open,
+    /// the keys are this menu's again. A note or a rule lights nothing.
+    pub fn point(&mut self, index: usize) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        if !row.inert() {
+            self.cursor = Some(index);
+        }
+        if let Some((at, child)) = &mut self.open
+            && *at == index
+        {
+            child.cursor = None;
+            child.open = None;
             return;
         }
         self.open = self
@@ -312,22 +325,45 @@ mod tests {
     }
 
     #[test]
-    fn the_pointer_opens_a_sub_menu_beside_its_row_and_leaves_the_keyboard() {
+    fn the_pointer_lights_the_row_the_keys_go_on_from_and_opens_its_sub_menu() {
         let mut m = Menu::new(vec![
             MenuRow::new("Close", |_, _| {}),
-            MenuRow::sub("Split", None, vec![MenuRow::new("Right", |_, _| {})]),
+            MenuRow::sub(
+                "Split",
+                None,
+                vec![
+                    MenuRow::new("Right", |_, _| {}),
+                    MenuRow::new("Down", |_, _| {}),
+                ],
+            ),
             MenuRow::sub("Off", None, vec![]),
+            MenuRow::note("Says"),
         ]);
-        m.hover(1);
+        m.point(1);
         assert_eq!(m.open.as_ref().map(|(at, _)| *at), Some(1));
+        assert_eq!(m.cursor, Some(1), "the row pointed at is lit");
         assert!(
-            m.keyboard_menu().cursor.is_none(),
-            "the keyboard is not in it"
+            m.keyboard_path().is_empty(),
+            "the keys are not in the sub-menu yet"
         );
-        assert!(!m.back(), "nothing the keyboard went into to close");
-        m.hover(0);
+        m.at(&[1]).unwrap().point(1);
+        assert_eq!(
+            m.keyboard_menu().cursor,
+            Some(1),
+            "pointed into, the sub-menu has the keys"
+        );
+        m.point(1);
+        assert!(
+            m.keyboard_menu().cursor == Some(1) && m.keyboard_path().is_empty(),
+            "back on its row, the keys are the menu's"
+        );
+        m.point(0);
         assert!(m.open.is_none(), "another row closes it");
-        m.hover(2);
+        m.step(1);
+        assert_eq!(m.cursor, Some(1), "Down goes on from the row pointed at");
+        m.point(3);
+        assert_eq!(m.cursor, Some(1), "a note lights nothing");
+        m.point(2);
         assert!(m.open.is_none(), "a row with no sub-rows opens nothing");
     }
 }

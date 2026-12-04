@@ -579,7 +579,10 @@ impl FilesPage {
                                 )
                             })
                             .collect();
-                        pane::row(t, SharedString::from(format!("hit-{i}")), picked)
+                        // Known by what it found, not its place: hits
+                        // arrive while a click is pressed.
+                        let id = format!("hit-{}-{:?}", hit.path, hit.line);
+                        pane::row(t, SharedString::from(id), picked)
                             .h(px(size::ROW))
                             .pl(px(size::ROW_PAD - size::ROW_INSET + DISCLOSURE))
                             .child(

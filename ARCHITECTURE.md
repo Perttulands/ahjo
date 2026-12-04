@@ -653,6 +653,46 @@ the real list.
   The `InlineEdit` tells its page once: `Committed(name)` or `Reverted`. When
   the page or node refuses the name, editing continues (`resume`), with the
   reason shown beside it.
+- **The pointer.** One model holds in every app (ahjo-1b8b.3, the user's
+  answer AH63):
+  - **Lists.** Every list whose rows are taken by a click or by Enter (the
+    launcher's folders, menus, finders, the keys panel, search results, the
+    Brain's lists, Overview, the Sessions panel while its search holds
+    words) is a pick list (`widgets::pick`). One row is lit. The
+    pointer's motion lights the row under it, the arrows move on from the
+    row lit, and Enter takes it: what is lit is what Enter takes, whichever
+    hand moved last. Only the pointer's own doing lights a row: its motion,
+    or the wheel it turns, after which the row brought under it is lit. A
+    list the keys scrolled under a still pointer keeps the row they lit. The lit row
+    has one fill (`pick::lit_fill`); its rows draw no hover tint of their
+    own, so two rows never look lit. A row the keys lit is brought into
+    view; one the pointer lit is already under it.
+  - **Rows by key.** A row's id is made from its key (a path, an id), never
+    its place. GPUI matches a click to the element id pressed and runs it on
+    the release, with that id's handler in the newest frame. Rows numbered
+    by place therefore ran another row's click when the list changed
+    between press and release (results streaming in, a list shrinking).
+    Keyed, the row pressed is taken, or, gone by the release, nothing is.
+  - **A press keeps the keyboard.** A press on a list's row, between its
+    rows or on its thumb leaves the keyboard where it is, or gives it to the
+    field that owns the list (`Rows::keeps`), so typing, the arrows, Tab
+    and Enter go on after a click. GPUI gives the keyboard to any element
+    around the press that tracks focus. The launcher's panel did, so a press
+    on a folder took it from the Folder field. The list then turned back to
+    the recent folders before the release, and the click found nothing or
+    another folder.
+  - **Selection lists** (Files' entries, Issues' list, Desk's asks, the
+    Host page), where the arrows choose the thing the page shows, are
+    not pick lists. The pointer moving over them chooses nothing, and their
+    hover tint stays a pointer's mark beside the chosen row.
+  - **The wheel** moves the innermost scroll area under the pointer that
+    has more to show. That area keeps it, so the form or board it stands in
+    stays still, even once the area reaches its end (as a browser's
+    `overscroll-behavior: contain` does). An area that shows all it holds
+    lets the wheel pass on.
+    A panel laid over a canvas that zooms on the wheel (the Brain's
+    results, inbox and page over its map) also keeps the wheel when its list
+    fits, so the map under it does not zoom.
 - **Scroll areas.** Use `pane::scroll` for a column, `scroll_x` for a strip and
   `scroll_both` for a picture or a board. Each draws its own thumb, which is
   dragged, and a press in the track beside it pages toward the press. Each
@@ -723,7 +763,7 @@ means `widgets::pane`.
 | --- | --- | --- |
 | Popup | anything small opened over the page, beside what was clicked: `Host::popup(Popup::beside(spot, view))`, with its `Outside`, `focus` and `may_close` | `popup`, `Host::popup` |
 | Form in a popup | a small form whose fields scroll and whose actions stay in view. A page draws it with `popup::drawn` | `popup::form` |
-| Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row on hover or Right, Left or Escape stepping back out (`MenuRow`) | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
+| Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row when the pointer lights it or on Right, Left or Escape stepping back out (`MenuRow`); its rows are a pick list, so the pointer's motion and the keys move one lit row | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
 | Confirm | a dangerous act asked about before it runs: one armed row beside the button | `Host::confirm` |
 | Layer | a surface across the page or window (Overview, Peek). Set `keeps_escape` when Escape belongs to its content. Its shape says how it stands: it covers its room and draws its own head (`Shape::Cover`, the default); or it is a card the shell draws at the top or middle of the room (`Layer::card`, `middle`, `closes_outside`); or it is an edit in place, such as a rename (`Layer::in_place`). `takes_drops` accepts files dropped anywhere in its room. A card that grows with its content asks `frame::card_tallest` how tall it may grow | `Host::layer`, `frame::Layer`, `frame::Shape` |
 | Close control | the small × that every surface that opens shows, with the tip "Close" (ADR 0002). The shell draws it on popups, on layers, on the panel and on the status line. On a layer it sits at a card's top right, or at the top right of a covering layer's room. An edit in place has none. What opens in place in a page (Brain's reading sheet, a find bar, Desk's pen) puts it at its own head, wired to close itself. A toast fades and takes no action, so it has none. A × that removes something without closing a surface is `kit::cross`, with its own tip | `kit::close`, `kit::cross` |
@@ -735,6 +775,7 @@ means `widgets::pane`.
 | Scroll area | content that scrolls down, across, or both (a picture, a board); its thumb drags and a press in its track pages | `pane::scroll`, `pane::scroll_x`, `pane::scroll_both` |
 | List cursor | the keyboard cursor of a list: arrows, Page Up and Down (`cursor::page_rows` of the height of the list drawn, or `cursor::page_in` of its scroll where rows are taller than a row), Home and End, stopping at the ends. The Desk's asks take them only while the keyboard is off the reply field, and an ask stepped to puts it back there (Ctrl+PgUp and Ctrl+PgDn step one ask from anywhere). A menu or an editor's completion keeps the menu's, which wraps | `widgets::cursor::step`, `cursor::Step`, `cursor::page_rows`, `cursor::page_in` |
 | Long list | a scrolling list of rows of equal height, rendered as they come into view | `pane::long_list` |
+| Pick list | a list whose rows are taken by a click or Enter: rows known by key, one lit row moved by the pointer's motion or the keys and brought into view after a key, a press that leaves the keyboard in the field owning the list, a click that takes (`Pick::Take`) and a double click's second release (`Pick::Act`). The page keeps a `Highlight`, or its own lit row through `Rows::new` | `widgets::pick::Highlight`, `pick::Rows`, `pick::Pick`, `pane::pick_row` |
 | Calendar | timed things on a week of days and hours: each placed in its day and time, side by side where they overlap, the too frequent in a band under the heads, now drawn across today, the past veiled, a press on an empty time answered with that slot, and a thing the page lets move dragged to another time, outlined where it would land and answered with its key and the slot it is dropped on | `widgets::calendar::Calendar`, `calendar::Frame`, `calendar::Item`, `calendar::Moving` |
 | Page skeleton | a list beside the thing, with its heads, rows, tables, lines, empty states and Send | `pane::page`, `list`, `detail`, `row`, `table`, `empty`, `send` |
 | Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb. A right click on it opens `TextField::edit_rows` (Cut, Copy, Paste, Select all, Undo, Redo) as a menu where it was clicked | `widgets::field::TextField` (`widgets::undo`) |
@@ -742,7 +783,7 @@ means `widgets::pane`.
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Fitted name | a name in a row too narrow for it at times (a session in the list, a window's tab): whole when it fits, else its first words, `…` and its last, cut only as far as its laid-out width needs, so it grows back when its room does; letters a search found stay marked | `widgets::fit::words`, `fit::fit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |
-| Finder | picking one or several things from a list by typing, keyboard first; once rows are marked, Enter leaves instead of taking another | `widgets::finder::Finder` |
+| Finder | picking one or several things from a list by typing, keyboard first; once rows are marked, Enter leaves instead of taking another. Its rows are a pick list | `widgets::finder::Finder` |
 | Notices | the status line and the toast (`Host::report`, `Host::toast`). They are drawn over the page, or in the flow where an app gives them a place | `frame::notices`, `frame::notices_in` |
 | Settings file | an app's JSON settings: read, written, a broken file set aside, an outside edit picked up | `settings_file::SettingsFile`, `KeepsSettings` |
 | Page settings | a setting shown on Swarm's Settings page | `Page::SETTINGS`, `declared::Setting` |

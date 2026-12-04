@@ -10,6 +10,7 @@ pub mod kit;
 pub mod markdown;
 pub mod pane;
 pub mod path_picker;
+pub mod pick;
 pub mod select;
 pub mod syntax;
 pub mod theme_picker;

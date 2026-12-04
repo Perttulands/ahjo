@@ -17,7 +17,7 @@ use crate::store::workspace::LinkState;
 use crate::theme::{Theme, size, theme};
 use ahjo_app_kit::drag::NodeFile;
 use ahjo_app_kit::widgets::kit::{self, Kind};
-use ahjo_app_kit::widgets::{field, fit, pane};
+use ahjo_app_kit::widgets::{field, fit, pane, pick};
 use ahjo_terminals_contract::{AgentEvent, EventKind, Session};
 use gpui::{
     AnyElement, Context, Entity, ExternalPaths, FontWeight, MouseButton, MouseDownEvent,
@@ -412,7 +412,8 @@ impl Terminals {
         let in_focused = self.in_focused(&key);
         let picked = self.pick.has(&key.text());
         // While the filter holds words, the row Enter would peek at.
-        let chosen = !self.rail_search.read(cx).text.is_empty()
+        let filtering = !self.rail_search.read(cx).text.is_empty();
+        let chosen = filtering
             && self
                 .rail_at
                 .as_ref()
@@ -453,7 +454,20 @@ impl Terminals {
             })
             .when(picked, |d| d.bg(t.accent_light()))
             .when(chosen, |d| d.bg(t.accent_soft()))
-            .hover(|d| d.bg(t.accent_soft()))
+            // While the search holds words the list is a pick list: the
+            // pointer's motion moves the row Enter peeks at, as the arrows
+            // do, and no other row tints. Otherwise the tint marks the
+            // row under the pointer.
+            .when(!filtering, |d| d.hover(|d| d.bg(t.accent_soft())))
+            .when(filtering, |d| {
+                let key = key.clone();
+                d.on_mouse_move(cx.listener(move |sh, e: &gpui::MouseMoveEvent, _, cx| {
+                    if pick::moved(e.position, cx) && sh.rail_at.as_ref() != Some(&key) {
+                        sh.rail_at = Some(key.clone());
+                        cx.notify();
+                    }
+                }))
+            })
             // The news dot keeps its room on every row, so the names stand
             // in one column; what a session runs is said on the right.
             .child(

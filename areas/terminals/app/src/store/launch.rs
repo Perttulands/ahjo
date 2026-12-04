@@ -183,6 +183,20 @@ pub fn inside(dir: &str, segment: &str, folders: &[String]) -> Vec<Suggestion> {
         .collect()
 }
 
+/// The Folder field's value that lists what is in `folder`: the folder
+/// with its separator after it, as a click on its row writes it.
+pub fn inside_of(folder: &str) -> String {
+    if folder.ends_with(['/', '\\']) {
+        return folder.to_string();
+    }
+    let sep = if folder.contains('\\') && !folder.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!("{folder}{sep}")
+}
+
 /// The folder in `dir` that typing `segment` leads to, written as Tab
 /// completes it: the one named so, or the only one whose name starts so,
 /// case aside. None for an empty segment or several candidates.
@@ -388,6 +402,22 @@ pub fn neighbour(all: &[String], now: &str, down: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_folder_clicked_lists_what_is_in_it() {
+        use super::{FolderList, folder_list, inside_of};
+        assert_eq!(inside_of("/srv/ahjo/"), "/srv/ahjo/");
+        assert_eq!(inside_of("~/srv/ahjo"), "~/srv/ahjo/");
+        assert_eq!(inside_of("~"), "~/");
+        assert_eq!(inside_of("C:\\work"), "C:\\work\\");
+        assert_eq!(
+            folder_list(&inside_of("~/srv"), true),
+            FolderList::Inside {
+                dir: "~/srv/".into(),
+                segment: String::new()
+            }
+        );
+    }
+
     use super::*;
 
     #[test]

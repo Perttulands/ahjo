@@ -468,7 +468,11 @@ impl DeskApp {
                 .cloned();
             rows.push(
                 crate::panel::lifted(rt, on)
-                    .id(("row", i))
+                    // Known by its ask, not its place: asks arrive and
+                    // leave while a click is pressed.
+                    .id(gpui::ElementId::Name(
+                        format!("ask-row-{}-{}", key.0, key.1).into(),
+                    ))
                     // Its painting is clipped to it, and a clipped row
                     // would give way to the others' height.
                     .flex_none()

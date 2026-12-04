@@ -9,7 +9,8 @@ use ahjo_app_kit::theme::{FAMILY, Theme, size, theme};
 use ahjo_app_kit::widgets::field::{self, FieldEvent};
 use ahjo_app_kit::widgets::{kit, pane};
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, KeyDownEvent, Render, Window, div, prelude::*, px,
+    AnyElement, AppContext, Context, Div, Entity, KeyDownEvent, Render, SharedString, Window, div,
+    prelude::*, px,
 };
 
 /// Issues' work in the window's panel.
@@ -217,12 +218,15 @@ impl Issue {
                     };
                     rows = rows.child(pane::empty(&t, why, None));
                 }
-                for (at, line) in lines.into_iter().enumerate() {
+                for line in lines {
                     let r = &self.board.rows[line.row];
                     let selector = format!("issue-panel-row-{}", r.id);
                     let key = crate::store::issue::RowKey::of(r);
+                    // Known by the item, not its place: the list changes
+                    // as items are read.
+                    let id = SharedString::from(format!("issue-panel-row-{}", r.id));
                     rows = rows.child(
-                        pane::row(&t, ("issue-panel-row", at), false)
+                        pane::row(&t, id, false)
                             .debug_selector(move || selector)
                             .pl(px(size::ROW_PAD - size::ROW_INSET
                                 + line.depth.min(MAX_DEPTH) as f32 * INDENT))
@@ -269,11 +273,11 @@ impl Issue {
         let open = outline::open_counts(&self.board);
         let current = self.panel_project(cx);
         let mut rows = div().flex().flex_col().py(px(size::ROW_INSET));
-        for (at, p) in self.projects_named("").into_iter().enumerate() {
+        for p in self.projects_named("") {
             let info = &self.board.projects[p];
             let selector = format!("issue-panel-pick-{}", info.label);
             rows = rows.child(
-                pane::row(t, ("issue-panel-pick", at), Some(p) == current)
+                pane::row(t, ("issue-panel-pick", p), Some(p) == current)
                     .debug_selector(move || selector)
                     .child(pane::cell(info.label.clone()))
                     .child(pane::meta(t, open[p].to_string(), None))
