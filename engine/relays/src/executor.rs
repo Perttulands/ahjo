@@ -30,6 +30,9 @@ pub struct StepExecution {
     pub issue: String,
     pub inputs: Vec<RunInput>,
     pub input_text: String,
+    /// The run inputs the step's goal already holds by their `{name}`:
+    /// the brief gives each once (`run_inputs::unrepeat_placed`).
+    pub placed: Vec<String>,
     pub attempt: i64,
     pub judge: bool,
     /// For a judge picking the best attempt of a step whose Limit card is

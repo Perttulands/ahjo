@@ -812,7 +812,7 @@ means `widgets::pane`.
 | Unsaved work | a view holding edits not yet kept, asked about when the window closes | `Host::guard_close` |
 | Theme picker | choosing the theme, in every app | `widgets::theme_picker::button`, `open` |
 | Tip | an explanation shown on hover: `.tooltip(kit::tip(why))` | `kit::tip` |
-| Buttons and toggles | an act (`Kind::Primary`, `Plain`, `Quiet`), a chosen option, a switch, and a quiet act in a head | `kit::button`, `kit::option`, `kit::toggle`, `pane::act` |
+| Buttons and toggles | an act (`Kind::Primary`, `Plain`, `Quiet`), a chosen option, a switch, a quiet act in a head, and an act written as words in running text (where a thing came from, a path that opens) | `kit::button`, `kit::option`, `kit::toggle`, `pane::act`, `kit::link` |
 | Folding head actions | a head's actions that go into its "…" menu, the last first, when the head has no room for them, so none is cut off; the menu offers them first, together, above a rule | `pane::folding`, `pane::Fold` |
 | Tabs | a bar of tabs with the shown tab marked | `kit::tab_bar`, `kit::tab`, `kit::tab_label` |
 | Dragged file | a file on a node, dragged from one page onto another | `drag::NodeFile` |

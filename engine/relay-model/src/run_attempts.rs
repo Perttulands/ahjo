@@ -74,6 +74,9 @@ pub struct StepAttempt {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ended_at: String,
+    /// What came in, in the order it was routed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<AttemptInput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<EvidenceText>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -130,6 +133,41 @@ pub struct AttemptSeat {
     /// From the first turn sent to the last one finished.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wall_ms: u64,
+    /// The brief the seat was first sent, exactly as written for it;
+    /// absent when the node no longer keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<EvidenceText>,
+}
+
+/// One thing that came into an attempt: one of the run's inputs, or an
+/// earlier card's output brought by a wire, which a gate may have sent
+/// back with its reason.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct AttemptInput {
+    /// The run input's name, or the label of the step's input port it
+    /// came in on.
+    pub name: String,
+    /// The card it came from: the input card, or the step that made it.
+    pub from: String,
+    /// The attempt of `from` that made it; 0 for the run's inputs.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub from_attempt: i64,
+    /// The gate that sent it back, and why.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gate: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<EvidenceText>,
+    /// `text`, `file` or `folder`.
+    pub kind: String,
+    pub text: EvidenceText,
+    /// A file or folder input's absolute path.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+}
+
+fn is_zero_i64(n: &i64) -> bool {
+    *n == 0
 }
 
 /// What a command step ran in one attempt and how it ended. A finished

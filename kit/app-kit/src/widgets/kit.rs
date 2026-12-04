@@ -300,6 +300,31 @@ pub fn button(
     }
 }
 
+/// An act written as words in running text: where a thing came from, a
+/// path that opens, "3 more lines". It wraps with the text around it, in
+/// the colour the page gives it, and lights and underlines under the
+/// pointer.
+pub fn link(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    colour: Hsla,
+) -> Stateful<Div> {
+    let lit = t.text;
+    let accent = t.accent;
+    div()
+        .id(id)
+        .relative()
+        .cursor_pointer()
+        .text_color(colour)
+        .border_b_1()
+        .border_color(gpui::transparent_black())
+        .hover(move |s| s.text_color(lit).border_color(lit))
+        .focus(move |s| s.border_color(accent))
+        .child(text.into())
+        .child(crate::pointer::watch())
+}
+
 /// The one close control: a small drawn ×, saying "Close" and the keys
 /// that close it too (`keys`, when there are any) on hover. Every surface
 /// that opens shows it (docs/adr/0002): the kit's popups, panel and status

@@ -9,8 +9,9 @@
 //! read through Files.
 use crate::RunEvent;
 use ahjo_relay_model::{
-    AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
-    EvidenceItem, EvidenceText, Relay, RunAttempts, StepAttempt, StepAttempts, StepPort,
+    AttemptCommand, AttemptInput, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens,
+    AttemptVerdict, EvidenceItem, EvidenceText, Relay, RunAttempts, StepAttempt, StepAttempts,
+    StepPort,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -70,6 +71,11 @@ struct Walk<'a> {
     seat_times: HashMap<SeatAt, (String, String)>,
     /// Dispatches whose result is counted, so a replayed result counts once.
     finished: HashSet<String>,
+    /// The run's inputs as `run_started` recorded them: name, kind, value.
+    run_inputs: Vec<(String, String, String)>,
+    /// Each seat's first dispatch in each attempt, with the brief path the
+    /// dispatch recorded.
+    briefs: HashMap<SeatAt, (String, String)>,
 }
 
 impl Walk<'_> {
@@ -144,12 +150,14 @@ impl Walk<'_> {
             return;
         }
         let i = self.index[&event.card_id];
+        let inputs = self.inputs(step, event);
         self.steps[i].attempts.push(StepAttempt {
             attempt: number,
             status: RUNNING.into(),
             started_seq: event.seq,
             started_at: event.timestamp.clone(),
             ended_at: String::new(),
+            inputs,
             stop_reason: None,
             output_seq: 0,
             outputs: Vec::new(),
@@ -159,6 +167,85 @@ impl Walk<'_> {
             command: None,
             wall_ms: 0,
         });
+    }
+
+    /// What an attempt's `card_started` says came in. The input card's one
+    /// output carries every run input, so it comes in as those inputs.
+    fn inputs(&self, step: &ahjo_relay_model::Step, event: &RunEvent) -> Vec<AttemptInput> {
+        let refs = event.data.get("input_refs").and_then(Value::as_array);
+        let mut inputs = Vec::new();
+        for routed in refs.into_iter().flatten() {
+            let origin = routed.get("origin");
+            let from_card = str_of(routed.get("from_card_id"));
+            let from = origin
+                .map(|o| str_of(o.get("card_id")))
+                .filter(|card| !card.is_empty())
+                .unwrap_or_else(|| from_card.clone());
+            let from_attempt = origin
+                .and_then(|o| o.get("attempt"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let (gate, feedback) = match (routed.get("feedback"), routed.get("reason")) {
+                (Some(back), _) => (str_of(back.get("gate_id")), str_of(back.get("reason"))),
+                (None, Some(passed)) => (str_of(passed.get("gate_id")), str_of(passed.get("text"))),
+                (None, None) => (String::new(), String::new()),
+            };
+            let feedback = (!feedback.is_empty()).then(|| EvidenceText::of(&feedback));
+            if self.relay.input_cards.iter().any(|card| card.id == from)
+                && !self.run_inputs.is_empty()
+            {
+                for (name, kind, value) in &self.run_inputs {
+                    let path = if kind == "text" { "" } else { value.trim() };
+                    inputs.push(AttemptInput {
+                        name: name.clone(),
+                        from: from.clone(),
+                        kind: kind.clone(),
+                        text: EvidenceText::of(value),
+                        path: path.to_owned(),
+                        ..AttemptInput::default()
+                    });
+                }
+                continue;
+            }
+            let to_port = str_of(routed.get("to_port_id"));
+            let name = (step.inputs.iter())
+                .find(|port| port.id == to_port)
+                .map(|port| port.label.clone())
+                .filter(|label| !label.is_empty())
+                .unwrap_or(to_port);
+            let from_port = origin
+                .map(|o| str_of(o.get("port_id")))
+                .unwrap_or_else(|| str_of(routed.get("from_port_id")));
+            let mut kind = str_of(routed.get("kind"));
+            if kind.is_empty() {
+                kind = (self.relay.step(&from))
+                    .and_then(|made| made.outputs.iter().find(|port| port.id == from_port))
+                    .map(|port| port.kind().as_str().to_owned())
+                    .unwrap_or_else(|| "text".into());
+            }
+            let text = str_of(routed.get("text"));
+            let path = [
+                str_of(routed.get("ref")),
+                str_of(routed.get("artifact_ref")),
+            ]
+            .into_iter()
+            .find(|path| !path.is_empty() && !path.starts_with("ledger://"))
+            .or_else(|| {
+                (kind != "text" && !text.trim().contains('\n')).then(|| text.trim().to_owned())
+            })
+            .unwrap_or_default();
+            inputs.push(AttemptInput {
+                name,
+                from,
+                from_attempt,
+                gate,
+                feedback,
+                kind,
+                text: EvidenceText::of(&text),
+                path,
+            });
+        }
+        inputs
     }
 
     /// A command step's command starts, or ends.
@@ -235,6 +322,9 @@ impl Walk<'_> {
             event.attempt.max(1),
             event.seat_id.clone(),
         );
+        self.briefs
+            .entry(key.clone())
+            .or_insert_with(|| (text(event, "dispatch_id"), text(event, "brief_path")));
         self.seat_times
             .entry(key)
             .or_insert_with(|| (event.timestamp.clone(), String::new()));
@@ -503,11 +593,14 @@ impl Walk<'_> {
 }
 
 /// Every attempt of every step of a run, or of the one step `only` names.
+/// `brief` reads the brief a dispatch sent, by its id and the path it
+/// recorded.
 pub fn project_attempts(
     run_id: &str,
     relay: &Relay,
     events: &[RunEvent],
     only: Option<&str>,
+    brief: &dyn Fn(&str, &str) -> Option<String>,
 ) -> Result<RunAttempts, crate::Error> {
     (|| -> std::io::Result<RunAttempts> {
         let status = crate::project_run(events, run_id).map_err(crate::error::to_io)?;
@@ -520,9 +613,24 @@ pub fn project_attempts(
             picking: HashMap::new(),
             seat_times: HashMap::new(),
             finished: HashSet::new(),
+            run_inputs: Vec::new(),
+            briefs: HashMap::new(),
         };
         for event in events {
             match event.kind.as_str() {
+                "run_started" => {
+                    let inputs = event.data.get("inputs").and_then(Value::as_array);
+                    walk.run_inputs = (inputs.into_iter().flatten())
+                        .map(|input| {
+                            let kind = str_of(input.get("kind"));
+                            (
+                                str_of(input.get("name")),
+                                if kind.is_empty() { "text".into() } else { kind },
+                                str_of(input.get("value")),
+                            )
+                        })
+                        .collect();
+                }
                 "card_started" => walk.started(event),
                 "card_output" => walk.output(event),
                 "gate_evaluating" => walk.evaluating(event, status.r#final),
@@ -563,6 +671,9 @@ pub fn project_attempts(
                     if let Some((from, to)) = walk.seat_times.get(&key) {
                         seat.wall_ms = wall_ms(from, to);
                     }
+                    if let Some((dispatch, path)) = walk.briefs.get(&key) {
+                        seat.brief = brief(dispatch, path).map(|text| EvidenceText::of(&text));
+                    }
                 }
             }
         }
@@ -593,6 +704,15 @@ fn spend_budget(steps: &mut [StepAttempts]) {
     for attempt in newest_first {
         if let Some(r) = &mut attempt.stop_reason {
             spend(r);
+        }
+        for input in &mut attempt.inputs {
+            spend(&mut input.text);
+            if let Some(feedback) = &mut input.feedback {
+                spend(feedback);
+            }
+        }
+        for brief in attempt.seats.iter_mut().filter_map(|s| s.brief.as_mut()) {
+            spend(brief);
         }
         for o in &mut attempt.outputs {
             spend(&mut o.text);
@@ -630,7 +750,17 @@ impl crate::Coordinator {
                     format!("step {step:?} not found"),
                 ));
             }
-            crate::run_attempts::project_attempts(id, &relay, &events, only)
+            // A brief is kept in the seat records under the node's root;
+            // a seat store kept elsewhere is found by the path recorded.
+            let records = crate::SeatRecords::new(&self.inner.root);
+            let brief = |dispatch: &str, recorded: &str| {
+                let path = (!dispatch.is_empty())
+                    .then(|| records.brief_path(dispatch).ok())
+                    .flatten()
+                    .unwrap_or_else(|| recorded.into());
+                std::fs::read_to_string(path).ok()
+            };
+            crate::run_attempts::project_attempts(id, &relay, &events, only, &brief)
                 .map_err(crate::error::to_io)
         })()
         .map_err(crate::error::io)

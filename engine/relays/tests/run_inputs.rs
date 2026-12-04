@@ -1,5 +1,6 @@
 use ahjo_relay_engine::{
-    input_findings, relay_run_inputs, render_run_inputs, resolve_run_inputs, substitute_run_inputs,
+    input_findings, placed_run_inputs, relay_run_inputs, render_run_inputs, resolve_run_inputs,
+    substitute_run_inputs, unrepeat_placed,
 };
 use ahjo_relay_model::{InputCard, Relay, RelayInput, RunInput};
 use std::collections::BTreeMap;
@@ -78,4 +79,44 @@ fn brief_and_substitution_follow_archon_escape_rules() {
         substitute_run_inputs("{issue}", &declared, &values, "owner/repo#1"),
         "chosen"
     );
+}
+
+/// An input the goal places by `{name}` is not copied again into the
+/// routed input: its line points to the goal, and the others stay
+/// (ahjo-zxpf, Verified Change sent its change twice).
+#[test]
+fn an_input_the_goal_places_is_not_routed_again() {
+    let declared = ["project", "change"]
+        .map(|name| RelayInput {
+            name: name.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    let inputs = vec![
+        RunInput {
+            name: "project".into(),
+            kind: "folder".into(),
+            value: "/srv/ahjo".into(),
+        },
+        RunInput {
+            name: "change".into(),
+            kind: "text".into(),
+            value: "Fix it.\nThen test it.".into(),
+        },
+    ];
+    let routed = "project: /srv/ahjo\nchange: Fix it.\nThen test it.";
+    let placed = placed_run_inputs("Do {change} in {{project}}.", &declared);
+    assert_eq!(placed, ["change"]);
+    assert_eq!(
+        unrepeat_placed(routed, &placed, &inputs),
+        "project: /srv/ahjo\nchange: see the goal above"
+    );
+    // Wrapped as a sent-back input, the line moves after `input: `.
+    assert_eq!(
+        unrepeat_placed(&format!("input: {routed}\n"), &placed, &inputs),
+        "input: project: /srv/ahjo\nchange: see the goal above\n"
+    );
+    // A goal that places nothing leaves the routed input whole.
+    let placed = placed_run_inputs("Do it.", &declared);
+    assert_eq!(unrepeat_placed(routed, &placed, &inputs), routed);
 }

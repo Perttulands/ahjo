@@ -1,6 +1,7 @@
 //! A step's panel on a run's board: who sits in each of its seats and what
 //! its session shows now, a way to open the session or write to it, then
-//! what each attempt came to, newest first.
+//! one attempt at a time, its newest first: what it came to, and how it
+//! worked (`step_columns`).
 use super::*;
 use crate::store::run_state::{self, CardState};
 use crate::store::seats::{self, Seat, State};
@@ -59,7 +60,7 @@ impl RelaysPage {
     }
 
     /// The relay the run shown carries out.
-    fn run_relay(&self) -> Option<&Relay> {
+    pub(super) fn run_relay(&self) -> Option<&Relay> {
         self.run.frozen.as_ref().or(self.state.relay.as_ref())
     }
 
@@ -440,10 +441,13 @@ impl RelaysPage {
             })
             .unwrap_or_default();
         let now = time::OffsetDateTime::now_utc();
-        for attempt in step.attempts.iter().rev() {
-            log = log.child(self.attempt_entry(t, id, attempt, &waiting, now, cx));
+        let Some(shown) = self.shown_attempt(id, step) else {
+            return log;
+        };
+        if step.attempts.len() > 1 {
+            log = log.child(self.attempt_choice(t, id, step, shown.attempt, &waiting, cx));
         }
-        log
+        log.child(self.attempt_entry(t, id, shown, &waiting, now, cx))
     }
 
     /// One attempt: how it ended and when, each gate's verdict and why,
@@ -539,47 +543,7 @@ impl RelaysPage {
             });
             entry = entry.child(small(format!("Picked as the best by {by}"), t.pass));
         }
-        if attempt.outputs.is_empty() && attempt.stop_reason.is_none() {
-            entry = entry.child(small(
-                match attempt.status.as_str() {
-                    "running" => "No output yet.",
-                    "stopped" => "Stopped before its output.",
-                    _ => "No output recorded.",
-                }
-                .into(),
-                t.dim,
-            ));
-        }
-        let node = self.state.selected.as_ref().map(|(node, _)| node.clone());
-        for (index, output) in attempt.outputs.iter().enumerate() {
-            let label = if output.label.is_empty() {
-                &output.port_id
-            } else {
-                &output.label
-            };
-            let mut line = div().flex().items_start().gap(px(TAB_GAP)).child(
-                small(format!("{label}: {}", output.text.text), t.text)
-                    .flex_1()
-                    .min_w_0()
-                    .line_clamp(4),
-            );
-            if let (false, Some(node)) = (output.path.is_empty(), node.clone()) {
-                let path = output.path.clone();
-                line = line.child(
-                    pane::act(
-                        t,
-                        SharedString::from(format!("run-attempt-file-{step}-{number}-{index}")),
-                        "Open",
-                    )
-                    .tooltip(kit::tip(path.clone()))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.open_beside(&node, &path, cx);
-                    })),
-                );
-            }
-            entry = entry.child(line);
-        }
-        entry
+        entry.child(self.attempt_columns(t, step, attempt, cx))
     }
 }
 

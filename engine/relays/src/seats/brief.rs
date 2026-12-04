@@ -88,7 +88,7 @@ fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> Strin
     let _ = writeln!(
         brief,
         "\nRouted input and feedback:\n{}\n",
-        request.input_text
+        crate::run_inputs::unrepeat_placed(&request.input_text, &request.placed, &request.inputs)
     );
     if final_output && !request.step.outputs.is_empty() {
         brief.push_str("Return all and only these output ports in one fenced `ahjo-outputs` JSON block. Each port maps to an object with `text`; file and folder outputs must also carry an absolute `ref` path.\n");
@@ -171,6 +171,7 @@ mod tests {
             issue: run_work.into(),
             inputs: Vec::new(),
             input_text: String::new(),
+            placed: Vec::new(),
             attempt: 1,
             judge: false,
             pick_attempts: Vec::new(),
@@ -213,5 +214,66 @@ mod tests {
         };
         let text = render(&execution("", ""), &planner);
         assert!(text.contains("\nAgent: planner\n"), "{text}");
+    }
+
+    /// The app tells a brief's parts apart by reading it
+    /// (`ahjo_relay_model::brief_parts`): what this writes around the
+    /// goal and the input reads as Ahjo's frame, whatever they hold.
+    #[test]
+    fn the_brief_reads_back_as_frame_goal_and_input() {
+        use ahjo_relay_model::{Part, Port, brief_parts};
+        let mut request = execution("bead:n1:/srv/x#x-1", "");
+        request.step.brief.as_mut().unwrap().goal = "Ship it.\n\nThen tell.".into();
+        request.input_text = "change: Fix it.\nRouted on.".into();
+        request.step.outputs = vec![Port {
+            id: "port_out".into(),
+            label: "Out".into(),
+            ..Port::default()
+        }];
+        for (text, last) in [
+            (render(&request, &Seat::default()), "<<<AHJO-DONE"),
+            (
+                render_worker(&request, &Seat::default()),
+                "You are a worker",
+            ),
+        ] {
+            let parts = brief_parts(&text);
+            let kinds: Vec<Part> = parts.iter().map(|p| p.part).collect();
+            assert_eq!(
+                kinds,
+                [Part::Frame, Part::Goal, Part::Inputs, Part::Frame],
+                "{parts:#?}"
+            );
+            assert!(parts[0].text.contains("Relay bead: x-1"), "{parts:#?}");
+            assert_eq!(parts[1].text, "Goal:\nShip it.\n\nThen tell.\n\n\n");
+            assert!(parts[2].text.contains("change: Fix it.\nRouted on.\n"));
+            assert!(
+                parts[3].text.starts_with("Return all and only")
+                    || parts[3].text.starts_with("When finished"),
+                "{parts:#?}"
+            );
+            assert!(parts[3].text.contains(last), "{parts:#?}");
+        }
+    }
+
+    /// An input the goal holds by its `{name}` is not copied again into
+    /// the routed input (ahjo-zxpf): the brief gives it once.
+    #[test]
+    fn an_input_the_goal_holds_is_given_once() {
+        let mut request = execution("", "");
+        request.step.brief.as_mut().unwrap().goal = "Do this: Fix the leak.".into();
+        request.inputs = vec![ahjo_relay_model::RunInput {
+            name: "change".into(),
+            kind: "text".into(),
+            value: "Fix the leak.".into(),
+        }];
+        request.input_text = "project: /srv/x\nchange: Fix the leak.".into();
+        request.placed = vec!["change".into()];
+        let text = render(&request, &Seat::default());
+        assert_eq!(text.matches("Fix the leak.").count(), 1, "{text}");
+        assert!(
+            text.contains("project: /srv/x\nchange: see the goal above\n"),
+            "{text}"
+        );
     }
 }

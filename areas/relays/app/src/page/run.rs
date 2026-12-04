@@ -18,6 +18,8 @@ pub(super) struct RunUi {
     /// The open step's live seats, their screens and what is written to
     /// them.
     pub(super) seats: super::run_step::SeatFollow,
+    /// Which attempt each step's panel shows, and what is opened in it.
+    pub(super) columns: super::step_columns::Columns,
     pub(super) reveal_step: Option<String>,
     pub(super) frozen: Option<Relay>,
     pub(super) starting: bool,
@@ -91,6 +93,7 @@ impl RunUi {
             selected: None,
             inspect: None,
             seats: Default::default(),
+            columns: Default::default(),
             reveal_step: None,
             frozen: None,
             starting: false,

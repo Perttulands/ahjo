@@ -66,7 +66,9 @@ pub(crate) fn execute_step(
         return Err(crate::run_limit::reached(&step_id, spent, false));
     }
     crate::run_left_seats::end(c, id, Some(&step_id), "new_attempt")?;
+    let mut in_goal = Vec::new();
     if let Some(brief) = step.brief.as_mut() {
+        in_goal = crate::run_inputs::placed_run_inputs(&brief.goal, &relay_run_inputs(relay));
         brief.goal = substitute_run_inputs(
             &brief.goal,
             &relay_run_inputs(relay),
@@ -141,6 +143,7 @@ pub(crate) fn execute_step(
         issue: req.issue.clone(),
         inputs: inputs.to_vec(),
         input_text: text.clone(),
+        placed: in_goal,
         attempt,
         judge: final_judge,
         pick_attempts,

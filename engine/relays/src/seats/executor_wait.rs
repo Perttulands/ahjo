@@ -194,6 +194,7 @@ fn execution(turn: Option<TurnWorkspace>, canceled: Arc<AtomicBool>) -> StepExec
         issue: String::new(),
         inputs: Vec::new(),
         input_text: String::new(),
+        placed: Vec::new(),
         attempt: 1,
         judge: false,
         pick_attempts: Vec::new(),

@@ -22,6 +22,7 @@ mod run_attempts;
 mod run_evidence;
 mod run_gates;
 mod run_projection;
+mod seat_brief;
 mod sessions;
 mod vocabulary;
 
@@ -54,8 +55,9 @@ pub use run::{
     UserPick, UserVerdict,
 };
 pub use run_attempts::{
-    AttemptCommand, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens, AttemptVerdict,
-    CommandStop, EvidenceItem, EvidenceText, RunAttempts, StepAttempt, StepAttempts, StepPort,
+    AttemptCommand, AttemptInput, AttemptOutput, AttemptPick, AttemptSeat, AttemptTokens,
+    AttemptVerdict, CommandStop, EvidenceItem, EvidenceText, RunAttempts, StepAttempt,
+    StepAttempts, StepPort,
 };
 pub use run_evidence::{RunArtifact, RunBrief, RunEvidence, RunProblem, WrittenFile};
 pub use run_gates::{
@@ -66,6 +68,7 @@ pub use run_projection::{
     Escalation, GateInput, GateRequest, PublicEvent, PublicInputRef, PublicOrigin, RunProjection,
     RunSendBack, WaitingGate, plain_reason,
 };
+pub use seat_brief::{BriefPart, Part, brief_parts};
 pub use sessions::valid_prefix;
 pub use vocabulary::{
     CommentKind, Effort, EndOutcome, Formation, GateKind, Harness, PortKind, UserChannel, WhenSpent,

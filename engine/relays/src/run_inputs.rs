@@ -167,6 +167,55 @@ pub fn substitute_run_inputs(
     inputs: &[RunInput],
     issue: &str,
 ) -> String {
+    substitute(text, declared, inputs, issue, &mut Vec::new())
+}
+
+/// The declared run inputs `goal` places by their `{name}`.
+pub fn placed_run_inputs(goal: &str, declared: &[RelayInput]) -> Vec<String> {
+    let mut placed = Vec::new();
+    substitute(goal, declared, &[], "", &mut placed);
+    placed.dedup();
+    placed
+}
+
+/// The routed input `text` with each run input `placed` in the goal given
+/// once: where its `name: value` would repeat the value the goal already
+/// holds, it points to the goal instead.
+pub fn unrepeat_placed(text: &str, placed: &[String], inputs: &[RunInput]) -> String {
+    let mut text = text.to_owned();
+    for input in inputs.iter().filter(|input| placed.contains(&input.name)) {
+        let pointer = format!("{}: see the goal above", input.name);
+        if text == input.value {
+            // A lone brief input is routed as its bare value.
+            text = pointer;
+            continue;
+        }
+        let block = format!("{}: {}", input.name, input.value);
+        let mut from = 0;
+        while let Some(found) = text[from..].find(&block) {
+            let at = from + found;
+            let end = at + block.len();
+            let starts = at == 0 || text[..at].ends_with(['\n', ' ']);
+            let ends = end == text.len() || text[end..].starts_with('\n');
+            if starts && ends {
+                text.replace_range(at..end, &pointer);
+                from = at + pointer.len();
+            } else {
+                from = at + 1;
+            }
+        }
+    }
+    text
+}
+
+/// Substitutes `text`, naming in `placed` each declared input it put in.
+fn substitute(
+    text: &str,
+    declared: &[RelayInput],
+    inputs: &[RunInput],
+    issue: &str,
+    placed: &mut Vec<String>,
+) -> String {
     let known: HashSet<&str> = declared.iter().map(|input| input.name.as_str()).collect();
     let mut result = String::new();
     let mut rest = text;
@@ -204,6 +253,7 @@ pub fn substitute_run_inputs(
             } else if name == ISSUE_REFERENCE && !known.contains(name) {
                 result.push_str(issue);
             } else if known.contains(name) {
+                placed.push(name.to_owned());
                 result.push_str(
                     inputs
                         .iter()

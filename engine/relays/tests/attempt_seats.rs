@@ -205,5 +205,24 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
         })
     );
     assert!(seat.wall_ms > 0, "{seat:?}");
+    // What came in, and the brief exactly as the seat read it.
+    let [input] = attempt.inputs.as_slice() else {
+        panic!("one input: {attempt:?}");
+    };
+    assert_eq!(
+        (
+            input.name.as_str(),
+            input.from.as_str(),
+            input.kind.as_str(),
+            input.text.text.as_str()
+        ),
+        ("brief", "inp_spend", "text", "go")
+    );
+    let brief = seat.brief.as_ref().expect("the brief as sent");
+    assert!(brief.text.contains("\nGoal:\nSay done.\n"), "{brief:?}");
+    assert!(
+        brief.text.contains("Routed input and feedback:\n"),
+        "{brief:?}"
+    );
     node.stop().await;
 }

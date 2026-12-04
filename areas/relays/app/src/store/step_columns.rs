@@ -1,0 +1,129 @@
+//! What a step's panel shows of how one attempt worked: which attempt is
+//! shown, and where what came in stands in the brief it was sent.
+use ahjo_relays_contract::{AttemptInput, StepAttempt, StepAttempts};
+use std::ops::Range;
+
+/// The attempt shown: the one chosen while the step has it, else its
+/// newest.
+pub fn shown(step: &StepAttempts, chosen: Option<i64>) -> Option<&StepAttempt> {
+    chosen
+        .and_then(|n| step.attempts.iter().find(|a| a.attempt == n))
+        .or_else(|| step.attempts.last())
+}
+
+/// What an input reads as in a brief: its path, or its text.
+pub fn value(input: &AttemptInput) -> &str {
+    if input.path.is_empty() {
+        input.text.text.trim()
+    } else {
+        &input.path
+    }
+}
+
+/// Where each value stands in `text`, in order and none overlapping. A
+/// value under three characters marks nothing: it would mark every word.
+pub fn marks(text: &str, values: &[&str]) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for value in values.iter().filter(|v| v.len() >= 3) {
+        found.extend(text.match_indices(value).map(|(at, v)| at..at + v.len()));
+    }
+    // The longer first where two start together, then whatever an earlier
+    // one already covers is left out.
+    found.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    let mut marks: Vec<Range<usize>> = Vec::new();
+    for range in found {
+        if marks.last().is_none_or(|last| range.start >= last.end) {
+            marks.push(range);
+        }
+    }
+    marks
+}
+
+/// How many characters a line of the narrowest panel holds.
+const LINE_CHARS: usize = 48;
+
+/// As much of `text` as about `lines` lines of the narrowest panel hold:
+/// its first `lines` lines, cut at a word once they hold more than that.
+/// The whole text when it fits.
+pub fn head(text: &str, lines: usize) -> &str {
+    let text = text.trim_end();
+    let by_lines = text
+        .match_indices('\n')
+        .nth(lines.saturating_sub(1))
+        .map_or(text, |(at, _)| &text[..at]);
+    let Some((cut, _)) = by_lines.char_indices().nth(lines * LINE_CHARS) else {
+        return by_lines;
+    };
+    let shown = &by_lines[..cut];
+    shown
+        .rfind(char::is_whitespace)
+        .map_or(shown, |at| &shown[..at])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahjo_relays_contract::EvidenceText;
+
+    fn attempt(n: i64) -> StepAttempt {
+        serde_json::from_value(serde_json::json!({
+            "attempt": n, "status": "done", "started_seq": n, "started_at": "",
+            "outputs": [], "verdicts": [],
+        }))
+        .unwrap()
+    }
+
+    /// A step shows its newest attempt until another is chosen, and its
+    /// newest again once the chosen one is gone.
+    #[test]
+    fn the_newest_attempt_shows_until_another_is_chosen() {
+        let step = StepAttempts {
+            step_id: "s".into(),
+            title: "S".into(),
+            judge_of: vec![],
+            outputs: vec![],
+            attempts: vec![attempt(1), attempt(2), attempt(3)],
+        };
+        assert_eq!(shown(&step, None).map(|a| a.attempt), Some(3));
+        assert_eq!(shown(&step, Some(1)).map(|a| a.attempt), Some(1));
+        assert_eq!(shown(&step, Some(9)).map(|a| a.attempt), Some(3));
+    }
+
+    /// Every place an input stands is marked once, the longer value where
+    /// two overlap, and a value too short to tell from a word is not.
+    #[test]
+    fn an_input_is_marked_wherever_it_stands() {
+        let text = "Owning project: /srv/ahjo\nFix it in /srv/ahjo/kit.\nproject: /srv/ahjo";
+        let marked: Vec<&str> = marks(text, &["/srv/ahjo", "/srv/ahjo/kit", "it"])
+            .into_iter()
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(marked, ["/srv/ahjo", "/srv/ahjo/kit", "/srv/ahjo"]);
+    }
+
+    /// A folder comes in as its path; a text as its words.
+    #[test]
+    fn a_path_input_reads_as_its_path() {
+        let mut input = AttemptInput {
+            text: EvidenceText::of(" Fix it. \n"),
+            ..AttemptInput::default()
+        };
+        assert_eq!(value(&input), "Fix it.");
+        input.path = "/srv/ahjo".into();
+        assert_eq!(value(&input), "/srv/ahjo");
+    }
+
+    /// A long text shows its first lines, or as many words as that many
+    /// lines hold when its lines are long; a short one shows whole.
+    #[test]
+    fn a_long_text_shows_its_head() {
+        assert_eq!(head("a\nb\nc\n", 2), "a\nb");
+        assert_eq!(head("a\nb\n", 2), "a\nb");
+        let words = "word ".repeat(40);
+        let shown = head(&words, 1);
+        assert!(
+            shown.len() <= LINE_CHARS && shown.ends_with("word"),
+            "{shown:?}"
+        );
+    }
+}
