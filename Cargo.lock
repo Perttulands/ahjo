@@ -321,6 +321,7 @@ dependencies = [
 name = "ahjo-core"
 version = "0.0.1"
 dependencies = [
+ "jiff",
  "schemars",
  "serde",
  "serde_json",
@@ -4096,6 +4097,7 @@ checksum = "fefca06093eeaed707a905795e68206da0edca4edef23d2a3997a3ddbee462aa"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",

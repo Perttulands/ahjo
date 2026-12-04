@@ -1248,8 +1248,7 @@ pub enum Act {
 
 /// This computer's zone, which the week is drawn in.
 pub(crate) fn local() -> jiff::tz::TimeZone {
-    jiff::tz::TimeZone::get(&crate::form::local_zone())
-        .unwrap_or_else(|_| jiff::tz::TimeZone::system())
+    ahjo_core::zone::named(&crate::form::local_zone()).unwrap_or_else(jiff::tz::TimeZone::system)
 }
 
 /// The week now is in.

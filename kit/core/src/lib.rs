@@ -12,6 +12,7 @@ mod hello;
 mod id;
 pub mod json;
 pub mod view;
+pub mod zone;
 
 pub use command::TypedCommand;
 pub use error::Error;

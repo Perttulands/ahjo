@@ -252,7 +252,7 @@ pub fn zone(name: &str) -> Result<TimeZone, Invalid> {
     if name.is_empty() || name.eq_ignore_ascii_case("local") {
         return Ok(TimeZone::system());
     }
-    TimeZone::get(name).map_err(|_| Invalid::new(format!("invalid timezone {name:?}")))
+    ahjo_core::zone::named(name).ok_or_else(|| Invalid::new(format!("invalid timezone {name:?}")))
 }
 
 /// Go's `time.ParseDuration`: decimal numbers with units, `1h30m`, `90s`.

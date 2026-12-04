@@ -122,7 +122,7 @@ fn windows_zone() -> Option<String> {
             return None;
         }
         let zone = String::from_utf16(&id[..n as usize]).ok()?;
-        jiff::tz::TimeZone::get(&zone).ok().map(|_| zone)
+        ahjo_core::zone::named(&zone).map(|_| zone)
     }
 }
 

@@ -104,7 +104,7 @@ pub(crate) fn commands(services: Arc<Services>, events: Arc<Log>, node: String) 
             // does not know is refused, not read as another.
             let zone = match args.zone.as_deref().map(str::trim) {
                 None => jiff::tz::TimeZone::system(),
-                Some(name) => jiff::tz::TimeZone::get(name).map_err(|_| {
+                Some(name) => ahjo_core::zone::named(name).ok_or_else(|| {
                     Error::new(
                         BAD_REQUEST,
                         format!("--zone {name:?} is not a known time zone"),
