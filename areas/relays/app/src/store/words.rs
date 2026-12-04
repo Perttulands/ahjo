@@ -370,6 +370,30 @@ pub fn middle(path: &str) -> String {
     format!("{head}…{end}")
 }
 
+/// A reason that lists many paths ("run folder changed since the attempt
+/// started: a, b, c, …") with only its first `keep` and how many more, and
+/// how many it named; a reason with a short list, or none, comes back whole
+/// with 0.
+pub fn clamp_paths(reason: &str, keep: usize) -> (String, usize) {
+    let Some(colon) = reason.rfind(": ") else {
+        return (reason.to_owned(), 0);
+    };
+    let (head, tail) = (&reason[..colon], &reason[colon + 2..]);
+    let end = tail.find("; ").unwrap_or(tail.len());
+    let (list, rest) = tail.split_at(end);
+    let list = list.strip_suffix('.').unwrap_or(list);
+    let items: Vec<&str> = list.split(", ").collect();
+    if items.len() <= keep + 1 {
+        return (reason.to_owned(), 0);
+    }
+    let shown = items[..keep].join(", ");
+    let more = items.len() - keep;
+    (
+        format!("{head}: {shown} and {more} more{rest}"),
+        items.len(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +493,30 @@ mod tests {
         assert_eq!(shown.chars().count(), 72);
         assert!(shown.starts_with("/tmp/deep/") && shown.ends_with("/run_e29/haiku.txt"));
         assert_eq!(middle("/srv/short"), "/srv/short");
+    }
+
+    #[test]
+    fn a_reason_listing_many_paths_keeps_the_first_few_and_counts_the_rest() {
+        let paths: Vec<String> = (0..1200)
+            .map(|n| format!(".critic-frames/{n:03}.jpg"))
+            .collect();
+        let reason = format!(
+            "Publishing fmn_build attempt 4: run folder changed since the attempt started: {}; resumed",
+            paths.join(", ")
+        );
+        let (short, named) = super::clamp_paths(&reason, 3);
+        assert_eq!(named, 1200);
+        assert_eq!(
+            short,
+            "Publishing fmn_build attempt 4: run folder changed since the attempt started: \
+             .critic-frames/000.jpg, .critic-frames/001.jpg, .critic-frames/002.jpg and 1197 more; resumed"
+        );
+        // A reason with a short list, or a sentence with a colon, stays whole.
+        let few = "Changed: a.txt, b.txt";
+        assert_eq!(super::clamp_paths(few, 3), (few.to_owned(), 0));
+        assert_eq!(
+            super::clamp_paths("Ran out of time", 3),
+            ("Ran out of time".to_owned(), 0)
+        );
     }
 }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AgentSeat, GateDecision, PublicEvent, Relay, ResumeMode, RunAttempts, RunEvidence, RunGate,
-    RunInput, RunOutput, RunSendBack, RunSummary, SeatConversation,
+    RunInput, RunOutput, RunSendBack, RunSummary, RunTimeline, SeatConversation,
 };
 
 /// List runs, optionally for one relay, and optionally only those that
@@ -37,6 +37,10 @@ pub struct RunShow {
     pub attempts: bool,
     #[serde(default)]
     pub evidence: bool,
+    /// The run in time: each step's work, a gate's wait for you, the
+    /// run's blocks until a resume, and the moments between.
+    #[serde(default)]
+    pub timeline: bool,
     #[serde(default)]
     pub relay: bool,
     /// Limit attempts and evidence to a step id.
@@ -199,6 +203,8 @@ pub struct RunShown {
     pub attempts: Option<RunAttempts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<RunEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<RunTimeline>,
     pub node: String,
 }
 

@@ -23,6 +23,7 @@ mod run_conversation;
 mod run_evidence;
 mod run_gates;
 mod run_projection;
+mod run_timeline;
 mod seat_brief;
 mod sessions;
 mod vocabulary;
@@ -70,6 +71,7 @@ pub use run_projection::{
     Escalation, GateInput, GateRequest, PublicEvent, PublicInputRef, PublicOrigin, RunProjection,
     RunSendBack, WaitingGate, plain_reason,
 };
+pub use run_timeline::{MarkKind, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan};
 pub use seat_brief::{BriefPart, Part, brief_parts};
 pub use sessions::valid_prefix;
 pub use vocabulary::{

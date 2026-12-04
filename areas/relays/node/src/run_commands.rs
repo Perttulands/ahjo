@@ -162,6 +162,10 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
         .evidence
         .then(|| m.coordinator.evidence(id, args.step.as_deref()))
         .transpose()?;
+    let timeline = args
+        .timeline
+        .then(|| m.coordinator.timeline(id))
+        .transpose()?;
     let relay = args
         .relay
         .then(|| m.coordinator.frozen_relay(id))
@@ -181,6 +185,7 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
         seats,
         attempts,
         evidence,
+        timeline,
         node: m.node.clone(),
     })
 }

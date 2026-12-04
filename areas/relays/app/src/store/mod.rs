@@ -13,6 +13,7 @@ pub mod run_state;
 pub mod seats;
 pub mod staffing;
 pub mod step_columns;
+pub mod timeline;
 pub mod undo;
 pub mod validation;
 pub mod words;

@@ -80,6 +80,7 @@ mod run_resume;
 mod run_scheduler;
 mod run_shutdown;
 mod run_storage;
+mod run_timeline;
 mod run_wait;
 mod run_worker;
 mod run_workspace;

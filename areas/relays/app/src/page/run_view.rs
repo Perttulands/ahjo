@@ -19,6 +19,10 @@ const STATE_W: f32 = 72.;
 const STEP_ACTS_W: f32 = 150.;
 /// Characters of a file's path shown beside its name.
 const PATH_CHARS: usize = 48;
+/// How many of the files a run left in its folder show before Show all.
+const WRITTEN_SHOWN: usize = 6;
+/// How many paths a step's reason names before "and N more".
+const REASON_PATHS: usize = 3;
 
 /// The steps of a run: the step, who does it, how it stands, its controls.
 /// The step and who share what is left, so a narrow detail keeps both.
@@ -86,7 +90,15 @@ impl RelaysPage {
             .flex()
             .flex_col()
             .gap(px(size::SECTION_GAP));
-        body = body.child(self.run_standing(t, &run, &name_of, &node, cx));
+        // A finished run opens on its timeline, under the sentence.
+        let timeline = match (&self.run.evidence.timeline, &relay) {
+            (Some(timeline), Some(relay)) if run.r#final => {
+                let timeline = timeline.clone();
+                self.run_timeline(t, &timeline, relay, cx)
+            }
+            _ => None,
+        };
+        body = body.child(self.run_standing(t, &run, &name_of, &node, timeline, cx));
         if let Some(error) = &self.run.error {
             body = body.child(
                 div()
@@ -274,6 +286,7 @@ impl RelaysPage {
         run: &RunProjection,
         name_of: &dyn Fn(&str) -> String,
         node: &str,
+        timeline: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Div {
         let now = time::OffsetDateTime::now_utc();
@@ -301,6 +314,33 @@ impl RelaysPage {
                     .pb(px(size::HEAD_GAP))
                     .text_color(rgb(t.ansi[3]))
                     .child(sentence(&note)),
+            );
+        }
+        // Where a run that did not finish well spent its time; a done
+        // run says it in its one line.
+        if run.r#final
+            && run.status != "succeeded"
+            && let Some(went) = self
+                .run
+                .evidence
+                .timeline
+                .as_ref()
+                .map(|timeline| crate::store::timeline::time_went(timeline, name_of))
+                .filter(|went| !went.is_empty())
+        {
+            out = out.child(
+                div()
+                    .pb(px(size::HEAD_GAP))
+                    .text_color(t.text2)
+                    .child(sentence(&went)),
+            );
+        }
+        if let Some(timeline) = timeline {
+            out = out.child(
+                div()
+                    .pt(px(size::HEAD_GAP))
+                    .pb(px(size::SECTION_GAP))
+                    .child(timeline),
             );
         }
         for (index, value) in run.inputs.iter().enumerate() {
@@ -449,10 +489,61 @@ impl RelaysPage {
         }
         let mut section = pane::section(t, "Result").debug_selector(|| "run-result".into());
         for output in &run.outputs {
-            section = section.child(self.output(t, run, output, node, node_name, name_of, cx));
+            section = section.child(self.output(t, run, output, "", node, node_name, name_of, cx));
         }
-        for output in &written {
-            section = section.child(self.output(t, run, output, node, node_name, name_of, cx));
+        if written.is_empty() {
+            return Some(section);
+        }
+        // What else the agents left in the folder: the first few, the
+        // rest one click away, so the steps stay in reach (ahjo-k8fg.6).
+        let files: u64 = written.iter().map(|(_, n)| (*n).max(1)).sum();
+        section = section.child(
+            pane::meta(
+                t,
+                format!("Also left in the folder: {}", count(files, "file")),
+                None,
+            )
+            .pt(px(size::HEAD_GAP))
+            .debug_selector(|| "run-written".into()),
+        );
+        let shown = if self.run.all_written {
+            written.len()
+        } else {
+            written.len().min(WRITTEN_SHOWN)
+        };
+        let mut list = div().flex().flex_col();
+        for (output, files) in &written[..shown] {
+            let note = if *files > 0 {
+                format!("{} changed", count(*files, "file"))
+            } else {
+                String::new()
+            };
+            list = list.child(self.output(t, run, output, &note, node, node_name, name_of, cx));
+        }
+        section = section.child(if self.run.all_written {
+            pane::scroll("run-written-all")
+                .max_h(px(size::NOTICE))
+                .child(list)
+                .into_any_element()
+        } else {
+            list.into_any_element()
+        });
+        if written.len() > WRITTEN_SHOWN {
+            let label = if self.run.all_written {
+                "Show fewer".to_owned()
+            } else {
+                format!("Show all {}", written.len())
+            };
+            section = section.child(
+                div().flex().child(
+                    pane::act(t, "run-written-more", label)
+                        .debug_selector(|| "run-written-more".into())
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.run.all_written = !page.run.all_written;
+                            cx.notify();
+                        })),
+                ),
+            );
         }
         Some(section)
     }
@@ -465,6 +556,7 @@ impl RelaysPage {
         t: &Theme,
         run: &RunProjection,
         output: &RunOutput,
+        note: &str,
         node: &str,
         node_name: &str,
         name_of: &dyn Fn(&str) -> String,
@@ -480,7 +572,9 @@ impl RelaysPage {
             &self.host,
             reference,
         );
-        let from = if output.card_id.is_empty() {
+        let from = if !note.is_empty() {
+            note.to_owned()
+        } else if output.card_id.is_empty() {
             String::new()
         } else {
             format!("from {}", name_of(&output.card_id))
@@ -556,31 +650,7 @@ impl RelaysPage {
                 run.waiting_gates.iter().any(|g| g.gate_id == step.id),
             );
             let selector = format!("run-step-{}-{}", step.id, word.replace(' ', "-"));
-            let who = relay
-                .steps
-                .iter()
-                .find(|f| f.id == step.id)
-                .map(|f| {
-                    if f.is_command() {
-                        return "command".into();
-                    }
-                    f.seats
-                        .iter()
-                        .map(|seat| {
-                            words::who(
-                                seat,
-                                self.agents.as_ref().and_then(|catalog| {
-                                    catalog.agents.iter().find(|agent| agent.id == seat.agent)
-                                }),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_else(|| match &step.kind {
-                    flow::FlowStepKind::Gate { .. } => "gate".into(),
-                    _ => String::new(),
-                });
+            let who = self.step_who(relay, &step.id);
             let mut name = div()
                 .debug_selector(move || selector.clone())
                 .flex()
@@ -658,13 +728,47 @@ impl RelaysPage {
                 } else {
                     t.dim
                 };
-                name = name.child(
-                    div()
-                        .debug_selector(move || selector.clone())
-                        .text_size(px(size::SMALL))
-                        .text_color(colour)
-                        .child(reason),
-                );
+                // A reason that lists every path the folder changed at
+                // keeps the first few, the rest one click away (ahjo-eh8k).
+                let (short, named) = words::clamp_paths(&reason, REASON_PATHS);
+                let whole = named > 0 && self.run.whole_reason == Some(problem.seq);
+                let line = div()
+                    .debug_selector(move || selector.clone())
+                    .text_size(px(size::SMALL))
+                    .text_color(colour);
+                name = name.child(if whole {
+                    pane::scroll(SharedString::from(format!("run-reason-{}", problem.seq)))
+                        .max_h(px(size::NOTICE))
+                        .child(line.child(reason))
+                        .into_any_element()
+                } else {
+                    line.child(short).into_any_element()
+                });
+                if named > 0 {
+                    let seq = problem.seq;
+                    let selector = format!("run-reason-more-{seq}");
+                    name = name.child(
+                        div().flex().child(
+                            pane::act(
+                                t,
+                                SharedString::from(selector.clone()),
+                                if whole {
+                                    "Show fewer".to_owned()
+                                } else {
+                                    format!("Show all {named}")
+                                },
+                            )
+                            .debug_selector(move || selector.clone())
+                            .on_click(cx.listener(
+                                move |page, _, _, cx| {
+                                    page.run.whole_reason =
+                                        (page.run.whole_reason != Some(seq)).then_some(seq);
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                    );
+                }
             }
             let files: Vec<_> = evidence
                 .into_iter()
@@ -730,6 +834,38 @@ impl RelaysPage {
             );
         }
         pane::section(t, "Steps").child(pane::table(t, &STEPS, rows))
+    }
+
+    /// Who does step `id`: its seats' agents, "command", or "gate".
+    pub(super) fn step_who(&self, relay: &Relay, id: &str) -> String {
+        relay
+            .steps
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| {
+                if f.is_command() {
+                    return "command".into();
+                }
+                f.seats
+                    .iter()
+                    .map(|seat| {
+                        words::who(
+                            seat,
+                            self.agents.as_ref().and_then(|catalog| {
+                                catalog.agents.iter().find(|agent| agent.id == seat.agent)
+                            }),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| {
+                if relay.gates.iter().any(|g| g.id == id) {
+                    "gate".into()
+                } else {
+                    String::new()
+                }
+            })
     }
 
     /// A file a step wrote: its name, opening beside the run.
@@ -824,13 +960,26 @@ fn standing(
         .collect();
     let span = words::run_span(run, now);
     match run.status.as_str() {
-        "succeeded" => (
-            format!(
+        "succeeded" => {
+            let done = format!(
                 "Done at {} · took {span}",
                 words::short_time(&run.updated_at, now)
-            ),
-            t.text,
-        ),
+            );
+            // Took 2h 50m reads as work unless it says the run stood
+            // blocked for most of it.
+            let went = page
+                .run
+                .evidence
+                .timeline
+                .as_ref()
+                .map(|timeline| crate::store::timeline::time_went(timeline, name_of))
+                .unwrap_or_default();
+            if went.is_empty() {
+                (done, t.text)
+            } else {
+                (format!("{done}: {went}"), t.text)
+            }
+        }
         "sent_back" => {
             let gate = run
                 .events
@@ -913,6 +1062,7 @@ impl RelaysPage {
             problem.seq,
             &problem.reason.text,
         ));
+        let reason = words::clamp_paths(&reason, REASON_PATHS).0;
         let name = name_of(&problem.card_id);
         let named = !name.is_empty() && reason.starts_with(&format!("{name} "));
         (!reason.is_empty()).then_some((reason, named))
@@ -1272,6 +1422,23 @@ impl RelaysPage {
             out.push(row.child(actions));
         }
         out
+    }
+}
+
+/// `n` things in words: "1 file", "1,204 files".
+fn count(n: u64, thing: &str) -> String {
+    let digits = n.to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{grouped} {thing}s")
     }
 }
 

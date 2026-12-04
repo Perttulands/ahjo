@@ -211,7 +211,24 @@ fn changed(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_dir() {
+        if kind.is_dir() && FOLDED.contains(&entry.file_name().to_string_lossy().as_ref()) {
+            let (mut files, mut size, mut seen) = (0, 0, 0);
+            count_changed(
+                &entry.path(),
+                since,
+                until,
+                &mut seen,
+                &mut files,
+                &mut size,
+            );
+            if files > 0 {
+                out.push(WrittenFile {
+                    path: entry.path().to_string_lossy().into_owned(),
+                    size,
+                    files,
+                });
+            }
+        } else if kind.is_dir() {
             changed(&entry.path(), since, until, depth + 1, out);
         } else if kind.is_file()
             && let Ok(meta) = entry.metadata()
@@ -222,7 +239,58 @@ fn changed(
             out.push(WrittenFile {
                 path: entry.path().to_string_lossy().into_owned(),
                 size: meta.len(),
+                files: 0,
             });
+        }
+    }
+}
+
+/// Folders a package manager or a build fills: what changed under one is
+/// counted, not listed, so a run that installed its dependencies still
+/// shows the files it wrote itself (ahjo-k8fg.6).
+const FOLDED: [&str; 7] = [
+    "node_modules",
+    "bower_components",
+    "target",
+    "__pycache__",
+    "venv",
+    "site-packages",
+    "vendor",
+];
+
+/// Counts the files under `dir` changed in the window, into `files` and
+/// their bytes into `size`; it looks at no more than a bounded number of
+/// entries in all.
+fn count_changed(
+    dir: &Path,
+    since: std::time::SystemTime,
+    until: Option<std::time::SystemTime>,
+    seen: &mut usize,
+    files: &mut u64,
+    size: &mut u64,
+) {
+    const MOST: usize = 200_000;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        *seen += 1;
+        if *seen > MOST {
+            return;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            count_changed(&entry.path(), since, until, seen, files, size);
+        } else if kind.is_file()
+            && let Ok(meta) = entry.metadata()
+            && meta
+                .modified()
+                .is_ok_and(|m| m >= since && until.is_none_or(|end| m <= end))
+        {
+            *files += 1;
+            *size += meta.len();
         }
     }
 }
@@ -282,6 +350,42 @@ fn walk(
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+
+    /// Build a world run_8eb1c…: an `npm install` in the run folder put
+    /// thousands of files before the run's own, which the page cap then
+    /// cut off.
+    #[test]
+    fn a_dependency_folder_is_one_counted_entry_and_the_runs_own_files_still_show() {
+        let dir = ahjo_testkit::fresh_dir("written-folded");
+        for package in 0..30 {
+            let folder = dir.join(format!("node_modules/pkg{package}/lib"));
+            fs::create_dir_all(&folder).unwrap();
+            for file in 0..10 {
+                fs::write(folder.join(format!("{file}.js")), "x").unwrap();
+            }
+        }
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/world.js"), "world").unwrap();
+        let mut written = Vec::new();
+        changed(
+            &dir,
+            SystemTime::now() - Duration::from_secs(60),
+            None,
+            0,
+            &mut written,
+        );
+        let listed: Vec<_> = written
+            .iter()
+            .map(|w| (w.path.as_str(), w.files, w.size))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (dir.join("node_modules").to_str().unwrap(), 300, 300),
+                (dir.join("src/world.js").to_str().unwrap(), 0, 5),
+            ]
+        );
+    }
 
     #[test]
     fn lists_files_written_since_the_start_and_leaves_hidden_ones_out() {

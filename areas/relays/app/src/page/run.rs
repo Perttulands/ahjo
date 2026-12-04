@@ -59,6 +59,10 @@ pub(super) struct RunUi {
     /// The run shows as its graph, each card in its step's state, instead
     /// of the steps table.
     pub(super) graph: bool,
+    /// Every file the run left in its folder shows, not the first few.
+    pub(super) all_written: bool,
+    /// The problem (by its event's seq) whose reason shows every path it names.
+    pub(super) whole_reason: Option<u64>,
     pub(super) fields: BTreeMap<String, Entity<TextField>>,
     pub(super) reasons: BTreeMap<String, Entity<TextField>>,
     pub(super) error: Option<String>,
@@ -125,6 +129,8 @@ impl RunUi {
             start_more: false,
             ticking: false,
             graph: false,
+            all_written: false,
+            whole_reason: None,
             fields: BTreeMap::new(),
             reasons: BTreeMap::new(),
             error: None,
@@ -230,6 +236,8 @@ impl RelaysPage {
         self.run.pending_attempt = None;
         self.run.evidence = Default::default();
         self.run.conversations = Default::default();
+        self.run.all_written = false;
+        self.run.whole_reason = None;
         self.run.gates.clear();
         self.run.reasons.clear();
         self.run.error = None;
@@ -1008,6 +1016,7 @@ impl RelaysPage {
             RunShow {
                 run: run.clone(),
                 evidence: true,
+                timeline: true,
                 ..Default::default()
             },
             cx,
@@ -1024,6 +1033,7 @@ impl RelaysPage {
                 match result {
                     Ok(answer) => match answer.evidence {
                         Some(evidence) => {
+                            page.run.evidence.timeline = answer.timeline;
                             page.run.evidence.evidence = Some(evidence);
                             page.run.evidence.error = None;
                         }

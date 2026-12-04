@@ -52,4 +52,13 @@ pub struct RunArtifact {
 pub struct WrittenFile {
     pub path: String,
     pub size: u64,
+    /// A dependency or generated folder (`node_modules`, `target`) stands
+    /// as one entry: how many of the files under it changed, and `size`
+    /// their bytes together. 0 for a file.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
