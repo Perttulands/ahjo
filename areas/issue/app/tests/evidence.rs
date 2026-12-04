@@ -1,8 +1,9 @@
 //! A report carries what the window showed: the user opens a page
-//! and a panel with a session focused, presses Ctrl+Shift+R, types a title and
-//! files; the issue names the page, the panel and the session with its
-//! last lines, and points to the window's picture on the node. Removed,
-//! nothing goes with it. Linux and macOS only; skips without tmux unless
+//! and a panel with a session focused, presses Ctrl+Shift+R, and the window
+//! freezes in the pin layer (ADR 0008). He drops a pin, types a title and
+//! files; the issue names the pin, the page, the panel and the session
+//! with its last lines, and points to the window's picture on the node,
+//! and the frozen window goes away. Removed, nothing goes with it. Linux and macOS only; skips without tmux unless
 //! AHJO_REQUIRE_TMUX is set.
 #![cfg(unix)]
 use ahjo_app_kit::capture::Picture;
@@ -119,13 +120,44 @@ fn filed(store: &std::path::Path, n: usize) -> String {
         .expect("the issue was filed")
 }
 
+/// The pin layer the report opened in, once it shows the report box.
+fn layer(cx: &mut gpui::VisualTestContext) -> gpui::VisualTestContext {
+    until(cx, "the frozen window", |cx| cx.windows().len() == 2);
+    let shell = cx.update(|window, _| window.window_handle());
+    let window = cx
+        .windows()
+        .into_iter()
+        .find(|w| *w != shell)
+        .expect("the pin layer's window");
+    let mut layer = gpui::VisualTestContext::from_window(window, cx);
+    until(&mut layer, "the pin layer", |cx| {
+        cx.debug_bounds("pin-layer").is_some()
+    });
+    layer
+}
+
+/// Points at a spot on the frozen window, which opens the report box.
+fn pin(layer: &mut gpui::VisualTestContext) {
+    layer.simulate_click(
+        gpui::point(gpui::px(120.), gpui::px(200.)),
+        gpui::Modifiers::none(),
+    );
+    until(layer, "the report box beside the pin", |cx| {
+        cx.debug_bounds("pin-0").is_some() && cx.debug_bounds("report-evidence").is_some()
+    });
+    until(layer, "the project", |cx| {
+        cx.debug_bounds("report-project-0").is_some()
+    });
+}
+
 fn file_report(
     cx: &mut gpui::VisualTestContext,
+    input_cx: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<ahjo_app_shell::Shell>,
     input: &str,
 ) {
-    cx.simulate_input(input);
-    cx.simulate_keystrokes("ctrl-enter");
+    input_cx.simulate_input(input);
+    input_cx.simulate_keystrokes("ctrl-enter");
     until(cx, "filed", |cx| {
         shell.read_with(cx, |s, cx| {
             s.hub()
@@ -204,16 +236,14 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     });
 
     cx.simulate_keystrokes("ctrl-shift-r");
-    until(cx, "what goes with it", |cx| {
-        cx.debug_bounds("report-evidence").is_some()
-    });
-    until(cx, "the project", |cx| {
-        cx.debug_bounds("report-project-0").is_some()
-    });
-    file_report(cx, &shell, "This panel will not close");
+    let mut frozen = layer(cx);
+    pin(&mut frozen);
+    file_report(cx, &mut frozen, &shell, "This panel will not close");
+    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
 
     let text = filed(&running.store, 1);
     for named in [
+        "Pin 1: the spot at",
         "Page: toy",
         "Panel: toy/notes (open)",
         "App: ahjo-swarm 0.0.1+test",
@@ -248,20 +278,29 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
 
     // Removed, nothing goes with the next one.
     cx.simulate_keystrokes("ctrl-shift-r");
-    until(cx, "what goes with it", |cx| {
-        cx.debug_bounds("report-evidence").is_some()
-    });
-    until(cx, "the project", |cx| {
-        cx.debug_bounds("report-project-0").is_some()
-    });
-    click(cx, "report-evidence-remove");
-    until(cx, "nothing goes with it", |cx| {
+    let mut frozen = layer(cx);
+    pin(&mut frozen);
+    click(&mut frozen, "report-evidence-remove");
+    until(&mut frozen, "nothing goes with it", |cx| {
         cx.debug_bounds("report-evidence").is_none()
     });
-    let point = cx.debug_bounds("report-field").unwrap().center();
-    cx.simulate_click(point, gpui::Modifiers::none());
-    cx.simulate_input("Plain");
-    cx.simulate_keystrokes("enter");
-    file_report(cx, &shell, "Body");
+    let point = frozen.debug_bounds("report-field").unwrap().center();
+    frozen.simulate_click(point, gpui::Modifiers::none());
+    frozen.simulate_input("Plain");
+    frozen.simulate_keystrokes("enter");
+    file_report(cx, &mut frozen, &shell, "Body");
     assert_eq!(filed(&running.store, 2), "Body");
+    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+
+    // Escape gives the window back and files nothing.
+    cx.simulate_keystrokes("ctrl-shift-r");
+    let mut frozen = layer(cx);
+    pin(&mut frozen);
+    frozen.simulate_input("Never mind");
+    frozen.simulate_keystrokes("escape");
+    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    assert!(
+        !running.store.join(".beads/evidence-3").exists(),
+        "Escape filed nothing"
+    );
 }

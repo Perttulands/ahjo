@@ -10,6 +10,7 @@ use ahjo_app_kit::ask::Ask;
 use ahjo_app_kit::capture::Picture;
 use ahjo_app_kit::frame::{Layer, Status};
 use ahjo_app_kit::host::{Request, WindowState};
+use ahjo_app_kit::pin_layer::{self, Mark, PinLayer, PinLayerEvent};
 use ahjo_app_kit::theme::{FAMILY, theme};
 use ahjo_app_kit::widgets::field::{FieldEvent, TextField};
 use ahjo_app_kit::widgets::kit::{self, Kind};
@@ -55,6 +56,8 @@ pub(crate) struct Report {
     pending_projects: usize,
     /// What goes with the report; `None` once the user removed it.
     evidence: Option<Evidence>,
+    /// The frozen screen the report stands on, while it is open there.
+    layer: Option<Entity<PinLayer>>,
     error: Option<String>,
     filing: bool,
 }
@@ -82,6 +85,7 @@ impl Report {
             preferred: None,
             pending_projects: 0,
             evidence: None,
+            layer: None,
             error: None,
             filing: false,
         }
@@ -213,6 +217,43 @@ impl Report {
             .spawn(async move { task.await.map(|r| r.text).map_err(|e| e.message) })
     }
 
+    /// What each pin on the frozen screen marks, in the screenshot's
+    /// pixels, and the window it stands on: none while the report is not
+    /// on one.
+    fn pins(&self, cx: &App) -> Vec<String> {
+        let Some(layer) = &self.layer else {
+            return Vec::new();
+        };
+        let layer = layer.read(cx);
+        layer
+            .marks()
+            .iter()
+            .enumerate()
+            .map(|(i, mark)| {
+                let on = layer
+                    .window_at(mark.centre())
+                    .map(|w| format!(", on {}", w.title))
+                    .unwrap_or_default();
+                match (mark, mark.in_picture(layer.scale())) {
+                    (Mark::Spot(_), (x, y, _, _)) => {
+                        format!("Pin {}: the spot at {x},{y}{on}", i + 1)
+                    }
+                    (Mark::Area(_), (x, y, w, h)) => {
+                        format!("Pin {}: the area {w}×{h} at {x},{y}{on}", i + 1)
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Puts the report away: the frozen screen it stands on, or its layer.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        match self.layer.take() {
+            Some(layer) => pin_layer::close(&layer, cx),
+            None => self.host.close_layer(LAYER, cx),
+        }
+    }
+
     fn file(&mut self, cx: &mut Context<Self>) {
         if self.filing {
             return;
@@ -233,6 +274,7 @@ impl Report {
         let body = body.trim().to_owned();
         let title = title.to_owned();
         let evidence = self.evidence.clone();
+        let pins = self.pins(cx);
         self.filing = true;
         self.error = None;
         cx.notify();
@@ -257,7 +299,7 @@ impl Report {
                         Ok(picture) => keep_picture(&this, &project.node, picture, cx).await,
                         Err(why) => Err(format!("not taken: {why}")),
                     };
-                    let attached = evidence_text(evidence, &kept);
+                    let attached = evidence_text(evidence, &kept, &pins);
                     if body.is_empty() {
                         attached
                     } else {
@@ -303,7 +345,7 @@ impl Report {
                         report
                             .field
                             .update(cx, |field, cx| field.set("", false, cx));
-                        report.host.close_layer(LAYER, cx);
+                        report.close(cx);
                         let host = report.host.clone();
                         report.host.report(
                             Status::new(format!("Filed {id}")).action("Show", move |_, cx| {
@@ -361,12 +403,17 @@ async fn keep_picture(
 }
 
 /// The report's line of what goes with it.
-fn summary(evidence: &Evidence) -> String {
+fn summary(evidence: &Evidence, pins: usize) -> String {
     let state = &evidence.state;
     let mut parts = vec![match evidence.picture {
         Ok(_) => "screenshot".to_string(),
         Err(_) => "no screenshot".to_string(),
     }];
+    match pins {
+        0 => {}
+        1 => parts.push("1 pin".into()),
+        n => parts.push(format!("{n} pins")),
+    }
     parts.extend(state.page.map(|page| format!("page {page}")));
     if let Some(panel) = state.panel.as_ref().filter(|_| state.panel_is_open) {
         parts.push(format!("panel {panel}"));
@@ -382,7 +429,7 @@ fn summary(evidence: &Evidence) -> String {
 /// What the filed issue says of what went with it: where the picture is
 /// kept (`picture`, its path on the project's node or why there is none)
 /// and what the window showed.
-fn evidence_text(evidence: &Evidence, picture: &Result<String, String>) -> String {
+fn evidence_text(evidence: &Evidence, picture: &Result<String, String>, pins: &[String]) -> String {
     let state = &evidence.state;
     let or = |text: &str, none: &str| {
         if text.is_empty() {
@@ -400,6 +447,7 @@ fn evidence_text(evidence: &Evidence, picture: &Result<String, String>) -> Strin
         (Err(why), _) => format!("Screenshot: {why}"),
         (Ok(path), Err(_)) => format!("Screenshot: {path}"),
     });
+    lines.extend(pins.iter().cloned());
     lines.push(format!(
         "App: ahjo-swarm {}",
         or(state.app_build, "(build unknown)")
@@ -511,24 +559,39 @@ impl Render for Report {
                         .child(self.field.clone()),
                 )
                 .child(projects)
-                .when_some(self.evidence.as_ref().map(summary), |d, summary| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "report-evidence".into())
-                            .flex()
-                            .items_start()
-                            .gap(px(SPACE_XS))
-                            .child(kit::note(&t, summary, None).flex_1().min_w_0())
-                            .child(
-                                kit::button(&t, "report-evidence-remove", "Remove", Kind::Quiet)
+                .when_some(
+                    self.evidence.as_ref().map(|e| {
+                        summary(
+                            e,
+                            self.layer.as_ref().map_or(0, |l| l.read(cx).marks().len()),
+                        )
+                    }),
+                    |d, summary| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "report-evidence".into())
+                                .flex()
+                                .items_start()
+                                .gap(px(SPACE_XS))
+                                .child(kit::note(&t, summary, None).flex_1().min_w_0())
+                                .child(
+                                    kit::button(
+                                        &t,
+                                        "report-evidence-remove",
+                                        "Remove",
+                                        Kind::Quiet,
+                                    )
                                     .debug_selector(|| "report-evidence-remove".into())
-                                    .on_click(cx.listener(|report, _, _, cx| {
-                                        report.evidence = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                })
+                                    .on_click(cx.listener(
+                                        |report, _, _, cx| {
+                                            report.evidence = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
+                        )
+                    },
+                )
                 .when_some(self.error.clone(), |d, error| {
                     d.child(kit::note(&t, error, Some(t.error)))
                 })
@@ -551,7 +614,11 @@ impl Render for Report {
 
 impl Issue {
     pub(crate) fn open_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.host.is_open(LAYER, cx) {
+        let on_screen = self
+            .report
+            .as_ref()
+            .is_some_and(|r| r.read(cx).layer.is_some());
+        if self.host.is_open(LAYER, cx) || on_screen {
             return;
         }
         let report = self
@@ -563,6 +630,29 @@ impl Issue {
         let state = self.host.window_state(window, cx);
         report.update(cx, |report, cx| report.open(picture, state, cx));
         let focus = report.read(cx).field.read(cx).focus_handle(cx);
+        // On the frozen window, where the user points at what it is about
+        // (ADR 0008); without a picture, over the page as before.
+        if let Some(Ok(picture)) = report.read(cx).evidence.as_ref().map(|e| e.picture.clone()) {
+            match pin_layer::open(window.bounds(), &picture, Vec::new(), cx) {
+                Ok(layer) => {
+                    let view = report.clone().into();
+                    layer.update(cx, |l, cx| l.set_report(view, focus.clone(), cx));
+                    let watcher = report.clone();
+                    cx.subscribe(&layer, move |_, _, event: &PinLayerEvent, cx| {
+                        watcher.update(cx, |report, cx| {
+                            if *event == PinLayerEvent::Left {
+                                report.layer = None;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    report.update(cx, |r, _| r.layer = Some(layer));
+                    return;
+                }
+                Err(e) => log::warn!("the report opens over the page: {}", e.message),
+            }
+        }
         let opener = window.focused(cx);
         self.host.layer(
             Layer::new(LAYER, report)
