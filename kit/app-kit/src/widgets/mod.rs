@@ -4,6 +4,7 @@ pub mod code;
 pub mod cursor;
 pub mod field;
 pub mod finder;
+pub mod fit;
 pub mod inline_edit;
 pub mod kit;
 pub mod markdown;

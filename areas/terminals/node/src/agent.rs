@@ -17,7 +17,6 @@ use std::time::Duration;
 use ahjo_term::control::PaneId;
 use ahjo_term::engine::{NotReady, SessionInfo};
 use ahjo_term::waiting::harness::{self, Harness};
-use ahjo_terminals_contract::session_copy::next_name;
 use ahjo_terminals_contract::{
     MAX_SEND,
     commands::{AgentState as State, *},
@@ -328,40 +327,16 @@ async fn folder(ctx: &Ctx, folder: &str) -> Result<String> {
     }
 }
 
-/// A session name from a folder's: its letters, digits, `_` and `-`, free
-/// on `user`'s server (none: the node's own), numbered if taken.
+/// A session name from the folder's, free on `user`'s server (none: the
+/// node's own): the rule the launcher shares (`session_name::from_folder`).
 fn session_name(ctx: &Ctx, folder: &str, user: Option<&str>) -> String {
-    let base: String = folder
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(40)
-        .collect();
-    let base = if base.trim_matches('-').is_empty() {
-        "agent".to_owned()
-    } else {
-        base
-    };
     let sessions = ctx.hub.sessions();
     let taken: Vec<&str> = sessions
         .iter()
         .filter(|s| s.user.as_deref() == user)
         .map(|s| s.name.as_str())
         .collect();
-    if taken.contains(&base.as_str()) {
-        next_name(&base, &taken)
-    } else {
-        base
-    }
+    ahjo_terminals_contract::session_name::from_folder(folder, &taken)
 }
 
 /// `session launch`: a session running a harness in a folder; with a

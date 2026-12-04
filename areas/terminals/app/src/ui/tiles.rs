@@ -1084,8 +1084,7 @@ impl Terminals {
             .child(if self.renaming_at(&key, NameAt::Window(i)) {
                 self.name_field().into_any_element()
             } else {
-                super::rail::clipped_name(&sessions::rail_name(&key.name, size::RAIL_NAME_COLUMNS))
-                    .flex_none()
+                super::rail::fitted_name(&key.name, t)
                     .whitespace_nowrap()
                     .into_any_element()
             })

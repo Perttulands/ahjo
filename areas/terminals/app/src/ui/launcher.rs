@@ -367,7 +367,7 @@ impl Launcher {
         let name = if self.named {
             self.name.read(cx).text.trim().to_string()
         } else {
-            launch::suggest_name(&harness, &folder, &taken)
+            ahjo_terminals_contract::session_name::from_folder(&folder, &taken)
         };
         Some((harness, folder, flags, name, h.command.clone()))
     }

@@ -41,8 +41,10 @@ pub fn find<'a>(sessions: &'a [Session], k: &Key) -> Option<&'a Session> {
     sessions.iter().find(|s| is(s, k))
 }
 
-/// CHROTE's group for a name: `main` and `shell` are main; otherwise the
-/// part before the first `-`, or the name without trailing digits, or other.
+/// A name's group: `main` and `shell` are main; otherwise its first word,
+/// the part before the first `-` or the name without trailing digits, so
+/// sessions named after one folder (`ahjo`, `ahjo-2`) group together. A
+/// group of one goes to other ([`groups`]).
 pub fn group(name: &str) -> String {
     if name == "main" || name == "shell" {
         return "main".into();
@@ -53,7 +55,7 @@ pub fn group(name: &str) -> String {
         return prefix.into();
     }
     let trimmed = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    if !trimmed.is_empty() && trimmed != name {
+    if !trimmed.is_empty() {
         return trimmed.into();
     }
     "other".into()
@@ -415,72 +417,6 @@ pub fn remember(recent: &mut Vec<String>, id: &str, limit: usize) {
     recent.truncate(limit);
 }
 
-/// Shorten a rail name at hyphen boundaries, preserving its identifying end.
-pub fn rail_name(name: &str, max: usize) -> String {
-    match rail_cut(name, max) {
-        Some((head, tail)) => format!("{}…{}", &name[..head], &name[tail..]),
-        None => name.to_owned(),
-    }
-}
-
-/// [`rail_name`], with the letters at `at` in `name` (character indices,
-/// as [`found_in_name`] gives them) where they stand in what it keeps.
-pub fn rail_name_marked(name: &str, max: usize, at: &[usize]) -> (String, Vec<usize>) {
-    let Some((head, tail)) = rail_cut(name, max) else {
-        return (name.to_owned(), at.to_vec());
-    };
-    let kept = name[..head].chars().count();
-    let from = name[..tail].chars().count();
-    let marks = at
-        .iter()
-        .filter_map(|&i| match i {
-            i if i < kept => Some(i),
-            i if i >= from => Some(i - from + kept + 1),
-            _ => None,
-        })
-        .collect();
-    (rail_name(name, max), marks)
-}
-
-/// Where [`rail_name`] cuts `name`: the end of the head it keeps and the
-/// start of its tail, in bytes, with `…` between; none if it is kept whole.
-fn rail_cut(name: &str, max: usize) -> Option<(usize, usize)> {
-    if name.chars().count() <= max || max < 2 {
-        return None;
-    }
-    let boundaries: Vec<usize> = name.match_indices('-').map(|(i, _)| i + 1).collect();
-    let tail_start = boundaries
-        .iter()
-        .rev()
-        .nth(1)
-        .copied()
-        .or_else(|| boundaries.last().copied())
-        .unwrap_or(0);
-    let tail = &name[tail_start..];
-    if tail.chars().count() + 1 >= max {
-        let from = name.char_indices().rev().nth(max - 2).map_or(0, |(i, _)| i);
-        return Some((0, from));
-    }
-    let budget = max - 1 - tail.chars().count();
-    let prefix_end = boundaries
-        .iter()
-        .copied()
-        .rfind(|&i| i < tail_start && name[..i].chars().count() <= budget)
-        .unwrap_or(0);
-    Some((prefix_end, tail_start))
-}
-
-/// A name split for tail-preserving truncation, as CHROTE's
-/// `splitSessionName`: the head is everything up to and including the last
-/// hyphen, the tail the rest. Names share prefixes (`claude-chrote-…`), so
-/// the head is what may be clipped and the tail tells sessions apart.
-pub fn split_name(name: &str) -> (&str, &str) {
-    match name.rfind('-') {
-        Some(i) => name.split_at(i + 1),
-        None => ("", name),
-    }
-}
-
 /// The last `n` lines of a screen's text that hold something: a screen
 /// whose output sits at the top shows it, not its empty rows.
 pub fn screen_tail(text: &str, n: usize) -> String {
@@ -513,16 +449,6 @@ mod tests {
     }
 
     #[test]
-    fn splits_a_name_at_its_last_hyphen() {
-        assert_eq!(
-            split_name("claude-chrote-architect"),
-            ("claude-chrote-", "architect")
-        );
-        assert_eq!(split_name("build"), ("", "build"));
-        assert_eq!(split_name("ends-"), ("ends-", ""));
-    }
-
-    #[test]
     fn counts_the_sessions_that_report_the_mouse_on() {
         let with = |mouse| Session { mouse, ..s("x") };
         assert_eq!(mouse_on(&[]), (0, 0));
@@ -533,11 +459,13 @@ mod tests {
     }
 
     #[test]
-    fn groups_follow_chrote() {
+    fn a_session_groups_by_its_first_word() {
         assert_eq!(group("claude-srv"), "claude");
         assert_eq!(group("main"), "main");
         assert_eq!(group("build12"), "build");
-        assert_eq!(group("solo"), "other");
+        assert_eq!(group("ahjo"), "ahjo");
+        assert_eq!(group("ahjo-2"), "ahjo");
+        assert_eq!(group("42"), "other");
         let list = [
             s("solo"),
             s("claude-b"),
@@ -750,20 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_names_keep_whole_words_and_the_distinguishing_end() {
-        assert_eq!(
-            rail_name("ahjo-move-fin-control", 22),
-            "ahjo-move-fin-control"
-        );
-        assert_eq!(
-            rail_name("ahjo-move-fin-terminals", 22),
-            "ahjo-…fin-terminals"
-        );
-        assert_eq!(rail_name("short", 22), "short");
-    }
-
-    #[test]
-    fn the_letters_that_found_a_session_are_marked_where_its_shortened_name_keeps_them() {
+    fn the_letters_that_found_a_session_are_its_names() {
         let mut a = s("ahjo-move-fin-terminals");
         a.command = Some("claude".into());
         a.cwd = Some("/srv/harbour".into());
@@ -771,22 +686,6 @@ mod tests {
         assert_eq!(found_in_name(&a, "fin"), vec![10, 11, 12]);
         assert_eq!(found_in_name(&a, "hrbr"), Vec::<usize>::new());
         assert_eq!(found_in_name(&a, "ahjo clau"), vec![0, 1, 2, 3]);
-        // "ahjo-…fin-terminals": the head and the tail keep their letters,
-        // the tail's moved up to after the ellipsis; the cut ones go.
-        let (label, at) = rail_name_marked(&a.name, 22, &[0, 5, 10, 14]);
-        assert_eq!(label, "ahjo-…fin-terminals");
-        assert_eq!(at, vec![0, 6, 10]);
-        let chars: Vec<char> = label.chars().collect();
-        assert_eq!((chars[0], chars[6], chars[10]), ('a', 'f', 't'));
-        // A tail too long for a head: the last letters alone.
-        let (label, at) = rail_name_marked("averyveryverylongname", 8, &[0, 20]);
-        assert_eq!(label, "…ongname");
-        assert_eq!(at, vec![7]);
-        // A name kept whole keeps its marks.
-        assert_eq!(
-            rail_name_marked("short", 22, &[1]),
-            ("short".into(), vec![1])
-        );
     }
 
     #[test]

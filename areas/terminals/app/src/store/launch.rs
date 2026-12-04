@@ -66,24 +66,6 @@ pub fn folder_problem(folder: &str) -> Option<&'static str> {
     (!fine).then_some("A folder starts with / or ~.")
 }
 
-/// The folder's last part; Windows paths (`~\work`, `C:\src`) split at
-/// either slash, and a drive root is its letter.
-fn folder_part(folder: &str) -> &str {
-    let seps = ['/', '\\'];
-    let last = folder
-        .trim()
-        .trim_end_matches(seps)
-        .rsplit(seps)
-        .next()
-        .unwrap_or("")
-        .trim_end_matches(':');
-    if last.is_empty() || last == "~" {
-        "home"
-    } else {
-        last
-    }
-}
-
 /// The word a session name starts with for a harness.
 pub fn short(harness: &str) -> &str {
     if harness == "claude-code" {
@@ -91,30 +73,6 @@ pub fn short(harness: &str) -> &str {
     } else {
         harness
     }
-}
-
-/// `<harness>-<folder>`, made safe, with `-2`, `-3`… if it is taken.
-pub fn suggest_name(harness: &str, folder: &str, taken: &[&str]) -> String {
-    let raw = format!("{}-{}", short(harness), folder_part(folder));
-    let mut base = String::new();
-    let mut dash = false;
-    for c in raw.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-            base.push(c);
-            dash = false;
-        } else if !dash {
-            base.push('-');
-            dash = true;
-        }
-    }
-    let base: String = base.chars().take(46).collect();
-    if !taken.contains(&base.as_str()) {
-        return base;
-    }
-    (2..)
-        .map(|n| format!("{base}-{n}"))
-        .find(|n| !taken.contains(&n.as_str()))
-        .unwrap_or(base)
 }
 
 /// The label a harness gets in the launcher.
@@ -431,22 +389,6 @@ pub fn neighbour(all: &[String], now: &str, down: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_are_suggested_from_harness_and_folder() {
-        assert_eq!(
-            suggest_name("claude-code", "/srv/chrote", &[]),
-            "claude-chrote"
-        );
-        assert_eq!(suggest_name("codex", "~", &[]), "codex-home");
-        assert_eq!(suggest_name("shell", "~\\", &[]), "shell-home");
-        assert_eq!(suggest_name("shell", r"C:\Users\me\api\", &[]), "shell-api");
-        assert_eq!(suggest_name("shell", r"D:\", &[]), "shell-D");
-        assert_eq!(
-            suggest_name("shell", "/srv/my app/", &["shell-my-app"]),
-            "shell-my-app-2"
-        );
-    }
 
     #[test]
     fn tmux_name_rules() {

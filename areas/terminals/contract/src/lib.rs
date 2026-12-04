@@ -9,6 +9,7 @@ use ahjo_core::frame::Kinds;
 pub mod commands;
 mod down;
 pub mod session_copy;
+pub mod session_name;
 pub use down::{
     AgentEvent, Down, EventKind, FocusedSession, Harness, Launcher, Pane, Session, SessionList,
     SizingPane, decode_down, found, launcher, searched, sessions,

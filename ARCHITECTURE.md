@@ -720,6 +720,7 @@ means `widgets::pane`.
 | Text field | any typed text, one line or a wrapping note, with undo; `fill` takes the room its column leaves it; text scrolled inside it has the scroll area's thumb. A right click on it opens `TextField::edit_rows` (Cut, Copy, Paste, Select all, Undo, Redo) as a menu where it was clicked | `widgets::field::TextField` (`widgets::undo`) |
 | Code | a file's text: line numbers, syntax colours, find, and edits when asked | `widgets::code::Code` |
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
+| Fitted name | a name in a row too narrow for it at times (a session in the list, a window's tab): whole when it fits, else its first words, `…` and its last, cut only as far as its laid-out width needs, so it grows back when its room does; letters a search found stay marked | `widgets::fit::words`, `fit::fit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |
 | Finder | picking one or several things from a list by typing, keyboard first; once rows are marked, Enter leaves instead of taking another | `widgets::finder::Finder` |
 | Notices | the status line and the toast (`Host::report`, `Host::toast`). They are drawn over the page, or in the flow where an app gives them a place | `frame::notices`, `frame::notices_in` |
