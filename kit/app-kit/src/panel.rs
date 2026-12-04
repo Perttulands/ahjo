@@ -65,6 +65,9 @@ pub struct Panel {
     /// shows the same (Files); or only on its own, being about what that
     /// page has open (a relay's card).
     pub on: SideOn,
+    /// It stands in columns side by side, so the panel opens at the wide
+    /// width ([`crate::theme::size::PANEL_WIDE`]) while it shows.
+    pub wide: bool,
     pub(crate) head: Head,
     pub(crate) can_go_back: Rc<dyn Fn(&App) -> bool>,
     pub(crate) go_back: Run,
@@ -88,6 +91,7 @@ impl Panel {
             page: "",
             view: view.into(),
             on: SideOn::EveryPage,
+            wide: false,
             head: Rc::new(move |window, cx| {
                 head.update(cx, |v, cx| v.head(window, cx))
                     .unwrap_or_else(|_| gpui::IntoElement::into_any_element(gpui::Empty))
@@ -105,6 +109,13 @@ impl Panel {
             }),
             focus: Rc::new(move |cx| focus.upgrade().and_then(|v| v.read(cx).focus(cx))),
         }
+    }
+
+    /// Standing in columns side by side while `wide`: the panel opens at
+    /// its wide width.
+    pub fn wide(mut self, wide: bool) -> Self {
+        self.wide = wide;
+        self
     }
 
     /// Shown on every page but its own page.
@@ -364,6 +375,11 @@ impl<T: Named> Stack<T> {
     /// The content showing, open or put away.
     pub fn top(&self) -> Option<&T> {
         self.contents.last()
+    }
+
+    /// Content `name`, wherever it stands, to change in place.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        self.contents.iter_mut().find(|p| p.name() == name)
     }
 
     /// Content named as `panel` is goes on top, out of where it was, and

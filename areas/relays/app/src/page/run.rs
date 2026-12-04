@@ -224,6 +224,7 @@ impl RelaysPage {
         self.run.frozen = None;
         self.run.attempts = None;
         self.run.board_attempts.clear();
+        self.run.columns = Default::default();
         self.end_attempts(cx);
         self.run.attempts_at = None;
         self.run.pending_attempt = None;

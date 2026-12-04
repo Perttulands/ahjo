@@ -266,20 +266,16 @@ impl Executor for LabExecutor {
             };
             let session = request.seat_session(seat);
             let dispatch_id = format!("dsp_{}_{}_{}", request.run_id, seat.id, request.attempt);
+            // Laid out as a seat's brief is (`seats::brief`): Ahjo's lines,
+            // then the goal, the agent's instructions and the routed input
+            // under the same headings, so a lab brief reads back the same.
             let mut brief = format!(
-                "run: {}\nnode: {}\nseat: {}\nharness: {}\ncwd: {}\ngoal: {}\ninput: {}\ncontext paths: {}\n",
+                "run: {}\nnode: {}\nseat: {}\nharness: {}\ncwd: {}\ncontext paths: {}\n",
                 request.run_id,
                 request.step.id,
                 seat.id,
                 seat.harness,
                 request.cwd.display(),
-                request
-                    .step
-                    .brief
-                    .as_ref()
-                    .map(|b| b.goal.as_str())
-                    .unwrap_or(""),
-                request.input_text,
                 request
                     .context_paths
                     .iter()
@@ -299,15 +295,6 @@ impl Executor for LabExecutor {
                     );
                 }
             }
-            if let Some(binding) = request.bindings.bindings.iter().find(|binding| {
-                binding.step_id == request.step.id && binding.seat_id == seat.id
-            }) && let Some(instructions) = binding.instructions()
-                && !instructions.is_empty()
-            {
-                brief.push_str("agent instructions:\n");
-                brief.push_str(&instructions);
-                brief.push('\n');
-            }
             if let Some(details) = &request.step.brief {
                 for path in &details.files {
                     brief.push_str(&format!("reference file: {path}\n"));
@@ -316,6 +303,21 @@ impl Executor for LabExecutor {
                     brief.push_str(&format!("reference link: {link}\n"));
                 }
             }
+            let goal = request.step.brief.as_ref().map_or("", |b| b.goal.as_str());
+            brief.push_str(&format!("\nGoal:\n{goal}\n"));
+            if let Some(binding) = request.bindings.bindings.iter().find(|binding| {
+                binding.step_id == request.step.id && binding.seat_id == seat.id
+            }) && let Some(instructions) = binding.instructions()
+                && !instructions.is_empty()
+            {
+                brief.push_str(&format!("\nAgent instructions:\n{instructions}\n"));
+            }
+            let input = crate::run_inputs::unrepeat_placed(
+                &request.input_text,
+                &request.placed,
+                &request.inputs,
+            );
+            brief.push_str(&format!("\nRouted input and feedback:\n{input}\n"));
             std::fs::create_dir_all(&request.artifact_dir).map_err(|e| e.to_string())?;
             let brief_path = request.artifact_dir.join(format!("brief-{}.md", seat.id));
             let mut options = std::fs::OpenOptions::new();

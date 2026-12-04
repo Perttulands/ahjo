@@ -621,6 +621,37 @@ impl Hub {
         cx.notify();
     }
 
+    /// The panel's width while showing `panel`: the wide one as dragged
+    /// while it stands in columns, else the one as dragged.
+    pub fn panel_room(&self, panel: &crate::panel::Panel) -> f32 {
+        if panel.wide {
+            self.settings.wide_panel_width
+        } else {
+            self.settings.panel_width
+        }
+    }
+
+    /// The panel's width as dragged while showing columns; `keep` writes
+    /// it for the next run.
+    pub fn set_wide_panel_width(&mut self, width: f32, keep: bool, cx: &mut Context<Self>) {
+        self.settings.wide_panel_width = crate::settings::panel_width(width);
+        if keep {
+            self.save(cx);
+        }
+        cx.notify();
+    }
+
+    /// Content `name` stands in columns while `wide`, wherever it is in the
+    /// panel; it keeps its place.
+    pub fn set_panel_wide(&mut self, name: &str, wide: bool, cx: &mut Context<Self>) {
+        if let Some(panel) = self.panel.get_mut(name)
+            && panel.wide != wide
+        {
+            panel.wide = wide;
+            cx.notify();
+        }
+    }
+
     /// The side panel's width as dragged; `keep` writes it for the next run.
     pub fn set_side_width(&mut self, width: f32, keep: bool, cx: &mut Context<Self>) {
         self.settings.side_width = crate::settings::side_width(width);

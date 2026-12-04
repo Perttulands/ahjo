@@ -66,7 +66,7 @@ impl RelaysPage {
     }
 
     /// The step whose panel is open on the run shown.
-    fn inspected_step(&self) -> Option<&str> {
+    pub(super) fn inspected_step(&self) -> Option<&str> {
         let id = self.run.inspect.as_deref()?;
         self.selected_run()?;
         self.run_relay()?
@@ -542,19 +542,6 @@ impl RelaysPage {
         if let Some(reason) = &attempt.stop_reason {
             entry = entry.child(small(reason.text.clone(), t.text2));
         }
-        for verdict in &attempt.verdicts {
-            entry = entry.child(small(
-                attempts::verdict_headline(verdict, waiting),
-                if verdict.verdict == "fail" {
-                    t.fail
-                } else {
-                    t.text2
-                },
-            ));
-            if !verdict.reason.text.trim().is_empty() {
-                entry = entry.child(small(verdict.reason.text.clone(), t.text2).line_clamp(3));
-            }
-        }
         if let Some(pick) = &attempt.picked {
             let by = attempts::picker_words(&pick.decided_by, |id| {
                 self.run_relay()
@@ -563,7 +550,7 @@ impl RelaysPage {
             });
             entry = entry.child(small(format!("Picked as the best by {by}"), t.pass));
         }
-        entry.child(self.attempt_columns(t, step, attempt, cx))
+        entry.child(self.attempt_columns(t, step, attempt, waiting, cx))
     }
 }
 

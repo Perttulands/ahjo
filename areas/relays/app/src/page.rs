@@ -58,6 +58,8 @@ pub struct RelaysPage {
     /// whether it is lent to the window's edge panel now.
     card_panel: Option<Entity<card_panel::CardPanel>>,
     is_panel_lent: bool,
+    /// The lent card panel stands in columns (a step on a run).
+    is_panel_wide: bool,
     focus: FocusHandle,
     state: Store,
     validation: crate::store::validation::Validation,
@@ -209,6 +211,7 @@ impl RelaysPage {
             host,
             card_panel: None,
             is_panel_lent: false,
+            is_panel_wide: false,
             focus: cx.focus_handle(),
             state: Store::default(),
             validation: Default::default(),
@@ -2081,10 +2084,22 @@ impl RelaysPage {
     /// this page only, and takes it out after.
     fn lend_card_panel(&mut self, cx: &mut Context<Self>) {
         let is_open = self.is_card_panel_open();
+        // A step on a run stands in columns: what came in, its brief and
+        // what it gave side by side.
+        let wide = is_open
+            && self.editor.is_none()
+            && self.canvas.wire.is_none()
+            && self.inspected_step().is_some();
         if is_open == self.is_panel_lent {
+            if is_open && wide != self.is_panel_wide {
+                self.is_panel_wide = wide;
+                let host = self.host.clone();
+                cx.defer(move |cx| host.set_panel_wide(card_panel::CARD, wide, cx));
+            }
             return;
         }
         self.is_panel_lent = is_open;
+        self.is_panel_wide = wide;
         let page = cx.entity();
         let panel = self
             .card_panel
@@ -2094,7 +2109,9 @@ impl RelaysPage {
         cx.defer(move |cx| {
             if is_open {
                 host.show_panel(
-                    ahjo_app_kit::panel::Panel::new(card_panel::CARD, panel).on_its_page(),
+                    ahjo_app_kit::panel::Panel::new(card_panel::CARD, panel)
+                        .on_its_page()
+                        .wide(wide),
                     cx,
                 );
             } else {

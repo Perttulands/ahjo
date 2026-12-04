@@ -475,7 +475,6 @@ impl Shell {
             return None;
         }
         let off = hub.areas_off();
-        let width = hub.settings.panel_width;
         let top = hub.panel_on(shown).cloned().filter(|p| {
             !self.pages.iter().any(|m| {
                 m.meta.id == p.page && m.meta.area.is_some_and(|a| off.iter().any(|o| o == a))
@@ -486,6 +485,7 @@ impl Shell {
         let share = self.panel_slide.share(open, window);
         let top = top?;
         let share = share?;
+        let (width, wide) = (hub.panel_room(&top), top.wide);
         let room = window.viewport_size().width / px(1.);
         let side = hub.side_room();
         let most = size::PANEL_MAX.min(room - side - size::PANEL_PAGE_MIN);
@@ -501,7 +501,7 @@ impl Shell {
             left: edge == Edge::Left,
             width,
             range: (size::PANEL_MIN.min(most), most),
-            first_width: size::PANEL,
+            first_width: if wide { size::PANEL_WIDE } else { size::PANEL },
             head: top.head(window, cx),
             content: top.view.clone().into_any_element(),
             focus: self.panel_focus.clone(),
@@ -523,7 +523,13 @@ impl Shell {
             }),
             close_keys: "Esc",
             sized: Rc::new(move |width, keep, _, cx| {
-                hub.update(cx, |h, cx| h.set_panel_width(width, keep, cx));
+                hub.update(cx, |h, cx| {
+                    if wide {
+                        h.set_wide_panel_width(width, keep, cx)
+                    } else {
+                        h.set_panel_width(width, keep, cx)
+                    }
+                });
             }),
         };
         Some(column.render(t, share, window, cx))

@@ -72,7 +72,7 @@ struct Walk<'a> {
     /// Dispatches whose result is counted, so a replayed result counts once.
     finished: HashSet<String>,
     /// The run's inputs as `run_started` recorded them: name, kind, value.
-    run_inputs: Vec<(String, String, String)>,
+    run_inputs: Vec<ahjo_relay_model::RunInput>,
     /// Each seat's first dispatch in each attempt, with the brief path the
     /// dispatch recorded.
     briefs: HashMap<SeatAt, (String, String)>,
@@ -194,13 +194,17 @@ impl Walk<'_> {
             if self.relay.input_cards.iter().any(|card| card.id == from)
                 && !self.run_inputs.is_empty()
             {
-                for (name, kind, value) in &self.run_inputs {
-                    let path = if kind == "text" { "" } else { value.trim() };
+                for input in &self.run_inputs {
+                    let path = if input.kind == "text" {
+                        ""
+                    } else {
+                        input.value.trim()
+                    };
                     inputs.push(AttemptInput {
-                        name: name.clone(),
+                        name: input.name.clone(),
                         from: from.clone(),
-                        kind: kind.clone(),
-                        text: EvidenceText::of(value),
+                        kind: input.kind.clone(),
+                        text: EvidenceText::of(&input.value),
                         path: path.to_owned(),
                         ..AttemptInput::default()
                     });
@@ -592,6 +596,10 @@ impl Walk<'_> {
     }
 }
 
+/// Reads the brief of a dispatch, by its id and the path recorded for it:
+/// where it was read from, and what it says.
+pub type ReadBrief<'a> = dyn Fn(&str, &str) -> Option<(String, String)> + 'a;
+
 /// Every attempt of every step of a run, or of the one step `only` names.
 /// `brief` reads the brief a dispatch sent, by its id and the path it
 /// recorded.
@@ -600,7 +608,7 @@ pub fn project_attempts(
     relay: &Relay,
     events: &[RunEvent],
     only: Option<&str>,
-    brief: &dyn Fn(&str, &str) -> Option<String>,
+    brief: &ReadBrief<'_>,
 ) -> Result<RunAttempts, crate::Error> {
     (|| -> std::io::Result<RunAttempts> {
         let status = crate::project_run(events, run_id).map_err(crate::error::to_io)?;
@@ -623,11 +631,11 @@ pub fn project_attempts(
                     walk.run_inputs = (inputs.into_iter().flatten())
                         .map(|input| {
                             let kind = str_of(input.get("kind"));
-                            (
-                                str_of(input.get("name")),
-                                if kind.is_empty() { "text".into() } else { kind },
-                                str_of(input.get("value")),
-                            )
+                            ahjo_relay_model::RunInput {
+                                name: str_of(input.get("name")),
+                                kind: if kind.is_empty() { "text".into() } else { kind },
+                                value: str_of(input.get("value")),
+                            }
                         })
                         .collect();
                 }
@@ -671,8 +679,11 @@ pub fn project_attempts(
                     if let Some((from, to)) = walk.seat_times.get(&key) {
                         seat.wall_ms = wall_ms(from, to);
                     }
-                    if let Some((dispatch, path)) = walk.briefs.get(&key) {
-                        seat.brief = brief(dispatch, path).map(|text| EvidenceText::of(&text));
+                    if let Some((dispatch, path)) = walk.briefs.get(&key)
+                        && let Some((path, text)) = brief(dispatch, path)
+                    {
+                        seat.brief = Some(EvidenceText::of(&text));
+                        seat.brief_path = path;
                     }
                 }
             }
@@ -754,11 +765,12 @@ impl crate::Coordinator {
             // a seat store kept elsewhere is found by the path recorded.
             let records = crate::SeatRecords::new(&self.inner.root);
             let brief = |dispatch: &str, recorded: &str| {
-                let path = (!dispatch.is_empty())
+                let path: std::path::PathBuf = (!dispatch.is_empty())
                     .then(|| records.brief_path(dispatch).ok())
                     .flatten()
                     .unwrap_or_else(|| recorded.into());
-                std::fs::read_to_string(path).ok()
+                let text = std::fs::read_to_string(&path).ok()?;
+                Some((path.to_string_lossy().into_owned(), text))
             };
             crate::run_attempts::project_attempts(id, &relay, &events, only, &brief)
                 .map_err(crate::error::to_io)

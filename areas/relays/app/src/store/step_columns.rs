@@ -1,15 +1,7 @@
 //! What a step's panel shows of how one attempt worked: which attempt is
 //! shown, and where what came in stands in the brief it was sent.
-use ahjo_relays_contract::{AttemptInput, StepAttempt, StepAttempts};
+use ahjo_relays_contract::AttemptInput;
 use std::ops::Range;
-
-/// The attempt shown: the one chosen while the step has it, else its
-/// newest.
-pub fn shown(step: &StepAttempts, chosen: Option<i64>) -> Option<&StepAttempt> {
-    chosen
-        .and_then(|n| step.attempts.iter().find(|a| a.attempt == n))
-        .or_else(|| step.attempts.last())
-}
 
 /// What an input reads as in a brief: its path, or its text.
 pub fn value(input: &AttemptInput) -> &str {
@@ -20,23 +12,75 @@ pub fn value(input: &AttemptInput) -> &str {
     }
 }
 
-/// Where each value stands in `text`, in order and none overlapping. A
-/// value under three characters marks nothing: it would mark every word.
-pub fn marks(text: &str, values: &[&str]) -> Vec<Range<usize>> {
-    let mut found: Vec<Range<usize>> = Vec::new();
-    for value in values.iter().filter(|v| v.len() >= 3) {
-        found.extend(text.match_indices(value).map(|(at, v)| at..at + v.len()));
+/// What a file or folder's text says beyond its path, if anything.
+pub fn summary<'a>(path: &str, text: &'a str) -> Option<&'a str> {
+    let words = text.trim();
+    (!words.is_empty() && words != path.trim()).then_some(words)
+}
+
+/// Where each value stands in `text`, with the index of the value, in
+/// order and none overlapping. A value under three characters marks
+/// nothing: it would mark every word.
+pub fn marks(text: &str, values: &[&str]) -> Vec<(Range<usize>, usize)> {
+    let mut found: Vec<(Range<usize>, usize)> = Vec::new();
+    for (index, value) in values.iter().enumerate().filter(|(_, v)| v.len() >= 3) {
+        found.extend(
+            text.match_indices(value)
+                .map(|(at, v)| (at..at + v.len(), index)),
+        );
     }
     // The longer first where two start together, then whatever an earlier
     // one already covers is left out.
-    found.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
-    let mut marks: Vec<Range<usize>> = Vec::new();
-    for range in found {
-        if marks.last().is_none_or(|last| range.start >= last.end) {
-            marks.push(range);
+    found.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
+    let mut marks: Vec<(Range<usize>, usize)> = Vec::new();
+    for (range, index) in found {
+        if marks.last().is_none_or(|(last, _)| range.start >= last.end) {
+            marks.push((range, index));
         }
     }
     marks
+}
+
+/// What Ahjo's frame around a brief holds, in a few words ("run, step,
+/// seat, folders, how to answer"), read from the labels its lines begin
+/// with.
+pub fn frame_holds(frame: &str) -> String {
+    const WORDS: [(&str, &str); 14] = [
+        ("run:", "run"),
+        ("step:", "step"),
+        ("node:", "step"),
+        ("seat:", "seat"),
+        ("agent:", "agent"),
+        ("harness:", "agent"),
+        ("working directory:", "folders"),
+        ("attempt directory:", "folders"),
+        ("attempt artifact directory:", "folders"),
+        ("context path", "folders"),
+        ("cwd:", "folders"),
+        ("relay bead:", "Bead"),
+        ("starting commit:", "commit"),
+        ("return ", "how to answer"),
+    ];
+    let mut holds: Vec<&str> = Vec::new();
+    for line in frame.lines() {
+        let line = line.trim_start().to_lowercase();
+        let word = WORDS
+            .iter()
+            .find(|(start, _)| line.starts_with(start))
+            .map(|(_, word)| *word)
+            .or_else(|| {
+                ["when finished", "output port:"]
+                    .iter()
+                    .any(|start| line.starts_with(start))
+                    .then_some("how to answer")
+            });
+        if let Some(word) = word
+            && !holds.contains(&word)
+        {
+            holds.push(word);
+        }
+    }
+    holds.join(", ")
 }
 
 /// How many characters a line of the narrowest panel holds.
@@ -65,28 +109,16 @@ mod tests {
     use super::*;
     use ahjo_relays_contract::EvidenceText;
 
-    fn attempt(n: i64) -> StepAttempt {
-        serde_json::from_value(serde_json::json!({
-            "attempt": n, "status": "done", "started_seq": n, "started_at": "",
-            "outputs": [], "verdicts": [],
-        }))
-        .unwrap()
-    }
-
-    /// A step shows its newest attempt until another is chosen, and its
-    /// newest again once the chosen one is gone.
+    /// A file output shows its summary under its path; a text that is
+    /// only the path shows nothing more.
     #[test]
-    fn the_newest_attempt_shows_until_another_is_chosen() {
-        let step = StepAttempts {
-            step_id: "s".into(),
-            title: "S".into(),
-            judge_of: vec![],
-            outputs: vec![],
-            attempts: vec![attempt(1), attempt(2), attempt(3)],
-        };
-        assert_eq!(shown(&step, None).map(|a| a.attempt), Some(3));
-        assert_eq!(shown(&step, Some(1)).map(|a| a.attempt), Some(1));
-        assert_eq!(shown(&step, Some(9)).map(|a| a.attempt), Some(3));
+    fn a_file_shows_its_summary_but_not_its_path_again() {
+        assert_eq!(
+            summary("/w/report.md", "The report, 3 findings.\n"),
+            Some("The report, 3 findings.")
+        );
+        assert_eq!(summary("/w/report.md", " /w/report.md\n"), None);
+        assert_eq!(summary("/w/report.md", ""), None);
     }
 
     /// Every place an input stands is marked once, the longer value where
@@ -94,11 +126,14 @@ mod tests {
     #[test]
     fn an_input_is_marked_wherever_it_stands() {
         let text = "Owning project: /srv/ahjo\nFix it in /srv/ahjo/kit.\nproject: /srv/ahjo";
-        let marked: Vec<&str> = marks(text, &["/srv/ahjo", "/srv/ahjo/kit", "it"])
+        let marked: Vec<(&str, usize)> = marks(text, &["/srv/ahjo", "/srv/ahjo/kit", "it"])
             .into_iter()
-            .map(|r| &text[r])
+            .map(|(r, i)| (&text[r], i))
             .collect();
-        assert_eq!(marked, ["/srv/ahjo", "/srv/ahjo/kit", "/srv/ahjo"]);
+        assert_eq!(
+            marked,
+            [("/srv/ahjo", 0), ("/srv/ahjo/kit", 1), ("/srv/ahjo", 0)]
+        );
     }
 
     /// A folder comes in as its path; a text as its words.
@@ -111,6 +146,18 @@ mod tests {
         assert_eq!(value(&input), "Fix it.");
         input.path = "/srv/ahjo".into();
         assert_eq!(value(&input), "/srv/ahjo");
+    }
+
+    /// The frame says what it holds by the labels of its lines, each once.
+    #[test]
+    fn the_frame_says_what_it_holds() {
+        let frame = "Run: r\nStep: S (s)\nSeat: w\nAgent: plain\nWorking directory: /w\n\
+            Attempt directory: /a\nRelay bead: b-1\nReturn all and only these ports\n\
+            When finished, end your response";
+        assert_eq!(
+            frame_holds(frame),
+            "run, step, seat, agent, folders, Bead, how to answer"
+        );
     }
 
     /// A long text shows its first lines, or as many words as that many

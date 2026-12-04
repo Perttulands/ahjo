@@ -137,6 +137,9 @@ pub struct AttemptSeat {
     /// absent when the node no longer keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<EvidenceText>,
+    /// The file that brief was read from, on the node.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub brief_path: String,
 }
 
 /// One thing that came into an attempt: one of the run's inputs, or an

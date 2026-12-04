@@ -120,3 +120,19 @@ fn an_input_the_goal_places_is_not_routed_again() {
     let placed = placed_run_inputs("Do it.", &declared);
     assert_eq!(unrepeat_placed(routed, &placed, &inputs), routed);
 }
+
+/// A name that begins with a letter wider than a byte is passed over
+/// where it stands inside a word, and replaced where it stands alone.
+#[test]
+fn an_input_named_in_any_letters_is_not_routed_again() {
+    let inputs = vec![RunInput {
+        name: "äiti".into(),
+        kind: "text".into(),
+        value: "Call her.".into(),
+    }];
+    let placed = vec!["äiti".to_owned()];
+    assert_eq!(
+        unrepeat_placed("xäiti: Call her.\näiti: Call her.", &placed, &inputs),
+        "xäiti: Call her.\näiti: see the goal above"
+    );
+}

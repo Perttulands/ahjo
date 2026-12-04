@@ -622,6 +622,13 @@ impl Host {
         self.update(cx, |h, cx| h.remove_panel(&name, cx));
     }
 
+    /// This page's content `name` stands in columns while `wide`: the panel
+    /// takes its wide width while it shows.
+    pub fn set_panel_wide(&self, name: &str, wide: bool, cx: &mut App) {
+        let name = self.layer_name(name);
+        self.update(cx, |h, cx| h.set_panel_wide(&name, wide, cx));
+    }
+
     /// Puts the panel away, keeping what it shows to be brought back.
     pub fn put_panel_away(&self, cx: &mut App) {
         self.update(cx, |h, cx| h.set_panel_open(false, cx));
@@ -696,10 +703,9 @@ impl Host {
         let page = self.page;
         self.read(cx, |h| {
             let side = h.side_room();
-            let panel = if h.panel.open && h.panel_on(page).is_some() {
-                h.settings.panel_width
-            } else {
-                0.
+            let panel = match h.panel_on(page) {
+                Some(top) if h.panel.open => h.panel_room(top),
+                _ => 0.,
             };
             side + panel
         })

@@ -122,9 +122,16 @@ impl RelaysPage {
         }
     }
 
-    fn choose_board_attempt(&mut self, step: &str, attempt: i64, cx: &mut Context<Self>) {
+    /// Shows `attempt` of `step`, on its card and in its panel.
+    pub(super) fn choose_board_attempt(
+        &mut self,
+        step: &str,
+        attempt: i64,
+        cx: &mut Context<Self>,
+    ) {
         self.run.board_attempts.insert(step.to_owned(), attempt);
         self.board_read(cx);
+        self.read_conversations(cx);
         cx.notify();
     }
 
@@ -328,22 +335,22 @@ impl RelaysPage {
             Opens::Path(path) => path.clone(),
             Opens::Text(title, _) => title.clone(),
         };
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .min_w_0()
-            .truncate()
-            .text_size(px(super::canvas::CARD_SMALL * z))
-            .text_color(t.accent)
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .tooltip(kit::tip(tip))
-            .child(link.words.clone())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |p, _, _, cx| {
-                cx.stop_propagation();
-                p.open_link(&opens, cx);
-            }))
+        kit::link(
+            t,
+            SharedString::from(selector.clone()),
+            link.words.clone(),
+            t.accent,
+        )
+        .debug_selector(move || selector.clone())
+        .min_w_0()
+        .truncate()
+        .text_size(px(super::canvas::CARD_SMALL * z))
+        .tooltip(kit::tip(tip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |p, _, _, cx| {
+            cx.stop_propagation();
+            p.open_link(&opens, cx);
+        }))
     }
 
     /// A gate's verdict on the attempt shown of the step it judges, under

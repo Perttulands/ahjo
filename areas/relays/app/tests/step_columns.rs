@@ -114,8 +114,28 @@ fn start() -> Served<Fixture> {
             assert!(Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // The goal holds the change, so the routed input points there
+        // instead of repeating it (ahjo-zxpf), in a lab brief too.
+        let brief = std::fs::read_to_string(find(node.dir(), "brief-seat_work.md")).unwrap();
+        assert!(brief.contains("Desired outcome: Fix the leak"), "{brief}");
+        assert!(brief.contains("change: see the goal above"), "{brief}");
         Started::new(node, Fixture { run, project })
     })
+}
+/// The file named `name` under `dir`.
+fn find(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.file_name().is_some_and(|n| n == name) {
+                return path;
+            }
+        }
+    }
+    panic!("no {name} under {}", dir.display())
 }
 fn shows(cx: &mut gpui::VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
@@ -184,7 +204,7 @@ fn a_steps_attempt_shows_what_came_in_what_it_was_told_and_what_it_gave(cx: &mut
     // The brief's frame is folded; a click shows it.
     let frame = format!("run-brief-{at}/brief/seat_work/0");
     assert!(!shows(cx, &frame), "Ahjo's frame starts folded");
-    click(cx, &format!("run-fold-{at}/brief/seat_work/0"));
+    click(cx, &format!("run-fold-{at}/brief/seat_work/frame"));
     until(cx, "the frame opened", |cx| shows(cx, &frame));
     // The folder that came in opens beside the board.
     click(cx, &format!("run-open-{at}/in/0"));
@@ -199,6 +219,12 @@ fn a_steps_attempt_shows_what_came_in_what_it_was_told_and_what_it_gave(cx: &mut
             beside: true,
         }
     );
+    // The brief as sent is a file on the node, and opens beside too.
+    click(cx, &format!("run-open-brief-{at}/seat_work"));
+    until(cx, "the brief asked open", |_| {
+        matches!(asked.0.lock().unwrap().last(),
+            Some(Ask::OpenPath { path, beside: true, .. }) if path.ends_with("brief-seat_work.md"))
+    });
     // Where it came from opens in the panel: the run's input card, with
     // what the run was given.
     click(cx, &format!("run-in-from-{at}/in/0"));

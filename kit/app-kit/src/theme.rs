@@ -72,6 +72,10 @@ pub mod size {
     pub const PANEL: f32 = 480.;
     pub const PANEL_MIN: f32 = 200.;
     pub const PANEL_MAX: f32 = 960.;
+    /// A panel whose content stands in columns side by side (a step's
+    /// attempt on a run: what came in, its brief, what it gave), as it
+    /// first opens; dragged, it keeps its own width.
+    pub const PANEL_WIDE: f32 = 900.;
     /// The least a page keeps beside a panel dragged wide.
     pub const PANEL_PAGE_MIN: f32 = 400.;
     /// A grip on an edge dragged to size what it edges

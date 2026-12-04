@@ -69,6 +69,7 @@ impl RelaysPage {
                 })
         };
         let mut body = pane::scroll("run-card-panel")
+            .track_scroll(&self.run.columns.scroll)
             .flex_1()
             .p(px(PAD))
             .gap(px(TAB_GAP));

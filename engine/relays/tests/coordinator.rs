@@ -1147,10 +1147,22 @@ fn lab_run_completes_with_archon_sequence_and_lock_excludes_other_owners() {
     assert_eq!(dispatch.data["agent"], "builder");
     let brief = std::path::Path::new(dispatch.data["brief_path"].as_str().unwrap());
     let brief_text = std::fs::read_to_string(brief).unwrap();
-    assert!(brief_text.contains("input: hello"));
+    // Laid out as a seat's brief is, it reads back in the same parts.
+    let parts = ahjo_relay_model::brief_parts(&brief_text);
+    let part = |part| {
+        parts
+            .iter()
+            .filter(|p| p.part == part)
+            .map(|p| p.text.as_str())
+            .collect::<String>()
+    };
     assert!(
-        brief_text.contains("agent instructions:")
-            && brief_text.contains("Implements scoped changes")
+        part(ahjo_relay_model::Part::Inputs).contains("\nhello"),
+        "{brief_text}"
+    );
+    assert!(
+        part(ahjo_relay_model::Part::Instructions).contains("Implements scoped changes"),
+        "{brief_text}"
     );
     assert_eq!(dispatch.data["recorded_before_send"], true);
     assert_eq!(c.list(None, false).unwrap()[0].number, 1);

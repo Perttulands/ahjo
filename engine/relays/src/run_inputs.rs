@@ -201,7 +201,8 @@ pub fn unrepeat_placed(text: &str, placed: &[String], inputs: &[RunInput]) -> St
                 text.replace_range(at..end, &pointer);
                 from = at + pointer.len();
             } else {
-                from = at + 1;
+                // Past the first character of the match, whatever its width.
+                from = at + text[at..].chars().next().map_or(1, char::len_utf8);
             }
         }
     }

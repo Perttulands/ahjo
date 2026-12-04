@@ -43,6 +43,9 @@ pub struct Settings {
     pub panel_edge: String,
     /// The panel's width, as last dragged.
     pub panel_width: f32,
+    /// The panel's width while its content stands in columns
+    /// ([`crate::panel::Panel::wide`]), as last dragged.
+    pub wide_panel_width: f32,
     /// The fleet as last seen: each node's device and environment, so an
     /// away device keeps its name until it answers again, across restarts
     /// too, and an address to serve through while the configured node is
@@ -105,6 +108,7 @@ impl Default for Settings {
             side_width: crate::theme::size::SIDE,
             panel_edge: "right".into(),
             panel_width: crate::theme::size::PANEL,
+            wide_panel_width: crate::theme::size::PANEL_WIDE,
             nodes: Default::default(),
             sections: Map::new(),
         }
@@ -164,6 +168,7 @@ impl Settings {
             settings.panel_width = crate::theme::size::PANEL;
         }
         settings.side_width = side_width(settings.side_width);
+        settings.wide_panel_width = panel_width(settings.wide_panel_width);
         Some(settings)
     }
 
