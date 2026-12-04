@@ -11,14 +11,9 @@ use sha2::{Digest, Sha256};
 
 use super::io;
 
-/// What a Windows install holds, as `cargo build` names the files: the
-/// three apps and `ahjo` itself, the command line over the node.
-pub const WINDOWS: &[&str] = &[
-    "ahjo-swarm.exe",
-    "ahjo-brain.exe",
-    "ahjo-desk.exe",
-    "ahjo.exe",
-];
+/// What a Windows install holds: the three apps and `ahjo` itself, the
+/// command line over the node.
+pub use ahjo_core::apps::WINDOWS;
 
 const PLATFORM: &str = "windows";
 

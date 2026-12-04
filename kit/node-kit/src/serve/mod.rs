@@ -151,6 +151,12 @@ pub async fn start_with_config_commit(
         .with_context(|| format!("listening on {listen}"))?;
     let address = listener.local_addr()?;
     let events = Arc::new(Log::default());
+    let apps_dir = match &section.apps {
+        Some(dir) => Some(config.path(dir)),
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|exe| apps::beside(&exe)),
+    };
     let setup = Setup {
         node: node.clone(),
         dir: dir.clone(),
@@ -159,6 +165,7 @@ pub async fn start_with_config_commit(
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(PathBuf::from)
         }),
+        apps: apps_dir.clone(),
         config,
         address,
         events: events.clone(),
@@ -232,12 +239,6 @@ pub async fn start_with_config_commit(
         views: own.views.clone(),
         liveness,
     });
-    let apps_dir = match &section.apps {
-        Some(dir) => Some(setup.config.path(dir)),
-        None => std::env::current_exe()
-            .ok()
-            .and_then(|exe| apps::beside(&exe)),
-    };
     let trust = Arc::new(Trust::local(section.names));
     let mut app = Router::new()
         .route("/ws", get(upgrade))

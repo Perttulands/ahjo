@@ -31,9 +31,6 @@ const MAX_MESSAGE: usize = 16 << 20;
 /// Typed HTTP arguments (`/api/call`) have the same budget as MCP's.
 const MAX_COMMAND_ARGS: usize = MAX_MESSAGE;
 
-/// Set by Tailscale Funnel on requests from the public internet.
-const FUNNEL: &str = "tailscale-funnel-request";
-
 pub(super) fn routes(mcp: Arc<Mcp>) -> Router {
     Router::new()
         .route(PATH, post(every).get(no_stream).delete(no_stream))
@@ -57,19 +54,12 @@ async fn some(
 ) -> Response {
     match mcp.reach(&areas) {
         Ok(reach) => message(&mcp, &reach, request).await,
-        // A public request learns nothing, not even which areas there are.
-        Err(_) if request.headers().contains_key(FUNNEL) => refused(),
         Err(why) => (StatusCode::NOT_FOUND, why).into_response(),
     }
 }
 
 async fn message(mcp: &Mcp, reach: &Reach, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    // There is no public endpoint (VISION.md): a Funnel request gets
-    // nothing, whatever the node's serve settings.
-    if parts.headers.contains_key(FUNNEL) {
-        return refused();
-    }
     let Ok(body) = axum::body::to_bytes(body, MAX_MESSAGE).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the message is too large").into_response();
     };
@@ -103,15 +93,6 @@ async fn call(
     request: Request,
 ) -> Result<Json<Value>, Failure> {
     let (parts, body) = request.into_parts();
-    if parts.headers.contains_key(FUNNEL) {
-        return Err(Failure(
-            StatusCode::FORBIDDEN,
-            Error::new(
-                "forbidden",
-                "the node does not accept public command requests",
-            ),
-        ));
-    }
     let caller = caller(&parts, "api");
     let reach = mcp.everything();
     let Some(command) = mcp.command(&reach, &name) else {
@@ -179,10 +160,6 @@ fn caller(parts: &Parts, transport: &'static str) -> Caller {
 fn said(headers: &HeaderMap, name: &str) -> Option<String> {
     let value = headers.get(name)?.to_str().ok()?.trim();
     (!value.starts_with("=?base64?")).then(|| value.to_owned())
-}
-
-fn refused() -> Response {
-    (StatusCode::FORBIDDEN, "the public MCP door is not open").into_response()
 }
 
 async fn no_stream() -> Response {

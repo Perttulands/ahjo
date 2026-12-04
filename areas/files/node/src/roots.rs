@@ -44,6 +44,8 @@ pub struct Roots {
     roots: Vec<(Root, PathBuf)>,
     /// The scratch folders, as the config names them.
     scratch: Vec<PathBuf>,
+    /// Folders under a root that are never served.
+    withheld: Vec<PathBuf>,
 }
 
 /// Opens `path` with `options` without waiting for a pipe's other end (a
@@ -113,12 +115,19 @@ impl Roots {
         Ok(Roots {
             roots,
             scratch: Vec::new(),
+            withheld: Vec::new(),
         })
     }
 
     /// Serves `folders` too, as scratch folders: by path, never listed.
     pub fn with_scratch(mut self, folders: Vec<PathBuf>) -> Roots {
         self.scratch = folders;
+        self
+    }
+
+    /// Never serves anything under `folders`, though a root holds them.
+    pub fn withholding(mut self, folders: Vec<PathBuf>) -> Roots {
+        self.withheld = folders;
         self
     }
 
@@ -351,10 +360,19 @@ impl Roots {
     }
 
     pub fn contains(&self, canonical: &Path) -> bool {
-        self.roots
+        let served = self
+            .roots
             .iter()
             .any(|(_, root)| canonical.starts_with(root))
-            || self.scratch().any(|folder| canonical.starts_with(folder))
+            || self.scratch().any(|folder| canonical.starts_with(folder));
+        // A withheld folder made later, or through a link, is withheld too.
+        served
+            && !self.withheld.iter().any(|folder| {
+                canonical.starts_with(folder)
+                    || folder
+                        .canonicalize()
+                        .is_ok_and(|real| canonical.starts_with(real))
+            })
     }
 }
 
@@ -665,6 +683,33 @@ mod tests {
         let other = other.to_str().unwrap();
         let shown = other.strip_prefix(r"\\?\").unwrap_or(other);
         assert_eq!(names, ["~".to_owned(), shown.to_owned()]);
+    }
+
+    #[test]
+    fn a_withheld_folder_is_outside_though_a_root_holds_it() {
+        let scratch = Scratch::new();
+        let root = scratch.dir("root");
+        let apps = root.join("apps");
+        let roots = Roots::new(std::slice::from_ref(&root), None)
+            .unwrap()
+            .withholding(vec![apps.clone()]);
+        // Withheld before it exists, so one made later is withheld too.
+        std::fs::create_dir_all(apps.join("windows")).unwrap();
+        std::fs::write(apps.join("windows/ahjo.exe"), "x").unwrap();
+        let exe = apps.join("windows/ahjo.exe");
+        assert!(matches!(
+            roots.existing(exe.to_str().unwrap()),
+            Err(FilesError::Outside)
+        ));
+        assert!(matches!(
+            roots.entry(apps.join("windows/version.dll").to_str().unwrap()),
+            Err(FilesError::Outside)
+        ));
+        assert!(matches!(
+            roots.existing(apps.to_str().unwrap()),
+            Err(FilesError::Outside)
+        ));
+        assert!(roots.existing(root.to_str().unwrap()).is_ok());
     }
 
     #[test]

@@ -79,6 +79,12 @@ impl Files {
         self
     }
 
+    /// Never serves anything under `folders` ([`roots::Roots::withholding`]).
+    pub fn withholding(mut self, folders: Vec<PathBuf>) -> Self {
+        self.roots = self.roots.withholding(folders);
+        self
+    }
+
     /// The programs asked before an agent's command writes a path.
     pub fn with_guards(mut self, programs: Vec<PathBuf>) -> Self {
         self.guards = guard::Guards::new(programs);
@@ -283,6 +289,8 @@ pub fn build(setup: &Setup) -> anyhow::Result<Built> {
         .collect();
     let files = Files::new(setup.node.id.to_string(), &roots, setup.home.as_deref())?
         .with_scratch(scratch)
+        // The apps the node hands out run on other machines.
+        .withholding(setup.apps.iter().cloned().collect())
         .with_events(setup.events.clone())
         .with_guards(guards);
     let dir = section

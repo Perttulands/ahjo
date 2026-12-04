@@ -580,6 +580,29 @@ async fn foreign_origins_and_rebinding_hosts_are_refused() {
     node.stop().await.unwrap();
 }
 
+/// A request Tailscale Funnel brought from the public internet is refused on
+/// every route, the terminal socket and the apps included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_request_is_refused_on_every_route() {
+    let node = start(&[LIGHTS_LISTED], "").await.unwrap();
+    for (path, upgrade) in [
+        ("/api/health", ""),
+        ("/ws", UPGRADE),
+        ("/mcp", ""),
+        ("/mcp/lights", ""),
+        ("/api/lights", ""),
+        ("/apps/windows", ""),
+        ("/install.ps1", ""),
+    ] {
+        let headers = format!("Tailscale-Funnel-Request: ?1\r\n{upgrade}");
+        let (code, body) = response(node.address, path, &headers).await;
+        assert_eq!(code, 403, "{path}");
+        let refused: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(refused["error"]["code"], "forbidden", "{path}");
+    }
+    node.stop().await.unwrap();
+}
+
 /// A request naming another node with `?node=` is refused with the error
 /// shape, on an area's route, on `/ws` and on `/mcp`, and never runs here;
 /// one naming this node runs as one naming none.

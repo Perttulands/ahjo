@@ -19,6 +19,10 @@ pub struct Setup {
     /// area keeps beside them.
     pub dir: PathBuf,
     pub home: Option<PathBuf>,
+    /// The folder of apps this node hands out to other machines
+    /// ([`crate::serve::apps`]), if it has one. What is put there runs on
+    /// them, so no area serves it as files.
+    pub apps: Option<PathBuf>,
     pub config: Config,
     /// Where the node serves.
     pub address: SocketAddr,

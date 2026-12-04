@@ -290,7 +290,7 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   line, MCP or a tool set, runs one of its commands.
   - `POST /api/call/<command>` runs a command. The body is its typed request
     as JSON; the answer is its typed response, or `{"error": …}` with the
-    error shape. It refuses requests from the public internet. MCP's
+    error shape. MCP's
     `tools/call`, which the command line uses, runs the same handler.
   - A handler may hold an agent's call to more than the user's: Files asks
     its `[files] guards` before an MCP call creates or replaces a path, and
@@ -956,6 +956,10 @@ signals only the node, and a tmux server the node started keeps running.
   Cloudflare Access. The node must list that hostname in `[node] names`. The
   user's own copy, which names the real hostname and tunnel, lives outside
   this public repository.
+
+The node refuses on every route a request Tailscale Funnel brought from the
+public internet (`serve::trust`). A Cloudflare tunnel is not Funnel: what it
+lets through is Access's decision.
 
 A remote tool set runs every command as the user, as VISION's "No permissions
 inside Swarm" says. Its guards are at the edges: the tunnel or Access decides

@@ -2,6 +2,7 @@
 //! every resource carries, and the frames of the node's socket that are
 //! no area's: the envelope, the hello, the peer list and view control.
 
+pub mod apps;
 mod command;
 pub mod commands;
 mod error;

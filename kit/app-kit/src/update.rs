@@ -156,10 +156,8 @@ pub fn fetch(install: &Install, manifest: &Manifest) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     let done = (|| {
+        known(manifest)?;
         for f in &manifest.files {
-            if f.name.contains(['/', '\\']) || f.name.starts_with('.') {
-                return Err(format!("the node names an odd file, {}", f.name));
-            }
             let bytes = get(&install.from, &format!("/apps/{PLATFORM}/{}", f.name))?;
             if bytes.len() as u64 != f.size || hex(&Sha256::digest(&bytes)) != f.sha256 {
                 return Err(format!("{} arrived damaged; nothing was changed", f.name));
@@ -177,6 +175,33 @@ pub fn fetch(install: &Install, manifest: &Manifest) -> Result<(), String> {
     })();
     let _ = std::fs::remove_dir_all(&staging);
     done
+}
+
+/// The files an install of this platform holds; Update takes no other, so
+/// a node cannot plant a library beside the apps.
+const KNOWN: &[&str] = if cfg!(windows) {
+    ahjo_core::apps::WINDOWS
+} else {
+    ahjo_core::apps::LINUX
+};
+
+/// Refuses a manifest naming a file no install holds, or one twice.
+fn known(manifest: &Manifest) -> Result<(), String> {
+    for (i, f) in manifest.files.iter().enumerate() {
+        if !KNOWN.contains(&f.name.as_str()) {
+            return Err(format!(
+                "the node offers {:?}, which is not one of Ahjo's own files; nothing was changed",
+                f.name
+            ));
+        }
+        if manifest.files[..i].iter().any(|g| g.name == f.name) {
+            return Err(format!(
+                "the node names {} twice; nothing was changed",
+                f.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Moves each file from `staging` into `dir`, the one there renamed aside
@@ -533,6 +558,27 @@ mod tests {
         assert!(failed.is_err());
         assert_eq!(std::fs::read_to_string(d.join("a.exe")).unwrap(), "old a");
         assert_eq!(std::fs::read_to_string(d.join("b.exe")).unwrap(), "old b");
+    }
+
+    #[test]
+    fn only_ahjos_own_files_are_taken() {
+        assert_eq!(known(&manifest(KNOWN)), Ok(()));
+        for odd in [
+            "version.dll",
+            "../ahjo.exe",
+            ".install.json",
+            "install.json",
+            "ahjo",
+        ] {
+            if KNOWN.contains(&odd) {
+                continue;
+            }
+            let mut names = KNOWN.to_vec();
+            names.push(odd);
+            assert!(known(&manifest(&names)).is_err(), "{odd}");
+        }
+        let twice = [KNOWN[0], KNOWN[0]];
+        assert!(known(&manifest(&twice)).is_err());
     }
 
     #[test]

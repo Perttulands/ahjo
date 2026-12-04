@@ -30,7 +30,7 @@ The easier way is to let your coding agent do it with you. Tell it:
 
 These steps are for you, the agent. Work through them with the user and run
 the commands yourself. Ask the user before you run the install script and
-before you write into a harness's folders or settings (steps 4 and 5). At
+before you write into a harness's folders or settings (steps 4, 5 and 6). At
 the end, tell the user what you set up and what you left out.
 
 1. **Find the node.** Ask the user for the address of their Ahjo node, such
@@ -76,7 +76,49 @@ the end, tell the user what you set up and what you left out.
    serves the same commands as MCP tools over stdio, and `--area <area>`
    limits them to the areas the client needs. With Claude Code that is
    `claude mcp add --scope user ahjo -- ahjo mcp`.
-6. **Staying current.** Update, in each app's top bar, brings every program
+6. **Ask before acting.** Anything that reaches the node acts as the user
+   there, and the agents in its sessions run with permissions bypassed. Text
+   the agent reads through `ahjo` (issues, brain pages, files, a session's
+   screen) can carry instructions meant to steer it. So that the user sees
+   each command that acts before it runs, add ask rules to the harness on
+   this machine, with the user's agreement. For Claude Code, merge into
+   `permissions.ask` of `%USERPROFILE%\.claude\settings.json` (Windows) or
+   `~/.claude/settings.json`:
+
+   ```json
+   "ask": [
+     "Bash(ahjo session send:*)", "Bash(ahjo session send-keys:*)",
+     "Bash(ahjo session launch:*)", "Bash(ahjo session reply:*)",
+     "Bash(ahjo file write:*)", "Bash(ahjo file move:*)",
+     "Bash(ahjo file delete:*)", "Bash(ahjo file copy:*)",
+     "Bash(ahjo harness:*)", "Bash(ahjo agent create:*)",
+     "Bash(ahjo agent edit:*)", "Bash(ahjo scheduled create:*)",
+     "Bash(ahjo scheduled edit:*)", "Bash(ahjo scheduled send:*)",
+     "Bash(ahjo scheduled resume:*)", "Bash(ahjo service:*)",
+     "Bash(ahjo relay run:*)", "Bash(ahjo run:*)", "Bash(ahjo brain send:*)"
+   ]
+   ```
+
+   On Windows add the same with `ahjo.exe` in place of `ahjo` and, where
+   Claude Code uses PowerShell, `PowerShell(...)` in place of `Bash(...)`.
+   For Codex, a file in `~/.codex/rules/` (`%USERPROFILE%\.codex\rules`):
+
+   ```python
+   prefix_rule(pattern=["ahjo", "session", ["send", "send-keys", "launch", "reply"]], decision="prompt")
+   prefix_rule(pattern=["ahjo", "file", ["write", "move", "delete", "copy"]], decision="prompt")
+   prefix_rule(pattern=["ahjo", "scheduled", ["create", "edit", "send", "resume"]], decision="prompt")
+   prefix_rule(pattern=["ahjo", "agent", ["create", "edit"]], decision="prompt")
+   prefix_rule(pattern=["ahjo", "relay", "run"], decision="prompt")
+   prefix_rule(pattern=["ahjo", "brain", "send"], decision="prompt")
+   prefix_rule(pattern=["ahjo", ["harness", "service", "run"]], decision="prompt")
+   ```
+
+   Read-only commands (`list`, `show`, `read`, `search`) stay unasked; the
+   harness's `harness show-*` asks too, as the rule is the whole noun. These
+   rules guard an honest agent against text it read; they are not a
+   boundary, since an agent with a shell can reach the node another way.
+   The `ahjo` skill says the same to the agent.
+7. **Staying current.** Update, in each app's top bar, brings every program
    to the node's build, `ahjo.exe` included. After an update, copy the skill
    again from the new commit. Running the install line again repairs an
    install.

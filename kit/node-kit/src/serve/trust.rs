@@ -7,6 +7,10 @@
 //!
 //! Tailscale serves learned MagicDNS names over HTTPS on port 443; direct
 //! connections to the node use HTTP.
+//!
+//! A request Tailscale Funnel brought from the public internet is refused
+//! on every route, whatever the node's serve settings: there is no public
+//! endpoint (VISION.md).
 
 use std::sync::{Arc, RwLock};
 
@@ -19,6 +23,9 @@ use axum::response::{IntoResponse, Response};
 use super::authority::{Authority, Host};
 use crate::Failure;
 use crate::identity::hostname;
+
+/// Set by Tailscale Funnel on requests from the public internet.
+const FUNNEL: &str = "tailscale-funnel-request";
 
 /// The names this node answers to, besides IP literals and `localhost`:
 /// those it was given, and the MagicDNS names discovery learns.
@@ -48,6 +55,9 @@ impl Trust {
 
     /// Why the request is refused, or `None` when it may proceed.
     pub fn refusal(&self, headers: &HeaderMap) -> Option<&'static str> {
+        if headers.contains_key(FUNNEL) {
+            return Some("the node does not answer requests from the public internet");
+        }
         let Some(host) = text(headers, header::HOST).and_then(Authority::parse) else {
             return Some("a Host header naming this node is required");
         };
