@@ -788,7 +788,7 @@ impl Terminals {
                 .items_center()
                 .justify_center()
                 .bg(crate::theme::alpha(t.bg, 0.5))
-                .child(
+                .child(Self::hears_the_pointer(
                     div()
                         .id("peek")
                         .debug_selector(|| "peek".into())
@@ -799,7 +799,11 @@ impl Terminals {
                         .bg(t.surface)
                         .border_1()
                         .border_color(t.accent)
+                        // Its terminal hears the pointer as a window's does;
+                        // no press reaches the scrim, which would close it.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         // Files dropped on Peek go to its session through
                         // Send, as on a window.
                         .drag_over::<ExternalPaths>(|d, _, _, _| d.border_2())
@@ -815,46 +819,22 @@ impl Terminals {
                         .on_mouse_down_out(
                             cx.listener(|s, e: &MouseDownEvent, _, cx| s.peek_down_outside(e, cx)),
                         )
-                        .on_mouse_move(cx.listener(Self::term_mouse_move))
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::term_mouse_up))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::term_mouse_up))
-                        .on_mouse_up(MouseButton::Middle, cx.listener(Self::term_mouse_up))
-                        .on_mouse_up(MouseButton::Right, cx.listener(Self::term_mouse_up))
-                        .on_scroll(cx.listener(Self::term_scroll))
-                        .child(Self::zoom_claim(cx))
                         .child(header)
                         .child(
-                            div()
-                                .id("peek-body")
-                                .debug_selector(|| "peek-body".into())
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|s, e: &MouseDownEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        s.tile_mouse_down(PEEK_SLOT, e, window, cx);
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Middle,
-                                    cx.listener(|s, e: &MouseDownEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        s.tile_mouse_down(PEEK_SLOT, e, window, cx);
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(|s, e: &MouseDownEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        s.tile_mouse_down(PEEK_SLOT, e, window, cx);
-                                    }),
-                                )
-                                .child(body),
+                            Self::body_hears_presses(
+                                div()
+                                    .debug_selector(|| "peek-body".into())
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col(),
+                                PEEK_SLOT,
+                                cx,
+                            )
+                            .child(body),
                         ),
-                )
+                    cx,
+                ))
                 .into_any_element(),
         )
     }

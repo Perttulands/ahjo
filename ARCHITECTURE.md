@@ -706,6 +706,10 @@ the real list.
     all, Undo, Redo) in every app, over whatever it stands in, on the
     window's frame (`frame::of`). The launcher offers nothing on a right
     click, so the page's layout menu under it does not open.
+  - **Terminals** hear the pointer the same way wherever they are shown: the
+    windows' grid and Peek share one wiring (`Terminals::hears_the_pointer`,
+    `body_hears_presses`), so a selection, a link, a program's mouse and
+    the wheel behave in Peek as in a window.
 - **Scroll areas.** Use `pane::scroll` for a column, `scroll_x` for a strip and
   `scroll_both` for a picture or a board. Each draws its own thumb, which is
   dragged, and a press in the track beside it pages toward the press. Each

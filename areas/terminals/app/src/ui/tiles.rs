@@ -28,8 +28,8 @@ use alacritty_terminal::term::TermMode;
 use gpui::{
     AnyElement, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, DispatchPhase,
     ElementInputHandler, EntityInputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, UTF16Selection, Window, canvas,
-    deferred, div, point, prelude::*, px, relative,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, StatefulInteractiveElement,
+    UTF16Selection, Window, canvas, deferred, div, point, prelude::*, px, relative,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -303,20 +303,8 @@ impl Terminals {
             .flex_col()
             .p(px(size::TILE_GAP))
             .bg(t.raised)
-            .on_key_down(cx.listener(Self::term_key))
-            .on_mouse_move(cx.listener(Self::term_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::term_mouse_up))
-            // A drag that ends outside the windows still copies.
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::term_mouse_up))
-            .on_mouse_up(MouseButton::Middle, cx.listener(Self::term_mouse_up))
-            .on_mouse_up(MouseButton::Right, cx.listener(Self::term_mouse_up))
-            .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                if !*over {
-                    s.hover_link(None, cx);
-                }
-            }))
-            .on_scroll(cx.listener(Self::term_scroll))
-            .child(Self::zoom_claim(cx));
+            .on_key_down(cx.listener(Self::term_key));
+        let grid = Self::hears_the_pointer(grid, cx);
         // A press that began in a window is followed outside it, and outside
         // the app's window while the button is held.
         let entity = cx.entity();
@@ -865,30 +853,8 @@ impl Terminals {
         .inset_0();
         // Only the body focuses the window and reaches the terminal; the
         // head is the tags'.
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .relative()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    s.tile_mouse_down(i, e, window, cx)
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    s.tile_mouse_down(i, e, window, cx)
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    s.tile_mouse_down(i, e, window, cx)
-                }),
-            )
+        let area = div().flex_1().min_h_0().flex().flex_col().relative();
+        let body = Self::body_hears_presses(area, i, cx)
             .child(measure)
             .child(body)
             .children(landing.map(|l| drop_note(&t, &l)));
@@ -2110,6 +2076,48 @@ impl Terminals {
             self.send_input(&b, cx);
             cx.stop_propagation();
         }
+    }
+
+    /// What the pointer does over the terminals around their bodies, the
+    /// windows' grid's and Peek's alike: motion lights links and reaches a
+    /// program that asked for it, a release ends a selection or a press a
+    /// program heard (one outside still copies), the wheel scrolls history
+    /// or reaches the program, and Ctrl+wheel zooms. A press is the body's
+    /// ([`Self::body_hears_presses`]); a drag outside is `term_drag`'s.
+    pub(super) fn hears_the_pointer<E>(area: E, cx: &mut Context<Self>) -> E
+    where
+        E: StatefulInteractiveElement + ParentElement,
+    {
+        area.on_mouse_move(cx.listener(Self::term_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::term_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::term_mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::term_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::term_mouse_up))
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                if !*over {
+                    s.hover_link(None, cx);
+                }
+            }))
+            .on_scroll(cx.listener(Self::term_scroll))
+            .child(Self::zoom_claim(cx))
+    }
+
+    /// A press on terminal `slot`'s body, of any button: it takes the
+    /// keyboard and starts a selection, or reaches the program, as on
+    /// every terminal.
+    pub(super) fn body_hears_presses(
+        body: gpui::Div,
+        slot: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let press = cx.listener(move |s: &mut Self, e: &MouseDownEvent, window, cx| {
+            s.tile_mouse_down(slot, e, window, cx)
+        });
+        let press = std::rc::Rc::new(press);
+        let (middle, right) = (press.clone(), press.clone());
+        body.on_mouse_down(MouseButton::Left, move |e, w, cx| press(e, w, cx))
+            .on_mouse_down(MouseButton::Middle, move |e, w, cx| middle(e, w, cx))
+            .on_mouse_down(MouseButton::Right, move |e, w, cx| right(e, w, cx))
     }
 
     /// Ctrl+wheel over a terminal's body zooms it, not the app.
