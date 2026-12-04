@@ -26,16 +26,6 @@ pub enum Mode {
     Cron,
 }
 
-pub const MODES: [(Mode, &str); 7] = [
-    (Mode::Once, "Once"),
-    (Mode::Daily, "Daily"),
-    (Mode::Weekdays, "Weekdays"),
-    (Mode::Weekly, "Weekly"),
-    (Mode::Monthly, "Monthly"),
-    (Mode::Every, "Every"),
-    (Mode::Cron, "Cron"),
-];
-
 /// Monday first, Sunday last: (cron value, short, long).
 pub const WEEKDAYS: [(u8, &str, &str); 7] = [
     (1, "Mon", "Monday"),
@@ -207,6 +197,41 @@ fn daily_or_weekly(expression: &str) -> Option<(u32, u32, Option<Vec<u8>>)> {
 }
 
 impl ScheduleForm {
+    /// The days the week's letters show pressed: every day for Daily,
+    /// Monday to Friday for Weekdays, Weekly's own; none for the rest.
+    pub fn days(&self) -> Vec<u8> {
+        match self.mode {
+            Mode::Daily => WEEKDAYS.iter().map(|d| d.0).collect(),
+            Mode::Weekdays => vec![1, 2, 3, 4, 5],
+            Mode::Weekly => sort_days(&self.weekdays),
+            _ => vec![],
+        }
+    }
+
+    /// A day's letter pressed: the days pressed now say the preset. None
+    /// left is Once again; all seven are Daily; Monday to Friday is
+    /// Weekdays; any other set is Weekly on those days. From Every, Monthly
+    /// or Cron a letter starts from that day alone.
+    pub fn press_day(&mut self, day: u8) {
+        let mut days = self.days();
+        match days.iter().position(|d| *d == day) {
+            Some(i) => {
+                days.remove(i);
+            }
+            None => days.push(day),
+        }
+        let days = sort_days(&days);
+        self.mode = match days.len() {
+            0 => Mode::Once,
+            7 => Mode::Daily,
+            _ if is_weekdays(&days) => Mode::Weekdays,
+            _ => Mode::Weekly,
+        };
+        if !days.is_empty() {
+            self.weekdays = days;
+        }
+    }
+
     pub fn error(&self) -> Option<&'static str> {
         if self.timezone.trim().is_empty() {
             return Some("Timezone is required.");
@@ -633,6 +658,20 @@ pub struct PromptForm {
     /// and then it is that prompt's copy (`scheduled_copy`, paused, enabled
     /// as it was) with the form's changes.
     pub copy_of: Option<String>,
+    /// The prompt as it was opened, so a name that was its first line
+    /// follows an edited first line.
+    pub opened_prompt: Option<String>,
+}
+
+/// A prompt's name when none is given: its first line, without Markdown's
+/// heading marks, at most 60 characters.
+pub fn name_of(prompt: &str) -> String {
+    let line = prompt.trim().lines().next().unwrap_or("");
+    line.trim_start_matches('#')
+        .trim()
+        .chars()
+        .take(60)
+        .collect()
 }
 
 impl PromptForm {
@@ -646,6 +685,7 @@ impl PromptForm {
             schedule: ScheduleForm::default(),
             opened: None,
             copy_of: None,
+            opened_prompt: None,
         }
     }
 
@@ -669,6 +709,7 @@ impl PromptForm {
             schedule: ScheduleForm::of(&t.schedule),
             opened: Some(ScheduleForm::of(&t.schedule)),
             copy_of: None,
+            opened_prompt: Some(t.prompt.clone()),
         }
     }
 
@@ -706,17 +747,13 @@ impl PromptForm {
     /// prompt. The name defaults to the prompt's first line. An
     /// edit leaves what the form does not show (enabled, paused) as it is.
     pub fn save(&self) -> Save {
-        let name = match self.name.trim() {
-            "" => self
-                .prompt
-                .trim()
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(60)
-                .collect(),
-            n => n.to_string(),
+        // A name that was the old prompt's first line follows the prompt.
+        let given = self.name.trim();
+        let follows = self.opened_prompt.as_deref().map(name_of) == Some(given.to_string());
+        let name = if given.is_empty() || follows {
+            name_of(&self.prompt)
+        } else {
+            given.to_string()
         };
         let sessions: Vec<String> = self.targets.iter().map(Target::label).collect();
         let (every, cron, at, timezone) = match self.schedule_to_save() {
@@ -777,6 +814,54 @@ pub enum Save {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_day_letters_say_the_preset() {
+        let mut s = ScheduleForm {
+            mode: Mode::Once,
+            ..ScheduleForm::default()
+        };
+        for d in [1, 2, 3, 4] {
+            s.press_day(d);
+        }
+        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![1, 2, 3, 4]));
+        s.press_day(5);
+        assert_eq!(s.mode, Mode::Weekdays);
+        s.press_day(6);
+        s.press_day(0);
+        assert_eq!(s.mode, Mode::Daily);
+        s.press_day(0);
+        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![1, 2, 3, 4, 5, 6]));
+        for d in [1, 2, 3, 4, 5, 6] {
+            s.press_day(d);
+        }
+        assert_eq!(s.mode, Mode::Once);
+        s.mode = Mode::Cron;
+        s.press_day(3);
+        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![3]));
+    }
+
+    #[test]
+    fn a_name_that_was_the_first_line_follows_it() {
+        let prompt: ScheduledPrompt = serde_json::from_str(
+            r##"{"id":"tsk_1","name":"Check the quota","prompt":"# Check the quota\nthen stop","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"cron","expression":"0 9 * * *","timezone":"UTC"},
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"##,
+        )
+        .unwrap();
+        let named = |form: &PromptForm| match form.save() {
+            Save::Edit(e) => e.name.unwrap(),
+            _ => unreachable!(),
+        };
+        let mut form = PromptForm::edit("n", &prompt);
+        form.prompt = "Check the GPU quota\nthen stop".into();
+        assert_eq!(named(&form), "Check the GPU quota");
+        let mut own = prompt.clone();
+        own.name = "quota".into();
+        let mut form = PromptForm::edit("n", &own);
+        form.prompt = "Check the GPU quota".into();
+        assert_eq!(named(&form), "quota");
+    }
 
     #[test]
     fn a_time_today_goes_without_its_date() {

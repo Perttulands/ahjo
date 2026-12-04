@@ -229,12 +229,19 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         week.origin.y + week.size.height - gpui::px(20.),
     );
     cx.simulate_click(sunday_evening, Modifiers::none());
-    let alpha = leak(format!("pick-{node}-:alpha"));
-    let beta = leak(format!("pick-{node}-:beta"));
+    // A session is found by typing its name where the prompt goes to.
+    let choose = |cx: &mut gpui::VisualTestContext, name: &str| {
+        let row = leak(format!("send-to-{node}|:{name}"));
+        click(cx, "scheduled-send-to");
+        cx.simulate_input(name);
+        until(cx, "the session found", |cx| cx.debug_bounds(row).is_some());
+        click(cx, row);
+    };
     until(cx, "the editor beside the slot", |cx| {
-        cx.debug_bounds(alpha).is_some() && cx.debug_bounds("scheduled-prompt").is_some()
+        cx.debug_bounds("scheduled-send-to").is_some()
+            && cx.debug_bounds("scheduled-prompt").is_some()
     });
-    click(cx, alpha);
+    choose(cx, "alpha");
     until(cx, "alpha chosen", |cx| {
         cx.debug_bounds("chosen-:alpha").is_some()
     });
@@ -269,7 +276,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
             .iter()
             .find(|t| t["name"] == name)
             .cloned()
-            .unwrap_or_else(|| panic!("{name} listed"))
+            .unwrap_or_else(|| panic!("{name} listed in {prompts:?}"))
     };
     let once = named(&listed(), "echo once-42");
     assert_eq!(once["schedule"]["type"], "once");
@@ -294,26 +301,31 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     // New from the head, to both sessions, every so often.
     click(cx, "operations-today");
     click(cx, "scheduled-new");
-    until(cx, "both sessions offered in the editor", |cx| {
-        cx.debug_bounds(alpha).is_some() && cx.debug_bounds(beta).is_some()
+    until(cx, "the editor", |cx| {
+        cx.debug_bounds("scheduled-send-to").is_some()
     });
-    click(cx, alpha);
-    click(cx, beta);
+    choose(cx, "alpha");
+    choose(cx, "beta");
     until(cx, "both chosen", |cx| {
         cx.debug_bounds("chosen-:beta").is_some() && cx.debug_bounds("chosen-:alpha").is_some()
     });
-    // A second press lets a session go again.
-    click(cx, beta);
+    // Its × lets a session go again.
+    click(cx, "let-go-:beta");
     until(cx, "beta let go", |cx| {
         cx.debug_bounds("chosen-:beta").is_none()
     });
-    click(cx, beta);
+    choose(cx, "beta");
     until(cx, "beta chosen again", |cx| {
         cx.debug_bounds("chosen-:beta").is_some()
     });
     click(cx, "scheduled-prompt");
     cx.simulate_input("echo journey-42");
-    click(cx, "mode-Every");
+    // Every waits behind the "⋯".
+    click(cx, "scheduled-more");
+    until(cx, "the cadences", |cx| {
+        cx.debug_bounds("menu-row-1").is_some()
+    });
+    click(cx, "menu-row-1");
     click(cx, "form-save");
     until(cx, "the created prompt notice", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt scheduled.")
@@ -335,7 +347,8 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
     click(cx, "scheduled-prompt");
     cx.simulate_keystrokes("ctrl-a");
-    cx.simulate_input("echo edited-42");
+    // A name that was the first line follows the edited one.
+    cx.simulate_input("echo journey-42 edited");
     click(cx, "form-save");
     until(cx, "updated prompt", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt updated.")
@@ -349,15 +362,19 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
     click(cx, "menu-row-0");
     until(cx, "the copy's editor", |cx| {
-        cx.debug_bounds("mode-Cron").is_some()
+        cx.debug_bounds("scheduled-more").is_some()
     });
     assert!(
         !listed()
             .iter()
-            .any(|t| t["name"] == "echo journey-42 (copy)"),
+            .any(|t| t["name"] == "echo journey-42 edited (copy)"),
         "nothing is saved until the copy's editor is"
     );
-    click(cx, "mode-Cron");
+    click(cx, "scheduled-more");
+    until(cx, "the cadences", |cx| {
+        cx.debug_bounds("menu-row-3").is_some()
+    });
+    click(cx, "menu-row-3");
     until(cx, "cron field", |cx| {
         cx.debug_bounds("scheduled-cron").is_some()
     });
@@ -370,11 +387,11 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
             .is_some()
     });
     let prompts = listed();
-    let cron = named(&prompts, "echo journey-42 (copy)");
+    let cron = named(&prompts, "echo journey-42 edited (copy)");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert_eq!(cron["paused"], true, "a copy starts paused");
     assert!(
-        cx.debug_bounds("pane-title-echo journey-42 (copy)")
+        cx.debug_bounds("pane-title-echo journey-42 edited (copy)")
             .is_some(),
         "the copy is the operation shown"
     );
@@ -393,7 +410,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     );
     click(cx, "operations-agenda");
     until(cx, "the agenda, narrowed too", |cx| {
-        cx.debug_bounds("agenda-echo journey-42").is_some()
+        cx.debug_bounds("agenda-echo journey-42 edited").is_some()
             && cx.debug_bounds("agenda-CLI edited prompt").is_none()
             && cx.debug_bounds("operations-calendar").is_none()
     });
@@ -417,13 +434,13 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     );
     click(cx, "menu-row-1");
     until(cx, "prompt deleted, its inspector gone", |cx| {
-        cx.debug_bounds("pane-title-echo journey-42 (copy)")
+        cx.debug_bounds("pane-title-echo journey-42 edited (copy)")
             .is_none()
     });
     assert!(
         !listed()
             .iter()
-            .any(|t| t["name"] == "echo journey-42 (copy)")
+            .any(|t| t["name"] == "echo journey-42 edited (copy)")
     );
 
     // A daily send dragged from 09:00 to 10:30 moves the schedule.

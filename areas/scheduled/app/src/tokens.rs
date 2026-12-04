@@ -4,11 +4,16 @@
 /// A button that waits for the node's answer.
 pub const BUSY: f32 = 0.5;
 /// The editor: its width beside the slot, and its fields'.
-pub const EDITOR_W: f32 = 460.;
+pub const EDITOR_W: f32 = 448.;
+/// Between the editor's parts: the prompt, who, when.
+pub const EDITOR_GAP: f32 = 10.;
+/// A chosen session's chip.
+pub const CHIP_H: f32 = 24.;
+/// The time's field, and a day's letter and the room between letters.
+pub const TIME_FIELD: f32 = 68.;
+pub const DAY_GAP: f32 = 3.;
 pub const SHORT_FIELD: f32 = 90.;
-pub const DATE_FIELD: f32 = 130.;
-pub const CRON_FIELD: f32 = 260.;
-pub const DAY_W: f32 = 42.;
+pub const DAY_W: f32 = 26.;
 /// Between the choices in a row of them: sessions, modes, days, zones.
 pub const TOGGLE_GAP: f32 = 6.;
 /// The head's search; the room the week's dates keep before the kinds

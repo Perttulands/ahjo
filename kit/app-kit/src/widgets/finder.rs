@@ -90,6 +90,9 @@ pub struct Finder {
     rows: usize,
     /// The rows' debug selectors start so (`<name>-<id>`).
     name: &'static str,
+    /// The list stands only once words are typed or a row is lit: a field
+    /// in a form, where the whole list would bury what follows it.
+    typed_only: bool,
     _query: Subscription,
 }
 
@@ -112,6 +115,7 @@ impl Finder {
             marking: false,
             rows: 8,
             name,
+            typed_only: false,
             _query: sub,
         }
     }
@@ -119,6 +123,12 @@ impl Finder {
     /// Several rows can be marked (Tab, or a row's box).
     pub fn several(mut self) -> Self {
         self.several = true;
+        self
+    }
+
+    /// The list shows only once words are typed or Down lights a row.
+    pub fn typed_only(mut self) -> Self {
+        self.typed_only = true;
         self
     }
 
@@ -535,6 +545,7 @@ impl Render for Finder {
             .px(px(8.))
             .py(px(4.))
         });
+        let listed = !self.typed_only || !words.trim().is_empty() || self.lit().is_some();
         div()
             .flex()
             .flex_col()
@@ -550,7 +561,7 @@ impl Render for Finder {
                         .children(mark_all),
                 )
             })
-            .child(list)
+            .when(listed, |d| d.child(list))
             .children(nothing)
     }
 }

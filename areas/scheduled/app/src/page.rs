@@ -12,6 +12,7 @@ use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
 use ahjo_app_kit::widgets::calendar::{Calendar, Days};
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
+use ahjo_app_kit::widgets::finder::{Finder, FinderEvent};
 use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
@@ -60,7 +61,8 @@ pub fn read_answer_count() -> u64 {
 /// The page's text fields.
 pub(crate) struct Fields {
     pub prompt: Entity<TextField>,
-    pub name: Entity<TextField>,
+    /// Who the prompt goes to: the kit's finder over the sessions.
+    pub send_to: Entity<Finder>,
     pub every: Entity<TextField>,
     pub time: Entity<TextField>,
     pub date: Entity<TextField>,
@@ -73,7 +75,6 @@ pub(crate) struct Fields {
 #[derive(Clone, Copy)]
 enum Field {
     Prompt,
-    Name,
     Every,
     Time,
     Date,
@@ -235,6 +236,27 @@ impl Page for ScheduledPage {
 
 impl ScheduledPage {
     pub fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let send_to = {
+            let finder = cx.new(|cx| {
+                Finder::new("send-to", "to which session?", cx)
+                    .several()
+                    .typed_only()
+                    .rows(6)
+            });
+            cx.subscribe_in(&finder, window, |page, finder, ev, window, cx| {
+                page.sent_to(finder, ev, window, cx)
+            })
+            .detach();
+            let query = finder.read(cx).query.clone();
+            // Ctrl+Enter saves from here too, as from every field.
+            cx.subscribe(&query, |page, _, ev: &FieldEvent, cx| {
+                if *ev == FieldEvent::SubmitAlt && !page.state.busy {
+                    page.save(cx);
+                }
+            })
+            .detach();
+            finder
+        };
         let mut make = |which: Field, placeholder: &str, prose: bool| {
             let f = cx.new(|cx| {
                 let f = TextField::new(cx, placeholder);
@@ -245,7 +267,6 @@ impl ScheduledPage {
                     let text = f.read(cx).text.clone();
                     page.state.change(|form| match which {
                         Field::Prompt => form.prompt = text,
-                        Field::Name => form.name = text,
                         Field::Every => form.schedule.every_value = text,
                         Field::Time => form.schedule.time = text,
                         Field::Date => form.schedule.date = text,
@@ -268,12 +289,8 @@ impl ScheduledPage {
             f
         };
         let fields = Fields {
-            prompt: make(Field::Prompt, "Continue if work is clear…", true),
-            name: make(
-                Field::Name,
-                "Defaults to the first line of the prompt",
-                false,
-            ),
+            prompt: make(Field::Prompt, "What should they be told?", true),
+            send_to,
             every: make(Field::Every, "30", false),
             time: make(Field::Time, "HH:MM", false),
             date: make(Field::Date, "YYYY-MM-DD", false),
@@ -664,7 +681,6 @@ impl ScheduledPage {
         let fields = &self.fields;
         let pairs = [
             (fields.prompt.clone(), f.prompt.clone()),
-            (fields.name.clone(), f.name.clone()),
             (fields.every.clone(), f.schedule.every_value.clone()),
             (fields.time.clone(), f.schedule.time.clone()),
             (fields.date.clone(), f.schedule.date.clone()),
@@ -738,19 +754,6 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Cancel: closes the editor, asking first if it has changes.
-    pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
-        if !self.state.may_leave(now_ms()) {
-            cx.notify();
-            return;
-        }
-        match self.editor.take() {
-            Some(id) => self.host.close_popup(id, cx),
-            None => self.state.form = None,
-        }
-        cx.notify();
-    }
-
     /// A press on an empty slot of the week: a new prompt there, sent once
     /// at that time unless another preset is chosen.
     pub(crate) fn new_at(
@@ -782,9 +785,12 @@ impl ScheduledPage {
             Field::Prompt => measure,
             Field::Date => &fields.time,
             Field::Time if form.schedule.mode == Mode::Monthly => &fields.day,
-            Field::Every | Field::Time | Field::Day | Field::Cron => &fields.name,
-            Field::Name => &fields.prompt,
+            Field::Every | Field::Time | Field::Day | Field::Cron => &fields.prompt,
         };
+        if matches!(from, Field::Prompt) {
+            ahjo_app_kit::widgets::finder::focus(&fields.send_to, window, cx);
+            return;
+        }
         field::focus(to, window, cx);
         // What is there is selected, so typing replaces it.
         to.update(cx, |f, cx| {
@@ -798,7 +804,13 @@ impl ScheduledPage {
     pub(crate) fn keys_to_list(&self, window: &mut Window, cx: &mut Context<Self>) {
         let f = &self.fields;
         let held = [
-            &f.prompt, &f.name, &f.every, &f.time, &f.date, &f.day, &f.cron,
+            &f.prompt,
+            &f.every,
+            &f.time,
+            &f.date,
+            &f.day,
+            &f.cron,
+            &f.send_to.read(cx).query,
         ]
         .iter()
         .any(|field| field.read(cx).is_focused(window));
@@ -890,6 +902,34 @@ impl ScheduledPage {
     ) {
         if let Some(prompt) = self.state.prompt(node, id).cloned() {
             self.open(PromptForm::edit(node, &prompt), spot, None, window, cx);
+        }
+    }
+
+    /// What the user did in the sessions' finder: a session taken or
+    /// marked is added, or let go when it was chosen; done there, the
+    /// keyboard goes on to the time.
+    fn sent_to(
+        &mut self,
+        finder: &Entity<Finder>,
+        ev: &FinderEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<gpui::SharedString> = match ev {
+            FinderEvent::Take(id) | FinderEvent::Mark(id) => vec![id.clone()],
+            FinderEvent::MarkAll(ids) => ids.clone(),
+            FinderEvent::Leave => {
+                field::focus(&self.fields.time, window, cx);
+                return;
+            }
+        };
+        for id in ids {
+            if let Some((node, target)) = crate::editor::target_of(&id) {
+                self.pick(&node, &target, cx);
+            }
+        }
+        if matches!(ev, FinderEvent::Take(_)) {
+            finder.update(cx, |f, cx| f.clear(cx));
         }
     }
 
