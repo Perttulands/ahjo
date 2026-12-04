@@ -2,7 +2,7 @@
 //! battlements, a round arch with an iron grate) standing where the work
 //! arrives, its words beside it, so the line visibly goes into the arch and
 //! out the other side. Its fail drops from a postern at the foot of the near
-//! tower, and beside that drop stands the loop it starts ("up to 3 tries").
+//! tower, and beside that drop stands the loop it starts ("up to 3 attempts").
 //!
 //! In a run the grate rises on a pass and the line runs through lit; on a
 //! fail the grate stays down in the fail colour and the work leaves by the

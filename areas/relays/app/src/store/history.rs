@@ -262,7 +262,7 @@ pub fn diff(before: &Relay, after: &Relay) -> Vec<Line> {
     let cap = |l: &ahjo_relays_contract::Limit| {
         let mut parts = vec![];
         if let Some(r) = l.attempts {
-            parts.push(format!("{r} tries"));
+            parts.push(format!("{r} attempts"));
         }
         if let Some(s) = l.seconds {
             parts.push(span(s));

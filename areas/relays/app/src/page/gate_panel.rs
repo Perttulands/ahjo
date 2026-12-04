@@ -291,7 +291,7 @@ impl RelaysPage {
             return Some(
                 part.child(div().text_color(t.text2).child("Tries: until it passes"))
                     .child(left(
-                        kit::button(t, "set-tries", "Set a number of tries", Kind::Quiet)
+                        kit::button(t, "set-tries", "Set a number of attempts", Kind::Quiet)
                             .debug_selector(|| "set-tries".into())
                             .on_click(cx.listener(move |p, _, _, cx| {
                                 p.write_board(create_tries(&scope), WriteMode::Edit, cx)

@@ -690,7 +690,7 @@ impl RelaysPage {
                     pane::act(
                         t,
                         SharedString::from(selector.clone()),
-                        format!("{count} tries"),
+                        format!("{count} attempts"),
                     )
                     .debug_selector(move || selector.clone())
                     .tooltip(kit::tip("What each attempt made"))

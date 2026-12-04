@@ -96,7 +96,7 @@ impl RelaysPage {
                                 ahjo_relays_contract::WhenSpent::Stop => "it waits for you",
                                 _ => "the run fails",
                             };
-                            format!(", up to {r} tries; then {then}")
+                            format!(", up to {r} attempts; then {then}")
                         })
                         .unwrap_or_else(|| ", until it passes".into());
                     format!("Goes back to {}{tries}", relay.card_name(&target))

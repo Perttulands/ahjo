@@ -1,6 +1,6 @@
 #![cfg(unix)]
 //! Every element on the board opens its panel in the window's edge panel:
-//! a gate's sets its loop's tries and, in a run, says which try the work
+//! a gate's sets its loop's attempts and, in a run, says which attempt the work
 //! is on; an end's says how a run ends there; an input's starts a run; a
 //! wire's names its two cards and takes it off the board. On a run's
 //! board each reads what the card did and is, and takes only answers.
@@ -167,24 +167,26 @@ fn saved(running: &Served<Fixture>, line: &str) -> bool {
 }
 
 #[gpui::test]
-fn clicking_a_gate_opens_its_panel_where_its_tries_are_set(cx: &mut TestAppContext) {
+fn clicking_a_gate_opens_its_panel_where_its_attempts_are_set(cx: &mut TestAppContext) {
     let running = start(false);
     let cx = open(cx, &running);
     let title = format!("relay-{}-fix", running.id);
     until(cx, "the relay listed", |cx| has(cx, &title));
     click(cx, &title);
     // The fail exit carries the loop it starts.
-    until(cx, "the gate's tries on the board", |cx| {
-        has(cx, "gate-tries-gate_review: ↺ up to 3 tries")
+    until(cx, "the gate's attempts on the board", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ up to 3 attempts")
     });
     click(cx, "relay-card-gate_review");
     until(cx, "the gate's panel", |cx| {
         has(cx, "decider-user") && has(cx, "tries-more")
     });
     click(cx, "tries-more");
-    until(cx, "four tries saved", |_| saved(&running, "attempts = 4"));
-    until(cx, "four tries on the board", |cx| {
-        has(cx, "gate-tries-gate_review: ↺ up to 4 tries")
+    until(cx, "four attempts saved", |_| {
+        saved(&running, "attempts = 4")
+    });
+    until(cx, "four attempts on the board", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ up to 4 attempts")
     });
     click(cx, "tries-less");
     until(cx, "back to three", |_| saved(&running, "attempts = 3"));
@@ -207,7 +209,7 @@ fn clicking_a_gate_opens_its_panel_where_its_tries_are_set(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_runs_gate_says_which_try_the_work_is_on(cx: &mut TestAppContext) {
+fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
     let running = start(true);
     let run = running.run.clone().unwrap();
     let cx = open(cx, &running);
@@ -216,8 +218,8 @@ fn a_runs_gate_says_which_try_the_work_is_on(cx: &mut TestAppContext) {
     click(cx, &row);
     until(cx, "the run's view", |cx| has(cx, "run-graph"));
     click(cx, "run-graph");
-    until(cx, "the first try waits on the user", |cx| {
-        has(cx, "gate-tries-gate_review: ↺ try 1 of 3")
+    until(cx, "the first attempt waits on the user", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ attempt 1 of 3")
     });
     // In a run the gate opens its panel too, with the user's answer.
     click(cx, "relay-card-gate_review");
@@ -227,12 +229,12 @@ fn a_runs_gate_says_which_try_the_work_is_on(cx: &mut TestAppContext) {
     // The run's panel reads the plan and takes only the user's answer.
     assert!(has(
         cx,
-        "run-fact: Goes back to Fix, up to 3 tries; then the run fails"
+        "run-fact: Goes back to Fix, up to 3 attempts; then the run fails"
     ));
     assert!(!has(cx, "tries-more") && !has(cx, "step-save"));
     click(cx, "panel-gate-fail");
-    until(cx, "the second try", |cx| {
-        has(cx, "gate-tries-gate_review: ↺ try 2 of 3")
+    until(cx, "the second attempt", |cx| {
+        has(cx, "gate-tries-gate_review: ↺ attempt 2 of 3")
     });
     // The input says what the run was given; the end, whether it ended there.
     click(cx, "relay-card-inp_bug");

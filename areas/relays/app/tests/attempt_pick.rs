@@ -143,12 +143,21 @@ fn open_attempts(cx: &mut VisualTestContext) {
             && cx.debug_bounds("gate-compare").is_some()
     });
     for _ in 0..12 {
-        let y = f32::from(cx.debug_bounds("gate-compare").unwrap().center().y);
+        let at = cx.debug_bounds("gate-compare").unwrap().center();
+        let y = f32::from(at.y);
         if (120. ..800.).contains(&y) {
             break;
         }
+        // The wheel turns over the control, as a person's does: the page
+        // scrolls under it, and an area inside the page that scrolls too
+        // keeps a wheel turned over it (ahjo-1b8b.3).
+        let over = if y < 900. {
+            at
+        } else {
+            gpui::point(at.x, gpui::px(880.))
+        };
         cx.simulate_event(gpui::ScrollEvent {
-            position: gpui::point(gpui::px(700.), gpui::px(500.)),
+            position: over,
             delta: gpui::ScrollDelta::Pixels(gpui::point(
                 gpui::px(0.),
                 gpui::px((500. - y).clamp(-400., 400.)),

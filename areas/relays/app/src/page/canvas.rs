@@ -2115,9 +2115,9 @@ pub(super) fn tries_words(relay: &Relay, gate: &str, now: Option<i64>) -> Option
     let (_, limit) = back_loop(relay, gate)?;
     let most = limit.and_then(|l| l.attempts);
     Some(match (now, most) {
-        (Some(n), Some(r)) => (format!("↺ try {n} of {r}"), n >= r),
-        (Some(n), None) => (format!("↺ try {n}"), false),
-        (None, Some(r)) => (format!("↺ up to {r} tries"), false),
+        (Some(n), Some(r)) => (format!("↺ attempt {n} of {r}"), n >= r),
+        (Some(n), None) => (format!("↺ attempt {n}"), false),
+        (None, Some(r)) => (format!("↺ up to {r} attempts"), false),
         (None, None) => ("↺ until it passes".into(), false),
     })
 }
@@ -2618,9 +2618,9 @@ mod tests {
         }))
         .unwrap();
         let words = |now| tries_words(&relay, "review", now);
-        assert_eq!(words(None), Some(("↺ up to 3 tries".into(), false)));
-        assert_eq!(words(Some(2)), Some(("↺ try 2 of 3".into(), false)));
-        assert_eq!(words(Some(3)), Some(("↺ try 3 of 3".into(), true)));
+        assert_eq!(words(None), Some(("↺ up to 3 attempts".into(), false)));
+        assert_eq!(words(Some(2)), Some(("↺ attempt 2 of 3".into(), false)));
+        assert_eq!(words(Some(3)), Some(("↺ attempt 3 of 3".into(), true)));
         // A fail that ends the run starts no loop.
         assert_eq!(tries_words(&relay, "ship", None), None);
     }
