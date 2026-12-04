@@ -56,6 +56,10 @@ const MAGNIFY_STEP: f32 = 1.25;
 const MAGNIFY_MOST: f32 = 8.;
 /// The film strip under the large picture.
 const STRIP_H: f32 = 64.;
+/// From this many rows the view offers to narrow them by name.
+const FILTER_FROM: usize = 12;
+/// The narrowing field's width.
+const FILTER_W: f32 = 180.;
 /// The glyph of a gate's verdict.
 const GLYPH: f32 = 16.;
 
@@ -68,6 +72,17 @@ pub(super) struct Grid {
     thumbs: HashMap<String, Image>,
     full: HashMap<String, Image>,
     texts: HashMap<String, Option<String>>,
+    /// The size each picture or text was read at: one that grew or shrank
+    /// since, in an attempt still at work, is read again.
+    read_bytes: HashMap<String, u64>,
+    /// The run's event each folder was listed at, and the folders listed
+    /// while their attempt was at work, which are listed again as the run
+    /// moves on.
+    listed_at: HashMap<String, usize>,
+    live: HashSet<String>,
+    /// Narrows the rows to the names holding its words, once there are
+    /// many.
+    filter: Option<Entity<TextField>>,
     /// Chosen with the zoom; `None` fits every attempt in view.
     across: Option<usize>,
     wheel: Rc<Cell<zoom::Wheel>>,
@@ -311,17 +326,36 @@ impl RelaysPage {
         let Some(window) = &self.run.attempt_window else {
             return;
         };
-        let (node, run) = (window.node.clone(), window.run.clone());
-        let paths: Vec<String> = window
+        let (node, run, at) = (window.node.clone(), window.run.clone(), window.read_at);
+        // A path, and whether its attempt is still at work.
+        let paths: Vec<(String, bool)> = window
             .attempts()
             .iter()
-            .flat_map(|a| &a.outputs)
-            .filter_map(grid::path_of)
+            .flat_map(|a| {
+                let working = a.status == "running";
+                a.outputs
+                    .iter()
+                    .filter_map(move |o| grid::path_of(o).map(|p| (p, working)))
+            })
             .collect();
-        for path in paths {
-            if self.run.grid.looked.contains_key(&path) || self.run.grid.listing.contains(&path) {
+        for (path, working) in paths {
+            if self.run.grid.listing.contains(&path) {
                 continue;
             }
+            // A folder listed while its attempt worked is listed again once
+            // the run has moved on: what it shows grows as the work does.
+            let grid = &self.run.grid;
+            let again = grid.live.contains(&path)
+                && grid.listed_at.get(&path).is_some_and(|seen| *seen < at);
+            if grid.looked.contains_key(&path) && !again {
+                continue;
+            }
+            if working {
+                self.run.grid.live.insert(path.clone());
+            } else {
+                self.run.grid.live.remove(&path);
+            }
+            self.run.grid.listed_at.insert(path.clone(), at);
             // A name with a known kind is a file; only a folder is listed.
             if grid::kind_of(&path) != ItemKind::Other || has_extension(&path) {
                 self.run.grid.looked.insert(path, Looked::File);
@@ -369,13 +403,27 @@ impl RelaysPage {
         }
         let items: Vec<Item> = self.lanes().into_iter().flat_map(|l| l.items).collect();
         for item in items {
+            let grid = &self.run.grid;
+            let changed = grid
+                .read_bytes
+                .get(&item.path)
+                .is_some_and(|b| *b != item.bytes);
             match item.kind {
-                ItemKind::Picture if !self.run.grid.thumbs.contains_key(&item.path) => {
+                ItemKind::Picture if !grid.thumbs.contains_key(&item.path) || changed => {
+                    self.run
+                        .grid
+                        .read_bytes
+                        .insert(item.path.clone(), item.bytes);
                     self.read_picture(&node, &run, &item.path, Some(THUMB_MOST), cx);
                 }
                 ItemKind::Text
-                    if !item.path.is_empty() && !self.run.grid.texts.contains_key(&item.path) =>
+                    if !item.path.is_empty()
+                        && (!grid.texts.contains_key(&item.path) || changed) =>
                 {
+                    self.run
+                        .grid
+                        .read_bytes
+                        .insert(item.path.clone(), item.bytes);
                     self.read_excerpt(&node, &run, &item.path, cx);
                 }
                 _ => {}
@@ -401,7 +449,10 @@ impl RelaysPage {
         let Some(format) = crate::store::evidence::image_format(path) else {
             return;
         };
-        store(&mut self.run.grid, most.is_some()).insert(path.to_owned(), Image::Loading);
+        // What was read stays shown while it is read again.
+        store(&mut self.run.grid, most.is_some())
+            .entry(path.to_owned())
+            .or_insert(Image::Loading);
         let asked = self.host.request(
             Request::get(
                 NodeId(node.to_owned()),
@@ -442,7 +493,7 @@ impl RelaysPage {
     }
 
     fn read_excerpt(&mut self, node: &str, run: &str, path: &str, cx: &mut Context<Self>) {
-        self.run.grid.texts.insert(path.to_owned(), None);
+        self.run.grid.texts.entry(path.to_owned()).or_insert(None);
         let asked = self.host.call(
             NodeId(node.to_owned()),
             FileRead {
@@ -511,8 +562,18 @@ impl RelaysPage {
         })
     }
 
-    fn grid_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn grid_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
+        // The filter's own keys stay the filter's.
+        if self
+            .run
+            .grid
+            .filter
+            .as_ref()
+            .is_some_and(|f| f.read(cx).is_focused(window))
+        {
+            return;
+        }
         if let Some(z) = zoom::from_key(key) {
             self.grid_zoom(z, 1, cx);
             cx.stop_propagation();
@@ -771,6 +832,25 @@ impl RelaysPage {
 
     fn attempts_view(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = &theme(cx).clone();
+        // Many rows can be narrowed to the names holding some words.
+        let mut lanes = self.lanes();
+        let all: Vec<Vec<Item>> = lanes.iter().map(|l| l.items.clone()).collect();
+        let many = grid::rows(&all).len() >= FILTER_FROM;
+        if many && self.run.grid.filter.is_none() {
+            let field = cx.new(|cx| TextField::new(cx, "Filter outputs"));
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            self.run.grid.filter = Some(field);
+        }
+        let narrow = match (&self.run.grid.filter, many) {
+            (Some(field), true) => field.read(cx).text.trim().to_lowercase(),
+            _ => String::new(),
+        };
+        if !narrow.is_empty() {
+            for lane in &mut lanes {
+                lane.items
+                    .retain(|i| i.name.to_lowercase().contains(&narrow));
+            }
+        }
         let Some(window) = &self.run.attempt_window else {
             return div().into_any_element();
         };
@@ -792,7 +872,6 @@ impl RelaysPage {
                 }
             })
             .unwrap_or_default();
-        let lanes = self.lanes();
         let room = self.grid_room();
         let across = self.across(&lanes, room);
         let shape = grid::shape(across, lanes.len());
@@ -857,10 +936,17 @@ impl RelaysPage {
                     })),
             );
         }
+        let narrow_by = self.run.grid.filter.clone().filter(|_| many).map(|field| {
+            div()
+                .debug_selector(|| "attempts-filter".into())
+                .w(px(FILTER_W))
+                .child(field)
+        });
         let zoom_bar = div()
             .flex()
             .items_center()
             .gap(px(size::POPUP_GAP))
+            .children(narrow_by)
             .child(
                 kit::button(t, "attempts-zoom-out", "−", Kind::Quiet)
                     .tooltip(kit::tip("More side by side (Ctrl+wheel, Ctrl+-)"))
@@ -915,7 +1001,9 @@ impl RelaysPage {
             .child(strip)
             .child(div().flex_1())
             // Nothing to lay out leaves nothing for the zoom to set.
-            .when(!rows.is_empty(), |d| d.child(zoom_bar));
+            .when(!rows.is_empty() || !narrow.is_empty(), |d| {
+                d.child(zoom_bar)
+            });
 
         // The body: heads, then the rows or each attempt's sheet.
         let w = f32::from(room.size.width);
@@ -991,6 +1079,11 @@ impl RelaysPage {
             .px(px(GAP))
             .pb(px(size::PAD));
         match shape {
+            _ if rows.is_empty() && !narrow.is_empty() => {
+                content = content.child(
+                    pane::empty(t, "No output has a name like that.", None).into_any_element(),
+                )
+            }
             _ if rows.is_empty() => content = content.child(self.nothing(&lanes, t)),
             Shape::Lanes { .. } => {
                 for row in &rows {
@@ -1361,6 +1454,7 @@ impl RelaysPage {
                 lane_w / aspect
             }
             ItemKind::Text => (lane_w * TEXT_SHARE).min(TEXT_MOST),
+            ItemKind::Clip => (lane_w / ASPECT).min(TEXT_MOST),
             ItemKind::Other => size::ROW * 1.5,
         }
     }
@@ -1383,6 +1477,7 @@ impl RelaysPage {
         let open = item.clone();
         let tip = match item.kind {
             ItemKind::Picture => format!("{} · open large", item.name),
+            ItemKind::Clip => format!("{} · play in Files", item.name),
             _ if item.path.is_empty() => format!("{} · read it", item.name),
             _ => format!("{} · open in Files", item.name),
         };
@@ -1444,6 +1539,30 @@ impl RelaysPage {
                     .text_color(t.text2)
                     .child(text)
             }
+            // A clip as a clip: a screen with its play mark, its name and
+            // size under it; it plays in Files beside.
+            ItemKind::Clip => cell
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.divider)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(size::POPUP_GAP))
+                .text_color(t.text2)
+                .child(div().text_size(px(theme_ty::GLANCE)).child("▶"))
+                .when(width > HEAD_NARROW, |d| {
+                    d.child(div().text_size(px(size::SMALL)).child(item.name.clone()))
+                })
+                .when(item.bytes > 0, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(size::SMALL))
+                            .text_color(t.dim)
+                            .child(grid::bytes_words(item.bytes)),
+                    )
+                }),
             ItemKind::Other => cell
                 .bg(t.surface)
                 .border_1()
@@ -1533,9 +1652,9 @@ impl RelaysPage {
             .map(|i| i.name.clone());
         for item in &items {
             let tall = match item.kind {
-                ItemKind::Picture => tile / ASPECT,
-                ItemKind::Text => tile / ASPECT,
-                ItemKind::Other => tile / ASPECT,
+                ItemKind::Picture | ItemKind::Text | ItemKind::Clip | ItemKind::Other => {
+                    tile / ASPECT
+                }
             };
             let is_first = first.as_ref() == Some(&item.name);
             sheet = sheet.child(self.cell(at, lane, item, tile, tall, is_first, true, t, cx));

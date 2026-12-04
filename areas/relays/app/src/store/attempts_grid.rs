@@ -7,11 +7,12 @@ use ahjo_relays_contract::{AttemptOutput, StepAttempt};
 use std::cmp::Ordering;
 
 /// How a thing an attempt made is shown: text read in place, a picture,
-/// or a file named with its size.
+/// a clip played in Files, or a file named with its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Text,
     Picture,
+    Clip,
     Other,
 }
 
@@ -62,6 +63,7 @@ pub fn kind_of(name: &str) -> Kind {
         Some("txt" | "md" | "json" | "csv" | "log" | "toml" | "yaml" | "yml" | "ndjson") => {
             Kind::Text
         }
+        Some("mp4" | "webm" | "mov" | "m4v" | "mkv" | "ogv" | "avi") => Kind::Clip,
         _ => Kind::Other,
     }
 }
@@ -453,7 +455,7 @@ mod tests {
             [
                 ("pose-1.png", Kind::Picture),
                 ("NOTES.txt", Kind::Text),
-                ("fly.mp4", Kind::Other),
+                ("fly.mp4", Kind::Clip),
                 ("Verdict", Kind::Text),
             ]
         );
@@ -560,5 +562,12 @@ mod tests {
         );
         assert_eq!(bytes_words(112_000_000), "112 MB");
         assert_eq!(bytes_words(1_600), "1.6 KB");
+    }
+
+    #[test]
+    fn a_clip_is_its_own_kind_after_the_pictures() {
+        assert_eq!(kind_of("flythrough.webm"), Kind::Clip);
+        assert_eq!(kind_of("RUN.MP4"), Kind::Clip);
+        assert!(Kind::Picture < Kind::Clip && Kind::Clip < Kind::Other);
     }
 }
