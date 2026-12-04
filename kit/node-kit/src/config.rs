@@ -44,6 +44,22 @@ pub struct NodeSection {
     /// The decision desk the apps it hands out open on, as another machine
     /// reaches it: `http://rig.tail1.ts.net:18782`.
     pub desk: Option<String>,
+    /// The door the remote connectors' tunnels reach, serving only the tool
+    /// sets: `{ listen = "127.0.0.1:7320", notify_command = "..." }`.
+    pub connectors: Option<Connectors>,
+}
+
+/// `[node] connectors`: a second address that serves only `/mcp/<set>`, so
+/// a call through a tunnel is told from one through the node's own door.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connectors {
+    /// `addr:port`, on loopback: what the tunnels reach.
+    pub listen: String,
+    /// Run for every call through this door that changes something, with
+    /// `{kind: "connector_write", subject, body}` on stdin, as `[relays]
+    /// notify_command` is.
+    pub notify_command: Option<PathBuf>,
 }
 
 impl NodeSection {

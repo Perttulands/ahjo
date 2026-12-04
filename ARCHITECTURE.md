@@ -26,7 +26,7 @@ of their own (AH39).
 
 Every MCP client sees one brain interface, the brain's own tools: ChatGPT
 through the brain's own connector, Grok and Claude through Swarm's
-`assistant` tool set, which forwards the tools of the brain's MCP bridge as
+`grok` and `claude` tool sets (and `assistant`, which they shared), which forwards the tools of the brain's MCP bridge as
 the bridge lists them and defines no brain tool of its own (ctx-rxi).
 
 - Brain reads the brain's files directly.
@@ -335,7 +335,11 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     to the names' nouns and verbs, and each match says why it matched.
   - `swarm_read` runs a command that reads. It never needs confirming.
   - `swarm_change` runs a command that changes something. It always needs
-    confirming.
+    confirming. A set without it changes only through the tools it names:
+    `swarm_read` refuses any other change and says which of its tools runs
+    it, and `swarm_search` still finds it, without `run_with`. No
+    connector's set has it (2026-12-04, ahjo-awgu): a chat that reads an
+    injected page cannot turn it into an arbitrary change.
 
   A set may leave an area (`leaves`): it names none of the area's commands
   and its relays neither find nor run them, because another server has the
@@ -344,7 +348,8 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
   after its own, unchanged, and passes their calls and answers, errors
   included, through as they are. When the server does not answer, the set
   keeps listing what it listed last and a call says so as the tool's error.
-  Both sets leave the brain area; `assistant` forwards the brain's bridge.
+  `chatgpt` leaves the brain area; `claude`, `grok` and `assistant` forward
+  the brain's bridge.
 
   `swarm_read` and `swarm_change` go through the same call and the same `node`
   check as `tools/call`. With them, a client carries about a dozen tools'
@@ -1034,12 +1039,21 @@ signals only the node, and a tmux server the node started keeps running.
   linked into `~/.config/systemd/user`. It listens on 127.0.0.1:7310. Windows
   Tailscale serves that as tailnet port 7300.
 - the ChatGPT tunnel's unit and profile. They reach the node's `/mcp/chatgpt`
-  tool set.
+  tool set through the connectors' door.
 - `ahjo-mcp-tunnel.example.yml`, a Cloudflare tunnel config publishing only
-  the `/mcp/assistant` tool set for the Grok and Claude connectors behind
-  Cloudflare Access. The node must list that hostname in `[node] names`. The
-  user's own copy, which names the real hostname and tunnel, lives outside
-  this public repository.
+  the `claude`, `grok` and `assistant` tool sets for those connectors behind
+  Cloudflare Access, through the connectors' door. The node must list that
+  hostname in `[node] names`. The user's own copy, which names the real
+  hostname and tunnel, lives outside this public repository.
+
+The tunnels reach the node at its connectors' door (`[node] connectors`, a
+second loopback listener) and not at its own port. The door serves the tool
+sets and nothing else. Every call through it is logged with `door=connectors
+set=<set>`, and every change through it (a set's own write tool, or a
+forwarded brain tool not marked read-only) runs `notify_command` with a
+`connector_write` notice naming the set, the tool and its arguments, so the
+user hears of each change a chat makes. The notice runs alongside the call
+and a failure to send it is logged, not the call's.
 
 The node refuses on every route a request Tailscale Funnel brought from the
 public internet (`serve::trust`). A Cloudflare tunnel is not Funnel: what it
@@ -1048,7 +1062,9 @@ lets through is Access's decision.
 A remote tool set runs every command as the user, as VISION's "No permissions
 inside Swarm" says. Its guards are at the edges: the tunnel or Access decides
 who reaches the node, and the client asks the user before any tool not marked
-read-only. The node adds no scopes or checks (AH44, ahjo-5va).
+read-only. The node adds no logins or per-user checks (AH44, ahjo-5va); what a
+connector can change is the set's own tool list, and the user is told of each
+change (ahjo-awgu).
 
 The `change-ahjo` skill has the steps.
 

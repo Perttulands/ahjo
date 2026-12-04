@@ -13,6 +13,10 @@
 //! - `swarm_change` runs one that changes something, and is marked as a tool
 //!   that may destroy, so the client asks; it refuses one that only reads.
 //!
+//! A set without `swarm_change` changes nothing but through the tools it
+//! names: `swarm_search` finds the writes among those, each with its own
+//! tool to run it, and no other.
+//!
 //! Both run a command the way `tools/call` does: the same `node` check,
 //! the command's own argument checks and errors, and a call-log line
 //! naming the command. A command the node does not serve (its area turned
@@ -176,8 +180,11 @@ struct CommandMatch {
     name: &'static str,
     /// reads, writes, sets or destroys.
     does: &'static str,
-    /// swarm_read or swarm_change.
-    run_with: &'static str,
+    /// swarm_read, swarm_change, or the tool of its own name. Absent for a
+    /// change this connector does not run: hand that work to an agent with
+    /// session_launch, or leave it to the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_with: Option<&'static str>,
     description: String,
     /// Its arguments in one line: required ones first, optional ones with ?, choices with |.
     arguments: String,
@@ -215,27 +222,56 @@ struct ChangeCommand {
     relay: Relay,
 }
 
+/// How a set runs what changes something: through `swarm_change`, or only
+/// through the tools it names.
+#[derive(Clone, Copy)]
+pub(super) struct Runs {
+    change: bool,
+    direct: &'static [&'static str],
+}
+
+impl Runs {
+    pub(super) fn of(tools: &'static [&'static str]) -> Runs {
+        Runs {
+            change: tools.contains(&CHANGE),
+            direct: tools,
+        }
+    }
+
+    /// The tool that runs `command` here, if any does.
+    fn with(self, command: &Command) -> Option<&'static str> {
+        if command.effect.reads() {
+            Some(READ)
+        } else if self.change {
+            Some(CHANGE)
+        } else {
+            self.direct.iter().find(|&&t| t == command.name).copied()
+        }
+    }
+}
+
 /// The set's own tool, if the name is one of its relays or its search.
 pub(super) fn own(
     name: &str,
     every: &Arc<[Command]>,
     node: &NodeId,
     vocabulary: Vocabulary,
+    runs: Runs,
     once: &Arc<super::once::Once>,
 ) -> Option<Command> {
     let (every, node, once) = (every.clone(), node.clone(), once.clone());
     Some(match name {
         SEARCH => Command::typed(SEARCH, Effect::Reads, move |args: SearchCommands| {
-            let found = find(&every, vocabulary, args);
+            let found = find(&every, vocabulary, runs, args);
             async move { found }
         }),
         READ => Command::typed(READ, Effect::Reads, move |args: ReadCommand| {
             let (every, node, once) = (every.clone(), node.clone(), once.clone());
-            async move { run(&every, &node, &once, true, args.relay).await }
+            async move { run(&every, &node, &once, runs, true, args.relay).await }
         }),
         CHANGE => Command::typed(CHANGE, Effect::Destroys, move |args: ChangeCommand| {
             let (every, node, once) = (every.clone(), node.clone(), once.clone());
-            async move { run(&every, &node, &once, false, args.relay).await }
+            async move { run(&every, &node, &once, runs, false, args.relay).await }
         }),
         _ => return None,
     })
@@ -248,6 +284,7 @@ async fn run(
     every: &[Command],
     node: &NodeId,
     once: &super::once::Once,
+    runs: Runs,
     reads: bool,
     args: Relay,
 ) -> Result<Map<String, Value>, Error> {
@@ -260,16 +297,20 @@ async fn run(
     })?;
     match (reads, command.effect.reads()) {
         (true, false) => {
+            let what = if command.effect == Effect::Destroys {
+                "deletes or overwrites"
+            } else {
+                "changes"
+            };
             return Err(Error::new(
                 "not_read_only",
-                format!(
-                    "{name} {} something: run it with swarm_change",
-                    if command.effect == Effect::Destroys {
-                        "deletes or overwrites"
-                    } else {
-                        "changes"
-                    }
-                ),
+                match runs.with(command) {
+                    Some(tool) => format!("{name} {what} something: run it with {tool}"),
+                    None => format!(
+                        "{name} {what} something, which this connector does not do: \
+                         hand the work to an agent with session_launch, or leave it to the user"
+                    ),
+                },
             ));
         }
         (false, true) => {
@@ -322,6 +363,7 @@ struct Term {
 fn find(
     every: &[Command],
     vocabulary: Vocabulary,
+    runs: Runs,
     args: SearchCommands,
 ) -> Result<CommandsFound, Error> {
     let offset = match args.cursor.as_deref() {
@@ -353,7 +395,7 @@ fn find(
     let exact = query.replace([' ', '-'], "_");
     if let Some(command) = candidates.iter().find(|c| c.name == exact) {
         return Ok(CommandsFound {
-            commands: vec![matched(command, "its name".into(), true)],
+            commands: vec![matched(command, runs, "its name".into(), true)],
             areas: Vec::new(),
             total: 1,
             next_cursor: None,
@@ -443,7 +485,7 @@ fn find(
         .into_iter()
         .skip(offset)
         .take(page)
-        .map(|(command, why)| matched(command, why, full))
+        .map(|(command, why)| matched(command, runs, why, full))
         .collect();
     let next = offset + commands.len();
     Ok(CommandsFound {
@@ -456,13 +498,13 @@ fn find(
     })
 }
 
-fn matched(command: &Command, why: String, full: bool) -> CommandMatch {
+fn matched(command: &Command, runs: Runs, why: String, full: bool) -> CommandMatch {
     let mut schema = (command.schema)();
     super::once::offer(command, &mut schema);
     CommandMatch {
         name: command.name,
         does: command.effect.word(),
-        run_with: if command.effect.reads() { READ } else { CHANGE },
+        run_with: runs.with(command),
         description: command.description.to_string(),
         arguments: arguments(&schema),
         why,
@@ -681,6 +723,11 @@ mod tests {
         command
     }
 
+    const ALL: Runs = Runs {
+        change: true,
+        direct: &[],
+    };
+
     const WORDS: Vocabulary = &[
         ("ticket", "issue"),
         ("close", "edit"),
@@ -688,7 +735,7 @@ mod tests {
     ];
 
     fn search(every: &[Command], args: Value) -> Value {
-        json!(find(every, WORDS, serde_json::from_value(args).unwrap()).unwrap())
+        json!(find(every, WORDS, ALL, serde_json::from_value(args).unwrap()).unwrap())
     }
 
     fn names(found: &Value) -> Vec<&str> {
@@ -819,6 +866,7 @@ mod tests {
         let wrong = find(
             &every,
             WORDS,
+            ALL,
             serde_json::from_value(json!({ "query": "lamps", "cursor": "x" })).unwrap(),
         );
         assert_eq!(wrong.err().unwrap().code, "invalid_argument");

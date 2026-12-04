@@ -1,16 +1,28 @@
 {
   "sets": {
     "chatgpt": {
-      "tools": 20,
-      "list_bytes": 51885,
-      "instructions_bytes": 1110,
-      "tokens_estimate": 13248
+      "tools": 25,
+      "list_bytes": 71024,
+      "instructions_bytes": 1194,
+      "tokens_estimate": 18054
+    },
+    "claude": {
+      "tools": 25,
+      "list_bytes": 23788,
+      "instructions_bytes": 1316,
+      "tokens_estimate": 6276
+    },
+    "grok": {
+      "tools": 25,
+      "list_bytes": 23788,
+      "instructions_bytes": 1316,
+      "tokens_estimate": 6276
     },
     "assistant": {
-      "tools": 20,
-      "list_bytes": 17944,
-      "instructions_bytes": 1232,
-      "tokens_estimate": 4794
+      "tools": 25,
+      "list_bytes": 23788,
+      "instructions_bytes": 1316,
+      "tokens_estimate": 6276
     }
   },
   "discovery": {
@@ -18,15 +30,15 @@
       "queries": 48,
       "recall_at_1": 0.98,
       "recall_at_3": 1.0,
-      "precision_at_3": 0.76,
-      "mean_answer_bytes": 725
+      "precision_at_3": 0.77,
+      "mean_answer_bytes": 701
     },
     "held_out": {
       "queries": 33,
       "recall_at_1": 0.88,
       "recall_at_3": 1.0,
       "precision_at_3": 0.64,
-      "mean_answer_bytes": 858
+      "mean_answer_bytes": 844
     }
   }
 }

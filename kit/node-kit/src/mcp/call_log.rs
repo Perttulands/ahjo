@@ -13,10 +13,17 @@ pub(super) fn relayed(through: &str, tool: &str, target: &str, outcome: &str) {
 }
 
 fn line(caller: &Caller, tool: &str, target: &str, outcome: &str) -> String {
-    format!(
+    let mut line = format!(
         "ahjo: {} {:?} {tool} target={:?} {outcome}",
         caller.transport, caller.who, target
-    )
+    );
+    if caller.connector {
+        line.push_str(" door=connectors");
+    }
+    if let Some(set) = caller.set {
+        line.push_str(&format!(" set={set}"));
+    }
+    line
 }
 
 #[cfg(test)]
@@ -25,13 +32,21 @@ mod tests {
 
     #[test]
     fn logs_only_safe_fields() {
-        let caller = Caller {
+        let mut caller = Caller {
             who: "client".into(),
             transport: "mcp",
+            set: None,
+            connector: false,
         };
         assert_eq!(
             line(&caller, "session_send", "node-a", "failed"),
             "ahjo: mcp \"client\" session_send target=\"node-a\" failed"
+        );
+        caller.set = Some("grok");
+        caller.connector = true;
+        assert_eq!(
+            line(&caller, "session_send", "node-a", "ok"),
+            "ahjo: mcp \"client\" session_send target=\"node-a\" ok door=connectors set=grok"
         );
     }
 }

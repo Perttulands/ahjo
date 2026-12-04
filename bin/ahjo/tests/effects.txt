@@ -134,4 +134,3 @@ view_open sets
 view_send writes
 swarm_search reads
 swarm_read reads
-swarm_change destroys

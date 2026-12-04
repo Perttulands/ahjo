@@ -42,9 +42,20 @@ pub(super) fn routes(mcp: Arc<Mcp>) -> Router {
         .with_state(mcp)
 }
 
+/// The connectors' door (`[node] connectors`): the tool sets and nothing
+/// else, each call marked as come through it.
+pub(super) fn connector_routes(mcp: Arc<Mcp>) -> Router {
+    Router::new()
+        .route(
+            &format!("{PATH}/{{set}}"),
+            post(connector).get(no_stream).delete(no_stream),
+        )
+        .with_state(mcp)
+}
+
 async fn every(State(mcp): State<Arc<Mcp>>, request: Request) -> Response {
     let reach = mcp.everything();
-    message(&mcp, &reach, request).await
+    message(&mcp, &reach, false, request).await
 }
 
 async fn some(
@@ -53,17 +64,33 @@ async fn some(
     request: Request,
 ) -> Response {
     match mcp.reach(&areas) {
-        Ok(reach) => message(&mcp, &reach, request).await,
+        Ok(reach) => message(&mcp, &reach, false, request).await,
         Err(why) => (StatusCode::NOT_FOUND, why).into_response(),
     }
 }
 
-async fn message(mcp: &Mcp, reach: &Reach, request: Request) -> Response {
+async fn connector(
+    State(mcp): State<Arc<Mcp>>,
+    Path(set): Path<String>,
+    request: Request,
+) -> Response {
+    match mcp.reach(&set) {
+        Ok(reach @ Reach::Set(_)) => message(&mcp, &reach, true, request).await,
+        // Nothing but a tool set answers here, and nothing says what does.
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn message(mcp: &Mcp, reach: &Reach, connector: bool, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let Ok(body) = axum::body::to_bytes(body, MAX_MESSAGE).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the message is too large").into_response();
     };
-    let caller = caller(&parts, "mcp");
+    let caller = Caller {
+        set: mcp.set_name(reach),
+        connector,
+        ..caller(&parts, "mcp")
+    };
     let said = rpc::Said {
         protocol: said(&parts.headers, "mcp-protocol-version"),
         method: said(&parts.headers, "mcp-method"),
@@ -152,6 +179,8 @@ fn caller(parts: &Parts, transport: &'static str) -> Caller {
     Caller {
         who: who(peer, &parts.headers),
         transport,
+        set: None,
+        connector: false,
     }
 }
 

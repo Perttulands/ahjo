@@ -347,7 +347,7 @@ async fn both_protocol_eras_are_served_on_one_endpoint() {
 }
 
 /// A change retried with its idempotency key after the answer was lost
-/// happens once, called directly or through `swarm_change`.
+/// happens once (through `swarm_change` too: node-kit's tool set test).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retried_change_with_its_key_happens_once() {
     let Some((tmux, node)) = fresh_node("ahjo-mcp-once") else {
@@ -391,18 +391,6 @@ async fn a_retried_change_with_its_key_happens_once() {
         serde_json::from_str(conflict["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(said["code"], "idempotency_conflict", "{conflict}");
 
-    // Through swarm_change, the key goes among the command's arguments.
-    let relayed = request(
-        "tools/call",
-        json!({ "name": "swarm_change", "arguments": {
-            "command": "scheduled_create", "arguments": create("hourly", "k2"),
-        }}),
-    );
-    let (_, first) = post(address, "/mcp/assistant", relayed.clone()).await;
-    assert_eq!(first["result"]["isError"], false, "{first}");
-    let (_, again) = post(address, "/mcp/assistant", relayed).await;
-    assert_eq!(again["result"], first["result"]);
-
     let (_, listed) = post(
         address,
         "/mcp",
@@ -413,14 +401,7 @@ async fn a_retried_change_with_its_key_happens_once() {
     )
     .await;
     let made = listed["result"]["structuredContent"].to_string();
-    assert_eq!(
-        (
-            made.matches("\"daily\"").count(),
-            made.matches("\"hourly\"").count()
-        ),
-        (1, 1),
-        "{made}"
-    );
+    assert_eq!(made.matches("\"daily\"").count(), 1, "{made}");
     drop(tmux);
 }
 

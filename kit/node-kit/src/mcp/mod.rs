@@ -8,6 +8,7 @@
 mod call_log;
 mod calls;
 mod http;
+mod notice;
 mod once;
 mod rpc;
 mod sets;
@@ -106,6 +107,8 @@ pub(crate) struct Mcp {
     sets: Vec<Set>,
     /// Areas the config turned off, named when a client asks for one.
     off: Vec<&'static str>,
+    /// Run for every change through the connectors' door ([`notice`]).
+    notify: Option<std::path::PathBuf>,
 }
 
 /// What one endpoint serves: groups, as indexes into [`Mcp::groups`], or
@@ -156,8 +159,15 @@ impl Mcp {
                         .tools
                         .iter()
                         .filter_map(|&tool| {
-                            sets::own(tool, &reached, &node, set.vocabulary, &once)
-                                .or_else(|| reached.iter().find(|c| c.name == tool).cloned())
+                            sets::own(
+                                tool,
+                                &reached,
+                                &node,
+                                set.vocabulary,
+                                sets::Runs::of(set.tools),
+                                &once,
+                            )
+                            .or_else(|| reached.iter().find(|c| c.name == tool).cloned())
                         })
                         .collect(),
                     leaves: groups
@@ -175,11 +185,39 @@ impl Mcp {
             groups,
             sets,
             off,
+            notify: None,
         }
+    }
+
+    /// Tells the user of every change through the connectors' door with
+    /// `command` ([`notice`]).
+    pub(crate) fn notifying(mut self, command: Option<std::path::PathBuf>) -> Mcp {
+        self.notify = command;
+        self
     }
 
     pub(crate) fn routes(self: std::sync::Arc<Self>) -> Router {
         http::routes(self)
+    }
+
+    /// The connectors' door: the tool sets alone ([`crate::config::Connectors`]).
+    pub(crate) fn connector_routes(self: std::sync::Arc<Self>) -> Router {
+        http::connector_routes(self)
+    }
+
+    /// The tool set `reach` is, if it is one.
+    fn set_name(&self, reach: &Reach) -> Option<&'static str> {
+        match reach {
+            Reach::Set(at) => Some(self.sets[*at].name),
+            Reach::Groups(_) => None,
+        }
+    }
+
+    /// Tells the user of a change `caller` made through the connectors' door.
+    fn notice(&self, caller: &rpc::Caller, tool: &str, args: Option<String>, ok: bool) {
+        if let Some(args) = args {
+            notice::send(self.notify.as_deref(), caller, tool, &args, ok);
+        }
     }
 
     /// Every group, as `/mcp` serves them.
@@ -301,6 +339,8 @@ impl Mcp {
         command: &Command,
         mut args: Value,
     ) -> Result<Value, Error> {
+        // What a notice shows is taken before the call has the arguments.
+        let shown = (caller.connector && !command.effect.reads()).then(|| notice::shown(&args));
         let outcome = match target(&self.node, &mut args) {
             Ok(()) => {
                 let transport = match caller.transport {
@@ -325,6 +365,7 @@ impl Mcp {
             self.node.as_str(),
             if outcome.is_ok() { "ok" } else { "failed" },
         );
+        self.notice(caller, command.name, shown, outcome.is_ok());
         outcome
     }
 
@@ -342,6 +383,20 @@ impl Mcp {
             }
             (Reach::Set(at), Some(_)) if self.sets[*at].reaches_every() => {
                 "; run it here with swarm_read or swarm_change".to_owned()
+            }
+            // A set that changes only through its own tools reaches the
+            // reads through swarm_read, and no other change.
+            (Reach::Set(at), Some(_)) => {
+                let reads = self
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.commands)
+                    .any(|c| c.name == tool && c.effect.reads());
+                if reads && self.sets[*at].tools.iter().any(|t| t.name == sets::READ) {
+                    "; run it here with swarm_read".to_owned()
+                } else {
+                    "; this server does not run it".to_owned()
+                }
             }
             (_, Some(server)) => format!("; it is on {PATH}/{server}"),
             (_, None) => String::new(),

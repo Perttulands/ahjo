@@ -982,8 +982,11 @@ async fn each_area_is_an_mcp_server_and_the_cli_sees_them_all() {
     node.stop().await.unwrap();
 }
 
-/// A clock: one command that reads and one that destroys.
+/// A clock: one command that reads, one that writes and one that destroys.
 struct Clock;
+
+/// How often `clock_wind` has run.
+static WOUND: AtomicU32 = AtomicU32::new(0);
 
 impl Area for Clock {
     fn commands(&self) -> Vec<Command> {
@@ -995,10 +998,17 @@ impl Area for Clock {
         #[derive(serde::Deserialize, schemars::JsonSchema)]
         struct Reset {}
 
+        /// Wind the clock once more.
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        struct Wind {}
+
         vec![
             Command::named("clock_read", Effect::Reads, |_: Read| async { Ok("noon") }),
             Command::named("clock_reset", Effect::Destroys, |_: Reset| async {
                 Ok("reset")
+            }),
+            Command::named("clock_wind", Effect::Writes, |_: Wind| async {
+                Ok(WOUND.fetch_add(1, Ordering::SeqCst) + 1)
             }),
         ]
     }
@@ -1008,7 +1018,12 @@ fn clock(_: &Setup) -> anyhow::Result<Built> {
     Built::now(Clock)
 }
 
-const CLOCK_LISTED: Listing = listed("clock", &[], &["clock_read", "clock_reset"], &clock);
+const CLOCK_LISTED: Listing = listed(
+    "clock",
+    &[],
+    &["clock_read", "clock_reset", "clock_wind"],
+    &clock,
+);
 
 /// A set for a client that wants the clock and to reach the rest.
 const HOME: ToolSet = ToolSet {
@@ -1182,6 +1197,17 @@ async fn a_tool_set_serves_its_commands_and_reaches_the_rest_as_they_are() {
         read("swarm_read", "nope", json!({})).await,
         Err("unknown_command".into())
     );
+    // A key among the relayed command's arguments: a retry runs it once.
+    let wound = || {
+        read(
+            "swarm_change",
+            "clock_wind",
+            json!({ "idempotency_key": "w1" }),
+        )
+    };
+    let first = wound().await.unwrap();
+    assert_eq!(wound().await.unwrap(), first);
+    assert_eq!(WOUND.load(Ordering::SeqCst), 1);
     node.stop().await.unwrap();
 }
 
@@ -1199,10 +1225,10 @@ async fn a_tool_set_naming_what_is_not_there_refuses_to_start() {
         ),
         (
             ToolSet {
-                tools: &["clock_read", "clock_wind"],
+                tools: &["clock_read", "clock_stop"],
                 ..HOME
             },
-            "names clock_wind, which no area lists",
+            "names clock_stop, which no area lists",
         ),
         (
             ToolSet {
@@ -1657,4 +1683,118 @@ async fn a_command_knows_its_calls_transport() {
     assert_eq!((status, body.as_str()), (200, "\"app\""));
     assert_eq!(transport(), None, "outside a call");
     node.stop().await.unwrap();
+}
+
+/// A set for a connector: the clock, its reset as its own tool, and the
+/// reads of the rest; nothing that runs any change.
+const DOOR: ToolSet = ToolSet {
+    name: "door",
+    output_schemas: false,
+    tools: &["clock_read", "clock_reset", "swarm_search", "swarm_read"],
+    instructions: "The door.",
+    vocabulary: &[],
+    leaves: &[],
+    forward: None,
+};
+
+/// The connectors' door serves the tool sets alone, and each change made
+/// through it runs the notify command with a notice naming the set and the
+/// tool; a read, or the same change through the node's own door, does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_connectors_door_serves_only_tool_sets_and_tells_of_each_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = std::env::temp_dir().join(format!("ahjo-door-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let notices = scratch.join("notices");
+    let notify = scratch.join("notify");
+    std::fs::write(
+        &notify,
+        format!(
+            "#!/bin/sh\ncat >> '{0}'\necho >> '{0}'\n",
+            notices.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&notify, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = format!(
+        "[node]\nconnectors = {{ listen = \"127.0.0.1:0\", notify_command = \"{}\" }}\n",
+        notify.display()
+    );
+    let node = start_with(&[LIGHTS_LISTED, CLOCK_LISTED], &[DOOR], &config)
+        .await
+        .unwrap();
+    let door = node.connectors.expect("the door is open");
+    let call = |name: &str| {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": {} } })
+    };
+
+    // Only a tool set answers at the door.
+    for path in ["/mcp", "/mcp/clock", "/api/health", "/api/call/clock_reset"] {
+        let (status, _) = post_at(door, path, call("clock_reset")).await;
+        assert_eq!(status, 404, "{path}");
+    }
+
+    let (status, body) = post_at(door, "/mcp/door", call("clock_read")).await;
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = post_at(door, "/mcp/door", call("clock_reset")).await;
+    assert!(body.contains("\"isError\":false"), "{body}");
+    // The same change through the node's own door tells no one.
+    let (_, body) = rpc(&node, "/mcp/door", call("clock_reset")).await;
+    assert!(body.contains("\"isError\":false"), "{body}");
+
+    let mut told = String::new();
+    for _ in 0..100 {
+        told = std::fs::read_to_string(&notices).unwrap_or_default();
+        if !told.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // Long enough for a wrong second notice to have come.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let told = std::fs::read_to_string(&notices).unwrap_or(told);
+    let lines: Vec<Value> = told
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1, "{told}");
+    assert_eq!(lines[0]["kind"], "connector_write");
+    assert_eq!(
+        lines[0]["subject"],
+        "Ahjo: the door connector ran clock_reset"
+    );
+
+    // Search finds the change with the tool that runs it here.
+    let (_, body) = post_at(
+        door,
+        "/mcp/door",
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "swarm_search", "arguments": { "query": "reset clock" } } }),
+    )
+    .await;
+    assert!(body.contains("\"run_with\":\"clock_reset\""), "{body}");
+    node.stop().await.unwrap();
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// One JSON-RPC message posted to `path` at `address`.
+async fn post_at(address: std::net::SocketAddr, path: &str, message: Value) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = message.to_string();
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    (
+        head.split(' ').nth(1).unwrap().parse().unwrap(),
+        body.to_owned(),
+    )
 }

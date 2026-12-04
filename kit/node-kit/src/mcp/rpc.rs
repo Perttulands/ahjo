@@ -33,10 +33,15 @@ const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
-/// Who is calling: their address and client, for the call log.
+/// Who is calling: their address and client, and the door and tool set
+/// the call came by, for the call log.
 pub(super) struct Caller {
     pub who: String,
     pub transport: &'static str,
+    /// The tool set the call is to, if it is to one.
+    pub set: Option<&'static str>,
+    /// Whether it came through the connectors' door (`[node] connectors`).
+    pub connector: bool,
 }
 
 /// What the HTTP request's headers said of the message, for a modern
@@ -296,10 +301,15 @@ async fn forward(
 ) -> Option<Answer> {
     let upstream = mcp.forward(reach)?;
     // Only a name the server listed is logged; any other could be anything.
+    let mut shown = None;
     let (logged, outcome) = match upstream.tools().await {
-        Ok(tools) if !tools.iter().any(|t| t["name"] == name) => return None,
-        Ok(_) => {
+        Ok(tools) => {
+            let tool = tools.iter().find(|t| t["name"] == name)?;
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+            // The forwarded server says what only reads; anything else changes.
+            if caller.connector && tool["annotations"]["readOnlyHint"] != true {
+                shown = Some(super::notice::shown(&arguments));
+            }
             (name, upstream.call(name, arguments).await)
         }
         Err(error) => ("<unknown>", Err(error)),
@@ -309,6 +319,7 @@ async fn forward(
         _ => "failed",
     };
     call_log::record(caller, logged, mcp.node.as_str(), answered);
+    mcp.notice(caller, logged, shown, answered == "ok");
     Some(match outcome {
         Ok(upstream::Answer::Result(result)) => Ok(result),
         Ok(upstream::Answer::Refused {

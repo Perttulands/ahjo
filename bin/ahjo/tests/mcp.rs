@@ -180,11 +180,12 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 /// Each tool set lists its commands as `/mcp` does (the same annotations and
-/// output schemas; ChatGPT's set gives those unasked, the assistant's not),
-/// and its `swarm_read` and `swarm_change` run the command they name and
-/// keep its outcome: the structured result, an error with its code, and an
-/// image as image content. Each refuses the other's effect without running
-/// the command.
+/// output schemas; ChatGPT's set gives those unasked, the assistants' not),
+/// and its `swarm_read` runs the command it names and keeps its outcome:
+/// the structured result, an error with its code, and an image as image
+/// content. No connector's set runs an arbitrary change: there is no
+/// `swarm_change`, `swarm_read` refuses a change and names the set's own
+/// tool for it, and that tool runs it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tool_sets_relay_to_the_named_command_and_keep_its_outcome() {
     let Some((tmux, node)) = fresh_node("ahjo-sets") else {
@@ -218,7 +219,10 @@ async fn the_tool_sets_relay_to_the_named_command_and_keep_its_outcome() {
         let tools = list(address, &path).await;
         let set_tool = |name: &str| tools.iter().find(|t| t["name"] == name).cloned().unwrap();
         assert_eq!(effect(&set_tool("swarm_read")), "reads", "{path}");
-        assert_eq!(effect(&set_tool("swarm_change")), "destroys", "{path}");
+        assert!(
+            !tools.iter().any(|t| t["name"] == "swarm_change"),
+            "{path} runs any change"
+        );
 
         // A result is the command's own.
         let listed = call(address, "/mcp", "file_list", json!({ "path": root })).await;
@@ -263,26 +267,45 @@ async fn the_tool_sets_relay_to_the_named_command_and_keep_its_outcome() {
         let refused = error_of(&call(address, &path, "swarm_read", read).await);
         assert_eq!(refused["code"], "not_read_only", "{path}: {refused}");
         assert!(
+            refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("run it with file_create_folder"),
+            "{path}: {refused}"
+        );
+        assert!(
             !folder.exists(),
             "{path}: swarm_read ran file_create_folder"
         );
-
-        // swarm_change refuses what only reads, and runs what changes.
-        let change = json!({ "command": "file_list", "arguments": { "path": root } });
-        let refused = error_of(&call(address, &path, "swarm_change", change).await);
-        assert_eq!(refused["code"], "read_only", "{path}: {refused}");
-        let change = json!({ "command": "file_create_folder", "arguments": create });
-        let made = call(address, &path, "swarm_change", change).await;
+        let made = call(address, &path, "file_create_folder", create.clone()).await;
         assert_eq!(made["isError"], false, "{path}: {made}");
+        assert!(folder.is_dir(), "{path}: file_create_folder did not run");
+
+        // A change the set has no tool for is refused, and found without a
+        // tool to run it.
+        let scheduled = json!({ "command": "scheduled_create", "arguments": {} });
+        let refused = error_of(&call(address, &path, "swarm_read", scheduled).await);
         assert!(
-            folder.is_dir(),
-            "{path}: swarm_change did not make the folder"
+            refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("which this connector does not do"),
+            "{path}: {refused}"
         );
-        assert_eq!(made["structuredContent"]["path"], create["path"], "{path}");
+        let found = call(
+            address,
+            &path,
+            "swarm_search",
+            json!({ "query": "scheduled_create" }),
+        )
+        .await;
+        let first = &found["structuredContent"]["commands"][0];
+        assert_eq!(first["name"], "scheduled_create", "{path}: {found}");
+        assert!(first.get("run_with").is_none(), "{path}: {found}");
 
         // A command the node does not have is named as such.
         let unknown = json!({ "command": "file_shred", "arguments": {} });
-        let refused = error_of(&call(address, &path, "swarm_change", unknown).await);
+        let refused = error_of(&call(address, &path, "swarm_read", unknown).await);
         assert_eq!(refused["code"], "unknown_command", "{path}: {refused}");
     }
 }

@@ -67,6 +67,8 @@ impl Commands {
         let caller = Caller {
             who: caller.to_owned(),
             transport: "area",
+            set: None,
+            connector: false,
         };
         let answer = table.mcp.invoke(&caller, command, args).await?;
         serde_json::from_value(answer).map_err(|error| {

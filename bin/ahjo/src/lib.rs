@@ -22,110 +22,121 @@ pub const AREAS: &[Listing] = &[
 ];
 
 /// The tool sets the node serves besides its areas' servers, each at
-/// `/mcp/<name>`.
-pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, ASSISTANT];
+/// `/mcp/<name>`: one per remote connector, so the call log and the notice
+/// of a change name the connector (`[node] connectors`). `assistant` is the
+/// one Claude and Grok shared, kept until both are moved to their own.
+pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, CLAUDE, GROK, ASSISTANT];
 
-/// ChatGPT's: launching a coding agent with a brief and following it, the issues and the host, the images agents leave (screenshots, renders), and the rest of Swarm through `swarm_search`.
-/// The brain is left to the brain's own connector, so ChatGPT has one
-/// brain interface, not two: no brain command is in the set or reached
-/// through its relays.
+/// What a connector runs: a coding agent launched with a brief and followed,
+/// the issues and the host, files and the images agents leave, and the rest
+/// of Swarm read through `swarm_search` and `swarm_read`. Nothing runs an
+/// arbitrary change: the writes are the ones a chat has used, each its own
+/// tool, so the client asks for each by name and the user is told of it.
+const CONNECTOR_TOOLS: &[&str] = &[
+    "overview_show",
+    "project_search",
+    "session_launch",
+    "session_show",
+    "session_reply",
+    "session_list",
+    "issue_list",
+    "issue_search",
+    "issue_show",
+    "issue_create",
+    "issue_edit",
+    "issue_comment",
+    "host_show",
+    "file_list",
+    "file_search_paths",
+    "file_search",
+    "file_read",
+    "file_list_images",
+    "file_read_image",
+    "file_write",
+    "file_move",
+    "file_delete",
+    "file_create_folder",
+    "swarm_search",
+    "swarm_read",
+];
+
+/// What every connector is told after its first lines.
+macro_rules! connector_rules {
+    () => {
+        "Every tool runs as the user, with the user's access; the user sees the same \
+        sessions in the Swarm app and can type into them, and is told of every change \
+        made here. Run what swarm_search finds with swarm_read if it only reads; a change \
+        runs only through this connector's own tools, as swarm_search names them. A change \
+        that takes idempotency_key is safe to retry with the same key. An error says its \
+        code and what to do next: base_required means file_read first and pass its \
+        version as base; guard_paused means a guard stopped the write, so tell the user \
+        its reason before repeating it. To see a screenshot or render an agent made, \
+        file_list_images in the folder it saved to, then file_read_image."
+    };
+}
+
+/// ChatGPT's. The brain is left to the brain's own connector, so ChatGPT
+/// has one brain interface, not two: no brain command is in the set or
+/// reached through its relays.
 pub const CHATGPT: ToolSet = ToolSet {
     name: "chatgpt",
     output_schemas: true,
     vocabulary: WORDS,
     leaves: &["brain"],
     forward: None,
-    tools: &[
-        "overview_show",
-        "project_search",
-        "session_launch",
-        "session_show",
-        "session_reply",
-        "session_list",
-        "issue_list",
-        "issue_search",
-        "issue_show",
-        "issue_create",
-        "host_show",
-        "file_list",
-        "file_search_paths",
-        "file_search",
-        "file_read",
-        "file_list_images",
-        "file_read_image",
-        "swarm_search",
-        "swarm_read",
-        "swarm_change",
-    ],
-    instructions: "Ahjo Swarm is the user's agent workspace: coding \
+    tools: CONNECTOR_TOOLS,
+    instructions: concat!(
+        "Ahjo Swarm is the user's agent workspace: coding \
         agents (Codex, Claude Code) in terminal sessions, Beads and GitHub issues, relays, \
         scheduled prompts and services. Start with overview_show for what needs attention; \
         each item names what to act on. To hand work to an agent: \
         project_search, then session_launch with a brief that stands on its own; follow with \
         session_show (wait long-polls). swarm_search finds any other command from your own \
-        words. The company brain is its own app, not this one.\n\n\
-        Every tool runs as the user, with the user's access; the user sees the same sessions \
-        in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
-        if it only reads, swarm_change if it changes something. A change that takes \
-        idempotency_key is safe to retry with the same key. An error says its code and what \
-        to do next: base_required means file_read first and pass its version as base; \
-        guard_paused means a guard stopped the write, so tell the user its reason before \
-        repeating it. To see a screenshot or render an agent made, file_list_images in the \
-        folder it saved to, then file_read_image.",
+        words. The company brain is its own app, not this one.\n\n",
+        connector_rules!()
+    ),
 };
 
-/// A remote assistant's (Grok, Claude): ChatGPT's set plus the brain, since
-/// these clients reach the node through one connector. The brain's tools
-/// are the brain's own, forwarded from its MCP bridge (`[brain] bridge`) as
-/// it serves them to every client, so a client sees one brain interface
-/// whichever connector it uses (ctx-rxi). Published at `/mcp/assistant`
-/// through a tunnel behind Cloudflare Access
-/// (`deploy/ahjo-mcp-tunnel.example.yml`, srv-nzg1.3).
-pub const ASSISTANT: ToolSet = ToolSet {
-    name: "assistant",
-    output_schemas: false,
-    vocabulary: WORDS,
-    leaves: &[],
-    forward: Some("brain"),
-    tools: &[
-        "overview_show",
-        "project_search",
-        "session_launch",
-        "session_show",
-        "session_reply",
-        "session_list",
-        "issue_list",
-        "issue_search",
-        "issue_show",
-        "issue_create",
-        "host_show",
-        "file_list",
-        "file_search_paths",
-        "file_search",
-        "file_read",
-        "file_list_images",
-        "file_read_image",
-        "swarm_search",
-        "swarm_read",
-        "swarm_change",
-    ],
-    instructions: "Ahjo Swarm is the user's agent workspace: coding \
-        agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \
-        issues, relays, scheduled prompts, services and the company brain. Start with \
-        overview_show for what needs attention; each item names what to act on. To hand work to an agent: project_search, then session_launch with a brief \
-        that stands on its own; follow with session_show (wait long-polls). swarm_search \
-        finds any other command from your own words.\n\n\
-        Every tool runs as the user, with the user's access; the user sees the same sessions \
-        in the Swarm app and can type into them. Run what swarm_search finds with swarm_read \
-        if it only reads, swarm_change if it changes something. A change that takes \
-        idempotency_key is safe to retry with the same key. An error says its code and what \
-        to do next: base_required means file_read first and pass its version as base; \
-        guard_paused means a guard stopped the write, so tell the user its reason before \
-        repeating it. To see a screenshot or render an agent made, file_list_images in the \
-        folder it saved to, then file_read_image.\n\n\
-        The brain's tools (search, show, map, edit_page, write_page and the rest) are the \
-        company brain's own, as it serves them to every client.",
-};
+/// A remote assistant's set: ChatGPT's plus the brain, since these clients
+/// reach the node through one connector. The brain's tools are the brain's
+/// own, forwarded from its MCP bridge (`[brain] bridge`) as it serves them
+/// to every client, so a client sees one brain interface whichever
+/// connector it uses (ctx-rxi). Published through a tunnel behind
+/// Cloudflare Access (`deploy/ahjo-mcp-tunnel.example.yml`, srv-nzg1.3).
+macro_rules! assistant {
+    ($name:literal) => {
+        ToolSet {
+            name: $name,
+            output_schemas: false,
+            vocabulary: WORDS,
+            leaves: &[],
+            forward: Some("brain"),
+            tools: CONNECTOR_TOOLS,
+            instructions: concat!(
+                "Ahjo Swarm is the user's agent workspace: coding \
+                agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \
+                issues, relays, scheduled prompts, services and the company brain. Start with \
+                overview_show for what needs attention; each item names what to act on. To \
+                hand work to an agent: project_search, then session_launch with a brief that \
+                stands on its own; follow with session_show (wait long-polls). swarm_search \
+                finds any other command from your own words.\n\n",
+                connector_rules!(),
+                "\n\nThe brain's tools (search, show, map, edit_page, write_page and the rest) \
+                are the company brain's own, as it serves them to every client."
+            ),
+        }
+    };
+}
+
+/// Claude's connector (claude.ai), at `/mcp/claude`.
+pub const CLAUDE: ToolSet = assistant!("claude");
+
+/// Grok's connector, at `/mcp/grok`.
+pub const GROK: ToolSet = assistant!("grok");
+
+/// The set Claude and Grok shared at `/mcp/assistant`, until each connector
+/// is pointed at its own.
+pub const ASSISTANT: ToolSet = assistant!("assistant");
 
 /// The words people use for what Swarm's command names say, so that
 /// `swarm_search` finds `issue_edit` for "close a ticket" (VISION.md: the

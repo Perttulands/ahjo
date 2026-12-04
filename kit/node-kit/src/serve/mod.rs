@@ -103,6 +103,10 @@ pub struct Running {
     events: Arc<Log>,
     stop: oneshot::Sender<()>,
     serving: JoinHandle<std::io::Result<()>>,
+    /// The connectors' door, if `[node] connectors` opens one.
+    pub connectors: Option<SocketAddr>,
+    connectors_stop: Option<oneshot::Sender<()>>,
+    connectors_serving: Option<JoinHandle<std::io::Result<()>>>,
     _recorded: address::Recorded,
 }
 
@@ -149,6 +153,15 @@ pub async fn start_with_config_commit(
     let listener = TcpListener::bind(&listen)
         .await
         .with_context(|| format!("listening on {listen}"))?;
+    let connectors = match &section.connectors {
+        Some(door) => Some((
+            TcpListener::bind(&door.listen)
+                .await
+                .with_context(|| format!("listening for connectors on {}", door.listen))?,
+            door.notify_command.as_ref().map(|p| config.path(p)),
+        )),
+        None => None,
+    };
     let address = listener.local_addr()?;
     let events = Arc::new(Log::default());
     let apps_dir = match &section.apps {
@@ -216,7 +229,10 @@ pub async fn start_with_config_commit(
         false,
         format!("Ahjo {} started on {here}", crate::VERSION),
     );
-    let mcp = Arc::new(Mcp::new(node.id.clone(), groups, off.clone(), sets));
+    let mcp = Arc::new(
+        Mcp::new(node.id.clone(), groups, off.clone(), sets)
+            .notifying(connectors.as_ref().and_then(|(_, notify)| notify.clone())),
+    );
     // Areas run one another's commands through the same calls, filled now
     // that every command is known.
     setup.commands.fill(
@@ -246,7 +262,7 @@ pub async fn start_with_config_commit(
         .route("/api/version", get(version))
         .with_state(shared.clone())
         .merge(apps::routes(apps_dir, section.desk.clone()))
-        .merge(mcp.routes());
+        .merge(mcp.clone().routes());
     for (_, area) in &shared.areas {
         app = app.merge(area.routes());
     }
@@ -255,7 +271,18 @@ pub async fn start_with_config_commit(
             node.id.clone(),
             addressed::guard,
         ))
-        .layer(middleware::from_fn_with_state(trust, trust::guard));
+        .layer(middleware::from_fn_with_state(trust.clone(), trust::guard));
+    let door = connectors.map(|(listener, _)| {
+        let routes = mcp
+            .clone()
+            .connector_routes()
+            .layer(middleware::from_fn_with_state(
+                node.id.clone(),
+                addressed::guard,
+            ))
+            .layer(middleware::from_fn_with_state(trust.clone(), trust::guard));
+        (listener, routes)
+    });
     let recorded = address::record(&dir, address)?;
     commit()?;
     eprintln!(
@@ -275,6 +302,24 @@ pub async fn start_with_config_commit(
         })
         .into_future(),
     );
+    let (mut connectors, mut connectors_stop, mut connectors_serving) = (None, None, None);
+    if let Some((listener, routes)) = door {
+        let at = listener.local_addr()?;
+        eprintln!("ahjo: connectors' door serving the tool sets on http://{at}");
+        let (stop, stopped) = oneshot::channel::<()>();
+        connectors = Some(at);
+        connectors_stop = Some(stop);
+        connectors_serving = Some(tokio::spawn(
+            axum::serve(
+                listener,
+                routes.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .into_future(),
+        ));
+    }
     Ok(Running {
         address,
         node,
@@ -283,6 +328,9 @@ pub async fn start_with_config_commit(
         events,
         stop,
         serving,
+        connectors,
+        connectors_stop,
+        connectors_serving,
         _recorded: recorded,
     })
 }
@@ -295,6 +343,12 @@ impl Running {
         self.events
             .record(events::NODE, false, format!("Ahjo stopping on {here}"));
         let _ = self.stop.send(());
+        if let Some(stop) = self.connectors_stop {
+            let _ = stop.send(());
+        }
+        if let Some(serving) = self.connectors_serving {
+            let _ = tokio::time::timeout(Duration::from_secs(2), serving).await;
+        }
         // Open sockets keep a graceful shutdown waiting; they are dropped
         // with the task.
         let served = tokio::time::timeout(Duration::from_secs(2), self.serving).await;
