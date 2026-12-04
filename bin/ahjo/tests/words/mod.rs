@@ -157,6 +157,20 @@ const RULES: &[Rule] = &[
         why: "a flow stays how work or layout moves; a relay is not a flow",
     },
     Rule {
+        word: "workflow",
+        look: Look::Only(&[
+            "relay workflow",
+            "workflow file",
+            "workflow run",
+            "new workflow",
+            "run a workflow",
+            "workflow step",
+            "workflow's step",
+            "workflow editor",
+        ]),
+        why: "a workflow stays any way work is organised, and a relay manages one; a relay is not called a workflow (AH34 Q5)",
+    },
+    Rule {
         word: "place",
         look: Look::Only(&[
             "machine place",
@@ -1080,7 +1094,7 @@ fn a_name_in_camel_case_is_read_as_its_words() {
     let mut check = Check::new();
     check.text("test", 1, "the GateResponse and a WorkflowRun");
     let found = check.found.join("\n");
-    assert!(found.contains("“workflow”"), "{found}");
+    assert!(found.contains("“workflow run”"), "{found}");
 }
 
 /// A property name a client writes is read as its words, in backticks: a

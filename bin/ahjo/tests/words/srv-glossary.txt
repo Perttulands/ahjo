@@ -31,7 +31,7 @@ _Avoid_: handoff (for starting or following an agent; those are session commands
 **Lead**:
 **Lane**:
 **Relay**:
-_Avoid_: mission, workflow, pipeline, flow
+_Avoid_: mission, workflow (for a relay), pipeline, flow
 **Run**:
 **Step**:
 **Seat**:
