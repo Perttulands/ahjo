@@ -75,7 +75,7 @@ fn name_in(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn join(folder: &str, name: &str) -> String {
+pub fn join(folder: &str, name: &str) -> String {
     let sep = if folder.contains('\\') && !folder.contains('/') {
         '\\'
     } else {

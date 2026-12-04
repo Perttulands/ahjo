@@ -315,7 +315,16 @@ impl RelaysPage {
                 y: now.1.round() as i64,
             });
         }
-        board::board(relay, &flow, &layout, running)
+        // A run's step keeps room under it for its links, which the
+        // wires pass under.
+        let under = |id: &str| {
+            if running {
+                self.board_room(relay, id)
+            } else {
+                0.
+            }
+        };
+        board::board_under(relay, &flow, &layout, running, &under)
     }
     /// The relay in reading rows for the board's room: how it opens
     /// until arranged, and Arrange.
@@ -329,6 +338,8 @@ impl RelaysPage {
             &|id| {
                 if relay.input_cards.iter().any(|c| c.id == id) {
                     board::START_WORDS
+                } else if self.is_showing_run() {
+                    self.board_room(relay, id)
                 } else {
                     0.
                 }
@@ -559,6 +570,9 @@ impl RelaysPage {
             if self.todo_open {
                 layer = layer.children(self.card_badge(t, relay, card, &view, &findings));
             }
+        }
+        if running {
+            layer = layer.children(self.board_links(t, relay, &board, &view, cx));
         }
         if !running {
             // "+" offers what comes next, so only where nothing does yet; a
@@ -1015,7 +1029,20 @@ impl RelaysPage {
         } else {
             rendered
         };
-        let rendered = if running && let Some(count) = attempts.filter(|n| *n > 0) {
+        // A step tried more than once shows its attempts' numbers, which
+        // switch its links under it.
+        let numbers = (running && card.kind == board::Kind::Step)
+            .then(|| self.attempt_numbers(t, &card.id, z, cx))
+            .flatten();
+        let rendered = if let Some(numbers) = numbers {
+            rendered.child(
+                // On the run's row, across from the step's state.
+                numbers
+                    .absolute()
+                    .right(px(CARD_PAD * z))
+                    .bottom(px(HEAD_PAD * z / 2.)),
+            )
+        } else if running && let Some(count) = attempts.filter(|n| *n > 0) {
             let step = card.id.clone();
             let offset = relay
                 .steps
@@ -1746,7 +1773,7 @@ fn seat(
         )
 }
 
-fn seat_name(s: &ahjo_relays_contract::Seat) -> String {
+pub(super) fn seat_name(s: &ahjo_relays_contract::Seat) -> String {
     if s.agent.trim().is_empty() {
         crate::store::words::seat_label(s).to_owned()
     } else {

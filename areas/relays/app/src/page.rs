@@ -1,5 +1,6 @@
 mod activity;
 mod attempts_grid;
+mod board_links;
 mod canvas;
 mod card_panel;
 mod comments;

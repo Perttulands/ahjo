@@ -59,6 +59,9 @@ pub(super) struct RunUi {
     pub(super) error: Option<String>,
     pub(super) findings: Vec<String>,
     pub(super) attempts: Option<RunAttempts>,
+    /// The attempt each step's links on the board are for, where one was
+    /// chosen; else its latest.
+    pub(super) board_attempts: BTreeMap<String, i64>,
     pub(super) attempt_window: Option<crate::store::attempts::AttemptsWindow>,
     /// What the attempts were asked for from, and their popup once read.
     pub(super) attempts_from: Option<Spot>,
@@ -120,6 +123,7 @@ impl RunUi {
             error: None,
             findings: vec![],
             attempts: None,
+            board_attempts: BTreeMap::new(),
             attempt_window: None,
             attempts_from: None,
             attempts_focus: cx.focus_handle(),
@@ -212,6 +216,7 @@ impl RelaysPage {
         self.end_start(cx);
         self.run.frozen = None;
         self.run.attempts = None;
+        self.run.board_attempts.clear();
         self.end_attempts(cx);
         self.run.attempts_at = None;
         self.run.pending_attempt = None;
@@ -235,7 +240,10 @@ impl RelaysPage {
                     return;
                 }
                 match result {
-                    Ok(answer) => page.run.frozen = answer.relay,
+                    Ok(answer) => {
+                        page.run.frozen = answer.relay;
+                        page.board_read(cx);
+                    }
                     Err(error) => {
                         page.run.error = Some(format!("{}: {}", error.code, error.message))
                     }
@@ -284,7 +292,8 @@ impl RelaysPage {
         {
             self.read_evidence(&node, &run_id, run.event_count, cx);
         }
-        if self.run.attempts_at.is_some_and(|at| at < run.event_count) {
+        // The board links what each attempt took and gave.
+        if self.run.attempts_at.is_none_or(|at| at < run.event_count) {
             self.attempts(cx);
         }
         self.follow_seats(true, cx);
@@ -1078,6 +1087,7 @@ impl RelaysPage {
                                 page.open_attempts(cx);
                             }
                             page.grid_read(cx);
+                            page.board_read(cx);
                         }
                         None => page.run.error = Some("The node sent no attempts.".into()),
                     },

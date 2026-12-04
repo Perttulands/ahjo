@@ -48,7 +48,7 @@ const REASON_LINES_NARROW: usize = 6;
 const HEAD_NARROW: f32 = 140.;
 const HEAD_WIDE: f32 = 300.;
 /// The longest side a thing's picture is kept at in the columns.
-const THUMB_MOST: u32 = 960;
+pub(super) const THUMB_MOST: u32 = 960;
 /// The lines of a text file read for its excerpt.
 const EXCERPT_LINES: usize = 40;
 /// The large picture's magnification: a gesture's step, and the most.
@@ -67,9 +67,9 @@ const GLYPH: f32 = 16.;
 /// pictures and texts read, the number across and the open large picture.
 #[derive(Default)]
 pub(super) struct Grid {
-    looked: HashMap<String, Looked>,
+    pub(super) looked: HashMap<String, Looked>,
     listing: HashSet<String>,
-    thumbs: HashMap<String, Image>,
+    pub(super) thumbs: HashMap<String, Image>,
     full: HashMap<String, Image>,
     texts: HashMap<String, Option<String>>,
     /// The size each picture or text was read at: one that grew or shrank
@@ -127,7 +127,7 @@ fn drawn(
 }
 
 /// The colour an outcome is marked in.
-fn tone(o: Outcome, t: &Theme) -> Hsla {
+pub(super) fn tone(o: Outcome, t: &Theme) -> Hsla {
     match o {
         Outcome::Running | Outcome::Judging => t.running,
         Outcome::Waiting => t.needs,
@@ -338,69 +338,7 @@ impl RelaysPage {
                     .filter_map(move |o| grid::path_of(o).map(|p| (p, working)))
             })
             .collect();
-        for (path, working) in paths {
-            if self.run.grid.listing.contains(&path) {
-                continue;
-            }
-            // A folder listed while its attempt worked is listed again once
-            // the run has moved on: what it shows grows as the work does.
-            let grid = &self.run.grid;
-            let again = grid.live.contains(&path)
-                && grid.listed_at.get(&path).is_some_and(|seen| *seen < at);
-            if grid.looked.contains_key(&path) && !again {
-                continue;
-            }
-            if working {
-                self.run.grid.live.insert(path.clone());
-            } else {
-                self.run.grid.live.remove(&path);
-            }
-            self.run.grid.listed_at.insert(path.clone(), at);
-            // A name with a known kind is a file; only a folder is listed.
-            if grid::kind_of(&path) != ItemKind::Other || has_extension(&path) {
-                self.run.grid.looked.insert(path, Looked::File);
-                continue;
-            }
-            self.run.grid.listing.insert(path.clone());
-            let asked = self.host.call(
-                NodeId(node.clone()),
-                FileList {
-                    path: Some(path.clone()),
-                    limit: None,
-                    cursor: None,
-                },
-                cx,
-            );
-            let run = run.clone();
-            cx.spawn(async move |this, cx| {
-                let looked = match asked.await {
-                    Ok(listed) => match listed.content {
-                        ListContent::Folder(listing) => {
-                            let mut files: Vec<(String, u64)> = listing
-                                .entries
-                                .into_iter()
-                                .filter(|e| !e.folder)
-                                .map(|e| (e.name, e.size))
-                                .collect();
-                            files.sort_by(|a, b| grid::natural(&a.0, &b.0));
-                            Looked::Folder(files)
-                        }
-                        ListContent::Roots { .. } => Looked::File,
-                    },
-                    Err(_) => Looked::File,
-                };
-                let _ = this.update(cx, |page, cx| {
-                    if !page.grid_is_for(&run) {
-                        return;
-                    }
-                    page.run.grid.listing.remove(&path);
-                    page.run.grid.looked.insert(path, looked);
-                    page.grid_read(cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        self.look_at(&node, &run, paths, at, cx);
         let items: Vec<Item> = self.lanes().into_iter().flat_map(|l| l.items).collect();
         for item in items {
             let grid = &self.run.grid;
@@ -431,14 +369,91 @@ impl RelaysPage {
         }
     }
 
-    fn grid_is_for(&self, run: &str) -> bool {
-        self.run
-            .attempt_window
-            .as_ref()
-            .is_some_and(|w| w.run == run)
+    /// Reads what each path an output names is: a folder's files, or a
+    /// file. The attempts view and the board both show what it found. A
+    /// path comes with whether its attempt is still at work; `at` is the
+    /// run's event count the attempts were read at.
+    pub(super) fn look_at(
+        &mut self,
+        node: &str,
+        run: &str,
+        paths: Vec<(String, bool)>,
+        at: usize,
+        cx: &mut Context<Self>,
+    ) {
+        for (path, working) in paths {
+            if self.run.grid.listing.contains(&path) {
+                continue;
+            }
+            // A folder listed while its attempt worked is listed again once
+            // the run has moved on: what it shows grows as the work does.
+            let grid = &self.run.grid;
+            let again = grid.live.contains(&path)
+                && grid.listed_at.get(&path).is_some_and(|seen| *seen < at);
+            if grid.looked.contains_key(&path) && !again {
+                continue;
+            }
+            if working {
+                self.run.grid.live.insert(path.clone());
+            } else {
+                self.run.grid.live.remove(&path);
+            }
+            self.run.grid.listed_at.insert(path.clone(), at);
+            // A name with a known kind is a file; only a folder is listed.
+            if grid::kind_of(&path) != ItemKind::Other || has_extension(&path) {
+                self.run.grid.looked.insert(path, Looked::File);
+                continue;
+            }
+            self.run.grid.listing.insert(path.clone());
+            let asked = self.host.call(
+                NodeId(node.to_owned()),
+                FileList {
+                    path: Some(path.clone()),
+                    limit: None,
+                    cursor: None,
+                },
+                cx,
+            );
+            let run = run.to_owned();
+            cx.spawn(async move |this, cx| {
+                let looked = match asked.await {
+                    Ok(listed) => match listed.content {
+                        ListContent::Folder(listing) => {
+                            let mut files: Vec<(String, u64)> = listing
+                                .entries
+                                .into_iter()
+                                .filter(|e| !e.folder)
+                                .map(|e| (e.name, e.size))
+                                .collect();
+                            files.sort_by(|a, b| grid::natural(&a.0, &b.0));
+                            Looked::Folder(files)
+                        }
+                        ListContent::Roots { .. } => Looked::File,
+                    },
+                    Err(_) => Looked::File,
+                };
+                let _ = this.update(cx, |page, cx| {
+                    page.run.grid.listing.remove(&path);
+                    if !page.grid_is_for(&run) {
+                        return;
+                    }
+                    page.run.grid.looked.insert(path, looked);
+                    page.grid_read(cx);
+                    page.board_read(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
-    fn read_picture(
+    /// What is read for the attempts view or the board belongs to the run
+    /// shown.
+    fn grid_is_for(&self, run: &str) -> bool {
+        self.run.selected.as_deref() == Some(run)
+    }
+
+    pub(super) fn read_picture(
         &mut self,
         node: &str,
         run: &str,
@@ -749,7 +764,13 @@ impl RelaysPage {
         cx.notify();
     }
 
-    fn open_reader(&mut self, title: String, text: String, path: String, cx: &mut Context<Self>) {
+    pub(super) fn open_reader(
+        &mut self,
+        title: String,
+        text: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
         self.run.grid.reader = Some((title, text, path));
         let view = drawn(&cx.entity(), Self::reader_view, cx);
         let page = cx.entity().downgrade();

@@ -118,6 +118,7 @@ fn relay() -> String {
 struct Fixture {
     run: String,
     evidence: Value,
+    attempts: Value,
 }
 fn start() -> Served<Fixture> {
     serve(move || async move {
@@ -152,7 +153,18 @@ fn start() -> Served<Fixture> {
             .call("run_show", json!({"run":id,"evidence":true}))
             .await
             .unwrap();
-        Started::new(node, Fixture { run: id, evidence })
+        let attempts = node
+            .call("run_show", json!({"run":id,"attempts":true}))
+            .await
+            .unwrap();
+        Started::new(
+            node,
+            Fixture {
+                run: id,
+                evidence,
+                attempts,
+            },
+        )
     })
 }
 fn reveal_control(cx: &mut VisualTestContext, selector: &str) {
@@ -365,5 +377,113 @@ fn evidence_links_and_attempt_images(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     until(cx, "closed attempts", |cx| {
         cx.debug_bounds("attempts-window").is_none()
+    });
+}
+
+/// On the run's board each step links what went in and what came out, and
+/// its attempt numbers switch the links to that attempt (desk AH56, AH57).
+#[gpui::test]
+fn the_board_links_a_steps_brief_and_outputs_beside_it(cx: &mut TestAppContext) {
+    let asked = Asked::default();
+    cx.update(|cx| cx.set_global(asked.clone()));
+    let running = start();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        ahjo_app_shell::prepare(cx);
+        cx.set_app_identity("io.ahjo.board-links-test", "Ahjo board links test");
+    });
+    let settings = std::env::temp_dir()
+        .join(format!("ahjo-board-links-{}", std::process::id()))
+        .join("app.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_relays_app::build, toy_files],
+            Some(url),
+            Some(settings),
+            window,
+            cx,
+        )
+    });
+    let reveal = |what: &str, id: &str| Ask::Reveal {
+        what: what.into(),
+        id: id.into(),
+        node: Some(NodeId(running.id.clone())),
+        part: None,
+        beside: false,
+    };
+    let ask =
+        |ask: Ask, shell: &mut ahjo_app_shell::Shell, cx: &mut Context<ahjo_app_shell::Shell>| {
+            Host::new(shell.hub())
+                .for_page("test", &[])
+                .ask(ask, cx)
+                .unwrap();
+        };
+    shell.update(cx, |shell, cx| ask(reveal("relay", "hello"), shell, cx));
+    until(cx, "relay on its board", |cx| {
+        cx.debug_bounds("relay-card-fmn_work").is_some()
+    });
+    shell.update(cx, |shell, cx| ask(reveal("run", &running.run), shell, cx));
+    until(cx, "the run", |cx| cx.debug_bounds("run-graph").is_some());
+    click(cx, "run-graph");
+    until(cx, "the step's links and attempts", |cx| {
+        cx.debug_bounds("board-links-fmn_work").is_some()
+            && cx.debug_bounds("board-attempt-fmn_work-1").is_some()
+            && cx.debug_bounds("board-link-fmn_work-1-0").is_some()
+    });
+    let work = running.attempts["attempts"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["step_id"] == "fmn_work")
+        .unwrap();
+    let output = |n: usize| {
+        work["attempts"][n - 1]["outputs"][0]["path"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(output(1), output(2));
+    let brief = |n: i64| {
+        running.evidence["evidence"]["briefs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["step_id"] == "fmn_work" && b["attempt"] == n)
+            .unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let opened = |cx: &mut VisualTestContext, link: &str, path: String| {
+        let before = asked.0.lock().unwrap().len();
+        click(cx, link);
+        until(cx, "the link's ask", |_| {
+            asked.0.lock().unwrap().len() > before
+        });
+        assert_eq!(
+            asked.0.lock().unwrap().last().unwrap(),
+            &Ask::OpenPath {
+                node: NodeId(running.id.clone()),
+                path,
+                beside: true
+            },
+            "{link}"
+        );
+    };
+    // The latest attempt's, until another is chosen.
+    opened(cx, "board-link-fmn_work-1-0", output(2));
+    until(cx, "the file beside the board", |cx| {
+        cx.debug_bounds("opened-file").is_some() && cx.debug_bounds("relay-canvas").is_some()
+    });
+    opened(cx, "board-link-fmn_work-0-0", brief(2));
+    click(cx, "board-attempt-fmn_work-1");
+    opened(cx, "board-link-fmn_work-1-0", output(1));
+    opened(cx, "board-link-fmn_work-0-0", brief(1));
+    // The gate's verdict on the attempt shown reads whole.
+    click(cx, "board-verdict-gate_review");
+    until(cx, "the verdict read whole", |cx| {
+        cx.debug_bounds("attempt-reader").is_some()
     });
 }

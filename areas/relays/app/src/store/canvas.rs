@@ -586,6 +586,18 @@ pub fn drop_target<'a>(ports: &'a [Port], from: &str, at: P) -> Option<&'a Port>
 /// placed where the run-order arrangement puts it.
 /// `running` gives step cards room for their run state.
 pub fn board(m: &Relay, flow: &Flow, layout: &[LayoutCard], running: bool) -> Board {
+    board_under(m, flow, layout, running, &|_| 0.)
+}
+
+/// The board with room kept under each card, as `under` gives it, which
+/// the wires pass round as they do the card (a run's links under a step).
+pub fn board_under(
+    m: &Relay,
+    flow: &Flow,
+    layout: &[LayoutCard],
+    running: bool,
+    under: &dyn Fn(&str) -> f32,
+) -> Board {
     let fallback = arranged(m, flow);
     let mut at: HashMap<&str, P> = fallback
         .iter()
@@ -611,7 +623,7 @@ pub fn board(m: &Relay, flow: &Flow, layout: &[LayoutCard], running: bool) -> Bo
                 x,
                 y,
                 w,
-                h,
+                h: h + under(id),
             })
         })
         .collect();
@@ -619,7 +631,7 @@ pub fn board(m: &Relay, flow: &Flow, layout: &[LayoutCard], running: bool) -> Bo
     let number = |id: &str| flow.numbers.get(id).copied();
     let mut wires = vec![];
     let mut loops = vec![];
-    let mut under = vec![];
+    let mut under_row = vec![];
     for c in &m.wires {
         let (from_card, from_port) = port_of(&c.from);
         let (to_card, to_port) = port_of(&c.to);
@@ -642,7 +654,7 @@ pub fn board(m: &Relay, flow: &Flow, layout: &[LayoutCard], running: bool) -> Bo
             .collect();
         let all: Vec<&Card> = cards.iter().collect();
         let points = if from_port == "fail" && back {
-            under.push(wires.len());
+            under_row.push(wires.len());
             vec![from, to]
         } else if from_port == "fail" {
             // Down from the foot, then on into what it fails to.
@@ -676,8 +688,16 @@ pub fn board(m: &Relay, flow: &Flow, layout: &[LayoutCard], running: bool) -> Bo
         });
     }
     // A loop that finds no clear way under goes over, as other loops do.
-    loops.extend(route_under(&mut wires, &under, &cards));
+    loops.extend(route_under(&mut wires, &under_row, &cards));
     route_loops(&mut wires, &loops, &cards);
+    // The room under a card was the wires' to pass round, not the card's.
+    let cards = cards
+        .into_iter()
+        .map(|c| Card {
+            h: c.h - under(&c.id),
+            ..c
+        })
+        .collect();
     Board { cards, wires }
 }
 
@@ -1677,6 +1697,31 @@ mod tests {
         let empty = Board::default();
         let (x, y) = free_spot(&empty, (500., 300., 800., 600.), size, 0.).unwrap();
         assert!((x + size.0 / 2. - 900.).abs() <= PORT && (y + size.1 / 2. - 600.).abs() <= PORT);
+    }
+
+    #[test]
+    fn a_loop_passes_under_the_room_kept_under_a_step() {
+        let m = delivery();
+        let flow = build(&m);
+        let plain = board(&m, &flow, &[], true);
+        let lane = |b: &Board| {
+            let fail = b.wires.iter().find(|w| w.route == "fail").unwrap();
+            (
+                fail.to_card.clone(),
+                fail.points.iter().map(|p| p.1).fold(f32::MIN, f32::max),
+            )
+        };
+        let (step, before) = lane(&plain);
+        let room = 120.;
+        let kept = board_under(&m, &flow, &[], true, &|id| {
+            if id == step { room } else { 0. }
+        });
+        let (_, after) = lane(&kept);
+        let card = kept.cards.iter().find(|c| c.id == step).unwrap();
+        // The card stays its own size; the loop runs under what is kept.
+        assert_eq!(card, plain.cards.iter().find(|c| c.id == step).unwrap());
+        assert!(after > card.y + card.h + room, "{after}");
+        assert!(after > before);
     }
 
     #[test]
