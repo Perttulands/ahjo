@@ -686,13 +686,18 @@ the real list.
     not pick lists. The pointer moving over them chooses nothing, and their
     hover tint stays a pointer's mark beside the chosen row.
   - **The wheel** moves the innermost scroll area under the pointer that
-    has more to show. That area keeps it, so the form or board it stands in
-    stays still, even once the area reaches its end (as a browser's
-    `overscroll-behavior: contain` does). An area that shows all it holds
-    lets the wheel pass on.
-    A panel laid over a canvas that zooms on the wheel (the Brain's
-    results, inbox and page over its map) also keeps the wheel when its list
-    fits, so the map under it does not zoom.
+    can move with it, and that area alone, so the form or board it stands
+    in stays still. A turn past its end, or over an area that shows all it
+    holds, moves what it stands in, as a browser chains a scroll; the turn
+    that brings it to its end is still its own. A pick list's area keeps
+    even a turn past its end (`Scroll::contain`, as a browser's
+    `overscroll-behavior: contain` does), so the field a list belongs to
+    never moves under it. Containing every area instead trapped the wheel
+    in a page of nested areas: Relays' board could not be scrolled to a
+    gate with the pointer over a list at its end. A panel laid over a
+    canvas that zooms on the wheel (the Brain's results, inbox and page
+    over its map) keeps the wheel even when its list fits, so the map
+    under it does not zoom.
   - **A double click** asks more of what the first click did and never
     undoes it (`kit::second_press`): a grip goes back to its natural width,
     a divider evens its windows, a window's head maximizes it, Desk's

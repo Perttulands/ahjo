@@ -203,9 +203,10 @@ impl<K: Clone + PartialEq + Hash + 'static> Rows<K> {
 
     /// The scroll area the rows stand in, as [`pane::scroll`] with the
     /// list's own scroll: a press on it, between rows or on its thumb,
-    /// keeps the keyboard as a press on a row does.
+    /// keeps the keyboard as a press on a row does, and the wheel turned
+    /// over it never moves what its field stands in ([`Scroll::contain`]).
     pub fn scroll(&self) -> Scroll {
-        let area = pane::scroll(ElementId::Name(self.list.clone()));
+        let area = pane::scroll(ElementId::Name(self.list.clone())).contain();
         match &self.reveal {
             Some((_, scroll)) => area.track_scroll(scroll),
             None => area,

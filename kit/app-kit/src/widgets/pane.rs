@@ -63,22 +63,53 @@ pub fn long_list<R: IntoElement>(
     uniform_list(id, count, rows)
         .track_scroll(handle)
         .with_decoration(thumb)
-        .on_scroll(keeps_wheel(base, &[Axis::Vertical]))
+        .on_scroll(keeps_wheel(base, &[Axis::Vertical], false))
 }
 
-/// A scroll area keeps the wheel while it has more to show along one of
-/// its `axes`: it moves alone, and what it stands in (a form that scrolls
-/// too, a board that zooms) stays still. One that shows all it holds lets
-/// the wheel pass on. Only the innermost area under the pointer moves, as
-/// a browser's `overscroll-behavior: contain` does: an area scrolled to
-/// its end does not hand the rest of a turn to the page behind it.
+/// A scroll area keeps a turn of the wheel it could move with: it moves
+/// alone, and what it stands in (a form that scrolls too, a board that
+/// zooms) stays still. A turn past its end, or over an area that shows
+/// all it holds, passes on to what it stands in, as a browser chains a
+/// scroll; the turn that brings it to its end is still its own. With
+/// `contain` it keeps every turn while it has more to show, even past its
+/// end, as a browser's `overscroll-behavior: contain` does: a pick list's
+/// field stays where it is however the list is turned.
+///
+/// The area's own scroll has moved its offset by the turn before this
+/// hears it, unclamped, so where it stood is the offset less the turn.
 fn keeps_wheel(
     handle: ScrollHandle,
     axes: &'static [Axis],
+    contain: bool,
 ) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static {
-    move |_, _, cx| {
+    move |e, window, cx| {
         let most = handle.max_offset();
-        if axes.iter().any(|axis| along(*axis, most) > px(0.5)) {
+        let turn = e.delta.pixel_delta(window.line_height());
+        let now = handle.offset();
+        let keeps = axes.iter().any(|axis| {
+            let room = along(*axis, most);
+            if room <= px(0.5) {
+                return false;
+            }
+            if contain {
+                return true;
+            }
+            // A strip alone turns with the upright wheel too.
+            let by = match axis {
+                Axis::Vertical => turn.y,
+                Axis::Horizontal if turn.x == px(0.) && axes.len() == 1 => turn.y,
+                Axis::Horizontal => turn.x,
+            };
+            let stood = along(*axis, now) - by;
+            if by > px(0.) {
+                stood < px(-0.5)
+            } else if by < px(0.) {
+                stood > -room + px(0.5)
+            } else {
+                false
+            }
+        });
+        if keeps {
             cx.stop_propagation();
         }
     }
@@ -136,6 +167,7 @@ pub struct Scroll {
     div: Stateful<Div>,
     axes: &'static [Axis],
     handle: Option<ScrollHandle>,
+    contain: bool,
 }
 
 impl Scroll {
@@ -148,6 +180,7 @@ impl Scroll {
                 Axis::Horizontal => &[Axis::Horizontal],
             },
             handle: None,
+            contain: false,
         }
     }
 
@@ -155,6 +188,13 @@ impl Scroll {
     /// back to the top.
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// It keeps every turn of the wheel while it has more to show, even
+    /// past its end ([`keeps_wheel`]): a pick list's own scroll.
+    pub fn contain(mut self) -> Self {
+        self.contain = true;
         self
     }
 }
@@ -193,7 +233,7 @@ impl RenderOnce for Scroll {
         // is, wherever its own place among the rows scrolled to.
         self.div
             .track_scroll(&handle)
-            .on_scroll(keeps_wheel(handle.clone(), self.axes))
+            .on_scroll(keeps_wheel(handle.clone(), self.axes, self.contain))
             .child(scrollbar(handle, self.axes, held))
     }
 }
@@ -1298,6 +1338,7 @@ mod tests {
         outer: ScrollHandle,
         inner: ScrollHandle,
         inner_rows: f32,
+        contain: bool,
     }
 
     impl Render for Nested {
@@ -1310,6 +1351,7 @@ mod tests {
                     .child(
                         scroll("list")
                             .track_scroll(&self.inner)
+                            .when(self.contain, |s| s.contain())
                             .flex_none()
                             .h(px(100.))
                             .child(div().flex_none().h(px(self.inner_rows))),
@@ -1319,9 +1361,10 @@ mod tests {
         }
     }
 
-    /// The wheel moves the innermost area under the pointer that has more
-    /// to show, alone, even at its end; one that shows all it holds lets
-    /// the wheel on to the area around it (ahjo-1b8b.3).
+    /// The wheel moves the innermost area under the pointer that can move
+    /// with it, alone; past its end, or over an area that shows all it
+    /// holds, the area around it moves. A pick list's area keeps even a
+    /// turn past its end (ahjo-1b8b.3).
     #[gpui::test]
     fn the_wheel_moves_only_the_innermost_area_that_scrolls(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
@@ -1330,6 +1373,7 @@ mod tests {
             outer: outer.clone(),
             inner: inner.clone(),
             inner_rows: 300.,
+            contain: false,
         });
         cx.run_until_parked();
         let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
@@ -1348,9 +1392,31 @@ mod tests {
         assert_eq!(
             outer.offset().y,
             px(0.),
-            "the form stayed at the list's end too"
+            "the turn that brought the list to its end was the list's"
+        );
+        wheel(cx, -150.);
+        assert_eq!(inner.offset().y, px(-200.), "still at its end");
+        assert_eq!(
+            outer.offset().y,
+            px(-150.),
+            "a turn past the list's end moves the form"
+        );
+        // The list moved up with the form, from under the pointer.
+        wheel(cx, 150.);
+        assert_eq!(outer.offset().y, px(0.), "the form moves back");
+        view.update(cx, |v, cx| {
+            v.contain = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        wheel(cx, -300.);
+        assert_eq!(
+            outer.offset().y,
+            px(0.),
+            "a list that contains the wheel keeps a turn past its end"
         );
         view.update(cx, |v, cx| {
+            v.contain = false;
             v.inner_rows = 50.;
             cx.notify();
         });
