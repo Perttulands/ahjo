@@ -106,7 +106,7 @@ fn the_reply_stands_at_his_pin_and_a_held_pin_shows_the_round_before(
         app.read_with(cx, |a, _| a.picture_shown())
     });
     cx.run_until_parked();
-    let card = cx.debug_bounds("reply-card").expect("the reply's card");
+    let card = cx.debug_bounds("reply-card-d1").expect("the reply's card");
     let stage = cx.debug_bounds("stage").expect("the stage");
     assert!(stage.contains(&card.origin), "on the picture");
     let at = on_picture(&app, cx, [0.25, 0.5]);
@@ -122,6 +122,47 @@ fn the_reply_stands_at_his_pin_and_a_held_pin_shows_the_round_before(
     assert_eq!(app.read_with(cx, |a, _| a.lens.clone()), None, "let go");
     // A press on it is not a drag of the picture.
     assert!(app.read_with(cx, |a, _| a.held.is_none()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two replies whose pins stand close each keep their card in sight: no
+/// card lies over the other or over a pin.
+#[gpui::test]
+fn replies_at_close_pins_do_not_cover_each_other(cx: &mut gpui::TestAppContext) {
+    let pin = |id: &str, at: [f64; 2], said: &str| json!({"id": id, "media": "m1", "kind": "pin", "points": [at], "text": said});
+    let (one, two) = (
+        pin("d1", [0.45, 0.62], "The hill edge is muddy here"),
+        pin("d2", [0.8, 0.4], "The trees crowd the sun"),
+    );
+    let mut before = picture_ask("AH5");
+    before["marks"] = json!([one, two]);
+    before["status"] = json!("answered");
+    let mut ask = picture_ask("AH5");
+    ask["round"] = json!(2);
+    ask["history"] = json!([before]);
+    ask["replies"] = json!([
+        {"mark": "d1", "done": true, "was": one, "media": "m1",
+         "text": "Sharpened the ridge and lifted the path a stop. Hold the pin to see how it was."},
+        {"mark": "d2", "done": false, "was": two, "media": "m1",
+         "text": "Kept them: they frame the sun from the path."},
+    ]);
+    let desk = FakeDesk::start(vec![ask]);
+    let dir = scratch("replies-apart");
+    let (app, cx) = open(&desk, &dir, cx);
+    until(cx, "the picture", |cx| {
+        app.read_with(cx, |a, _| a.picture_shown())
+    });
+    cx.run_until_parked();
+    let first = cx.debug_bounds("reply-card-d1").expect("the first card");
+    let second = cx.debug_bounds("reply-card-d2").expect("the second card");
+    assert!(
+        !first.intersects(&second),
+        "{first:?} and {second:?} overlap"
+    );
+    for (card, at) in [(first, [0.8, 0.4]), (second, [0.45, 0.62])] {
+        let pin = on_picture(&app, cx, at);
+        assert!(!card.contains(&pin), "{card:?} covers the pin at {pin:?}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

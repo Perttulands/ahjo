@@ -3,7 +3,7 @@
 //! passage chosen in the document. Each becomes one [`Mark`] in the store's
 //! format, so the web desk shows it and agents read it unchanged. Pure.
 
-use crate::model::Mark;
+use crate::model::{Mark, Stamp};
 
 /// What a press on the surface does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +95,20 @@ pub fn drawn(
     })
 }
 
+/// His stamp at `p` on the media: keep, lose or unclear about that spot.
+pub fn stamped(id: String, stamp: Stamp, media: &str, p: [f64; 2], at: Option<(f64, u64)>) -> Mark {
+    Mark {
+        id,
+        kind: "stamp".into(),
+        stamp: Some(stamp),
+        media: Some(media.into()),
+        points: vec![[p[0].clamp(0., 1.), p[1].clamp(0., 1.)]],
+        time: at.map(|a| (a.0 * 1000.).round() / 1000.),
+        frame: at.map(|a| a.1),
+        ..Default::default()
+    }
+}
+
 /// A note on the whole of what is shown (a picture, a clip's frame, a
 /// page) rather than on a point of it: in the store's terms a region over
 /// all of it, so the web desk and the agents read it unchanged.
@@ -157,6 +171,11 @@ pub fn what(m: &Mark, doc: Option<&str>) -> String {
     }
     let mut w = match m.kind.as_str() {
         _ if is_whole(m) => "Note",
+        "stamp" => match m.stamp {
+            Some(Stamp::Keep) => "Keep",
+            Some(Stamp::Lose) => "Lose",
+            _ => "Unclear",
+        },
         "pin" => "Pin",
         "box" | "region" => "Box",
         "arrow" => "Arrow",
@@ -206,11 +225,17 @@ pub fn under(
                     && (t + reach..=btm - reach).contains(&at.1);
                 around && (inside || !within)
             }
+            // A stamp is caught over its whole sign, not only its spot.
+            ("stamp", [a]) => segment_distance(at, *a, *a) <= reach.max(STAMP_REACH),
             (_, [a]) => near(*a, *a),
             (_, pts) => pts.windows(2).any(|w| near(w[0], w[1])),
         }
     })
 }
+
+/// How near (in pixels) a press on a stamp's spot catches it: about the
+/// sign drawn there.
+const STAMP_REACH: f64 = 18.;
 
 /// How far `p` is from the segment `a`–`b`.
 fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -313,6 +338,15 @@ mod tests {
         assert_eq!(what(&p, None), "On “Choose your path”");
         let t = text_note("d3", 4, 9);
         assert_eq!(what(&t, Some("The clearing")), "“clear”");
+        let s = stamped("d4".into(), Stamp::Lose, "m1", [1.2, 0.3], None);
+        assert_eq!((s.kind.as_str(), s.points[0]), ("stamp", [1., 0.3]));
+        assert_eq!(what(&s, None), "Lose");
+        // In the store's format: kind stamp, and what it says in `stamp`.
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            (json["kind"].as_str(), json["stamp"].as_str()),
+            (Some("stamp"), Some("lose"))
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! `stage`, `views` and `icons` how it is drawn, and `world` what it
 //! wears around each project's asks.
 
+pub mod air;
 pub mod answer;
 pub mod app;
 pub mod desk;

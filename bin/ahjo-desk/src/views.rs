@@ -1471,14 +1471,25 @@ impl DeskApp {
                 ),
             ),
         };
+        // The world's air over its painting, under the answer's shadow.
+        let air = world
+            .and_then(|w| w.air.zip(w.paintings.stage.as_ref()))
+            .map(|(air, _)| crate::air::layer(air, self.air.clone()));
+        let clock = self.air.clone();
         room.debug_selector(|| "stage-rest".into())
             .children(art)
+            .children(air)
             .children(veil(
                 t.surface,
                 90.,
                 tokens::REST_VEIL,
                 tokens::REST_VEIL_AT,
             ))
+            .on_mouse_move(move |_, window, _| {
+                if clock.stir() {
+                    window.refresh();
+                }
+            })
             .into_any_element()
     }
 }

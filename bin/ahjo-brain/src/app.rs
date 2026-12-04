@@ -480,6 +480,8 @@ impl BrainApp {
         }
         let (settings, notice) = start.settings;
         let frame = cx.new(|_| AppFrame::default());
+        let focus = cx.focus_handle();
+        frame::keep_keyboard(focus.clone(), window, cx).detach();
         if let Some(e) = notice {
             frame.update(cx, |f, cx| f.report(Status::failure(e.message), cx));
         }
@@ -560,7 +562,7 @@ impl BrainApp {
             reading: None,
             back: vec![],
             reader,
-            focus: cx.focus_handle(),
+            focus,
             open_on_arrival: start.open,
             camera: Camera {
                 x: 0.,

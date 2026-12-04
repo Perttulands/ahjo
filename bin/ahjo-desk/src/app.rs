@@ -7,7 +7,7 @@
 use crate::answer::{self, Draft, DraftKey, Said, Verdict};
 use crate::desk::{self, Place};
 use crate::marks::{self, Tool};
-use crate::model::{self, Ask, Form, Mark, Media, MediaKind};
+use crate::model::{self, Ask, Compare, Form, Mark, Media, MediaKind, Reply};
 use crate::page::{self, FromPage};
 use crate::player::{Out, Player};
 use crate::tokens;
@@ -153,9 +153,15 @@ impl Item {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
-    /// The item shown, and whether the one beside it shows too.
+    /// The item shown, and whether it is compared with the one beside it.
     pub item: usize,
     pub side: bool,
+    /// How it is compared, when he chose; else as the ask says.
+    pub compare: Option<Compare>,
+    /// Swiping, where the line stands across the room; fading, how far
+    /// the other picture shows over this one (0 to 1).
+    pub split: f32,
+    pub fade: f32,
     /// Fit to the room, or `scale` device pixels to an image pixel.
     pub fit: bool,
     pub scale: f32,
@@ -167,6 +173,9 @@ impl Default for View {
         Self {
             item: 0,
             side: false,
+            compare: None,
+            split: 0.5,
+            fade: 0.5,
             fit: true,
             scale: 1.,
             pan: (0., 0.),
@@ -318,6 +327,10 @@ pub struct DeskApp {
     pub last_shape: Rc<Cell<f32>>,
     pub track: Rc<RefCell<Option<Bounds<Pixels>>>>,
     pub held: Option<(Point<Pixels>, (f32, f32))>,
+    /// The reply pin held down: the round before shows through around it.
+    pub lens: Option<String>,
+    /// When the world's air woke and was last stirred.
+    pub air: Rc<crate::air::Clock>,
     play_gen: u64,
     /// He has chosen an ask; until then the queue's first is in front.
     chosen: bool,
@@ -348,6 +361,8 @@ impl DeskApp {
     ) -> Self {
         let desk::Loaded { config, places, .. } = loaded;
         let frame = cx.new(|_| AppFrame::default());
+        let focus = cx.focus_handle();
+        frame::keep_keyboard(focus.clone(), window, cx).detach();
         cx.observe(&frame, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&frame, window, |app, frame, e, window, cx| {
             let FrameEvent::Layers { closed } = e;
@@ -459,7 +474,7 @@ impl DeskApp {
         let mut app = Self {
             base: ahjo_app_kit::theme::theme(cx).clone(),
             worn: None,
-            focus: cx.focus_handle(),
+            focus,
             frame,
             updates,
             desks: places.into_iter().map(DeskState::new).collect(),
@@ -513,6 +528,8 @@ impl DeskApp {
             last_shape: Rc::new(Cell::new(16. / 9.)),
             track: Rc::new(RefCell::new(None)),
             held: None,
+            lens: None,
+            air: Rc::default(),
             play_gen: 0,
             chosen: false,
             only: None,
@@ -1420,7 +1437,54 @@ impl DeskApp {
         self.show_item(i, cx);
     }
 
-    /// The pictures side by side, or the one in front alone.
+    /// How pictures are compared now: as he chose, else as the ask's
+    /// question or the ask says, else side by side.
+    pub fn compare_mode(&self) -> Compare {
+        let ask = self.current_ask();
+        let question = ask.and_then(|a| {
+            (a.form() == Form::Grill)
+                .then(|| a.questions.get(self.draft().at.unwrap_or(0)))
+                .flatten()
+        });
+        self.view
+            .compare
+            .or(question.and_then(|q| q.compare))
+            .or(ask.and_then(|a| a.compare))
+            .unwrap_or_default()
+    }
+
+    /// Compares the pictures in `mode`.
+    pub fn set_compare(&mut self, mode: Compare, cx: &mut Context<Self>) {
+        self.view.compare = Some(mode);
+        self.view.side = self.items().len() > 1;
+        cx.notify();
+    }
+
+    /// The agent's replies on `media` in this round, each with the number
+    /// his mark had in the round before.
+    pub fn replies_on(&self, media: &str) -> Vec<(usize, Reply)> {
+        let Some(ask) = self.current_ask() else {
+            return vec![];
+        };
+        let before = ask
+            .history
+            .last()
+            .map(|r| r.marks.as_slice())
+            .unwrap_or(&[]);
+        ask.replies
+            .iter()
+            .filter(|r| r.media.as_deref() == Some(media) && !r.was.points.is_empty())
+            .map(|r| {
+                let n = before
+                    .iter()
+                    .position(|m| m.id == r.mark)
+                    .map_or(0, |i| i + 1);
+                (n, r.clone())
+            })
+            .collect()
+    }
+
+    /// The pictures compared, or the one in front alone.
     pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
         self.view.side = !self.view.side && self.items().len() > 1;
         cx.notify();
@@ -2773,6 +2837,11 @@ impl DeskApp {
             "[" => self.step_item(-1, cx),
             "]" => self.step_item(1, cx),
             "space" if video => self.toggle_play(cx),
+            // Fading, Space shows the one, then the other, wholly.
+            "space" if self.view.side && self.compare_mode() == Compare::Fade => {
+                self.view.fade = if self.view.fade < 0.5 { 1. } else { 0. };
+                cx.notify();
+            }
             "left" | "," if video => {
                 self.step_frames(if m.shift { -self.fps_frames() } else { -1 }, cx)
             }

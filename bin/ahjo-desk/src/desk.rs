@@ -379,7 +379,7 @@ pub async fn desks(base: String) -> Result<Vec<Listed>, Error> {
 /// `paintings` names the places (`tile`, `band`, `row1`..`row3`, `stage`)
 /// `/api/world/painting/<place>` has a picture for. A project that
 /// declares no world gives its name alone; what it leaves out keeps the
-/// theme's.
+/// theme's. `air` names what moves over its painting (`air::Air`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WorldGiven {
@@ -402,6 +402,7 @@ pub struct WorldGiven {
     pub name_track: Option<f32>,
     pub name_upper: bool,
     pub paintings: Vec<String>,
+    pub air: String,
 }
 
 /// Where the desk serves its world's painting for `place`.

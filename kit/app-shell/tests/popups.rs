@@ -60,6 +60,10 @@ struct Pad {
     may_close: Rc<Cell<bool>>,
     /// Unsaved work that holds the window open.
     dirty: Option<String>,
+    /// What the popup the page draws itself holds the keyboard with.
+    held: FocusHandle,
+    /// The page no longer draws that popup's content.
+    gone: bool,
 }
 
 thread_local! {
@@ -119,6 +123,26 @@ impl Pad {
         );
         self.host
             .popup(Popup::beside(Spot::here(window, cx), view), cx);
+    }
+
+    /// A popup whose content the page draws, holding the keyboard, as
+    /// Relays' attempts are drawn from the run shown.
+    fn open_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = popup::drawn(
+            &cx.entity(),
+            |p: &mut Self, _, _| {
+                (!p.gone).then(|| {
+                    div()
+                        .debug_selector(|| "held".into())
+                        .track_focus(&p.held)
+                        .size(px(200.))
+                        .into_any_element()
+                })
+            },
+            cx,
+        );
+        let popup = Popup::beside(Spot::here(window, cx), view).focus(self.held.clone());
+        self.host.popup(popup, cx);
     }
 
     /// The keys the newest popup called `name` got.
@@ -204,6 +228,8 @@ fn pad(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
             forms: vec![],
             may_close: Rc::new(Cell::new(true)),
             dirty: None,
+            held: cx.focus_handle(),
+            gone: false,
         }
     })
 }
@@ -344,6 +370,30 @@ fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext
         2,
         "a closed popup takes no keys"
     );
+}
+
+/// ahjo-ynug: a popup left on the stack after the page stopped drawing
+/// what it shows has its keyboard focus drawn nowhere, so the keys reached
+/// no element and Escape could not close it.
+#[gpui::test]
+fn escape_closes_a_popup_whose_focus_is_no_longer_drawn(cx: &mut TestAppContext) {
+    let (shell, cx, pad) = start(cx);
+    cx.update(|window, cx| pad.update(cx, |p, cx| p.open_held(window, cx)));
+    assert!(drawn(cx, "held").is_some());
+    let held = pad.read_with(cx, |p, _| p.held.clone());
+    assert!(
+        cx.update(|window, _| held.is_focused(window)),
+        "it has the keys"
+    );
+
+    pad.update(cx, |p, cx| {
+        p.gone = true;
+        cx.notify();
+    });
+    assert!(drawn(cx, "held").is_none());
+    assert_eq!(open_popups(&shell, cx), 1, "it stays on the stack");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open_popups(&shell, cx), 0, "Escape closed it");
 }
 
 #[gpui::test]

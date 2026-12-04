@@ -66,6 +66,8 @@ pub struct Question {
     pub options: Vec<Choice>,
     /// The previous round's question this one follows up.
     pub was: Option<String>,
+    /// How its two pictures are compared, when it says.
+    pub compare: Option<Compare>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -153,8 +155,74 @@ pub struct Mark {
     pub start: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<usize>,
+    /// What a stamp says about its spot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+/// His word on a spot of a picture, without words: kept, lost or unclear
+/// (AH42, the right-click menu's first rows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stamp {
+    Keep,
+    Lose,
+    Unclear,
+}
+
+impl Stamp {
+    pub const ALL: [Stamp; 3] = [Stamp::Keep, Stamp::Lose, Stamp::Unclear];
+
+    /// The menu's row, and the list's word.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stamp::Keep => "Keep this",
+            Stamp::Lose => "Lose this",
+            Stamp::Unclear => "Unclear",
+        }
+    }
+}
+
+/// How two pictures are compared: a line dragged across one over the
+/// other, one fading over the other, or side by side. The asker picks it
+/// per ask or question (AH42).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Compare {
+    Swipe,
+    Fade,
+    #[default]
+    Side,
+}
+
+impl Compare {
+    pub const ALL: [Compare; 3] = [Compare::Swipe, Compare::Fade, Compare::Side];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Compare::Swipe => "Swipe",
+            Compare::Fade => "Fade",
+            Compare::Side => "Side by side",
+        }
+    }
+}
+
+/// The asker's word on one of his marks of the round before, shown where
+/// he made it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Reply {
+    /// The mark it answers, by its id in the round before.
+    pub mark: String,
+    pub text: String,
+    /// Dealt with: its pin shows hollow.
+    pub done: bool,
+    /// The mark as he left it.
+    pub was: Mark,
+    /// The media of this round it stands on, when one matches.
+    pub media: Option<String>,
 }
 
 impl Mark {
@@ -199,6 +267,10 @@ pub struct Ask {
     pub answer: Option<Answer>,
     pub comments: Vec<Comment>,
     pub marks: Vec<Mark>,
+    /// The asker's replies to his marks of the round before.
+    pub replies: Vec<Reply>,
+    /// How two of its pictures are compared, when it says.
+    pub compare: Option<Compare>,
     pub round: u32,
     pub history: Vec<Ask>,
     pub revision: u64,

@@ -551,6 +551,20 @@ pub fn settle(
     window.focus(&to, cx);
 }
 
+/// The keyboard goes to `root`, the element the window's keys are heard
+/// on, whenever what had it is no longer drawn: a popup whose content
+/// went away while it stayed on the stack, a field a page stopped drawing.
+/// Without it the keys reach no element at all, so Escape could not close
+/// the top surface (ahjo-ynug). Fires on the frame that lost it, not on a
+/// timer. Keep the subscription for the window's life.
+pub fn keep_keyboard<T: 'static>(
+    root: FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> gpui::Subscription {
+    cx.on_focus_lost(window, move |_, window, cx| window.focus(&root, cx))
+}
+
 /// A key for the frame, from an app that has no chords of its own to
 /// weigh it against (Desk, Brain): the open menu's keys, and Escape
 /// closing the top surface. True when it was the frame's; the app stops

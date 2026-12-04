@@ -12,12 +12,12 @@ use crate::app::{DeskApp, Drawing, Item, Pic, View, fit_scale};
 use crate::icons::Icon;
 use crate::marks::{self, Tool};
 use crate::menus::Target;
-use crate::model::{Ask, Mark, MediaKind};
+use crate::model::{Ask, Compare, Mark, MediaKind, Reply};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use crate::views::{button, icon_button};
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, theme};
 use ahjo_app_kit::web_view::{self, WebViewSetup};
-use ahjo_app_kit::widgets::kit::{self, Kind};
+use ahjo_app_kit::widgets::kit::{self, GripEdge, Kind, Phase};
 use ahjo_app_kit::widgets::pane;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClickEvent, ContentMask, Context, Corners, Font,
@@ -42,6 +42,22 @@ enum Shown {
 struct Ink {
     marks: Vec<(usize, Mark, bool)>,
     drawing: Option<Drawing>,
+    /// The agent's replies here: the number his mark had, its spot, and
+    /// whether it is dealt with (a hollow pin).
+    replies: Vec<(usize, [f64; 2], bool)>,
+    /// The reply pin held: the round before's picture, its round, and the
+    /// spot it shows through around.
+    lens: Option<(Arc<RenderImage>, u32, [f64; 2])>,
+}
+
+/// The other picture drawn over the one in front, swiping or fading.
+#[derive(Clone)]
+struct Over {
+    image: Arc<RenderImage>,
+    natural: (f32, f32),
+    mode: Compare,
+    split: f32,
+    fade: f32,
 }
 
 impl DeskApp {
@@ -505,7 +521,14 @@ impl DeskApp {
     ) -> (AnyElement, Option<String>, Vec<usize>) {
         let mut slots = vec![at];
         let mut cols = 1;
-        if self.view.side {
+        let mode = self.compare_mode();
+        // Swiping or fading, the other picture is drawn over the one in
+        // front, in one panel.
+        let over_at = self
+            .partner(items)
+            .filter(|_| self.view.side && mode != Compare::Side)
+            .filter(|&p| p != at && !items[p].doc && items[p].kind() != Some(MediaKind::Page));
+        if self.view.side && mode == Compare::Side {
             // Every picture of the ask at once, in the rows and columns
             // that draw them largest, while each still reads; past that,
             // the one in front and its partner, the strip for the rest.
@@ -534,6 +557,22 @@ impl DeskApp {
         self.drawn_at.borrow_mut().truncate(slots.len());
         let numbered = self.numbered();
         let frame = self.player.as_ref().map(|(_, p)| p.at);
+        let lens = self.lens_picture(ask, desk, &items[at], cx);
+        let over = over_at.and_then(|p| match self.shown(ask, desk, &items[p], false, cx) {
+            Shown::Picture(image, natural) => Some(Over {
+                image,
+                natural,
+                mode,
+                split: self.view.split,
+                fade: self.view.fade,
+            }),
+            _ => None,
+        });
+        let over_controls = over_at
+            .zip(over.as_ref())
+            .map(|(p, o)| self.over_controls(t, o, &items[at], &items[p], window, cx))
+            .unwrap_or_default();
+        let mut over_controls = Some(over_controls);
         let mut panels = Vec::new();
         let mut natural = None;
         for (slot, &i) in slots.iter().enumerate() {
@@ -558,10 +597,32 @@ impl DeskApp {
                     .drawing
                     .clone()
                     .filter(|d| slot == 0 && d.media == item.media.id),
+                replies: self
+                    .replies_on(&item.media.id)
+                    .iter()
+                    .map(|(n, r)| (*n, r.was.points[0], r.done))
+                    .collect(),
+                lens: lens.clone().filter(|_| slot == 0),
+            };
+            let (over, controls) = if slot == 0 {
+                (over.clone(), over_controls.take().unwrap_or_default())
+            } else {
+                (None, vec![])
             };
             panels.push((
                 i,
-                self.panel(t, slot, item, shown, rec, slots.len() > 1, ink),
+                self.panel(
+                    t,
+                    slot,
+                    item,
+                    shown,
+                    rec,
+                    slots.len() > 1,
+                    ink,
+                    over,
+                    controls,
+                    cx.weak_entity(),
+                ),
             ));
         }
         // Laid out in the ask's order, so a picture keeps its place as the
@@ -598,10 +659,17 @@ impl DeskApp {
                 .selected_badge(n, window)
                 .zip(self.note_card(t, item, cx))
                 .map(|(spot, card)| {
-                    let at = beside_in(room, spot);
+                    let at = beside_in(room, spot, (tokens::NOTE_CARD, tokens::NOTE_CARD_H));
                     div().absolute().left(at.x).top(at.y).child(card)
                 }),
             _ => None,
+        };
+        // The agent's replies at his pins, while looking at one picture.
+        let replies = match (shown_natural, items.get(at), self.stage_at.get()) {
+            (Some(n), Some(item), Some(room)) if slots.len() == 1 && self.tool == Tool::Look => {
+                self.reply_cards(t, ask, item, n, room, window)
+            }
+            _ => vec![],
         };
         let stage_at = self.stage_at.clone();
         let stage = div()
@@ -653,6 +721,12 @@ impl DeskApp {
                 MouseButton::Left,
                 cx.listener(move |app, e: &MouseDownEvent, window, cx| {
                     window.focus(&app.focus, cx);
+                    // A reply pin held shows the round before around it.
+                    if !drawing && let Some(id) = app.reply_under(e.position) {
+                        app.lens = Some(id);
+                        cx.notify();
+                        return;
+                    }
                     if drawing {
                         if let Some(n) = app.on_picture(e.position, false) {
                             app.draw_start(n, cx);
@@ -704,6 +778,10 @@ impl DeskApp {
                 }),
             )
             .on_mouse_move(cx.listener(move |app, e: &MouseMoveEvent, window, cx| {
+                if app.lens.is_some() && e.pressed_button != Some(MouseButton::Left) {
+                    app.lens = None;
+                    cx.notify();
+                }
                 if app.drawing.is_some() {
                     if e.pressed_button != Some(MouseButton::Left) {
                         return app.draw_end(cx);
@@ -735,6 +813,10 @@ impl DeskApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|app, _, _, cx| {
+                    if app.lens.take().is_some() {
+                        cx.notify();
+                        return;
+                    }
                     if app.drawing.is_some() {
                         return app.draw_end(cx);
                     }
@@ -749,8 +831,232 @@ impl DeskApp {
                     cx.notify();
                 }),
             )
+            .children(replies)
             .children(card);
+        if let Some(p) = over_at {
+            slots.push(p);
+        }
         (stage.into_any_element(), zoom, slots)
+    }
+
+    /// The round before's picture under the held reply pin on `item`, its
+    /// round, and the spot: what the lens shows.
+    fn lens_picture(
+        &mut self,
+        ask: &Ask,
+        desk: usize,
+        item: &Item,
+        cx: &mut Context<Self>,
+    ) -> Option<(Arc<RenderImage>, u32, [f64; 2])> {
+        let id = self.lens.clone()?;
+        let reply = ask
+            .replies
+            .iter()
+            .find(|r| r.mark == id && r.media.as_deref() == Some(item.media.id.as_str()))?;
+        let spot = *reply.was.points.first()?;
+        let before = ask.history.last()?.clone();
+        let media = before
+            .all_media()
+            .into_iter()
+            .find(|m| Some(&m.id) == reply.was.media.as_ref())?
+            .clone();
+        match self.picture(desk, &before, &media, cx)? {
+            Pic::Ready { image, .. } => Some((image.clone(), before.round(), spot)),
+            _ => None,
+        }
+    }
+
+    /// The reply pin on the picture in front under `p` in the window.
+    fn reply_under(&self, p: Point<Pixels>) -> Option<String> {
+        let b = (*self.drawn_at.borrow().first()?)?;
+        let item = self.shown_item()?;
+        let reach = tokens::BADGE / 2. + tokens::MARK_REACH / 2.;
+        self.replies_on(&item.media.id)
+            .into_iter()
+            .find(|(_, r)| {
+                let q = r.was.points[0];
+                let x = b.origin.x + b.size.width * q[0] as f32;
+                let y = b.origin.y + b.size.height * q[1] as f32;
+                f32::from(p.x - x).hypot(f32::from(p.y - y)) <= reach
+            })
+            .map(|(_, r)| r.mark)
+    }
+
+    /// The agent's replies on the picture in front, each in a card beside
+    /// his pin: what he said in the round before, what the agent did.
+    fn reply_cards(
+        &self,
+        t: &Theme,
+        ask: &Ask,
+        item: &Item,
+        natural: (f32, f32),
+        stage: Bounds<Pixels>,
+        window: &Window,
+    ) -> Vec<AnyElement> {
+        let Some(room) = self.rooms.borrow().first().copied() else {
+            return vec![];
+        };
+        let to = placed(room, natural, self.view, window.scale_factor());
+        let round = ask.round();
+        let mut taken: Vec<Bounds<Pixels>> = Vec::new();
+        self.replies_on(&item.media.id)
+            .into_iter()
+            .map(|(n, reply)| {
+                let q = reply.was.points[0];
+                let c = point(
+                    to.origin.x + to.size.width * q[0] as f32,
+                    to.origin.y + to.size.height * q[1] as f32,
+                );
+                let r = px(tokens::BADGE / 2.);
+                let spot = Bounds::new(point(c.x - r, c.y - r), gpui::size(r * 2., r * 2.));
+                let card = (tokens::REPLY_CARD, reply_card_height(&reply));
+                let at = clear_of(stage, spot, card, &taken);
+                taken.push(Bounds::new(
+                    stage.origin + at,
+                    gpui::size(px(card.0), px(card.1)),
+                ));
+                // Every pin stays in sight: no card is laid over one.
+                taken.push(spot);
+                div()
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y)
+                    .child(reply_card(t, n, &reply, round, &ask.asked_by))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Swiping, the line's grip and the other picture's name at the top
+    /// right; fading, the bar that says how far the other shows, between
+    /// their names.
+    fn over_controls(
+        &self,
+        t: &Theme,
+        over: &Over,
+        front: &Item,
+        other: &Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let me = cx.weak_entity();
+        let tag = |d: gpui::Div| {
+            d.px(px(8.))
+                .py(px(4.))
+                .rounded(px(tokens::RADIUS))
+                .bg(alpha(t.bg, 0.78))
+                .text_size(px(META))
+                .text_color(t.text)
+                .font_weight(FontWeight::SEMIBOLD)
+        };
+        match over.mode {
+            Compare::Swipe => {
+                let room = self
+                    .rooms
+                    .borrow()
+                    .first()
+                    .map_or(0., |b| f32::from(b.size.width));
+                let grip = kit::grip(
+                    t,
+                    "compare-swipe",
+                    GripEdge::Right,
+                    over.split * room,
+                    (0., room),
+                    window,
+                    cx,
+                    move |w, phase, _, cx| {
+                        let _ = me.update(cx, |app, cx| {
+                            app.view.split = match phase {
+                                Phase::Reset => 0.5,
+                                _ if room > 0. => w / room,
+                                _ => 0.5,
+                            };
+                            cx.notify();
+                        });
+                    },
+                );
+                vec![
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(over.split * room))
+                        .child(grip)
+                        .into_any_element(),
+                    tag(div().absolute().right(px(GAP)).top(px(GAP)))
+                        .child(label(other))
+                        .into_any_element(),
+                ]
+            }
+            Compare::Fade => {
+                let bar = tokens::FADE_BAR;
+                let grip = kit::grip(
+                    t,
+                    "compare-fade",
+                    GripEdge::Right,
+                    over.fade * bar,
+                    (0., bar),
+                    window,
+                    cx,
+                    move |w, phase, _, cx| {
+                        let _ = me.update(cx, |app, cx| {
+                            app.view.fade = match phase {
+                                Phase::Reset => 0.5,
+                                _ => w / bar,
+                            };
+                            cx.notify();
+                        });
+                    },
+                );
+                let strip = |c: Hsla| div().w_full().h(px(4.)).rounded_full().bg(c);
+                let track = div()
+                    .relative()
+                    .w(px(bar))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .child(strip(t.divider))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(over.fade * bar))
+                            .flex()
+                            .items_center()
+                            .child(strip(t.accent))
+                            .child(grip),
+                    );
+                vec![
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(GAP))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            tag(div())
+                                .id("compare-fade-bar")
+                                .debug_selector(|| "compare-fade-bar".into())
+                                .flex()
+                                .items_center()
+                                .gap(px(GAP))
+                                .tooltip(kit::tip(
+                                    "How far the other shows · Space shows one, then the other",
+                                ))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(label(front))
+                                .child(track)
+                                .child(label(other)),
+                        )
+                        .into_any_element(),
+                ]
+            }
+            Compare::Side => vec![],
+        }
     }
 
     /// A pan that keeps some of the picture in the room: however far it is
@@ -789,32 +1095,127 @@ impl DeskApp {
         rec: Option<usize>,
         two: bool,
         ink: Ink,
+        over: Option<Over>,
+        controls: Vec<AnyElement>,
+        me: gpui::WeakEntity<Self>,
     ) -> AnyElement {
         let rooms = self.rooms.clone();
         let drawn_at = self.drawn_at.clone();
         let view = self.view;
         let edge = alpha(t.term_bg, 0.85);
         let badge_text = t.term_bg;
+        let line = t.text;
         let body = match shown {
-            Shown::Picture(image, natural) => canvas(
-                move |b, _, _| b,
-                move |_, b: Bounds<Pixels>, window, cx| {
-                    if let Some(r) = rooms.borrow_mut().get_mut(slot) {
-                        *r = b;
-                    }
-                    let to = placed(b, natural, view, window.scale_factor());
-                    if let Some(d) = drawn_at.borrow_mut().get_mut(slot) {
-                        *d = Some(to);
-                    }
-                    window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                        let _ =
-                            window.paint_image(to, to, Corners::default(), image.clone(), 0, false);
-                        paint_ink(&ink, to, edge, badge_text, window, cx);
-                    });
-                },
-            )
-            .size_full()
-            .into_any_element(),
+            Shown::Picture(image, natural) => {
+                let swiped = over.clone().filter(|o| o.mode == Compare::Swipe);
+                let base = canvas(
+                    move |b, _, _| b,
+                    move |_, b: Bounds<Pixels>, window, cx| {
+                        if let Some(r) = rooms.borrow_mut().get_mut(slot)
+                            && *r != b
+                        {
+                            *r = b;
+                            // What stands at a spot of the picture (a reply's
+                            // card, a note) was placed from the last frame's
+                            // room: placed again once this frame is done.
+                            let me = me.clone();
+                            cx.defer(move |cx| {
+                                let _ = me.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                        let sf = window.scale_factor();
+                        let to = placed(b, natural, view, sf);
+                        if let Some(d) = drawn_at.borrow_mut().get_mut(slot) {
+                            *d = Some(to);
+                        }
+                        window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                            let _ = window.paint_image(
+                                to,
+                                to,
+                                Corners::default(),
+                                image.clone(),
+                                0,
+                                false,
+                            );
+                            // Swiping, the other right of the line.
+                            if let Some(o) = &swiped {
+                                let x = b.origin.x + b.size.width * o.split;
+                                let right =
+                                    Bounds::from_corners(point(x, b.origin.y), b.bottom_right());
+                                let _ = window.paint_image(
+                                    right,
+                                    placed(b, o.natural, view, sf),
+                                    Corners::default(),
+                                    o.image.clone(),
+                                    0,
+                                    false,
+                                );
+                            }
+                        });
+                    },
+                )
+                .size_full();
+                // Fading, the other over it, as far as the bar says.
+                let faded = over.clone().filter(|o| o.mode == Compare::Fade).map(|o| {
+                    div().absolute().inset_0().opacity(o.fade).child(
+                        canvas(
+                            move |b, _, _| b,
+                            move |_, b: Bounds<Pixels>, window, _| {
+                                let to = placed(b, o.natural, view, window.scale_factor());
+                                window.with_content_mask(
+                                    Some(ContentMask { bounds: b }),
+                                    |window| {
+                                        let _ = window.paint_image(
+                                            to,
+                                            to,
+                                            Corners::default(),
+                                            o.image.clone(),
+                                            0,
+                                            false,
+                                        );
+                                    },
+                                );
+                            },
+                        )
+                        .size_full(),
+                    )
+                });
+                let split = over
+                    .as_ref()
+                    .filter(|o| o.mode == Compare::Swipe)
+                    .map(|o| o.split);
+                // His marks, the swipe's line and the round before over
+                // everything.
+                let top = canvas(
+                    move |b, _, _| b,
+                    move |_, b: Bounds<Pixels>, window, cx| {
+                        let to = placed(b, natural, view, window.scale_factor());
+                        window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                            if let Some(split) = split {
+                                let x = b.origin.x + b.size.width * split;
+                                stroke(
+                                    &[point(x, b.origin.y), point(x, b.bottom())],
+                                    2.,
+                                    line,
+                                    window,
+                                );
+                            }
+                            paint_lens(&ink, to, edge, window, cx);
+                            paint_ink(&ink, to, edge, badge_text, window, cx);
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(base)
+                    .children(faded)
+                    .child(top)
+                    .children(controls)
+                    .into_any_element()
+            }
             Shown::Waiting(w) => quiet(w, t.dim),
             Shown::Failed(w) => quiet(w, t.error),
             Shown::Elsewhere(w) => quiet(w, t.dim),
@@ -1195,6 +1596,7 @@ impl DeskApp {
             );
         }
         let side = self.view.side;
+        let now = self.compare_mode();
         Some(
         div()
             .h(px(tokens::STRIP_H + 2. * GAP_SMALL))
@@ -1221,6 +1623,16 @@ impl DeskApp {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
+                    .when(comparable && side, |d| {
+                        d.children(Compare::ALL.map(|mode| {
+                            kit::option(t, SharedString::from(format!("compare-{}", mode.name())), mode.name(), mode == now)
+                                .text_size(px(META))
+                                .debug_selector(move || format!("compare-{}", mode.name()))
+                                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                    app.set_compare(mode, cx)
+                                }))
+                        }))
+                    })
                     .when(comparable, |d| {
                         d.child(
                             button(
@@ -1230,12 +1642,9 @@ impl DeskApp {
                                 Kind::Quiet,
                             )
                             .tooltip(kit::tip(
-                                "C · every picture at once while each still reads · F steps the one in front",
+                                "C · as the ask says: a line swiped across, one faded over the other, or side by side · F swaps them",
                             ))
-                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                app.view.side = !app.view.side;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.toggle_side(cx))),
                         )
                     }),
             )
@@ -1244,14 +1653,136 @@ impl DeskApp {
     }
 }
 
+/// What a picture is called where two are compared: its option's letter
+/// and caption, else its file's name.
+fn label(item: &Item) -> String {
+    match (item.tag.as_str(), item.media.caption.as_str()) {
+        ("", "") => item.media.file_name().to_string(),
+        (tag, "") => tag.to_string(),
+        ("", caption) => caption.to_string(),
+        (tag, caption) => format!("{tag} · {caption}"),
+    }
+}
+
+/// The agent's reply at his pin: what he said in the round before, and
+/// what the agent did with it this round.
+/// What he said with the mark the reply answers.
+fn reply_said(reply: &Reply) -> String {
+    if reply.was.text.trim().is_empty() {
+        marks::what(&reply.was, None)
+    } else {
+        reply.was.text.clone()
+    }
+}
+
+/// About how tall a reply's card stands, from its words, before it is laid
+/// out: enough for its cards to be placed clear of each other.
+fn reply_card_height(reply: &Reply) -> f32 {
+    let per_line = ((tokens::REPLY_CARD - 2. * GAP) / tokens::REPLY_CHAR)
+        .floor()
+        .max(1.);
+    let lines = |words: &str| (words.chars().count() as f32 / per_line).ceil().max(1.);
+    let words = lines(&reply_said(reply)) + lines(&reply.text);
+    2. * GAP + tokens::REPLY_CARD_FRAME + words * tokens::REPLY_LINE
+}
+
+/// Where a card goes beside `spot` (both in the window) without covering
+/// a card or pin already `taken`: under or over the spot as `beside_in`
+/// places it, else to its left or right; the first place that is clear,
+/// or the one that covers least when none is. Answered from the room's
+/// corner.
+fn clear_of(
+    room: Bounds<Pixels>,
+    spot: Bounds<Pixels>,
+    card: (f32, f32),
+    taken: &[Bounds<Pixels>],
+) -> Point<Pixels> {
+    let (w, h) = (px(card.0), px(card.1));
+    let edge = px(GAP);
+    let gap = px(GAP_SMALL);
+    let first = beside_in(room, spot, card);
+    let middle = spot.center().y - h / 2.;
+    let others = [
+        point(first.x + room.left(), spot.bottom() + gap),
+        point(first.x + room.left(), spot.top() - gap - h),
+        point(spot.left() - gap - w, middle),
+        point(spot.right() + gap, middle),
+    ]
+    .into_iter()
+    .map(|p| {
+        point(
+            p.x.min(room.right() - w - edge).max(room.left() + edge) - room.left(),
+            p.y.min(room.bottom() - h - edge).max(room.top() + edge) - room.top(),
+        )
+    });
+    let covered = |at: &Point<Pixels>| {
+        let b = Bounds::new(room.origin + *at, gpui::size(w, h));
+        taken
+            .iter()
+            .map(|t| {
+                let o = t.intersect(&b);
+                f32::from(o.size.width.max(px(0.))) * f32::from(o.size.height.max(px(0.)))
+            })
+            .sum::<f32>()
+    };
+    // The first that covers nothing, else the one that covers least.
+    std::iter::once(first)
+        .chain(others)
+        .map(|at| (covered(&at), at))
+        .fold(
+            None,
+            |best: Option<(f32, Point<Pixels>)>, (c, at)| match best {
+                Some((b, _)) if b <= c => best,
+                _ => Some((c, at)),
+            },
+        )
+        .map_or(first, |(_, at)| at)
+}
+
+fn reply_card(t: &Theme, n: usize, reply: &Reply, round: u32, asker: &str) -> AnyElement {
+    let said = reply_said(reply);
+    let who = |words: String| div().text_color(t.text2).text_size(px(META)).child(words);
+    div()
+        .id(SharedString::from(format!("reply-{}", reply.mark)))
+        .debug_selector({
+            let mark = reply.mark.clone();
+            move || format!("reply-card-{mark}")
+        })
+        .occlude()
+        .w(px(tokens::REPLY_CARD))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .p(px(GAP))
+        .rounded(px(tokens::RADIUS + 2.))
+        .border_1()
+        .border_color(t.divider)
+        .bg(alpha(t.surface, 0.97))
+        .shadow_lg()
+        .text_color(t.text)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(who(format!(
+            "you · round {} · mark {n}",
+            round.saturating_sub(1).max(1)
+        )))
+        .child(div().child(said))
+        .child(div().my(px(4.)).h(px(1.)).bg(t.divider))
+        .child(who(format!(
+            "{asker} · round {round}{}",
+            if reply.done { " · done" } else { "" }
+        )))
+        .child(div().child(reply.text.clone()))
+        .into_any_element()
+}
+
 /// A tool's icon.
 /// Where a mark's card stands inside `room` (both in the window), placed
 /// as a popup is beside what was clicked (`popup::beside`): under `spot`,
 /// hung from its left edge in the room's left half and from its right edge
 /// in the right half, above it when there is no room below, and kept
 /// inside the room. Answered from the room's corner.
-fn beside_in(room: Bounds<Pixels>, spot: Bounds<Pixels>) -> Point<Pixels> {
-    let (w, h) = (px(tokens::NOTE_CARD), px(tokens::NOTE_CARD_H));
+fn beside_in(room: Bounds<Pixels>, spot: Bounds<Pixels>, card: (f32, f32)) -> Point<Pixels> {
+    let (w, h) = (px(card.0), px(card.1));
     let edge = px(GAP);
     let x = if spot.center().x > room.center().x {
         spot.right() - w
@@ -1324,6 +1855,8 @@ fn paint_ink(
             (
                 if marks::is_whole(m) {
                     "whole".into()
+                } else if let Some(stamp) = m.stamp {
+                    format!("stamp-{}", stamp_word(stamp))
                 } else {
                     m.kind.clone()
                 },
@@ -1377,6 +1910,20 @@ fn paint_ink(
                     to.origin.y + px(tokens::BADGE + tokens::PIN / 2. + GAP),
                 );
                 badge(n, inside, color, badge_text, edge, window, cx);
+            }
+            continue;
+        }
+        // A stamp: its sign at the spot, its number beside the sign.
+        if let (Some(stamp), Some(p)) = (kind.strip_prefix("stamp-"), points.first()) {
+            for (width, c) in [(w + tokens::MARK_EDGE, edge), (w, color)] {
+                paint_stamp(stamp, *p, width, c, window);
+            }
+            if let Some(n) = n {
+                let beside = point(
+                    p.x + px(tokens::STAMP - tokens::PIN),
+                    p.y - px(tokens::STAMP / 2.),
+                );
+                badge(n, beside, color, badge_text, edge, window, cx);
             }
             continue;
         }
@@ -1439,6 +1986,135 @@ fn paint_ink(
             badge(n, *p, color, badge_text, edge, window, cx);
         }
     }
+    // The agent's replies, at the spots of his marks of the round before:
+    // a plate with his mark's number, hollow once dealt with.
+    let ink_color = rgb(tokens::MARK_INK);
+    for (n, p, done) in &ink.replies {
+        let c = at(*p);
+        let r = tokens::BADGE / 2.;
+        let spot = Bounds::new(
+            point(c.x - px(r), c.y - px(r)),
+            gpui::size(px(2. * r), px(2. * r)),
+        );
+        if *done {
+            window.paint_quad(quad(
+                spot,
+                px(r),
+                edge,
+                px(2.),
+                ink_color,
+                BorderStyle::Solid,
+            ));
+            plate_number(*n, spot, ink_color, window, cx);
+        } else {
+            window.paint_quad(quad(
+                spot,
+                px(r),
+                ink_color,
+                px(1.),
+                edge,
+                BorderStyle::Solid,
+            ));
+            plate_number(*n, spot, badge_text, window, cx);
+        }
+    }
+}
+
+/// The round before, through a circle around the held reply pin, with
+/// which round it is under it.
+fn paint_lens(ink: &Ink, to: Bounds<Pixels>, edge: Hsla, window: &mut Window, cx: &mut App) {
+    let Some((image, round, p)) = &ink.lens else {
+        return;
+    };
+    let c = point(
+        to.origin.x + to.size.width * p[0] as f32,
+        to.origin.y + to.size.height * p[1] as f32,
+    );
+    let r = px(tokens::LENS);
+    let circle = Bounds::new(point(c.x - r, c.y - r), gpui::size(r * 2., r * 2.));
+    let ring = px(tokens::MARK_EDGE * 2.);
+    let outer = Bounds::new(
+        point(circle.origin.x - ring, circle.origin.y - ring),
+        gpui::size(
+            circle.size.width + ring * 2.,
+            circle.size.height + ring * 2.,
+        ),
+    );
+    window.paint_quad(fill(outer, edge).corner_radii(r + ring));
+    // Drawn where this round's picture is: the same spot, as it was.
+    let _ = window.paint_image(circle, to, Corners::all(r), image.clone(), 0, false);
+    let ink_color = rgb(tokens::MARK_INK);
+    window.paint_quad(quad(
+        circle,
+        r,
+        transparent_black(),
+        px(tokens::MARK_LINE),
+        ink_color,
+        BorderStyle::Solid,
+    ));
+    let words: SharedString = format!("round {round}").into();
+    let w = px(tokens::BADGE * 3.);
+    let h = px(tokens::BADGE * 0.8);
+    let label = Bounds::new(
+        point(c.x - w / 2., circle.bottom() - h * 1.6),
+        gpui::size(w, h),
+    );
+    window.paint_quad(fill(label, edge).corner_radii(px(tokens::RADIUS)));
+    paint_words(words, label, ink_color, window, cx);
+}
+
+/// A stamp's sign about `p`: a heart (keep), a cross (lose) or a
+/// question mark (unclear), stroked `width` wide.
+fn paint_stamp(stamp: &str, p: Point<Pixels>, width: f32, color: Hsla, window: &mut Window) {
+    let s = tokens::STAMP;
+    let at = |x: f32, y: f32| point(p.x + px(x * s), p.y + px(y * s));
+    match stamp {
+        "keep" => {
+            // The heart curve, from 16 sin³t and 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t.
+            let points: Vec<Point<Pixels>> = (0..=48)
+                .map(|i| {
+                    let t = i as f32 / 48. * std::f32::consts::TAU;
+                    let x = 16. * t.sin().powi(3);
+                    let y =
+                        13. * t.cos() - 5. * (2. * t).cos() - 2. * (3. * t).cos() - (4. * t).cos();
+                    at(x / 17., -(y + 2.) / 17.)
+                })
+                .collect();
+            stroke(&points, width, color, window);
+        }
+        "lose" => {
+            stroke(&[at(-0.8, -0.8), at(0.8, 0.8)], width, color, window);
+            stroke(&[at(0.8, -0.8), at(-0.8, 0.8)], width, color, window);
+        }
+        _ => {
+            // A hook over the top, down to the middle, and a dot below.
+            let mut points: Vec<Point<Pixels>> = (0..=24)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1. + 1.5 * i as f32 / 24.);
+                    at(0.45 * a.cos(), -0.4 + 0.45 * a.sin())
+                })
+                .collect();
+            points.push(at(0., 0.3));
+            stroke(&points, width, color, window);
+            let r = px(width * 0.9);
+            let dot = at(0., 0.8);
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(dot.x - r, dot.y - r), gpui::size(r * 2., r * 2.)),
+                    color,
+                )
+                .corner_radii(r),
+            );
+        }
+    }
+}
+
+fn stamp_word(stamp: crate::model::Stamp) -> &'static str {
+    match stamp {
+        crate::model::Stamp::Keep => "keep",
+        crate::model::Stamp::Lose => "lose",
+        crate::model::Stamp::Unclear => "unclear",
+    }
 }
 
 fn stroke(points: &[Point<Pixels>], width: f32, color: Hsla, window: &mut Window) {
@@ -1473,7 +2149,24 @@ fn badge(
         edge,
         BorderStyle::Solid,
     ));
-    let words: SharedString = n.to_string().into();
+    plate_number(n, plate, text, window, cx);
+}
+
+/// A number centred on a round plate.
+fn plate_number(n: usize, plate: Bounds<Pixels>, text: Hsla, window: &mut Window, cx: &mut App) {
+    paint_words(n.to_string().into(), plate, text, window, cx);
+}
+
+/// A few bold words centred in `inside`.
+fn paint_words(
+    words: SharedString,
+    inside: Bounds<Pixels>,
+    text: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let origin = inside.origin;
+    let size = f32::from(inside.size.height);
     let run = TextRun {
         len: words.len(),
         font: Font {
@@ -1495,7 +2188,7 @@ fn badge(
         ),
         px(tokens::BADGE_TEXT * 1.3),
         TextAlign::Center,
-        Some(px(size)),
+        Some(inside.size.width),
         window,
         cx,
     );

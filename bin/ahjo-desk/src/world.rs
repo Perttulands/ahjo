@@ -116,6 +116,8 @@ pub struct World {
     /// The places the desk has a painting for, to be fetched.
     pub places: Vec<Place>,
     pub paintings: Paintings,
+    /// What moves over its painting, if anything.
+    pub air: Option<crate::air::Air>,
 }
 
 impl World {
@@ -180,6 +182,7 @@ impl World {
                 .filter_map(|p| Place::from_key(p))
                 .collect(),
             paintings: Paintings::default(),
+            air: crate::air::Air::from_key(&given.air),
         })
     }
 
@@ -323,11 +326,16 @@ mod tests {
             name_track: Some(0.02),
             name_upper: false,
             paintings: vec!["tile".into(), "row2".into(), "wall".into()],
+            air: "mist".into(),
         }
     }
 
     #[test]
     fn a_world_is_a_whole_theme_and_keeps_the_states() {
+        assert_eq!(
+            World::of(&given(), &[]).unwrap().air,
+            Some(crate::air::Air::Mist)
+        );
         let w = World::of(&given(), &["Arial".into(), "EB Garamond".into()]).unwrap();
         let t = Theme::default();
         let in_world = w.theme(&t);

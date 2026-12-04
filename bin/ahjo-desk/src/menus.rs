@@ -6,7 +6,7 @@
 
 use crate::app::{Aim, DeskApp, Key};
 use crate::marks::{self, Tool};
-use crate::model::{Form, MediaKind};
+use crate::model::{Compare, Form, MediaKind, Stamp};
 use crate::paper;
 use ahjo_app_kit::menu::MenuRow;
 use gpui::{App, ClipboardItem, Context, MouseDownEvent, Pixels, Point, Window};
@@ -135,6 +135,17 @@ impl DeskApp {
             .as_ref()
             .is_some_and(|i| matches!(i.kind(), Some(MediaKind::Image | MediaKind::Video)));
         if !fixed && markable {
+            // His word on the spot, without words: the first rows (AH42).
+            if let (Some(p), Some(item)) = (spot, &item) {
+                for stamp in Stamp::ALL {
+                    let media = item.media.id.clone();
+                    rows.push(MenuRow::new(
+                        stamp.name(),
+                        act.run(move |app, cx| app.stamp_at(&media, p, stamp, cx)),
+                    ));
+                }
+                rows.push(MenuRow::rule());
+            }
             if let (Some(p), Some(item)) = (spot, &item) {
                 let media = item.media.id.clone();
                 rows.push(MenuRow::new(
@@ -166,10 +177,20 @@ impl DeskApp {
             );
             if self.items().len() > 1 {
                 rows.push(
-                    MenuRow::new("Side by side", act.run(|app, cx| app.toggle_side(cx)))
+                    MenuRow::new("Compare", act.run(|app, cx| app.toggle_side(cx)))
                         .chord("C")
                         .checked(self.view.side),
                 );
+                let now = self.compare_mode();
+                for mode in Compare::ALL {
+                    rows.push(
+                        MenuRow::new(
+                            format!("Compare: {}", mode.name()),
+                            act.run(move |app, cx| app.set_compare(mode, cx)),
+                        )
+                        .checked(self.view.side && now == mode),
+                    );
+                }
             }
             rows.push(
                 MenuRow::new(
@@ -501,6 +522,20 @@ impl DeskApp {
         if let Some(mark) = marks::drawn(String::new(), Tool::Pin, media, &[p], at) {
             self.add_mark(mark, cx);
         }
+    }
+
+    /// His stamp at `p` on the media in front: put down at once, words
+    /// left for later (Write on mark).
+    pub fn stamp_at(&mut self, media: &str, p: [f64; 2], stamp: Stamp, cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        let at = self.clip_at();
+        let id = marks::next_id(&self.marks());
+        let mark = marks::stamped(id, stamp, media, p, at);
+        self.edit_marks(|m| m.push(mark));
+        self.tell_page();
+        cx.notify();
     }
 
     /// A mark chosen to write on: where it is shown, its note open there.

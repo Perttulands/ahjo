@@ -175,6 +175,8 @@ impl Shell {
             }),
             cx.observe(&frame, |_, _, cx| cx.notify()),
         ];
+        let focus = cx.focus_handle();
+        subscriptions.push(frame::keep_keyboard(focus.clone(), window, cx));
         let me = cx.entity_id();
         subscriptions.extend(pages.iter().map(|p| p.redraws(me, cx)));
         let answers = pages.iter().map(|p| (p.meta.id, p.meta.answers)).collect();
@@ -195,7 +197,7 @@ impl Shell {
             host,
             pages,
             shown: None,
-            focus: cx.focus_handle(),
+            focus,
             echo: None,
             echo_task: None,
             keys,

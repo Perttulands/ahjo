@@ -210,6 +210,21 @@ pub const MARK_EDGE: f32 = 2.;
 pub const PIN: f32 = 7.;
 pub const BADGE: f32 = 22.;
 pub const BADGE_TEXT: f32 = CAP_TEXT;
+/// A stamp's half size: its heart, cross or question mark stands this far
+/// from its spot each way.
+pub const STAMP: f32 = 18.;
+/// The round before, seen through the held reply pin: the circle's radius.
+pub const LENS: f32 = 95.;
+/// An agent's reply at his pin: the card's width.
+pub const REPLY_CARD: f32 = 340.;
+/// A reply card's words, estimated before layout to keep cards apart:
+/// the width of a letter, the height of a line, and the rest of the card
+/// (its two names, the rule and the gaps).
+pub const REPLY_CHAR: f32 = 9.;
+pub const REPLY_LINE: f32 = 24.;
+pub const REPLY_CARD_FRAME: f32 = 72.;
+/// Fading, the bar that says how far the other picture shows.
+pub const FADE_BAR: f32 = 240.;
 /// The count of asks waiting on a rail tile's corner, ring included.
 pub const COUNT: f32 = 20.;
 pub const COUNT_TEXT: f32 = 11.;
