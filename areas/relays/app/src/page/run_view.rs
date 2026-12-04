@@ -21,8 +21,6 @@ const STEP_ACTS_W: f32 = 150.;
 const PATH_CHARS: usize = 48;
 /// How many of the files a run left in its folder show before Show all.
 const WRITTEN_SHOWN: usize = 6;
-/// How many paths a step's reason names before "and N more".
-const REASON_PATHS: usize = 3;
 
 /// The steps of a run: the step, who does it, how it stands, its controls.
 /// The step and who share what is left, so a narrow detail keeps both.
@@ -92,11 +90,18 @@ impl RelaysPage {
             .gap(px(size::SECTION_GAP));
         // A finished run opens on its timeline, under the sentence.
         let timeline = match (&self.run.evidence.timeline, &relay) {
-            (Some(timeline), Some(relay)) if run.r#final => {
-                let timeline = timeline.clone();
-                self.run_timeline(t, &timeline, relay, cx)
+            _ if !run.r#final => None,
+            (Some((timeline, scale)), Some(relay)) => {
+                let (timeline, scale) = (timeline.clone(), scale.clone());
+                Some(self.run_timeline(t, &timeline, scale.as_ref(), relay, cx))
             }
-            _ => None,
+            // The rest of the run shows; the timeline says why it does not.
+            _ => self.run.evidence.timeline_error.as_ref().map(|error| {
+                div()
+                    .debug_selector(|| "run-timeline-error".into())
+                    .text_color(t.error)
+                    .child(format!("The run's timeline could not be read: {error}"))
+            }),
         };
         body = body.child(self.run_standing(t, &run, &name_of, &node, timeline, cx));
         if let Some(error) = &self.run.error {
@@ -326,7 +331,7 @@ impl RelaysPage {
                 .evidence
                 .timeline
                 .as_ref()
-                .map(|timeline| crate::store::timeline::time_went(timeline, name_of))
+                .map(|(timeline, _)| crate::store::timeline::time_went(timeline, name_of))
                 .filter(|went| !went.is_empty())
         {
             out = out.child(
@@ -497,11 +502,12 @@ impl RelaysPage {
         }
         // What else the agents left in the folder: the first few, the
         // rest one click away, so the steps stay in reach (ahjo-k8fg.6).
-        let files: u64 = written.iter().map(|(_, n)| (*n).max(1)).sum();
+        let files: u64 = written.iter().map(|(_, w)| w.files.max(1)).sum();
+        let more = written.iter().any(|(_, w)| w.more);
         section = section.child(
             pane::meta(
                 t,
-                format!("Also left in the folder: {}", count(files, "file")),
+                format!("Also left in the folder: {}", count(files, more, "file")),
                 None,
             )
             .pt(px(size::HEAD_GAP))
@@ -513,9 +519,15 @@ impl RelaysPage {
             written.len().min(WRITTEN_SHOWN)
         };
         let mut list = div().flex().flex_col();
-        for (output, files) in &written[..shown] {
-            let note = if *files > 0 {
-                format!("{} changed", count(*files, "file"))
+        for (output, file) in &written[..shown] {
+            // A folded folder says what it holds, so nothing the run meant
+            // to make hides in it.
+            let note = if file.files > 0 {
+                format!(
+                    "{} · {} changed",
+                    file.folded,
+                    count(file.files, file.more, "file")
+                )
             } else {
                 String::new()
             };
@@ -731,7 +743,7 @@ impl RelaysPage {
                 };
                 // A reason that lists every path the folder changed at
                 // keeps the first few, the rest one click away (ahjo-eh8k).
-                let (short, named) = words::clamp_paths(&reason, REASON_PATHS);
+                let (short, named) = words::clamp_paths(&reason, problem.paths.as_ref());
                 let whole = named > 0 && self.run.whole_reason == Some(problem.seq);
                 let line = div()
                     .debug_selector(move || selector.clone())
@@ -973,7 +985,7 @@ fn standing(
                 .evidence
                 .timeline
                 .as_ref()
-                .map(|timeline| crate::store::timeline::time_went(timeline, name_of))
+                .map(|(timeline, _)| crate::store::timeline::time_went(timeline, name_of))
                 .unwrap_or_default();
             if went.is_empty() {
                 (done, t.text)
@@ -1063,7 +1075,7 @@ impl RelaysPage {
             problem.seq,
             &problem.reason.text,
         ));
-        let reason = words::clamp_paths(&reason, REASON_PATHS).0;
+        let reason = words::clamp_paths(&reason, problem.paths.as_ref()).0;
         let name = name_of(&problem.card_id);
         let named = !name.is_empty() && reason.starts_with(&format!("{name} "));
         (!reason.is_empty()).then_some((reason, named))
@@ -1365,7 +1377,7 @@ impl RelaysPage {
                         .debug_selector(|| "gate-compare".into())
                         .on_click(cx.listener(
                             move |page, _, window, cx| {
-                                page.run.pending_attempt = Some((step.clone(), true));
+                                page.run.pending_attempt = Some((step.clone(), true, None));
                                 page.run.attempts_from = Some(Spot::here(window, cx));
                                 page.attempts(cx);
                             },
@@ -1426,8 +1438,9 @@ impl RelaysPage {
     }
 }
 
-/// `n` things in words: "1 file", "1,204 files".
-fn count(n: u64, thing: &str) -> String {
+/// `n` things in words: "1 file", "1,204 files"; "200,000+ files" when
+/// counting stopped at `n` and `more` there were.
+fn count(n: u64, more: bool, thing: &str) -> String {
     let digits = n.to_string();
     let mut grouped = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -1436,7 +1449,9 @@ fn count(n: u64, thing: &str) -> String {
         }
         grouped.push(digit);
     }
-    if n == 1 {
+    if more {
+        format!("{grouped}+ {thing}s")
+    } else if n == 1 {
         format!("1 {thing}")
     } else {
         format!("{grouped} {thing}s")

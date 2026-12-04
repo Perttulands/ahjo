@@ -3,8 +3,9 @@
 //! them, each attempt a bar from its start to its output, a gate's wait
 //! for the user, and a lane for the run itself with its blocks until a
 //! resume and its end. A long stretch where nothing worked is drawn short
-//! and shaded. Every bar and moment says what it is on hover; a click
-//! opens what it is: the step's panel, its attempts side by side.
+//! and shaded. Every bar, moment and break says what it is on hover, and
+//! a click opens what it is: the step's panel, the attempt in the attempts
+//! view, a block or the run's end told in full in the reader.
 use super::run::sentence;
 use super::*;
 use crate::store::timeline::{self, Scale};
@@ -51,16 +52,30 @@ struct Lane {
 }
 
 impl RelaysPage {
-    /// The timeline of `timeline`, lanes in `relay`'s order.
+    /// The timeline of `timeline` laid out by `scale`, lanes in `relay`'s
+    /// order; or why it cannot be drawn.
     pub(super) fn run_timeline(
         &self,
         t: &Theme,
         timeline: &RunTimeline,
+        scale: Option<&Scale>,
         relay: &Relay,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64 * 1000;
-        let scale = Scale::of(timeline, now)?;
+    ) -> Div {
+        let now = timeline.last_ms;
+        let notice = |words: String| {
+            div()
+                .debug_selector(|| "run-timeline-unreadable".into())
+                .text_size(px(size::SMALL))
+                .text_color(t.error)
+                .child(words)
+        };
+        let Some(scale) = scale else {
+            return notice(format!(
+                "The run's times cannot be read: none of its {} ledger events has a time.",
+                timeline.unreadable
+            ));
+        };
         let lanes = lanes(timeline, relay);
         let ticks = scale.ticks();
         let attempts: BTreeMap<&str, i64> =
@@ -121,9 +136,33 @@ impl RelaysPage {
         }
         for piece in scale.pieces.iter().filter(|p| p.broken) {
             let hidden = timeline::span(piece.until - piece.from);
+            // What the quiet stretch was: the block in it, told in full.
+            let block = timeline
+                .spans
+                .iter()
+                .filter(|s| s.kind == SpanKind::Blocked)
+                .filter(|s| s.from_ms < piece.until && s.until_ms > piece.from)
+                .max_by_key(|s| s.ms)
+                .map(|s| timeline::block_told(s, &|id| relay.card_name(id).to_owned()));
+            let told = block.clone().unwrap_or_else(|| {
+                (
+                    format!("Nothing worked · {hidden}"),
+                    format!(
+                        "From {} to {} no step worked and the run was not blocked: it waited.",
+                        timeline::clock(piece.from),
+                        timeline::clock(piece.until)
+                    ),
+                )
+            });
+            let selector = format!("timeline-break-{}", piece.from);
             axis = axis.child(
                 div()
-                    .id(SharedString::from(format!("timeline-break-{}", piece.from)))
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.open_reader(told.0.clone(), told.1.clone(), String::new(), cx)
+                    }))
                     .absolute()
                     .top_0()
                     .left(relative(piece.x0))
@@ -134,7 +173,7 @@ impl RelaysPage {
                     .text_color(t.dim)
                     .child("≈")
                     .tooltip(kit::tip(format!(
-                        "{hidden} where nothing worked, drawn short"
+                        "{hidden} where nothing worked, drawn short. Click to read what it was."
                     ))),
             );
         }
@@ -142,6 +181,13 @@ impl RelaysPage {
             .debug_selector(|| "run-timeline".into())
             .flex()
             .flex_col()
+            // Fail loud: a time the node could not read is said, not hidden.
+            .when(timeline.unreadable > 0, |out| {
+                out.child(notice(format!(
+                    "{} of the run's ledger events have no time that can be read; each is drawn at the event before it.",
+                    timeline.unreadable
+                )))
+            })
             .child(
                 div()
                     .flex()
@@ -190,9 +236,7 @@ impl RelaysPage {
                     first,
                     worked,
                 };
-                if let Some(bar) = self.bar(t, &scale, piece, relay, now, cx) {
-                    track = track.child(bar);
-                }
+                track = track.child(self.bar(t, scale, piece, relay, now, cx));
             }
             // A moment's word shows where the next one leaves it room,
             // the latest first: how it ended matters most.
@@ -202,9 +246,7 @@ impl RelaysPage {
                 if mark.kind == MarkKind::Answered {
                     continue;
                 }
-                let Some(x) = timeline::ms(&mark.at).map(|at| scale.x(at)) else {
-                    continue;
-                };
+                let x = scale.x(mark.at_ms);
                 let long = moment_word(mark).chars().count() as f32 * LETTER;
                 let (from, until) = if x > LATE {
                     (x - long, x)
@@ -217,7 +259,7 @@ impl RelaysPage {
                 }
             }
             for (index, mark) in lane.marks.iter().enumerate() {
-                if let Some(dot) = self.moment(t, &scale, mark, index, worded[index], relay, cx) {
+                if let Some(dot) = self.moment(t, scale, mark, index, worded[index], relay, cx) {
                     track = track.child(dot);
                 }
             }
@@ -231,7 +273,7 @@ impl RelaysPage {
                     .child(track),
             );
         }
-        Some(out)
+        out
     }
 
     /// A lane's head: the step's name and who did it, or the run's.
@@ -279,7 +321,7 @@ impl RelaysPage {
         relay: &Relay,
         now: u64,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
+    ) -> gpui::Stateful<Div> {
         let Piece {
             span,
             index,
@@ -287,7 +329,7 @@ impl RelaysPage {
             first,
             worked,
         } = piece;
-        let (from, until) = timeline::bounds(span, now)?;
+        let (from, until) = timeline::bounds(span, now);
         let (x0, x1) = (scale.x(from), scale.x(until));
         let width = (x1 - x0).max(LEAST);
         let name_of = |id: &str| relay.card_name(id).to_owned();
@@ -311,7 +353,7 @@ impl RelaysPage {
                     (_, false) => vec![took.clone()],
                 };
                 let open = if several {
-                    "Click to see its attempts side by side"
+                    "Click to see this attempt among the others"
                 } else {
                     "Click to open the step"
                 };
@@ -342,36 +384,17 @@ impl RelaysPage {
             ),
             SpanKind::Blocked => {
                 let cause = timeline::block_cause(span, &name_of);
-                let until_words = match span.end {
-                    SpanEnd::Done if span.resume_reason.is_empty() => {
-                        format!(
-                            "{} resumed it at {}.",
-                            sentence(&timeline::resumer(&span.resumed_by)),
-                            at(until)
-                        )
-                    }
-                    SpanEnd::Done => format!(
-                        "{} resumed it at {}: {}",
-                        sentence(&timeline::resumer(&span.resumed_by)),
-                        at(until),
-                        span.resume_reason
-                    ),
-                    SpanEnd::RunEnded => format!("The run ended at {} first.", at(until)),
-                    _ => "It waits for a resume.".into(),
-                };
                 let mut tip = format!(
                     "{} at {}; blocked {took}.",
                     sentence(&cause).trim_end_matches('.'),
                     at(from)
                 );
                 if !span.reason.is_empty() {
-                    let reason = crate::store::words::clamp_paths(&span.reason, 3).0;
+                    let reason =
+                        crate::store::words::clamp_paths(&span.reason, span.paths.as_ref()).0;
                     tip = format!("{tip}\n{reason}");
                 }
-                tip = format!("{tip}\n{until_words}");
-                if !span.card_id.is_empty() {
-                    tip.push_str(" Click to open the step.");
-                }
+                tip.push_str("\nClick to read why and who resumed it.");
                 (
                     t.needs,
                     vec![format!("blocked · {took}"), took.clone()],
@@ -394,6 +417,9 @@ impl RelaysPage {
             span.attempt
         );
         let card = span.card_id.clone();
+        let attempt = span.attempt;
+        let kind = span.kind;
+        let told = (kind == SpanKind::Blocked).then(|| timeline::block_told(span, &name_of));
         let bar = div()
             .id((SharedString::from(selector.clone()), index))
             .debug_selector(move || selector.clone())
@@ -431,20 +457,17 @@ impl RelaysPage {
                 .text_color(t.text)
                 .hover(move |s| s.bg(colour.opacity(FILL * 2.)).border_color(colour))
         };
-        if card.is_empty() {
-            return Some(bar);
-        }
         let step = relay.steps.iter().any(|s| s.id == card);
-        Some(
-            bar.cursor_pointer()
-                .on_click(cx.listener(move |page, _, window, cx| {
-                    if several && step {
-                        page.show_step_attempts(&card, window, cx);
-                    } else {
-                        page.open_run_card(&card, cx);
-                    }
-                })),
-        )
+        bar.cursor_pointer()
+            .on_click(cx.listener(move |page, _, window, cx| {
+                if let Some((title, text)) = &told {
+                    page.open_reader(title.clone(), text.clone(), String::new(), cx);
+                } else if several && step {
+                    page.show_step_attempt(&card, Some(attempt), window, cx);
+                } else {
+                    page.open_run_card(&card, cx);
+                }
+            }))
     }
 
     /// One moment as a dot with its word beside it: a verdict, a problem,
@@ -460,14 +483,16 @@ impl RelaysPage {
         relay: &Relay,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        let at = timeline::ms(&mark.at)?;
-        let x = scale.x(at);
-        let clock = timeline::clock(at);
+        if mark.kind == MarkKind::Answered {
+            return None;
+        }
+        let x = scale.x(mark.at_ms);
+        let clock = timeline::clock(mark.at_ms);
         let detail = |lead: String| {
             if mark.detail.is_empty() {
                 lead
             } else {
-                let detail = crate::store::words::clamp_paths(&mark.detail, 3).0;
+                let detail = crate::store::words::clamp_paths(&mark.detail, mark.paths.as_ref()).0;
                 format!("{lead}\n{detail}")
             }
         };
@@ -479,15 +504,15 @@ impl RelaysPage {
                 } else {
                     t.fail
                 };
-                let what = if mark.attempt > 0 {
-                    format!("attempt {}", mark.attempt)
-                } else {
-                    "it".to_owned()
+                let what = match (mark.judged.as_str(), mark.attempt) {
+                    ("", 0) => "it".to_owned(),
+                    ("", n) => format!("attempt {n}"),
+                    (step, n) => format!("{}'s attempt {n}", relay.card_name(step)),
                 };
                 (
                     colour,
                     detail(format!(
-                        "{} {word} {what} at {clock}.",
+                        "{} {word} {what} at {clock}. Click to see that attempt.",
                         relay.card_name(&mark.card_id)
                     )),
                 )
@@ -512,7 +537,7 @@ impl RelaysPage {
                 (
                     colour,
                     detail(format!(
-                        "{} at {clock}.",
+                        "{} at {clock}. Click to read how it ended.",
                         sentence(if word.is_empty() { "done" } else { &word })
                     )),
                 )
@@ -520,8 +545,20 @@ impl RelaysPage {
             // An agent's answer shows as its attempt's end.
             MarkKind::Answered => return None,
         };
+        // What a click opens: the attempt a verdict judged, the run's end
+        // told in full, or the step.
+        let open: Open = match mark.kind {
+            MarkKind::Verdict if relay.steps.iter().any(|s| s.id == mark.judged) => {
+                Open::Attempt(mark.judged.clone(), mark.attempt)
+            }
+            MarkKind::Ended => Open::Read(ended_told(mark)),
+            _ if mark.card_id.is_empty() => Open::Read((
+                sentence(&word),
+                format!("{} at {clock}.\n\n{}", sentence(&word), mark.detail),
+            )),
+            _ => Open::Card(mark.card_id.clone()),
+        };
         let selector = format!("timeline-mark-{}-{}", mark.card_id, word);
-        let card = mark.card_id.clone();
         // Near the end the word goes to the dot's left.
         let late = x > LATE;
         let dot = div()
@@ -561,15 +598,42 @@ impl RelaysPage {
                 .left(relative(x))
                 .ml(px(-(size::DOT + 2.) / 2.))
         };
-        if card.is_empty() {
-            return Some(moment);
-        }
-        Some(
-            moment
-                .cursor_pointer()
-                .on_click(cx.listener(move |page, _, _, cx| page.open_run_card(&card, cx))),
-        )
+        Some(moment.cursor_pointer().on_click(cx.listener(
+            move |page, _, window, cx| match &open {
+                Open::Attempt(step, attempt) => {
+                    page.show_step_attempt(step, Some(*attempt), window, cx)
+                }
+                Open::Read((title, text)) => {
+                    page.open_reader(title.clone(), text.clone(), String::new(), cx)
+                }
+                Open::Card(card) => page.open_run_card(card, cx),
+            },
+        )))
     }
+}
+
+/// What a click on a moment opens.
+enum Open {
+    Attempt(String, i64),
+    Read((String, String)),
+    Card(String),
+}
+
+/// The run's end told in full, for the reader: how and when it ended, who
+/// ended it and why.
+fn ended_told(mark: &TimelineMark) -> (String, String) {
+    let how = match mark.status.as_str() {
+        "succeeded" => "Done".to_owned(),
+        "picked" => "Done with a picked attempt".to_owned(),
+        "failed" => "Failed".to_owned(),
+        "canceled" => format!("Stopped by {}", timeline::resumer(&mark.actor)),
+        other => sentence(other),
+    };
+    let mut text = format!("{how} at {}.", timeline::clock(mark.at_ms));
+    if !mark.detail.is_empty() {
+        text = format!("{text}\n\n{}", mark.detail);
+    }
+    (format!("The run's end · {how}"), text)
 }
 
 /// The lanes in the order the run meets them: each step, a gate's judges

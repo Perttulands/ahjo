@@ -81,7 +81,7 @@ pub(super) struct RunUi {
     pub(super) large_focus: FocusHandle,
     pub(super) attempt_reason: Entity<TextField>,
     pub(super) attempts_at: Option<usize>,
-    pub(super) pending_attempt: Option<(String, bool)>,
+    pub(super) pending_attempt: Option<(String, bool, Option<i64>)>,
     pub(super) evidence: crate::store::evidence::Store,
     pub(super) gates: BTreeMap<
         String,
@@ -1039,7 +1039,13 @@ impl RelaysPage {
                 match result {
                     Ok(answer) => match answer.evidence {
                         Some(evidence) => {
-                            page.run.evidence.timeline = answer.timeline;
+                            page.run.evidence.timeline = answer.timeline.map(|timeline| {
+                                let scale =
+                                    crate::store::timeline::Scale::of(&timeline, timeline.last_ms);
+                                (timeline, scale)
+                            });
+                            page.run.evidence.timeline_error = (!answer.timeline_error.is_empty())
+                                .then_some(answer.timeline_error);
                             page.run.evidence.evidence = Some(evidence);
                             page.run.evidence.error = None;
                         }
@@ -1092,7 +1098,8 @@ impl RelaysPage {
                             }
                             page.run.attempts = Some(attempts);
                             page.read_conversations(cx);
-                            if let Some((step_id, compare)) = page.run.pending_attempt.take()
+                            if let Some((step_id, compare, chosen)) =
+                                page.run.pending_attempt.take()
                                 && let (Some(data), Some((node, _))) =
                                     (&page.run.attempts, &page.state.selected)
                                 && let Some(step) =
@@ -1106,6 +1113,9 @@ impl RelaysPage {
                                     at,
                                 );
                                 window.read(step, None);
+                                if let Some(attempt) = chosen {
+                                    window.choose(attempt);
+                                }
                                 if compare {
                                     window.toggle_compare();
                                 }
@@ -1132,7 +1142,17 @@ impl RelaysPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.run.pending_attempt = Some((step.to_owned(), false));
+        self.show_step_attempt(step, None, window, cx);
+    }
+    /// The step's attempts window with `attempt` chosen in it.
+    pub(super) fn show_step_attempt(
+        &mut self,
+        step: &str,
+        attempt: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run.pending_attempt = Some((step.to_owned(), false, attempt));
         self.run.attempts_from = Some(Spot::here(window, cx));
         self.attempts(cx);
     }

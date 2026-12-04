@@ -1,7 +1,7 @@
 //! The words Relays shows, as Archon's cockpit says them: run states,
 //! harness names, staffing sentences, times and spans.
 
-use ahjo_relays_contract::{RunOutput, RunProjection as Run, Seat};
+use ahjo_relays_contract::{NamedPaths, RunOutput, RunProjection as Run, Seat};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -370,27 +370,24 @@ pub fn middle(path: &str) -> String {
     format!("{head}…{end}")
 }
 
-/// A reason that lists many paths ("run folder changed since the attempt
-/// started: a, b, c, …") with only its first `keep` and how many more, and
-/// how many it named; a reason with a short list, or none, comes back whole
-/// with 0.
-pub fn clamp_paths(reason: &str, keep: usize) -> (String, usize) {
-    let Some(colon) = reason.rfind(": ") else {
-        return (reason.to_owned(), 0);
+/// How many paths a reason names before "and N more".
+pub const REASON_PATHS: usize = 3;
+
+/// `text` with the paths the node found in it (`paths`) cut to the first
+/// [`REASON_PATHS`] and how many more, and how many there were in all; a
+/// short list, or none, comes back whole with 0.
+pub fn clamp_paths(text: &str, paths: Option<&NamedPaths>) -> (String, u64) {
+    let Some(named) = paths.filter(|n| n.total > REASON_PATHS as u64 + 1) else {
+        return (text.to_owned(), 0);
     };
-    let (head, tail) = (&reason[..colon], &reason[colon + 2..]);
-    let end = tail.find("; ").unwrap_or(tail.len());
-    let (list, rest) = tail.split_at(end);
-    let list = list.strip_suffix('.').unwrap_or(list);
-    let items: Vec<&str> = list.split(", ").collect();
-    if items.len() <= keep + 1 {
-        return (reason.to_owned(), 0);
+    if !text.contains(&named.list) {
+        return (text.to_owned(), 0);
     }
-    let shown = items[..keep].join(", ");
-    let more = items.len() - keep;
+    let kept = named.paths[..named.paths.len().min(REASON_PATHS)].join(", ");
+    let more = named.total - named.paths.len().min(REASON_PATHS) as u64;
     (
-        format!("{head}: {shown} and {more} more{rest}"),
-        items.len(),
+        text.replacen(&named.list, &format!("{kept} and {more} more"), 1),
+        named.total,
     )
 }
 
@@ -500,22 +497,36 @@ mod tests {
         let paths: Vec<String> = (0..1200)
             .map(|n| format!(".critic-frames/{n:03}.jpg"))
             .collect();
+        // What goes on after the list, even with a colon, stays.
         let reason = format!(
-            "Publishing fmn_build attempt 4: run folder changed since the attempt started: {}; resumed",
+            "Publishing fmn_build attempt 4: run folder changed since the attempt started: {}; resumed: by you",
             paths.join(", ")
         );
-        let (short, named) = super::clamp_paths(&reason, 3);
-        assert_eq!(named, 1200);
+        let named = ahjo_relays_contract::named_paths(&reason);
+        let (short, total) = super::clamp_paths(&reason, named.as_ref());
+        assert_eq!(total, 1200);
         assert_eq!(
             short,
             "Publishing fmn_build attempt 4: run folder changed since the attempt started: \
-             .critic-frames/000.jpg, .critic-frames/001.jpg, .critic-frames/002.jpg and 1197 more; resumed"
+             .critic-frames/000.jpg, .critic-frames/001.jpg, .critic-frames/002.jpg and 1197 more; resumed: by you"
         );
-        // A reason with a short list, or a sentence with a colon, stays whole.
-        let few = "Changed: a.txt, b.txt";
-        assert_eq!(super::clamp_paths(few, 3), (few.to_owned(), 0));
+        // The engine's counted form keeps its count.
+        let counted =
+            "run folder changed since the attempt started: 1101 paths, a, b, c, d and 1097 more";
+        let named = ahjo_relays_contract::named_paths(counted);
         assert_eq!(
-            super::clamp_paths("Ran out of time", 3),
+            super::clamp_paths(counted, named.as_ref()),
+            (
+                "run folder changed since the attempt started: a, b, c and 1098 more".to_owned(),
+                1101
+            )
+        );
+        // A short list, or no list, stays whole.
+        let few = "run folder changed since the attempt started: a.txt, b.txt";
+        let named = ahjo_relays_contract::named_paths(few);
+        assert_eq!(super::clamp_paths(few, named.as_ref()), (few.to_owned(), 0));
+        assert_eq!(
+            super::clamp_paths("Ran out of time", None),
             ("Ran out of time".to_owned(), 0)
         );
     }

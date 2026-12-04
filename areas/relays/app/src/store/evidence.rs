@@ -1,16 +1,16 @@
 //! Evidence paths and problems for a run, fetched independently of its live projection.
-use ahjo_relays_contract::{RunEvidence, RunOutput};
+use ahjo_relays_contract::{RunEvidence, RunOutput, RunTimeline, WrittenFile};
 
 use std::sync::Arc;
 
 /// Files the run wrote which are not already among its outputs, each with
-/// how many changed files it stands for: 0 for a file, the count for a
-/// dependency folder the node folded into one entry.
+/// what the node said of it: a folder of dependencies or build output it
+/// folded into one entry carries how many files changed under it.
 pub fn written_outputs(
     evidence: &RunEvidence,
     cwd: &str,
     outputs: &[RunOutput],
-) -> Vec<(RunOutput, u64)> {
+) -> Vec<(RunOutput, WrittenFile)> {
     let base = format!("{}/", cwd.trim_end_matches('/'));
     evidence
         .written
@@ -34,7 +34,7 @@ pub fn written_outputs(
                 attempt: 0,
                 picks: Vec::new(),
             };
-            (output, w.files)
+            (output, w.clone())
         })
         .collect()
 }
@@ -42,8 +42,11 @@ pub fn written_outputs(
 #[derive(Default)]
 pub struct Store {
     pub evidence: Option<RunEvidence>,
-    /// The run in time, read with its evidence.
-    pub timeline: Option<ahjo_relays_contract::RunTimeline>,
+    /// The run in time, read with its evidence, and laid across its track
+    /// once as it is read.
+    pub timeline: Option<(RunTimeline, Option<super::timeline::Scale>)>,
+    /// Why the node could not tell the run in time.
+    pub timeline_error: Option<String>,
     pub read_at: Option<usize>,
     pub error: Option<String>,
 }

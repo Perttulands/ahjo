@@ -205,6 +205,9 @@ pub struct RunShown {
     pub evidence: Option<RunEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<RunTimeline>,
+    /// Why `--timeline` found none: the rest of the answer stands.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub timeline_error: String,
     pub node: String,
 }
 

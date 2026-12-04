@@ -777,7 +777,13 @@ impl RelaysPage {
         cx.notify();
     }
 
-    fn open_reader(&mut self, title: String, text: String, path: String, cx: &mut Context<Self>) {
+    pub(super) fn open_reader(
+        &mut self,
+        title: String,
+        text: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
         self.run.grid.reader = Some((title, text, path));
         let view = drawn(&cx.entity(), Self::reader_view, cx);
         let page = cx.entity().downgrade();

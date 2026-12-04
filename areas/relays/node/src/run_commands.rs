@@ -166,10 +166,13 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
         .evidence
         .then(|| m.coordinator.evidence(id, args.step.as_deref()))
         .transpose()?;
-    let timeline = args
-        .timeline
-        .then(|| m.coordinator.timeline(id))
-        .transpose()?;
+    // A timeline that cannot be read fails alone: the run, its files and
+    // evidence still show, and the answer says why the timeline did not.
+    let (timeline, timeline_error) = match args.timeline.then(|| m.coordinator.timeline(id)) {
+        None => (None, String::new()),
+        Some(Ok(timeline)) => (Some(timeline), String::new()),
+        Some(Err(error)) => (None, format!("{}: {}", error.code, error.message)),
+    };
     let relay = args
         .relay
         .then(|| m.coordinator.frozen_relay(id))
@@ -190,6 +193,7 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
         attempts,
         evidence,
         timeline,
+        timeline_error,
         node: m.node.clone(),
     })
 }

@@ -42,30 +42,28 @@ pub struct Tick {
     pub label: String,
 }
 
-/// An RFC 3339 time as Unix milliseconds.
-pub fn ms(at: &str) -> Option<u64> {
-    words::parse_time(at).map(|at| (at.unix_timestamp_nanos() / 1_000_000).max(0) as u64)
-}
-
 /// Where a span starts and ends, in milliseconds; one still going ends `now`.
-pub fn bounds(span: &TimelineSpan, now: u64) -> Option<(u64, u64)> {
-    let from = ms(&span.from)?;
-    let until = if span.until.is_empty() {
-        now.max(from)
+pub fn bounds(span: &TimelineSpan, now: u64) -> (u64, u64) {
+    let until = if span.end == SpanEnd::Going {
+        now
     } else {
-        ms(&span.until)?.max(from)
+        span.until_ms
     };
-    Some((from, until))
+    (span.from_ms, until.max(span.from_ms))
 }
 
 impl Scale {
-    /// The scale for `timeline`, from its start to its end (or `now`).
+    /// The scale for `timeline`, from its start to its end (or `now`);
+    /// none when no time of the run could be read.
     pub fn of(timeline: &RunTimeline, now: u64) -> Option<Self> {
-        let start = ms(&timeline.started_at)?;
+        if timeline.started_at.is_empty() {
+            return None;
+        }
+        let start = timeline.started_ms;
         let end = if timeline.ended_at.is_empty() {
             now
         } else {
-            ms(&timeline.ended_at)?
+            timeline.ended_ms
         }
         .max(start + 1);
         let total = end - start;
@@ -74,7 +72,7 @@ impl Scale {
             .spans
             .iter()
             .filter(|span| span.kind == SpanKind::Work)
-            .filter_map(|span| bounds(span, end))
+            .map(|span| bounds(span, end))
             .collect();
         busy.sort_unstable();
         let mut quiet = Vec::new();
@@ -222,16 +220,57 @@ pub fn span(ms: u64) -> String {
     words::span((ms / 1000) as i64)
 }
 
-/// Who resumed a block, in words: "you", "Ahjo as it started again", an
-/// agent's name.
+/// Who resumed a block or stopped a run, in words: "you", "Ahjo as it
+/// started again", "agent ahjo".
 pub fn resumer(actor: &str) -> String {
     match actor {
-        "user" => "you".into(),
         "ahjo:restart" => "Ahjo as it started again".into(),
-        other => other
-            .strip_prefix("agent:")
-            .map_or(other.to_owned(), |name| format!("agent {name}")),
+        agent if agent.starts_with("agent:") => format!("agent {}", words::actor_label(agent)),
+        other => words::actor_label(other),
     }
+}
+
+/// A block told in full, for the reader a click on it opens: its title,
+/// then what blocked, when, why in its own words with every path it
+/// names, and how it ended.
+pub fn block_told(span: &TimelineSpan, name_of: &dyn Fn(&str) -> String) -> (String, String) {
+    let cause = block_cause(span, name_of);
+    let mut text = format!(
+        "{} at {}; the run stood blocked {}.",
+        capital(&cause),
+        clock(span.from_ms),
+        self::span(span.ms)
+    );
+    if !span.reason.is_empty() {
+        text = format!("{text}\n\n{}", span.reason);
+    }
+    let ended = match span.end {
+        SpanEnd::Done => format!(
+            "{} resumed it at {}{}",
+            capital(&resumer(&span.resumed_by)),
+            clock(span.until_ms),
+            if span.resume_reason.is_empty() {
+                ".".to_owned()
+            } else {
+                format!(": {}", span.resume_reason)
+            }
+        ),
+        SpanEnd::RunEnded => format!("The run ended at {} first.", clock(span.until_ms)),
+        _ => "It waits for a resume.".into(),
+    };
+    text = format!("{text}\n\n{ended}");
+    if !span.code.is_empty() {
+        text = format!("{text}\n\nCode: {}", span.code);
+    }
+    (format!("Blocked · {}", self::span(span.ms)), text)
+}
+
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// What a block was, by its code, as the middle of a sentence: "Ahjo
@@ -264,7 +303,7 @@ pub fn time_went(timeline: &RunTimeline, name_of: &dyn Fn(&str) -> String) -> St
     if timeline.blocked_ms >= MINUTE
         && let Some(longest) = blocks.iter().max_by_key(|s| s.ms)
     {
-        let at = ms(&longest.from).map(clock).unwrap_or_default();
+        let at = clock(longest.from_ms);
         let until = match longest.end {
             SpanEnd::Done => format!(", until {} resumed", resumer(&longest.resumed_by)),
             SpanEnd::RunEnded => ", until the run ended".into(),
@@ -300,20 +339,19 @@ mod tests {
         format!("2026-11-30T{clock}Z")
     }
 
+    fn ms(at: &str) -> Option<u64> {
+        words::parse_time(at).map(|at| (at.unix_timestamp_nanos() / 1_000_000) as u64)
+    }
+
     fn span(kind: SpanKind, card: &str, from: &str, until: &str, end: SpanEnd) -> TimelineSpan {
-        TimelineSpan {
+        TimelineSpan::new(
             kind,
-            card_id: card.into(),
-            attempt: 1,
-            from: at(from),
-            until: at(until),
-            ms: ms(&at(until)).unwrap() - ms(&at(from)).unwrap(),
+            card,
+            1,
+            (&at(from), ms(&at(from)).unwrap()),
+            (&at(until), ms(&at(until)).unwrap()),
             end,
-            code: String::new(),
-            reason: String::new(),
-            resumed_by: String::new(),
-            resume_reason: String::new(),
-        }
+        )
     }
 
     /// Verified Change run_77cd…: 22 minutes of work, then 2 h 28 min
@@ -325,7 +363,9 @@ mod tests {
         RunTimeline {
             run_id: "run_a".into(),
             started_at: at("11:20:40"),
+            started_ms: ms(&at("11:20:40")).unwrap(),
             ended_at: at("14:11:02"),
+            ended_ms: ms(&at("14:11:02")).unwrap(),
             worked_ms: 1_351_000,
             blocked_ms: block.ms,
             waited_ms: 0,
@@ -346,7 +386,7 @@ mod tests {
                     SpanEnd::Done,
                 ),
             ],
-            marks: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -383,7 +423,9 @@ mod tests {
         let timeline = RunTimeline {
             run_id: "run_a".into(),
             started_at: at("10:00:00"),
+            started_ms: ms(&at("10:00:00")).unwrap(),
             ended_at: at("10:20:00"),
+            ended_ms: ms(&at("10:20:00")).unwrap(),
             spans: vec![
                 span(SpanKind::Work, "a", "10:00:00", "10:08:00", SpanEnd::Done),
                 span(SpanKind::Work, "b", "10:12:00", "10:20:00", SpanEnd::Done),
@@ -410,5 +452,17 @@ mod tests {
         let mut quick = shutdown_run();
         quick.blocked_ms = 30_000;
         assert_eq!(time_went(&quick, &name), "");
+    }
+
+    #[test]
+    fn a_block_told_in_full_says_why_and_who_resumed_it() {
+        let run = shutdown_run();
+        let mut block = run.spans[1].clone();
+        block.reason = "Ahjo shut down while the run was going".into();
+        let (title, text) = block_told(&block, &|id: &str| id.to_owned());
+        assert_eq!(title, "Blocked · 2h 27m");
+        assert!(text.starts_with("Ahjo shut down at "), "{text}");
+        assert!(text.contains("\n\nAhjo shut down while the run was going\n\nYou resumed it at "));
+        assert!(text.ends_with("Code: coordinator_shutdown"));
     }
 }

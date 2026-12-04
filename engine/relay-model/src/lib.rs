@@ -71,7 +71,9 @@ pub use run_projection::{
     Escalation, GateInput, GateRequest, PublicEvent, PublicInputRef, PublicOrigin, RunProjection,
     RunSendBack, WaitingGate, plain_reason,
 };
-pub use run_timeline::{MarkKind, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan};
+pub use run_timeline::{
+    MarkKind, NamedPaths, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, named_paths,
+};
 pub use seat_brief::{BriefPart, Part, brief_parts};
 pub use sessions::valid_prefix;
 pub use vocabulary::{

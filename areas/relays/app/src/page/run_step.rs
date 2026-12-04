@@ -444,7 +444,7 @@ impl RelaysPage {
                     .debug_selector(|| "run-step-compare".into())
                     .tooltip(kit::tip("Two attempts side by side"))
                     .on_click(cx.listener(move |page, _, window, cx| {
-                        page.run.pending_attempt = Some((step_id.clone(), true));
+                        page.run.pending_attempt = Some((step_id.clone(), true, None));
                         page.run.attempts_from = Some(Spot::here(window, cx));
                         page.attempts(cx);
                     })),

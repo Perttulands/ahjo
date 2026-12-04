@@ -1,6 +1,11 @@
 //! A run in time, as its ledger tells it: when each step worked, when a
 //! gate waited for the user, when the run stood blocked until a resume,
 //! and the moments between (a verdict, an agent's answer, a stop).
+//!
+//! Every time is given twice: as RFC 3339 text and as Unix milliseconds
+//! (`*_ms`). A reader places things by the milliseconds, which the node
+//! worked out once: a ledger's clock that stepped back across a restart is
+//! held at the time before, and the text says the same time.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -9,17 +14,29 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub struct RunTimeline {
     pub run_id: String,
-    /// RFC 3339, as every time here.
+    /// RFC 3339, as every time here. Empty when no event's time can be read.
     pub started_at: String,
-    /// When the run ended, or empty while it goes on.
+    pub started_ms: u64,
+    /// When the run ended, or empty (and 0) while it goes on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ended_at: String,
+    #[serde(default, skip_serializing_if = "is_zero_ms")]
+    pub ended_ms: u64,
+    /// The ledger's last event: where what still goes on is drawn up to.
+    pub last_ms: u64,
     /// How long some step was working, overlaps counted once.
     pub worked_ms: u64,
     /// How long the run stood blocked, waiting for a resume.
     pub blocked_ms: u64,
-    /// How long a gate waited for the user to decide.
+    /// How long a gate waited for the user while nothing else went on: no
+    /// step worked and the run was not blocked. Each moment counts once, so
+    /// the three add up to no more than the run took.
     pub waited_ms: u64,
+    /// How many ledger events had a time that could not be read. Each is
+    /// placed at the event before it; when no event's time can be read,
+    /// nothing is placed and `spans` and `marks` are empty.
+    #[serde(default, skip_serializing_if = "is_zero_ms")]
+    pub unreadable: u64,
     /// In the order they began.
     pub spans: Vec<TimelineSpan>,
     /// In the order they happened.
@@ -40,9 +57,13 @@ pub struct TimelineSpan {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempt: i64,
     pub from: String,
+    pub from_ms: u64,
     /// Empty while it goes on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub until: String,
+    /// The ledger's last event while it goes on.
+    pub until_ms: u64,
+    /// `until_ms - from_ms`.
     pub ms: u64,
     pub end: SpanEnd,
     /// A block's code (`coordinator_shutdown`, `seat_stuck`), else empty.
@@ -57,6 +78,43 @@ pub struct TimelineSpan {
     /// The words they resumed it with.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub resume_reason: String,
+    /// The paths `reason` names, when it lists what changed in a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<NamedPaths>,
+    /// The ledger event that started it: a block's `run_blocked`.
+    #[serde(default, skip_serializing_if = "is_zero_ms")]
+    pub seq: u64,
+}
+
+impl TimelineSpan {
+    /// A span of `kind` at `card_id`'s `attempt`, `from_ms` to `until_ms`,
+    /// with the times as text; everything else empty.
+    pub fn new(
+        kind: SpanKind,
+        card_id: &str,
+        attempt: i64,
+        (from, from_ms): (&str, u64),
+        (until, until_ms): (&str, u64),
+        end: SpanEnd,
+    ) -> Self {
+        Self {
+            kind,
+            card_id: card_id.to_owned(),
+            attempt,
+            from: from.to_owned(),
+            from_ms,
+            until: until.to_owned(),
+            until_ms,
+            ms: until_ms.saturating_sub(from_ms),
+            end,
+            code: String::new(),
+            reason: String::new(),
+            resumed_by: String::new(),
+            resume_reason: String::new(),
+            paths: None,
+            seq: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -99,6 +157,7 @@ pub struct TimelineMark {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempt: i64,
     pub at: String,
+    pub at_ms: u64,
     /// A verdict's `pass` or `fail`, an agent's answer status (`ok`,
     /// `abandoned`), or how the run ended (`succeeded`, `failed`,
     /// `canceled`, `picked`).
@@ -110,6 +169,102 @@ pub struct TimelineMark {
     /// Who acted, where it matters: who stopped the run.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub actor: String,
+    /// The paths `detail` names, when it lists what changed in a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<NamedPaths>,
+    /// A verdict's step whose `attempt` it judged.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub judged: String,
+    /// The ledger event it was.
+    #[serde(default, skip_serializing_if = "is_zero_ms")]
+    pub seq: u64,
+}
+
+impl TimelineMark {
+    /// A moment of `kind` at `card_id`'s `attempt`, event `seq` at `at`;
+    /// everything else empty.
+    pub fn new(
+        kind: MarkKind,
+        card_id: &str,
+        attempt: i64,
+        seq: u64,
+        (at, at_ms): (&str, u64),
+    ) -> Self {
+        Self {
+            kind,
+            card_id: card_id.to_owned(),
+            attempt,
+            at: at.to_owned(),
+            at_ms,
+            status: String::new(),
+            detail: String::new(),
+            actor: String::new(),
+            paths: None,
+            judged: String::new(),
+            seq,
+        }
+    }
+}
+
+/// The paths a reason lists, as it lists them: a folder's changed files.
+/// A reader shows the first few of `paths` in place of `list` and counts
+/// the rest, with the whole reason one click away.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct NamedPaths {
+    /// The words of the reason that list them, exactly as they stand in it.
+    pub list: String,
+    /// The paths it names, in its order: all of them, or the first few
+    /// when the reason itself names only those.
+    pub paths: Vec<String>,
+    /// How many paths changed in all.
+    pub total: u64,
+}
+
+/// What an engine reason says before the paths a folder changed at.
+const CHANGED_AT: [&str; 2] = [
+    "changed since the attempt started: ",
+    "changed during publication: ",
+];
+
+/// The paths `reason` lists when it says a run folder changed under an
+/// attempt, in either form the engine wrote: every path (before
+/// 2026-12-02), or `N paths, a, b and M more`.
+pub fn named_paths(reason: &str) -> Option<NamedPaths> {
+    let start = CHANGED_AT
+        .iter()
+        .find_map(|lead| reason.find(lead).map(|at| at + lead.len()))?;
+    let tail = &reason[start..];
+    // The list ends where the reason goes on: `; resumed`, `. Put the run
+    // folder back`, ` (`ahjo run show`, a new line.
+    let end = ["; ", ". ", " (", "\n"]
+        .iter()
+        .filter_map(|stop| tail.find(stop))
+        .min()
+        .unwrap_or(tail.len());
+    let list = tail[..end].trim_end_matches('.');
+    if list.is_empty() {
+        return None;
+    }
+    let counted = list
+        .split_once(" paths, ")
+        .and_then(|(count, rest)| Some((count.parse::<u64>().ok()?, rest)));
+    let (total, named) = match counted {
+        Some((total, rest)) => {
+            let named = rest
+                .rsplit_once(" and ")
+                .filter(|(_, more)| more.ends_with(" more"))
+                .map_or(rest, |(named, _)| named);
+            (total, named)
+        }
+        None => (0, list),
+    };
+    let paths: Vec<String> = named.split(", ").map(str::to_owned).collect();
+    Some(NamedPaths {
+        list: list.to_owned(),
+        total: total.max(paths.len() as u64),
+        paths,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -129,4 +284,32 @@ pub enum MarkKind {
 
 fn is_zero(n: &i64) -> bool {
     *n == 0
+}
+
+fn is_zero_ms(n: &u64) -> bool {
+    *n == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_listing_changed_paths_names_them_in_either_form() {
+        let every = named_paths(
+            "Publishing attempt 4: run folder changed since the attempt started: a.js, b.js, c.js; resumed: x, y",
+        )
+        .unwrap();
+        assert_eq!(every.list, "a.js, b.js, c.js");
+        assert_eq!(every.paths, ["a.js", "b.js", "c.js"]);
+        assert_eq!(every.total, 3);
+        let counted = named_paths(
+            "run folder changed since the attempt started: 1101 paths, a, b and 1099 more (`ahjo run show r --changed` lists all of them). Put the run folder back",
+        )
+        .unwrap();
+        assert_eq!(counted.list, "1101 paths, a, b and 1099 more");
+        assert_eq!(counted.paths, ["a", "b"]);
+        assert_eq!(counted.total, 1101);
+        assert_eq!(named_paths("the seat stopped: a, b, c"), None);
+    }
 }

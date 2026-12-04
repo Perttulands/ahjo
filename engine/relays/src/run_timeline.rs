@@ -4,7 +4,7 @@
 //! inside its turn (a queue, a CI watch) is its conversation's to tell.
 use crate::RunEvent;
 use ahjo_relay_model::{
-    MarkKind, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, plain_reason,
+    MarkKind, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, named_paths, plain_reason,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -17,25 +17,7 @@ const REATTACH_MS: u64 = 5_000;
 impl crate::Coordinator {
     /// Run `id` in time.
     pub fn timeline(&self, id: &str) -> Result<RunTimeline, crate::Error> {
-        let unknown = || crate::Error::new("unknown_run", format!("run {id:?} not found"));
-        let events = self
-            .ledger(id)
-            .map_err(|error| {
-                if error.kind() == std::io::ErrorKind::InvalidInput {
-                    unknown()
-                } else {
-                    crate::error::io(error)
-                }
-            })?
-            .read()
-            .map_err(|error| {
-                if error.code == "not_found" || error.code == "invalid_input" {
-                    unknown()
-                } else {
-                    error
-                }
-            })?;
-        Ok(project_timeline(id, &events))
+        Ok(project_timeline(id, &self.run_events(id)?))
     }
 }
 
@@ -50,7 +32,7 @@ struct Open {
     answered: bool,
 }
 
-/// A time as the ledger wrote it and as milliseconds.
+/// A time as Unix milliseconds and as the RFC 3339 text that says it.
 #[derive(Clone)]
 struct Clock {
     text: String,
@@ -65,16 +47,16 @@ fn ms_of(at: &str) -> Option<u64> {
 }
 
 impl Clock {
-    fn of(event: &RunEvent, floor: u64) -> Self {
-        let ms = ms_of(&event.timestamp)
-            .unwrap_or(floor)
-            // A ledger's clock can step back a little across a restart:
-            // time here only goes on.
-            .max(floor);
-        Self {
-            text: event.timestamp.clone(),
-            ms,
-        }
+    fn at(ms: u64) -> Self {
+        let text = OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+            .ok()
+            .and_then(|at| at.format(&Rfc3339).ok())
+            .unwrap_or_default();
+        Self { text, ms }
+    }
+
+    fn pair(&self) -> (&str, u64) {
+        (&self.text, self.ms)
     }
 }
 
@@ -84,17 +66,31 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
         run_id: run_id.to_owned(),
         ..Default::default()
     };
+    // An event whose time cannot be read stands at the one before it; one
+    // before any readable time, at the first readable time.
+    let Some(mut floor) = events.iter().find_map(|event| ms_of(&event.timestamp)) else {
+        timeline.unreadable = events.len() as u64;
+        return timeline;
+    };
+    let start = Clock::at(floor);
+    timeline.started_at.clone_from(&start.text);
+    timeline.started_ms = start.ms;
     let mut open: BTreeMap<String, Open> = BTreeMap::new();
     let mut waits: BTreeMap<String, Clock> = BTreeMap::new();
-    let mut block: Option<(Clock, TimelineSpan)> = None;
-    let mut floor = 0;
+    let mut block: Option<TimelineSpan> = None;
     for event in events {
-        let now = Clock::of(event, floor);
-        floor = now.ms;
-        if timeline.started_at.is_empty() {
-            timeline.started_at.clone_from(&now.text);
+        let read = ms_of(&event.timestamp);
+        if read.is_none() {
+            timeline.unreadable += 1;
         }
+        // A ledger's clock can step back a little across a restart: time
+        // here only goes on.
+        floor = read.unwrap_or(floor).max(floor);
+        let now = Clock::at(floor);
         let card = event.card_id.as_str();
+        let mark = |kind: MarkKind, card: &str| {
+            TimelineMark::new(kind, card, event.attempt, event.seq, now.pair())
+        };
         match event.kind.as_str() {
             "card_started" if !card.is_empty() && text(event, "card_kind") != "input_card" => {
                 if let Some(old) = open.remove(card) {
@@ -116,13 +112,8 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
                     work.answered |= status == "ok";
                 }
                 timeline.marks.push(TimelineMark {
-                    kind: MarkKind::Answered,
-                    card_id: card.to_owned(),
-                    attempt: event.attempt,
-                    at: now.text.clone(),
                     status,
-                    detail: String::new(),
-                    actor: String::new(),
+                    ..mark(MarkKind::Answered, card)
                 });
             }
             "seat_dispatch" if !card.is_empty() => {
@@ -130,15 +121,7 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
                     && work.answered
                     && work.sent_again.is_none()
                 {
-                    work.sent_again = Some(TimelineMark {
-                        kind: MarkKind::SentAgain,
-                        card_id: card.to_owned(),
-                        attempt: event.attempt,
-                        at: now.text.clone(),
-                        status: String::new(),
-                        detail: String::new(),
-                        actor: String::new(),
-                    });
+                    work.sent_again = Some(mark(MarkKind::SentAgain, card));
                 }
             }
             "card_output" if !card.is_empty() => {
@@ -152,26 +135,33 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
                 }
             }
             "error" | "seat_failed" | "judge_attempt_failed" => {
-                let reason = plain_reason(&reason_of(event));
+                let detail = plain_reason(&reason_of(event));
                 timeline.marks.push(TimelineMark {
-                    kind: MarkKind::Problem,
-                    card_id: card.to_owned(),
-                    attempt: event.attempt,
-                    at: now.text.clone(),
                     status: text(event, "code"),
-                    detail: reason,
-                    actor: String::new(),
+                    paths: named_paths(&detail),
+                    detail,
+                    ..mark(MarkKind::Problem, card)
                 });
             }
             "gate_verdict" => {
+                let detail = plain_reason(&text(event, "reason"));
+                // The attempt it judged, as the gate's input names it.
+                let origin = event.data.get("input_ref").and_then(|r| r.get("origin"));
+                let judged = origin
+                    .and_then(|o| o.get("card_id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let attempt = origin
+                    .and_then(|o| o.get("attempt"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(event.attempt);
                 timeline.marks.push(TimelineMark {
-                    kind: MarkKind::Verdict,
-                    card_id: event.gate_id.clone(),
-                    attempt: event.attempt,
-                    at: now.text.clone(),
                     status: text(event, "verdict"),
-                    detail: plain_reason(&text(event, "reason")),
-                    actor: String::new(),
+                    paths: named_paths(&detail),
+                    detail,
+                    judged: judged.to_owned(),
+                    attempt,
+                    ..mark(MarkKind::Verdict, &event.gate_id)
                 });
             }
             "user_input_requested" if !event.gate_id.is_empty() => {
@@ -179,56 +169,52 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
             }
             "user_verdict_recorded" if !event.gate_id.is_empty() => {
                 if let Some(from) = waits.remove(&event.gate_id) {
-                    push(
-                        &mut timeline,
+                    timeline.spans.push(TimelineSpan::new(
                         SpanKind::WaitForUser,
                         &event.gate_id,
                         0,
-                        &from,
-                        &now,
+                        from.pair(),
+                        now.pair(),
                         SpanEnd::Done,
-                    );
+                    ));
                 }
             }
             "run_blocked" => {
                 for (card, work) in &mut open {
                     if let Some(from) = work.from.take() {
-                        push(
-                            &mut timeline,
+                        timeline.spans.push(TimelineSpan::new(
                             SpanKind::Work,
                             card,
                             work.attempt,
-                            &from,
-                            &now,
+                            from.pair(),
+                            now.pair(),
                             SpanEnd::Blocked,
-                        );
+                        ));
                     }
                 }
                 if block.is_none() {
-                    let span = TimelineSpan {
-                        kind: SpanKind::Blocked,
-                        card_id: card.to_owned(),
-                        attempt: 0,
-                        from: now.text.clone(),
-                        until: String::new(),
-                        ms: 0,
-                        end: SpanEnd::Going,
+                    let reason = plain_reason(&reason_of(event));
+                    block = Some(TimelineSpan {
                         code: text(event, "code"),
-                        reason: plain_reason(&reason_of(event)),
-                        resumed_by: String::new(),
-                        resume_reason: String::new(),
-                    };
-                    block = Some((now.clone(), span));
+                        paths: named_paths(&reason),
+                        reason,
+                        seq: event.seq,
+                        ..TimelineSpan::new(
+                            SpanKind::Blocked,
+                            card,
+                            0,
+                            now.pair(),
+                            ("", now.ms),
+                            SpanEnd::Going,
+                        )
+                    });
                 }
             }
             "run_resumed" => {
-                if let Some((from, mut span)) = block.take() {
-                    span.until.clone_from(&now.text);
-                    span.ms = now.ms - from.ms;
-                    span.end = SpanEnd::Done;
+                if let Some(mut span) = block.take() {
+                    end_at(&mut span, &now, SpanEnd::Done);
                     span.resumed_by.clone_from(&event.actor);
                     span.resume_reason = text(event, "reason");
-                    timeline.blocked_ms += span.ms;
                     timeline.spans.push(span);
                 }
                 for work in open.values_mut() {
@@ -241,143 +227,143 @@ pub fn project_timeline(run_id: &str, events: &[RunEvent]) -> RunTimeline {
                     close(&mut timeline, &card, work, &now, ended);
                 }
                 for (gate, from) in std::mem::take(&mut waits) {
-                    push(
-                        &mut timeline,
+                    timeline.spans.push(TimelineSpan::new(
                         SpanKind::WaitForUser,
                         &gate,
                         0,
-                        &from,
-                        &now,
+                        from.pair(),
+                        now.pair(),
                         ended,
-                    );
+                    ));
                 }
-                if let Some((from, mut span)) = block.take() {
-                    span.until.clone_from(&now.text);
-                    span.ms = now.ms - from.ms;
-                    span.end = ended;
-                    timeline.blocked_ms += span.ms;
+                if let Some(mut span) = block.take() {
+                    end_at(&mut span, &now, ended);
                     timeline.spans.push(span);
                 }
                 timeline.marks.push(TimelineMark {
-                    kind: MarkKind::Ended,
-                    card_id: String::new(),
-                    attempt: 0,
-                    at: now.text.clone(),
                     status: event.kind.trim_start_matches("run_").to_owned(),
                     detail: plain_reason(&text(event, "reason")),
                     actor: event.actor.clone(),
+                    ..mark(MarkKind::Ended, "")
                 });
                 timeline.ended_at.clone_from(&now.text);
+                timeline.ended_ms = now.ms;
             }
             _ => {}
         }
     }
     // What still goes on is drawn up to the last event; the reader
     // stretches it to now.
-    let last = Clock {
-        text: String::new(),
-        ms: floor,
-    };
+    timeline.last_ms = floor;
+    let last = ("", floor);
     for (card, work) in std::mem::take(&mut open) {
         if let Some(from) = &work.from {
-            push(
-                &mut timeline,
+            timeline.spans.push(TimelineSpan::new(
                 SpanKind::Work,
                 &card,
                 work.attempt,
-                from,
-                &last,
+                from.pair(),
+                last,
                 SpanEnd::Going,
-            );
+            ));
         }
         timeline.marks.extend(work.sent_again);
     }
     for (gate, from) in waits {
-        push(
-            &mut timeline,
+        timeline.spans.push(TimelineSpan::new(
             SpanKind::WaitForUser,
             &gate,
             0,
-            &from,
-            &last,
+            from.pair(),
+            last,
             SpanEnd::Going,
-        );
+        ));
     }
-    if let Some((from, mut span)) = block {
-        span.ms = last.ms - from.ms;
-        timeline.blocked_ms += span.ms;
+    if let Some(mut span) = block {
+        span.until_ms = floor;
+        span.ms = floor - span.from_ms;
         timeline.spans.push(span);
     }
-    timeline.worked_ms = worked(&timeline);
-    timeline.spans.sort_by_key(|span| ms_of(&span.from));
-    timeline.marks.sort_by_key(|mark| ms_of(&mark.at));
+    let of = |kinds: &[SpanKind]| {
+        union(
+            timeline
+                .spans
+                .iter()
+                .filter(|span| kinds.contains(&span.kind))
+                .map(|span| (span.from_ms, span.until_ms)),
+        )
+    };
+    let worked = of(&[SpanKind::Work]);
+    let blocked = of(&[SpanKind::Blocked]);
+    let busy = of(&[SpanKind::Work, SpanKind::Blocked]);
+    let waited = of(&[SpanKind::WaitForUser]);
+    timeline.worked_ms = length(&worked);
+    timeline.blocked_ms = length(&blocked);
+    // A wait while a step worked or the run stood blocked is counted there.
+    timeline.waited_ms = length(&waited) - length(&overlap(&waited, &busy));
+    timeline.spans.sort_by_key(|span| span.from_ms);
+    timeline.marks.sort_by_key(|mark| mark.at_ms);
     timeline
+}
+
+/// Ends a block at `now`.
+fn end_at(span: &mut TimelineSpan, now: &Clock, end: SpanEnd) {
+    span.until.clone_from(&now.text);
+    span.until_ms = now.ms;
+    span.ms = now.ms - span.from_ms;
+    span.end = end;
 }
 
 /// Ends `work`'s last stretch at `now`, and keeps its second dispatch as a
 /// mark unless the output came at once.
 fn close(timeline: &mut RunTimeline, card: &str, work: Open, now: &Clock, end: SpanEnd) {
     if let Some(from) = &work.from {
-        push(timeline, SpanKind::Work, card, work.attempt, from, now, end);
+        timeline.spans.push(TimelineSpan::new(
+            SpanKind::Work,
+            card,
+            work.attempt,
+            from.pair(),
+            now.pair(),
+            end,
+        ));
     }
-    if let Some(mark) = work.sent_again {
-        let at = ms_of(&mark.at).unwrap_or(now.ms);
-        if end != SpanEnd::Done || now.ms.saturating_sub(at) > REATTACH_MS {
-            timeline.marks.push(mark);
-        }
+    if let Some(mark) = work.sent_again
+        && (end != SpanEnd::Done || now.ms.saturating_sub(mark.at_ms) > REATTACH_MS)
+    {
+        timeline.marks.push(mark);
     }
 }
 
-fn push(
-    timeline: &mut RunTimeline,
-    kind: SpanKind,
-    card: &str,
-    attempt: i64,
-    from: &Clock,
-    until: &Clock,
-    end: SpanEnd,
-) {
-    let ms = until.ms.saturating_sub(from.ms);
-    if kind == SpanKind::WaitForUser {
-        timeline.waited_ms += ms;
-    }
-    timeline.spans.push(TimelineSpan {
-        kind,
-        card_id: card.to_owned(),
-        attempt,
-        from: from.text.clone(),
-        until: until.text.clone(),
-        ms,
-        end,
-        code: String::new(),
-        reason: String::new(),
-        resumed_by: String::new(),
-        resume_reason: String::new(),
-    });
-}
-
-/// How long some step worked: the work spans' union.
-fn worked(timeline: &RunTimeline) -> u64 {
-    let mut stretches: Vec<(u64, u64)> = timeline
-        .spans
-        .iter()
-        .filter(|span| span.kind == SpanKind::Work)
-        .filter_map(|span| {
-            let from = ms_of(&span.from)?;
-            Some((from, from + span.ms))
-        })
-        .collect();
+/// `stretches` merged: sorted, none overlapping.
+fn union(stretches: impl Iterator<Item = (u64, u64)>) -> Vec<(u64, u64)> {
+    let mut stretches: Vec<(u64, u64)> = stretches.filter(|(f, u)| u > f).collect();
     stretches.sort_unstable();
-    let mut total = 0;
-    let mut reach = 0;
+    let mut merged: Vec<(u64, u64)> = Vec::new();
     for (from, until) in stretches {
-        let from = from.max(reach);
-        if until > from {
-            total += until - from;
-            reach = until;
+        match merged.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(until),
+            _ => merged.push((from, until)),
         }
     }
-    total
+    merged
+}
+
+/// Where two merged sets of stretches overlap.
+fn overlap(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    for &(af, au) in a {
+        for &(bf, bu) in b {
+            let (from, until) = (af.max(bf), au.min(bu));
+            if until > from {
+                out.push((from, until));
+            }
+        }
+    }
+    out
+}
+
+fn length(stretches: &[(u64, u64)]) -> u64 {
+    stretches.iter().map(|(from, until)| until - from).sum()
 }
 
 fn text(event: &RunEvent, name: &str) -> String {
@@ -503,7 +489,8 @@ mod tests {
                 "gate_verdict",
                 "gate_complete",
                 1,
-                json!({"verdict": "pass", "reason": "check output_contains: found"}),
+                json!({"verdict": "pass", "reason": "check output_contains: found",
+                "input_ref": {"origin": {"card_id": "fmn_owner", "attempt": 1}}}),
             )),
             event(
                 11,
@@ -548,6 +535,10 @@ mod tests {
         );
         assert_eq!(timeline.marks[1].card_id, "gate_complete");
         assert_eq!(timeline.marks[1].status, "pass");
+        assert_eq!(
+            (timeline.marks[1].judged.as_str(), timeline.marks[1].attempt),
+            ("fmn_owner", 1)
+        );
     }
 
     /// Design a surface run_bf21…: the place's designer answered and was
@@ -735,5 +726,118 @@ mod tests {
             ),
             ("fmn_b", SpanEnd::Going, "", 60_000)
         );
+    }
+
+    /// A time that cannot be read is counted and stands at the event
+    /// before; one at the start stands at the first readable time, never
+    /// at 1970. A clock that steps back is held, and the span's text and
+    /// milliseconds agree.
+    #[test]
+    fn unreadable_and_backward_times_are_placed_and_counted_never_dropped() {
+        let mut first = event(1, "10:00:00", "run_started", "", 0, json!({}));
+        first.timestamp = String::new();
+        let mut lost = event(4, "10:00:00", "seat_dispatch", "fmn_a", 1, json!({}));
+        lost.timestamp = "yesterday".into();
+        let events = [
+            first,
+            event(
+                2,
+                "10:00:00",
+                "card_started",
+                "fmn_a",
+                1,
+                json!({"card_kind": "step"}),
+            ),
+            event(
+                3,
+                "10:10:00",
+                "card_started",
+                "fmn_b",
+                1,
+                json!({"card_kind": "step"}),
+            ),
+            lost,
+            // The clock stepped back two minutes across a restart.
+            event(
+                5,
+                "10:08:00",
+                "card_output",
+                "fmn_a",
+                1,
+                json!({"status": "done"}),
+            ),
+            event(
+                6,
+                "10:20:00",
+                "card_output",
+                "fmn_b",
+                1,
+                json!({"status": "done"}),
+            ),
+        ];
+        let timeline = project_timeline("run_a", &events);
+        assert_eq!(timeline.unreadable, 2);
+        assert_eq!(timeline.started_at, "2026-11-30T10:00:00Z");
+        let a = &timeline.spans[0];
+        assert_eq!(
+            (a.card_id.as_str(), a.from.as_str(), a.until.as_str()),
+            ("fmn_a", "2026-11-30T10:00:00Z", "2026-11-30T10:10:00Z")
+        );
+        assert_eq!(a.ms, a.until_ms - a.from_ms);
+        assert_eq!(a.ms, 10 * 60_000);
+        assert_eq!(timeline.worked_ms, 20 * 60_000);
+
+        let none = project_timeline("run_a", &[RunEvent::default(), RunEvent::default()]);
+        assert_eq!(none.unreadable, 2);
+        assert!(none.spans.is_empty() && none.started_at.is_empty());
+    }
+
+    /// A gate that waits while the run stands blocked counts once, as the
+    /// block: the parts never add up to more than the run took.
+    #[test]
+    fn a_wait_under_a_block_counts_once() {
+        let events = [
+            event(1, "10:00:00", "run_started", "", 0, json!({})),
+            gate(event(
+                2,
+                "10:00:00",
+                "user_input_requested",
+                "gate_u",
+                0,
+                json!({}),
+            )),
+            event(
+                3,
+                "10:10:00",
+                "run_blocked",
+                "",
+                0,
+                json!({"code": "coordinator_shutdown"}),
+            ),
+            by(
+                event(4, "10:40:00", "run_resumed", "", 0, json!({})),
+                "user",
+            ),
+            gate(event(
+                5,
+                "10:50:00",
+                "user_verdict_recorded",
+                "gate_u",
+                0,
+                json!({}),
+            )),
+            event(6, "10:50:00", "run_succeeded", "", 0, json!({})),
+        ];
+        let timeline = project_timeline("run_a", &events);
+        assert_eq!(timeline.blocked_ms, 30 * 60_000);
+        assert_eq!(timeline.waited_ms, 20 * 60_000);
+        let took = timeline.ended_ms - timeline.started_ms;
+        assert!(timeline.worked_ms + timeline.blocked_ms + timeline.waited_ms <= took);
+        let block = timeline
+            .spans
+            .iter()
+            .find(|s| s.kind == SpanKind::Blocked)
+            .unwrap();
+        assert_eq!(block.seq, 3);
     }
 }

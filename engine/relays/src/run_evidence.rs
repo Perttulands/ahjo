@@ -5,12 +5,13 @@ use serde_json::Value;
 use std::{fs, io, path::Path};
 
 impl Coordinator {
-    pub fn evidence(&self, id: &str, only: Option<&str>) -> Result<RunEvidence, crate::Error> {
-        let events = self
-            .ledger(id)
+    /// Run `id`'s ledger, or `unknown_run` when there is no such run.
+    pub(crate) fn run_events(&self, id: &str) -> Result<Vec<RunEvent>, crate::Error> {
+        let unknown = || crate::Error::new("unknown_run", format!("run {id:?} not found"));
+        self.ledger(id)
             .map_err(|error| {
                 if error.kind() == io::ErrorKind::InvalidInput {
-                    crate::Error::new("unknown_run", format!("run {id:?} not found"))
+                    unknown()
                 } else {
                     crate::error::io(error)
                 }
@@ -18,11 +19,15 @@ impl Coordinator {
             .read()
             .map_err(|error| {
                 if error.code == "not_found" || error.code == "invalid_input" {
-                    crate::Error::new("unknown_run", format!("run {id:?} not found"))
+                    unknown()
                 } else {
                     error
                 }
-            })?;
+            })
+    }
+
+    pub fn evidence(&self, id: &str, only: Option<&str>) -> Result<RunEvidence, crate::Error> {
+        let events = self.run_events(id)?;
         let relay = self.frozen_relay(id)?;
         if let Some(step) = only
             && relay.step(step).is_none()
@@ -106,6 +111,7 @@ impl Coordinator {
                         .get("code")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    paths: ahjo_relay_model::named_paths(&EvidenceText::of(reason).text),
                     reason: EvidenceText::of(reason),
                 });
             }
@@ -211,7 +217,12 @@ fn changed(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_dir() && FOLDED.contains(&entry.file_name().to_string_lossy().as_ref()) {
+        let folded = if kind.is_dir() {
+            folded(&entry.path())
+        } else {
+            None
+        };
+        if let Some(folded) = folded {
             let (mut files, mut size, mut seen) = (0, 0, 0);
             count_changed(
                 &entry.path(),
@@ -226,6 +237,8 @@ fn changed(
                     path: entry.path().to_string_lossy().into_owned(),
                     size,
                     files,
+                    more: seen > COUNTED_MOST,
+                    folded: folded.to_owned(),
                 });
             }
         } else if kind.is_dir() {
@@ -240,6 +253,8 @@ fn changed(
                 path: entry.path().to_string_lossy().into_owned(),
                 size: meta.len(),
                 files: 0,
+                more: false,
+                folded: String::new(),
             });
         }
     }
@@ -248,15 +263,27 @@ fn changed(
 /// Folders a package manager or a build fills: what changed under one is
 /// counted, not listed, so a run that installed its dependencies still
 /// shows the files it wrote itself (ahjo-k8fg.6).
-const FOLDED: [&str; 7] = [
-    "node_modules",
-    "bower_components",
-    "target",
-    "__pycache__",
-    "venv",
-    "site-packages",
-    "vendor",
-];
+/// Folders that hold installed dependencies by their name alone.
+const DEPENDENCIES: [&str; 4] = ["node_modules", "bower_components", "site-packages", "venv"];
+
+/// What `dir` holds when it folds into one entry: installed dependencies,
+/// or build output by the folder's own mark. A folder named `target` or
+/// `vendor` may be the run's own work, so only `CACHEDIR.TAG` (which Cargo
+/// writes into its `target`) or Python's `__pycache__` makes one build
+/// output.
+fn folded(dir: &Path) -> Option<&'static str> {
+    let name = dir.file_name()?.to_string_lossy();
+    if DEPENDENCIES.contains(&name.as_ref()) {
+        Some("dependencies")
+    } else if name == "__pycache__" || dir.join("CACHEDIR.TAG").is_file() {
+        Some("build output")
+    } else {
+        None
+    }
+}
+
+/// How many entries a folded folder's count looks at, at most.
+const COUNTED_MOST: usize = 200_000;
 
 /// Counts the files under `dir` changed in the window, into `files` and
 /// their bytes into `size`; it looks at no more than a bounded number of
@@ -269,13 +296,12 @@ fn count_changed(
     files: &mut u64,
     size: &mut u64,
 ) {
-    const MOST: usize = 200_000;
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         *seen += 1;
-        if *seen > MOST {
+        if *seen > COUNTED_MOST {
             return;
         }
         let Ok(kind) = entry.file_type() else {
@@ -366,6 +392,13 @@ mod tests {
         }
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("src/world.js"), "world").unwrap();
+        // A build's own folder marks itself; a `target` without the mark
+        // may be the run's work and shows file by file.
+        fs::create_dir_all(dir.join("build/debug")).unwrap();
+        fs::write(dir.join("build/CACHEDIR.TAG"), "Signature").unwrap();
+        fs::write(dir.join("build/debug/app"), "bin").unwrap();
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/scene.glb"), "glb").unwrap();
         let mut written = Vec::new();
         changed(
             &dir,
@@ -376,15 +409,23 @@ mod tests {
         );
         let listed: Vec<_> = written
             .iter()
-            .map(|w| (w.path.as_str(), w.files, w.size))
+            .map(|w| (w.path.as_str(), w.files, w.size, w.folded.as_str()))
             .collect();
         assert_eq!(
             listed,
             [
-                (dir.join("node_modules").to_str().unwrap(), 300, 300),
-                (dir.join("src/world.js").to_str().unwrap(), 0, 5),
+                (dir.join("build").to_str().unwrap(), 2, 12, "build output"),
+                (
+                    dir.join("node_modules").to_str().unwrap(),
+                    300,
+                    300,
+                    "dependencies"
+                ),
+                (dir.join("src/world.js").to_str().unwrap(), 0, 5, ""),
+                (dir.join("target/scene.glb").to_str().unwrap(), 0, 3, ""),
             ]
         );
+        assert!(written.iter().all(|w| !w.more));
     }
 
     #[test]
