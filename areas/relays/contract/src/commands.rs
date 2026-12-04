@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use ahjo_core::TypedCommand;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -329,7 +328,7 @@ pub struct RelayHandover {
     pub removed: Vec<RemovedComment>,
     pub runs: String,
     pub problems: Vec<String>,
-    pub next: [String; 4],
+    pub next: Vec<String>,
     pub node: String,
 }
 
@@ -419,6 +418,9 @@ pub struct HandoverSeat {
     pub harness: crate::Harness,
     pub model: String,
     pub effort: crate::Effort,
+    /// The tmux session a run gives this seat, `<run>` standing for the
+    /// part each run makes its own.
+    pub session: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -537,16 +539,8 @@ pub struct RelayStarted {
     pub run_id: String,
 }
 
-// Match the command names used by the node, CLI and MCP.
-macro_rules! commands {
-    ($($request:ident => $name:literal, $output:ty;)*) => {
-        ahjo_core::typed_commands! { $($request => $name, $output;)* }
-
-        pub const NAMES: &[&str] = &[$($request::NAME,)* RelayRun::NAME];
-    };
-}
-
-commands! {
+ahjo_core::typed_commands! {
+    names NAMES;
     RelayList => "relay_list", RelaysListed;
     RelayRepositories => "relay_list_repositories", RelayRepositoriesListed;
     RelayArchives => "relay_list_archives", RelayArchivesListed;
@@ -568,8 +562,5 @@ commands! {
     LayoutEdit => "layout_edit", LayoutShown;
     RelayArrange => "relay_arrange", LayoutShown;
     RelayDelete => "relay_delete", RelayDeleted;
-}
-
-ahjo_core::typed_commands! {
     RelayRun => "relay_run", RelayStarted, timeout std::time::Duration::from_secs(60);
 }

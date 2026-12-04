@@ -94,7 +94,7 @@ fn resolve_events(events: &[RunEvent], relay: &Relay) -> Result<Resolved, Missin
             "gate_verdict"
                 if event.data.get("route_port").and_then(|v| v.as_str()) == Some("pass") =>
             {
-                let routes = event.data.get("routed_edges").and_then(|v| v.as_array());
+                let routes = event.data.get("routed_wires").and_then(|v| v.as_array());
                 let delivered = outgoing_from_port(relay, &event.gate_id, "pass").any(|edge| {
                     done(&edge.to)
                         && routes.is_none_or(|r| {

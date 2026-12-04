@@ -335,7 +335,7 @@ mod tests {
                 .into(),
             wires: (wires.iter().enumerate())
                 .map(|(i, (from, to))| Wire {
-                    id: format!("edge_{i}"),
+                    id: format!("wire_{i}"),
                     from: (*from).into(),
                     to: (*to).into(),
                 })

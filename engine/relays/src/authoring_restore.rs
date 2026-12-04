@@ -170,7 +170,7 @@ pub(crate) fn apply(
             return Err(invalid("wire does not touch restored card"));
         }
         if !valid_id(&wire.id) || current.wires.iter().any(|c| c.id == wire.id) {
-            wire.id = crate::authoring::id("edge")?;
+            wire.id = crate::authoring::id("wire")?;
         }
         crate::authoring_wire::apply(
             doc,

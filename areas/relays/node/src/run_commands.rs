@@ -39,7 +39,7 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                     requested_seq: args.seq,
                     verdict: "pass".into(),
                     reason: args.reason.unwrap_or_default(),
-                    relayed_by: args.relayed_by.unwrap_or_default(),
+                    seat: args.seat.unwrap_or_default(),
                     actor: decision_actor(args.actor),
                 },
             )
@@ -53,7 +53,7 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                     requested_seq: args.seq,
                     verdict: "fail".into(),
                     reason: args.reason.unwrap_or_default(),
-                    relayed_by: args.relayed_by.unwrap_or_default(),
+                    seat: args.seat.unwrap_or_default(),
                     actor: decision_actor(args.actor),
                 },
             )
@@ -377,7 +377,7 @@ fn pick(m: &Relays, args: RunPick) -> Result<DecisionRecorded, Error> {
             step: args.step.unwrap_or_default(),
             attempt: args.attempt,
             reason: args.reason.unwrap_or_default(),
-            relayed_by: args.relayed_by.unwrap_or_default(),
+            seat: args.seat.unwrap_or_default(),
             actor: decision_actor(args.actor),
         },
     )?;

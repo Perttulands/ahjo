@@ -192,7 +192,7 @@ impl Issues {
         if !["bug", "task", "feature"].contains(&request.kind.as_str()) {
             return Err(Error::new(
                 "bad_request",
-                "type must be bug, task or feature",
+                "type must be `bug`, `task` or `feature`",
             ));
         }
         let project = self.project(&request.project)?;

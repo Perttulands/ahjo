@@ -11,10 +11,10 @@ goal = "A writer does the work in its own session and a reviewer sends it back u
 inputs = [
   { name = "brief", kind = "text", required = true, description = "What to write or change, and for whom." },
 ]
-outputs = [{ name = "result", description = "The work the reviewer passed.", kind = "text", required = false, from = "fmn_write:port_write_out" }]
+outputs = [{ name = "result", description = "The work the reviewer passed.", kind = "text", required = false, from = "step_write:port_write_out" }]
 
 [[step]]
-id = "fmn_write"
+id = "step_write"
 formation = "solo"
 title = "Write"
 [step.brief]
@@ -32,7 +32,7 @@ harness = "claude-code"
 effort = "medium"
 
 [[step]]
-id = "fmn_review"
+id = "step_review"
 formation = "solo"
 title = "Review"
 [step.brief]
@@ -58,7 +58,7 @@ criterion = "The draft does what the brief asks, correctly and clearly."
 [[limit]]
 id = "lim_rounds"
 title = "Three attempts"
-scope = "fmn_write"
+scope = "step_write"
 attempts = 3
 when_spent = "fail"
 
@@ -68,31 +68,31 @@ title = "Done"
 outcome = "done"
 
 [[wire]]
-id = "edge_task"
+id = "wire_task"
 from = "inp_task:out"
-to = "fmn_write:port_write_in"
+to = "step_write:port_write_in"
 
 [[wire]]
-id = "edge_draft"
-from = "fmn_write:port_write_out"
+id = "wire_draft"
+from = "step_write:port_write_out"
 to = "gate_review:in"
 
 [[wire]]
-id = "edge_judge_start"
+id = "wire_judge_start"
 from = "gate_review:judge"
-to = "fmn_review:port_review_in"
+to = "step_review:port_review_in"
 
 [[wire]]
-id = "edge_judge_return"
-from = "fmn_review:port_review_out"
+id = "wire_judge_return"
+from = "step_review:port_review_out"
 to = "gate_review:judge"
 
 [[wire]]
-id = "edge_back"
+id = "wire_back"
 from = "gate_review:fail"
-to = "fmn_write:port_write_in"
+to = "step_write:port_write_in"
 
 [[wire]]
-id = "edge_done"
+id = "wire_done"
 from = "gate_review:pass"
 to = "end_done:in"

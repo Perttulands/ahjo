@@ -266,7 +266,7 @@ mod tests {
                     .into(),
                 wires: (case.wires.iter().enumerate())
                     .map(|(i, (from, to))| Wire {
-                        id: format!("edge_{i}"),
+                        id: format!("wire_{i}"),
                         from: from.clone(),
                         to: to.clone(),
                     })

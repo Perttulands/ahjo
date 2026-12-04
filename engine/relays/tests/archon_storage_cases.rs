@@ -75,7 +75,7 @@ fn missing_layout_can_be_recreated_without_dirtying_the_relay() {
     );
     assert_eq!(
         store
-            .patch_layout("layout", "*", LayoutPatch::Edges(vec![]))
+            .patch_layout("layout", "*", LayoutPatch::Wires(vec![]))
             .unwrap_err()
             .code
             .as_str(),
@@ -461,7 +461,7 @@ fn replies_can_be_changed_or_removed_only_by_their_author() {
 
 #[test]
 fn partial_layout_patches_keep_other_nodes_and_edges() {
-    use ahjo_relay_model::{LayoutCard, LayoutEdge, LayoutPatch};
+    use ahjo_relay_model::{LayoutCard, LayoutPatch, LayoutWire};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     store.create_relay("canvas", "Canvas", "").unwrap();
@@ -470,7 +470,7 @@ fn partial_layout_patches_keep_other_nodes_and_edges() {
         x,
         y,
     };
-    let edge = |id: &str, lane: &str| LayoutEdge {
+    let edge = |id: &str, lane: &str| LayoutWire {
         id: id.into(),
         lane: lane.into(),
     };
@@ -485,7 +485,7 @@ fn partial_layout_patches_keep_other_nodes_and_edges() {
         .patch_layout(
             "canvas",
             &layout.etag,
-            LayoutPatch::Edges(vec![edge("e1", "top"), edge("e2", "bottom")]),
+            LayoutPatch::Wires(vec![edge("e1", "top"), edge("e2", "bottom")]),
         )
         .unwrap();
     let layout = store
@@ -500,18 +500,18 @@ fn partial_layout_patches_keep_other_nodes_and_edges() {
         vec![node("a", 20, 30), node("b", 3, 4), node("c", 5, 6)]
     );
     assert_eq!(
-        layout.layout.edges,
+        layout.layout.wires,
         vec![edge("e1", "top"), edge("e2", "bottom")]
     );
     let layout = store
         .patch_layout(
             "canvas",
             &layout.etag,
-            LayoutPatch::Edges(vec![edge("e1", "middle"), edge("e3", "new")]),
+            LayoutPatch::Wires(vec![edge("e1", "middle"), edge("e3", "new")]),
         )
         .unwrap();
     assert_eq!(
-        layout.layout.edges,
+        layout.layout.wires,
         vec![
             edge("e1", "middle"),
             edge("e2", "bottom"),
@@ -701,7 +701,7 @@ fn inline_note_entries_become_comments_that_can_be_edited_and_deleted() {
 
 #[test]
 fn inline_layout_nodes_and_edges_accept_partial_updates() {
-    use ahjo_relay_model::{LayoutCard, LayoutEdge, LayoutPatch};
+    use ahjo_relay_model::{LayoutCard, LayoutPatch, LayoutWire};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     let relay = store.create_relay("inline-layout", "Layout", "").unwrap();
@@ -725,12 +725,12 @@ fn inline_layout_nodes_and_edges_accept_partial_updates() {
         .patch_layout(
             "inline-layout",
             &layout.etag,
-            LayoutPatch::Edges(vec![LayoutEdge {
+            LayoutPatch::Wires(vec![LayoutWire {
                 id: "e1".into(),
                 lane: "middle".into(),
             }]),
         )
         .unwrap();
-    assert_eq!(layout.layout.edges[1].lane, "bottom");
+    assert_eq!(layout.layout.wires[1].lane, "bottom");
     assert_eq!(layout.layout.cards[0].x, 20);
 }

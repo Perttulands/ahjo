@@ -47,7 +47,7 @@ pub use comments::{
 pub use examples::{EXAMPLES, Example, example};
 pub use finding::{Code, Finding, Report};
 pub use harness_choices::{EffortPolicy, HarnessChoices, HarnessModel};
-pub use layout::{LAYOUT_SCHEMA, Layout, LayoutCard, LayoutEdge};
+pub use layout::{LAYOUT_SCHEMA, Layout, LayoutCard, LayoutWire};
 pub use relay::{RELAY_SCHEMA, Relay, RelayArchive, RelayListing};
 pub use run::{
     ResumeMode, ResumeRequest, RunInput, RunOutput, RunSessionSummary, RunStart, RunSummary,

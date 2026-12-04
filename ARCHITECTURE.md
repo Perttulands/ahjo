@@ -151,8 +151,11 @@ The words and what they mean are in `GLOSSARY.md`.
   Only the casing changes, as in `issue_id` and `--issue-id`.
 - New code, schema fields and command names use only glossary words. A test
   (`bin/ahjo/tests/words`) keeps the words under _Avoid_ out of the docs,
-  skills, help, tool descriptions and app strings; a word that keeps another
-  sense has a rule there saying where it is still wrong. The shared
+  skills, help, the MCP tools' descriptions, property names and enum values,
+  and the strings of the apps, nodes, contracts and engine (not tests, nor
+  the upgrade code that must name the old words); a word that keeps another
+  sense has a rule there saying where it is still wrong. Rust names
+  themselves are not read, only what an MCP schema makes of them. The shared
   glossary's words are kept beside it in `srv-glossary.txt`, so CI reads the
   same words, and it fails where `/srv/GLOSSARY.md` says otherwise.
 - When you change code that uses an old word, rename that word everywhere.

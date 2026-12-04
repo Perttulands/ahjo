@@ -674,7 +674,7 @@ fn resolve(
     let routes: Vec<_> = crate::graph::outgoing_from_port(relay, &started.gate_id, "pass")
         .map(|edge| edge.id.clone())
         .collect();
-    let mut data = json!({"verdict":"pass","route_port":"pass","routed_edges":routes,"reason":choice.reason,"evidence":evidence,"input_ref":picked.input});
+    let mut data = json!({"verdict":"pass","route_port":"pass","routed_wires":routes,"reason":choice.reason,"evidence":evidence,"input_ref":picked.input});
     let mut actor = String::new();
     if let Some((request, recorded)) = answer {
         data["requested_seq"] = request.seq.into();
@@ -1090,18 +1090,18 @@ impl Coordinator {
         pick: UserPick,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let relay = pick.relayed_by.as_bytes();
+        let seat = pick.seat.as_bytes();
         if pick.requested_seq == 0
-            || (!relay.is_empty()
-                && (relay.len() > 64
-                    || !relay[0].is_ascii_alphanumeric()
-                    || !relay
+            || (!seat.is_empty()
+                && (seat.len() > 64
+                    || !seat[0].is_ascii_alphanumeric()
+                    || !seat
                         .iter()
                         .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "requested_seq, an attempt and valid relayed_by required",
+                "requested_seq, an attempt and a seat id of letters, digits, _ and - required",
             ));
         }
         let control = self.inner.controls.lock().unwrap().get(run).cloned();
@@ -1124,8 +1124,8 @@ impl Coordinator {
         if !pick.step.is_empty() {
             data["pick"]["step_id"] = pick.step.clone().into();
         }
-        if !pick.relayed_by.is_empty() {
-            data["relayed_by"] = pick.relayed_by.clone().into();
+        if !pick.seat.is_empty() {
+            data["seat"] = pick.seat.clone().into();
         }
         let event = RunEvent {
             kind: "user_verdict_recorded".into(),

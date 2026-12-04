@@ -1,6 +1,5 @@
 //! The commands for driving a run and their shared answers.
 
-use ahjo_core::TypedCommand;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +80,9 @@ macro_rules! decision {
             pub seq: u64,
             $(pub $field: $type,)*
             pub reason: Option<String>,
-            pub relayed_by: Option<String>,
+            /// The seat whose agent types the decision for the actor, as
+            /// when the user answers in a seat's session.
+            pub seat: Option<String>,
             /// Who acted: `user` for the user, otherwise an agent, as
             /// `agent:<name>` or a bare name; `agent:ahjo` when left out.
             pub actor: Option<String>,
@@ -285,14 +286,8 @@ pub struct RunDeleted {
     pub deleted: String,
 }
 
-macro_rules! commands {
-    ($($request:ident => $name:literal, $output:ty;)*) => {
-        ahjo_core::typed_commands! { $($request => $name, $output;)* }
-        pub const NAMES: &[&str] = &[$($request::NAME),*];
-    }
-}
-
-commands! {
+ahjo_core::typed_commands! {
+    names NAMES;
     RunList => "run_list", RunsListed;
     RunShow => "run_show", RunShown;
     RunWait => "run_wait", RunWaited;

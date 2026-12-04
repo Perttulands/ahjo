@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use ahjo_core::Error;
 
-pub const LAYOUT_SCHEMA: i64 = 4;
+/// 5: a wire's lane is under `[[wire]]`, was `[[edge]]` (ahjo-b5j.5).
+pub const LAYOUT_SCHEMA: i64 = 5;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
@@ -24,8 +25,8 @@ pub struct Layout {
     pub by_hand: bool,
     #[serde(rename = "card")]
     pub cards: Vec<LayoutCard>,
-    #[serde(rename = "edge")]
-    pub edges: Vec<LayoutEdge>,
+    #[serde(rename = "wire")]
+    pub wires: Vec<LayoutWire>,
 }
 
 /// A card position, by card id.
@@ -40,7 +41,7 @@ pub struct LayoutCard {
 /// The lane a wire, by wire id, takes.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct LayoutEdge {
+pub struct LayoutWire {
     pub id: String,
     pub lane: String,
 }
@@ -65,10 +66,10 @@ mod tests {
 
     #[test]
     fn layout_reads_places_and_lanes_strictly() {
-        let text = "schema = 4\nrelay_id = \"msn_a\"\nrelay_rev = 3\n\n[[card]]\nid = \"fmn_a\"\nx = 40\ny = -20\n\n[[edge]]\nid = \"edge_a\"\nlane = \"top\"\n";
+        let text = "schema = 5\nrelay_id = \"msn_a\"\nrelay_rev = 3\n\n[[card]]\nid = \"step_a\"\nx = 40\ny = -20\n\n[[wire]]\nid = \"wire_a\"\nlane = \"top\"\n";
         let layout = Layout::parse(text).unwrap();
         assert_eq!(
-            (layout.cards[0].y, layout.edges[0].lane.as_str()),
+            (layout.cards[0].y, layout.wires[0].lane.as_str()),
             (-20, "top")
         );
         let repeated = text.replace("x = 40", "x = 40\nx = 41");

@@ -457,13 +457,13 @@ fn replies_are_author_owned_and_noops_keep_the_etag() {
 
 #[test]
 fn layout_changes_are_etag_checked_and_keep_other_layers() {
-    use ahjo_relay_model::{LayoutCard, LayoutEdge, LayoutPatch};
+    use ahjo_relay_model::{LayoutCard, LayoutPatch, LayoutWire};
     let dir = Scratch::new();
     let store = Store::new(&dir.0);
     store.create_relay("work", "Work", "").unwrap();
     assert_eq!(
         store
-            .patch_layout("work", "*", LayoutPatch::Edges(vec![]))
+            .patch_layout("work", "*", LayoutPatch::Wires(vec![]))
             .unwrap_err()
             .code
             .as_str(),
@@ -479,7 +479,7 @@ fn layout_changes_are_etag_checked_and_keep_other_layers() {
     );
     assert_eq!(
         store
-            .patch_layout("work", "stale", LayoutPatch::Edges(vec![]))
+            .patch_layout("work", "stale", LayoutPatch::Wires(vec![]))
             .unwrap_err()
             .code
             .as_str(),
@@ -500,14 +500,14 @@ fn layout_changes_are_etag_checked_and_keep_other_layers() {
         .patch_layout(
             "work",
             &nodes.etag,
-            LayoutPatch::Edges(vec![LayoutEdge {
+            LayoutPatch::Wires(vec![LayoutWire {
                 id: "edge_a".into(),
                 lane: "top".into(),
             }]),
         )
         .unwrap();
     assert_eq!(edges.layout.cards[0].x, 14);
-    assert_eq!(edges.layout.edges[0].lane, "top");
+    assert_eq!(edges.layout.wires[0].lane, "top");
     // Places set by hand are recorded as such, and a lane does not change
     // that; Arrange's own are not.
     assert!(nodes.layout.by_hand && edges.layout.by_hand);

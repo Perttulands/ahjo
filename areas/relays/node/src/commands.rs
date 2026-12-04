@@ -17,20 +17,7 @@ use crate::{Relays, run_commands, sketch};
 
 pub const DOCUMENT_FILE_ARGUMENTS: &[(&str, &str)] = &[(ApplyRelay::NAME, "document")];
 
-pub const NAMES: &[&str] = &{
-    let mut names = [""; wire::commands::NAMES.len() + run_commands::NAMES.len()];
-    let mut i = 0;
-    while i < wire::commands::NAMES.len() {
-        names[i] = wire::commands::NAMES[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < run_commands::NAMES.len() {
-        names[i + j] = run_commands::NAMES[j];
-        j += 1;
-    }
-    names
-};
+pub const NAMES: &[&str] = ahjo_core::command_names!(wire::commands::NAMES, run_commands::NAMES);
 
 pub(super) fn command<C>(
     m: &Relays,
@@ -488,7 +475,7 @@ fn edit_layout(m: &Relays, args: LayoutEdit) -> Result<LayoutShown, Error> {
     let id = required(&args.relay, "relay")?;
     if args.change.by_hand.is_some()
         && (args.change.cards.is_none()
-            || args.change.edges.is_some()
+            || args.change.wires.is_some()
             || args.change.arrange == Some(true))
     {
         return Err(bad(
@@ -498,11 +485,11 @@ fn edit_layout(m: &Relays, args: LayoutEdit) -> Result<LayoutShown, Error> {
     if args.change.arrange == Some(true) {
         return arrange(m, id, args.etag.as_deref());
     }
-    let patch = match (args.change.cards, args.change.edges) {
+    let patch = match (args.change.cards, args.change.wires) {
         (Some(nodes), _) if args.change.by_hand == Some(false) => LayoutPatch::Arranged(nodes),
         (Some(nodes), _) => LayoutPatch::Cards(nodes),
-        (None, Some(edges)) => LayoutPatch::Edges(edges),
-        (None, None) => return Err(bad("layout needs cards, edges or arrange")),
+        (None, Some(wires)) => LayoutPatch::Wires(wires),
+        (None, None) => return Err(bad("layout needs cards, wires or arrange")),
     };
     let current = m.store.layout_edit(id)?;
     patch_layout(m, id, args.etag.as_deref().unwrap_or(&current.etag), patch)

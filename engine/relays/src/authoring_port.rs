@@ -206,7 +206,7 @@ pub(crate) fn apply(
                 if !crate::authoring_restore::valid_id(&wire.id)
                     || current.wires.iter().any(|c| c.id == wire.id)
                 {
-                    wire.id = crate::authoring::id("edge")?;
+                    wire.id = crate::authoring::id("wire")?;
                 }
                 crate::authoring_wire::apply(
                     doc,

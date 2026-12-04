@@ -214,7 +214,7 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
                     .into_iter()
                     .flatten()
                     .map(|v| PublicInputRef {
-                        edge_id: v["edge_id"].as_str().unwrap_or("").into(),
+                        wire_id: v["wire_id"].as_str().unwrap_or("").into(),
                         from_card_id: v["from_card_id"].as_str().unwrap_or("").into(),
                         from_port_id: v["from_port_id"].as_str().unwrap_or("").into(),
                         to_port_id: v["to_port_id"].as_str().unwrap_or("").into(),

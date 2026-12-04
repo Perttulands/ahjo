@@ -56,7 +56,7 @@ A card that caps a step's or a whole run's attempts, seconds or tokens.
 
 **Wire**:
 A line on a relay's board that carries what one card makes to the next.
-_Avoid_: connection
+_Avoid_: connection, edge (for a wire)
 
 **Annotation**:
 A remark on a relay, a card, a step's seat or port, or a wire that explains

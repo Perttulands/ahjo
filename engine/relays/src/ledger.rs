@@ -14,7 +14,9 @@ const RUN_EVENT_MAX_BYTES: usize = 1 << 20;
 /// 2: a routed input's gate reason is `reason`, was `response` (ahjo-biq.38.10).
 /// 3: a folder conflict's reason names `run show --changed`, was
 /// `--changed-paths` (ahjo-0je).
-pub const LEDGER_SCHEMA: u64 = 3;
+/// 4: a wire is a wire, was an edge (`wire_id`, `routed_wires`), and the seat
+/// that typed a user's decision is `seat`, was `relayed_by` (ahjo-b5j.5).
+pub const LEDGER_SCHEMA: u64 = 4;
 
 /// One durable event. Event data is private until explicitly projected.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,7 +47,7 @@ pub struct RunEvent {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gate_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub edge_id: String,
+    pub wire_id: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub epoch: i64,
     #[serde(default, skip_serializing_if = "is_zero")]

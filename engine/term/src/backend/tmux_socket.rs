@@ -158,7 +158,7 @@ pub async fn attach(path: &Path, imsg: Imsg, session: &str) -> Result<Attached> 
     // blocking thread so fd passing can use plain sendmsg.
     let (server, ours) = tokio::task::spawn_blocking(move || handshake(&path, imsg, &session))
         .await
-        .context("handshake task")??;
+        .context("the handshake did not finish")??;
     server.set_nonblocking(true)?;
     ours.set_nonblocking(true)?;
     let server = UnixStream::from_std(server)?;

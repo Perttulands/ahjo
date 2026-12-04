@@ -553,7 +553,7 @@ async fn author_and_run_with_tools() {
         .unwrap();
     assert_eq!(
         copied["steps"],
-        json!([{"id":"fmn_write","title":"Write"},{"id":"fmn_review","title":"Review"}])
+        json!([{"id":"step_write","title":"Write"},{"id":"step_review","title":"Review"}])
     );
     assert_eq!(
         node.call("relay_show", json!({"relay":"demo"}))
@@ -616,8 +616,8 @@ async fn author_and_run_with_tools() {
     // Who chose the places goes with the places, and nothing else.
     for change in [
         json!({"by_hand":false}),
-        json!({"edges":[],"by_hand":false}),
-        json!({"cards":[{"id":id,"x":1,"y":2}],"edges":[],"by_hand":true}),
+        json!({"wires":[],"by_hand":false}),
+        json!({"cards":[{"id":id,"x":1,"y":2}],"wires":[],"by_hand":true}),
         json!({"arrange":true,"cards":[{"id":id,"x":1,"y":2}],"by_hand":false}),
     ] {
         let refused = node
@@ -1218,8 +1218,8 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
     assert_eq!(
         steps,
         [
-            (json!(1), "fmn_plan"),
-            (json!(2), "fmn_build"),
+            (json!(1), "step_plan"),
+            (json!(2), "step_build"),
             (json!(3), "gate_checks")
         ]
     );
@@ -1253,7 +1253,7 @@ async fn an_agent_picks_up_a_relay_from_its_comments() {
             &asked["comment"]["open"],
             &asked["comment"]["replies"][1]["author"]
         ),
-        (&json!("fmn_build"), &json!(true), &json!("agent:claude-7"))
+        (&json!("step_build"), &json!(true), &json!("agent:claude-7"))
     );
     let resolved = node
         .call(
@@ -1611,7 +1611,7 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
     node.call(
         "relay_edit",
         json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"staff_seat":{
-            "step_id":"fmn_write", "seat_id":"seat_write", "agent":"builder"
+            "step_id":"step_write", "seat_id":"seat_write", "agent":"builder"
         }}]}),
     )
     .await
@@ -1622,8 +1622,8 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
         .await
         .unwrap();
     for change in [
-        json!({"name_agent":{"step_id":"fmn_write","seat_id":"seat_write","agent":"legacy"}}),
-        json!({"staff_seat":{"step_id":"fmn_write","seat_id":"seat_write","agent_id":"builder"}}),
+        json!({"name_agent":{"step_id":"step_write","seat_id":"seat_write","agent":"legacy"}}),
+        json!({"staff_seat":{"step_id":"step_write","seat_id":"seat_write","agent_id":"builder"}}),
     ] {
         let error = node
             .call(
@@ -1649,7 +1649,7 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|step| step["id"] == "fmn_write")
+        .find(|step| step["id"] == "step_write")
         .unwrap();
     let seat = &step["seats"][0];
     assert_eq!(seat["id"], "seat_write");
@@ -1657,7 +1657,7 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
     assert_eq!(seat["harness"], "claude-code");
     assert_eq!(seat["model"], "");
     assert_eq!(seat["effort"], "medium");
-    assert!(seat.get("session").is_none());
+    assert_eq!(seat["session"], "seatdemo-write-<run>");
 
     let mut stdout = Vec::new();
     let args = vec![
@@ -1679,7 +1679,7 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
     node.call(
         "relay_edit",
         json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"staff_seat":{
-            "step_id":"fmn_write", "seat_id":"seat_write", "agent":"builder",
+            "step_id":"step_write", "seat_id":"seat_write", "agent":"builder",
             "harness":"openai-codex", "effort":"ultra"
         }}]}),
     )
@@ -1688,7 +1688,7 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
     let error = node
         .call(
             "relay_edit",
-            json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"update_step":{"id":"fmn_write","fresh":true}}]}),
+            json!({"relay":"seat-demo","rev":rev(&node, "seat-demo").await,"changes":[{"update_step":{"id":"step_write","fresh":true}}]}),
         )
         .await
         .unwrap_err();
@@ -1701,12 +1701,12 @@ async fn relay_show_resolves_seat_settings_and_names_the_session() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|step| step["id"] == "fmn_write")
+        .find(|step| step["id"] == "step_write")
         .unwrap();
     assert!(step.get("fresh").is_none());
     assert_eq!(step["seats"][0]["agent"], "builder");
     assert_eq!(step["seats"][0]["harness"], "openai-codex");
     assert_eq!(step["seats"][0]["effort"], "ultra");
-    assert!(step["seats"][0].get("session").is_none());
+    assert_eq!(step["seats"][0]["session"], "seatdemo-write-<run>");
     node.stop().await;
 }

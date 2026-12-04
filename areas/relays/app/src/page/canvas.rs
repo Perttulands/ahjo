@@ -594,10 +594,10 @@ impl RelaysPage {
                 layer = layer.child(self.canvas_port(t, relay, port, &view, cx));
             }
         }
-        for edge in relay.wires.iter().filter(|_| self.todo_open) {
+        for stored in relay.wires.iter().filter(|_| self.todo_open) {
             let matching: Vec<_> = findings
                 .iter()
-                .filter(|(finding, _)| finding.card_id == edge.id)
+                .filter(|(finding, _)| finding.card_id == stored.id)
                 .collect();
             if matching.is_empty() {
                 continue;
@@ -607,12 +607,12 @@ impl RelaysPage {
             let location = board
                 .wires
                 .iter()
-                .find(|wire| wire.id == edge.id)
+                .find(|drawn| drawn.id == stored.id)
                 .map(board::Wire::middle)
                 .or_else(|| {
                     ports
                         .iter()
-                        .find(|port| port.endpoint == edge.from || port.endpoint == edge.to)
+                        .find(|port| port.endpoint == stored.from || port.endpoint == stored.to)
                         .map(|port| (port.at.0 + board::PORT, port.at.1 + board::PORT))
                 })
                 .or_else(|| {
@@ -620,8 +620,8 @@ impl RelaysPage {
                         .cards
                         .iter()
                         .find(|card| {
-                            edge.from.split(':').next() == Some(card.id.as_str())
-                                || edge.to.split(':').next() == Some(card.id.as_str())
+                            stored.from.split(':').next() == Some(card.id.as_str())
+                                || stored.to.split(':').next() == Some(card.id.as_str())
                         })
                         .map(|card| (card.x + card.w / 2., card.y + card.h / 2.))
                 });
@@ -629,7 +629,7 @@ impl RelaysPage {
                 continue;
             };
             let (x, y) = view.position(x, y);
-            let selector = format!("validation-edge-{}", edge.id);
+            let selector = format!("validation-wire-{}", stored.id);
             let message = matching
                 .iter()
                 .map(|(finding, _)| {

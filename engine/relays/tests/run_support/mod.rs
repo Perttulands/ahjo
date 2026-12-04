@@ -152,7 +152,7 @@ fn payload_parity(root: &Scratch, id: &str, expected: &str, concurrent: bool) {
                 "input_ref",
                 "reason",
                 "requested_seq",
-                "routed_edges",
+                "routed_wires",
                 "verdict",
                 "evidence",
             ] {

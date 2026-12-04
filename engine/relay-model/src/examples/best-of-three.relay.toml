@@ -11,10 +11,10 @@ goal = "Three attempts at one piece of work; a judge passes the first that meets
 inputs = [
   { name = "brief", kind = "text", required = true, description = "The work to do, and what a good result looks like." },
 ]
-outputs = [{ name = "result", description = "The attempt the judge passed, or the best of the three.", kind = "text", required = false, from = "fmn_attempt:port_attempt_out" }]
+outputs = [{ name = "result", description = "The attempt the judge passed, or the best of the three.", kind = "text", required = false, from = "step_attempt:port_attempt_out" }]
 
 [[step]]
-id = "fmn_attempt"
+id = "step_attempt"
 formation = "solo"
 title = "Attempt"
 [step.brief]
@@ -32,7 +32,7 @@ harness = "claude-code"
 effort = "medium"
 
 [[step]]
-id = "fmn_judge"
+id = "step_judge"
 formation = "solo"
 title = "Judge"
 [step.brief]
@@ -58,7 +58,7 @@ criterion = "The attempt does the work the brief asks for, and does it well."
 [[limit]]
 id = "lim_three"
 title = "Three attempts"
-scope = "fmn_attempt"
+scope = "step_attempt"
 attempts = 3
 when_spent = "best"
 
@@ -68,31 +68,31 @@ title = "Done"
 outcome = "done"
 
 [[wire]]
-id = "edge_task"
+id = "wire_task"
 from = "inp_task:out"
-to = "fmn_attempt:port_attempt_in"
+to = "step_attempt:port_attempt_in"
 
 [[wire]]
-id = "edge_attempt"
-from = "fmn_attempt:port_attempt_out"
+id = "wire_attempt"
+from = "step_attempt:port_attempt_out"
 to = "gate_best:in"
 
 [[wire]]
-id = "edge_judge_start"
+id = "wire_judge_start"
 from = "gate_best:judge"
-to = "fmn_judge:port_judge_in"
+to = "step_judge:port_judge_in"
 
 [[wire]]
-id = "edge_judge_return"
-from = "fmn_judge:port_judge_out"
+id = "wire_judge_return"
+from = "step_judge:port_judge_out"
 to = "gate_best:judge"
 
 [[wire]]
-id = "edge_again"
+id = "wire_again"
 from = "gate_best:fail"
-to = "fmn_attempt:port_attempt_in"
+to = "step_attempt:port_attempt_in"
 
 [[wire]]
-id = "edge_done"
+id = "wire_done"
 from = "gate_best:pass"
 to = "end_done:in"

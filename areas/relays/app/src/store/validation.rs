@@ -84,8 +84,8 @@ pub fn readable_message(relay: &Relay, message: &str) -> String {
     for node in &relay.limits {
         add(&mut names, &node.id, &node.title);
     }
-    for edge in &relay.wires {
-        add(&mut names, &edge.id, "wire");
+    for wire in &relay.wires {
+        add(&mut names, &wire.id, "wire");
     }
 
     let mut out = String::with_capacity(message.len());

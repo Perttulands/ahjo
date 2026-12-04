@@ -61,6 +61,9 @@ updatedAt = "2026-01-01T00:00:00Z"
 id = "fmn_work"
 x = 42
 y = 90
+[[edge]]
+id = "edge"
+lane = "top"
 "#;
 const NOTES: &str = r#"schema = 2
 missionId = "msn_old"
@@ -231,8 +234,16 @@ fn old_documents_keep_data_comments_and_backups_until_their_next_save() {
         ]
     );
     assert_eq!(relay.relay.limits[0].warn_seconds, Some(10));
-    assert_eq!(layout.layout.schema, 4);
+    assert_eq!(layout.layout.schema, 5);
     assert_eq!(layout.layout.cards[0].x, 42);
+    // A wire's lane was under `[[edge]]` until layout schema 5.
+    assert_eq!(
+        (
+            layout.layout.wires[0].id.as_str(),
+            layout.layout.wires[0].lane.as_str()
+        ),
+        ("edge", "top")
+    );
     assert_eq!(relay.relay.updated_by, "agent:alice");
     assert_eq!(notes.comments.schema, 6);
     assert_eq!(notes.comments.updated_by, "user");

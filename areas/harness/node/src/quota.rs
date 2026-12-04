@@ -147,7 +147,7 @@ async fn codex(home: &Home, now: i64) -> Result<Quota, String> {
     let sessions = home.dir.join(".codex").join("sessions");
     let file = newest_session(&sessions)
         .await
-        .ok_or_else(|| format!("no Codex sessions in {}", home.show(&sessions)))?;
+        .ok_or_else(|| format!("no Codex conversation in {}", home.show(&sessions)))?;
     let tail = read_tail(&file)
         .await
         .map_err(|e| format!("{}: {e}", home.show(&file)))?;

@@ -121,6 +121,10 @@ pub(crate) fn upgrade_document(
                 upgrade_comment_authors(document.as_table_mut())?;
                 6
             }
+            (DocumentKind::Layout, 4) => {
+                rename_field(document.as_table_mut(), "edge", "wire")?;
+                5
+            }
             (DocumentKind::Relay, 8) => {
                 if let Some(cards) = document.get_mut("input_card") {
                     for_table_array(cards, &mut |card| {

@@ -625,10 +625,10 @@ impl SeatExecutor {
                 ));
             }
             let mut prompt = brief::render(request, lead);
-            prompt.push_str("\nYou are the lead. Direct only these worker sessions. Each worker has a prepared brief with the same run context and attempt directory. Ask each worker to save its output in that directory before reporting back. Send the first task with the command shown, then coordinate and inspect the workers before finishing.\n");
+            prompt.push_str("\nYou are the lead. Direct only these worker sessions. Each worker has a prepared brief with the same run context and attempt directory. Ask each worker to save its output in that directory before reporting back. Send each worker its first piece of work with the command shown, then coordinate and inspect the workers before finishing.\n");
             for (definition, _, seat, path) in &workers {
                 let text = format!(
-                    "Read your prepared brief at {path}, then work on the task I give you: <task>"
+                    "Read your prepared brief at {path}, then do the work I give you: <work>"
                 );
                 use std::fmt::Write;
                 let _ = writeln!(

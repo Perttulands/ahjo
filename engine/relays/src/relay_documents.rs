@@ -277,7 +277,7 @@ fn fill_ids(doc: &mut dyn TableLike, used: &mut HashSet<String>, assigned: &mut 
     };
     for (key, kind) in [
         ("input_card", "inp"),
-        ("step", "fmn"),
+        ("step", "step"),
         ("gate", "gate"),
         ("end", "end"),
         ("limit", "lim"),

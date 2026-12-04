@@ -93,7 +93,7 @@ pub(crate) fn apply(
             let (default_title, seats): (&str, &[(&str, bool)]) = match formation {
                 Formation::Unset | Formation::Solo => {
                     formation = Formation::Solo;
-                    ("Solo task", &[("Agent", false)])
+                    ("Solo step", &[("Agent", false)])
                 }
                 Formation::Peer => ("Peer huddle", &[("Peer", false), ("Peer", false)]),
                 Formation::Orchestrated => (
@@ -105,7 +105,7 @@ pub(crate) fn apply(
                 title = default_title.into();
             }
             let mut card = Step {
-                id: crate::authoring::id("fmn")?,
+                id: crate::authoring::id("step")?,
                 formation,
                 title,
                 ..Step::default()

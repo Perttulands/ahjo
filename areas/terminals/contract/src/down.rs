@@ -125,7 +125,7 @@ pub struct Launcher {
     #[serde(default)]
     pub users: Vec<String>,
     /// Why a launch asked to notify gets no completion hooks on this node.
-    #[serde(default, rename = "notifyOff")]
+    #[serde(default)]
     pub notify_off: Option<String>,
     /// The folder `~` names for the node's own user, when the node says.
     #[serde(default)]
@@ -284,7 +284,7 @@ pub fn sessions(sessions: &[Session]) -> Vec<u8> {
 
 /// `0x02` and the launcher as JSON:
 /// `{"harnesses":[{"id":…,"command":…,"flags":…}],"folders":[…],"cols":…,"rows":…}`,
-/// then `"home"`, `"users"` and `"notifyOff"` when there are any.
+/// then `"home"`, `"users"` and `"notify_off"` when there are any.
 pub fn launcher(launcher: &Launcher) -> Vec<u8> {
     let mut json = String::from("{\"harnesses\":[");
     for (i, harness) in launcher.harnesses.iter().enumerate() {
@@ -325,7 +325,7 @@ pub fn launcher(launcher: &Launcher) -> Vec<u8> {
         json.push(']');
     }
     if let Some(why) = &launcher.notify_off {
-        json.push_str(",\"notifyOff\":");
+        json.push_str(",\"notify_off\":");
         push_string(&mut json, why);
     }
     json.push('}');

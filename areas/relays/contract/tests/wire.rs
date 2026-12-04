@@ -57,7 +57,7 @@ label = "Writer"
     .unwrap();
     let layout = Layout::parse(
         r#"
-schema = 4
+schema = 5
 relay_id = "m"
 relay_rev = 2
 [[card]]
@@ -175,9 +175,9 @@ fn remaining_envelopes_and_queries_round_trip() {
     round::<RelayRepositories>(json!({}));
     round::<RelayRepositoriesListed>(json!({"node":"local","repositories":["main"]}));
     round::<EditLayout>(json!({"arrange":true}));
-    round::<EditLayout>(json!({"edges":[{"id":"e","lane":"top"}]}));
+    round::<EditLayout>(json!({"wires":[{"id":"w","lane":"top"}]}));
     round::<LayoutShown>(
-        json!({"node":"local","layout":{"schema":4,"relay_id":"m","relay_rev":1,"card":[],"edge":[]},"etag":"e"}),
+        json!({"node":"local","layout":{"schema":5,"relay_id":"m","relay_rev":1,"card":[],"wire":[]},"etag":"e"}),
     );
 }
 

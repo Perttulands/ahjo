@@ -598,7 +598,7 @@ fn schema_1_files_are_rewritten_once_with_their_track_record() {
     }
     assert_eq!(
         std::fs::read_to_string(dir.join(".migrated")).unwrap(),
-        "3\n"
+        "4\n"
     );
 
     // Done once: a schema 1 file put back later is not touched by the store,
@@ -670,6 +670,6 @@ fn an_interrupted_character_conversion_with_a_schema_1_file_finishes() {
     assert!(scratch.0.join("roles/characters.json.bak").is_file());
     assert_eq!(
         std::fs::read_to_string(dir.join(".migrated")).unwrap(),
-        "3\n"
+        "4\n"
     );
 }

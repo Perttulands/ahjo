@@ -171,7 +171,7 @@ pub(crate) fn route(
         }
         per_kind.insert("user".into(), verdict.into());
         data["per_kind"] = per_kind.into();
-        data["routed_edges"] = crate::graph::outgoing_from_port(relay, &answer.gate_id, verdict)
+        data["routed_wires"] = crate::graph::outgoing_from_port(relay, &answer.gate_id, verdict)
             .map(|edge| edge.id.clone())
             .collect::<Vec<_>>()
             .into();

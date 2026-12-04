@@ -81,7 +81,7 @@ impl Store {
             .into_iter()
             .map(|slug| match self.read_relay(&slug) {
                 Ok(relay) => RelayListing {
-                    steps: relay.steps.len() + relay.gates.len(),
+                    steps: relay.steps.len(),
                     id: relay.id,
                     title: relay.title,
                     rev: Some(relay.rev),

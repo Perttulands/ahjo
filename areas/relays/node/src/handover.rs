@@ -98,7 +98,7 @@ pub fn handover(
                             .join(", ")
                     });
                     HandoverStepDetail::Step {
-                        worker: worker(work_step, agents, true),
+                        worker: worker(relay, work_step, agents, true),
                         next: Some(or_nothing(targets(next))),
                         alongside,
                     }
@@ -127,7 +127,7 @@ pub fn handover(
                             placed.insert(judge.as_str());
                             Some(HandoverJudge {
                                 id: judge.clone(),
-                                worker: worker(step, agents, true),
+                                worker: worker(relay, step, agents, true),
                                 comments: on(comments, &anchors, judge),
                             })
                         })
@@ -165,7 +165,7 @@ pub fn handover(
                 id: step.id.clone(),
                 unreached: true,
                 detail: HandoverStepDetail::Step {
-                    worker: worker(step, agents, false),
+                    worker: worker(relay, step, agents, false),
                     next: None,
                     alongside: None,
                 },
@@ -272,20 +272,30 @@ pub fn handover(
             .map(|f| format!("error: {}", f.message))
             .chain(warnings.iter().map(|f| format!("warning: {}", f.message)))
             .collect(),
-        next: [
-            format!(
-                "ahjo relay reply {slug} <comment-id> --text '<answer or question>' --author <your-name>"
-            ),
-            format!(
-                "ahjo relay resolve {slug} <comment-id> --text '<what you did about it>' --author <your-name>"
-            ),
-            format!(
-                "ahjo relay annotate {slug} --on <id-or-title> --text '<what you want the user to see>' --author <your-name>"
-            ),
-            format!("ahjo relay show {slug} --full --json"),
-        ],
+        next: next(&slug, comments.open()),
         node,
     }
+}
+
+/// The commands that carry on from a hand-over: the authoring round trip,
+/// then answering the comments when any is open, and leaving an annotation.
+fn next(slug: &str, open_comments: usize) -> Vec<String> {
+    let mut next = vec![
+        format!("ahjo relay export {slug} > {slug}.relay.toml"),
+        format!("ahjo relay apply {slug}.relay.toml --dry-run"),
+    ];
+    if open_comments > 0 {
+        next.push(format!(
+            "ahjo relay reply {slug} <comment-id> --text '<answer or question>' --author <your-name>"
+        ));
+        next.push(format!(
+            "ahjo relay resolve {slug} <comment-id> --text '<what you did about it>' --author <your-name>"
+        ));
+    }
+    next.push(format!(
+        "ahjo relay annotate {slug} --on <id-or-title> --text '<what you want the user to see>' --author <your-name>"
+    ));
+    next
 }
 
 /// The comments on a card, its seats and its ports, oldest first.
@@ -322,6 +332,7 @@ fn minute(at: &str) -> String {
 }
 
 fn worker(
+    relay: &Relay,
     step: &Step,
     agents: &ahjo_relay_engine::SavedAgentStore,
     include_brief: bool,
@@ -345,6 +356,11 @@ fn worker(
                     harness: settings.harness,
                     model: settings.model,
                     effort: settings.effort,
+                    session: format!(
+                        "{}-{}-<run>",
+                        relay.session_prefix(),
+                        step.session_part(seat)
+                    ),
                 }
             })
             .collect(),

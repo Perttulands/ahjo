@@ -12,19 +12,19 @@ impl Coordinator {
         request: UserVerdict,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let relay = request.relayed_by.as_bytes();
+        let seat = request.seat.as_bytes();
         if request.requested_seq == 0
             || !["pass", "fail"].contains(&request.verdict.as_str())
-            || (!relay.is_empty()
-                && (relay.len() > 64
-                    || !relay[0].is_ascii_alphanumeric()
-                    || !relay
+            || (!seat.is_empty()
+                && (seat.len() > 64
+                    || !seat[0].is_ascii_alphanumeric()
+                    || !seat
                         .iter()
                         .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "requested_seq, pass or fail verdict and valid relayed_by required",
+                "requested_seq, pass or fail verdict and a seat id of letters, digits, _ and - required",
             ));
         }
         let control = self.inner.controls.lock().unwrap().get(run).cloned();
@@ -45,7 +45,7 @@ impl Coordinator {
             card_id: gate.into(),
             timestamp: now(),
             actor: actor.into(),
-            data: json!({"requested_seq":request.requested_seq,"verdict":request.verdict,"reason":request.reason,"decided_by":actor,"relayed_by":request.relayed_by}).as_object().unwrap().clone(),
+            data: json!({"requested_seq":request.requested_seq,"verdict":request.verdict,"reason":request.reason,"decided_by":actor,"seat":request.seat}).as_object().unwrap().clone(),
             ..Default::default()
         };
         let appended = self.ledger(run)?.append_checked(event, |events| {

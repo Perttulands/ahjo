@@ -123,7 +123,8 @@ pub struct RelayListing {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rev: Option<i64>,
-    /// How many steps and gates it has; none marks a relay never filled in.
+    /// How many steps it has, not counting gates; none marks a relay with
+    /// no work in it yet.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub steps: usize,
     /// Why the file cannot be read, such as a symlink whose target moved;

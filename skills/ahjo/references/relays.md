@@ -1,6 +1,6 @@
 # Relays
 
-A relay is a reusable graph. An Input card starts it, steps have staffed seats and ports, gates route verdicts, and End cards end paths as `done` or `rejected`. A run snapshots the graph and staffing at admission; later edits affect later runs. Each run owns a tmux session per seat and reuses it through retries. Sessions are grouped under the relay prefix and stop when the run ends. Start with `--keep-sessions` to retain the sessions and their working directories. Use `ahjo run show` for actual session names.
+A relay is a reusable graph. An Input card starts it, steps have staffed seats and ports, gates route verdicts, and End cards end paths as `done` or `rejected`. A run snapshots the graph and staffing at admission; later edits affect later runs. Each run owns a tmux session per seat and reuses it through retries. Sessions are grouped under the relay prefix and stop when the run ends. Start with `--keep-sessions` to retain the sessions and their working directories. `ahjo relay show` gives each seat's session name with `<run>` for the part each run makes its own; `ahjo run show <run-id> --seats` gives the actual names.
 
 ## Connect
 

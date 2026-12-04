@@ -12,7 +12,7 @@ pub(super) fn render_worker(request: &StepExecution, seat: &Seat) -> String {
     let mut brief = render_for(request, seat, false);
     let _ = writeln!(
         brief,
-        "You are a worker on this team. Work on the lead's assigned task, save your output in the attempt directory as worker-{}.md, and report its path and findings to the lead. The lead owns the step's final output.",
+        "You are a worker on this team. Do the work the lead gives you, save your output in the attempt directory as worker-{}.md, and report its path and findings to the lead. The lead owns the step's final output.",
         seat.id
     );
     brief
@@ -127,7 +127,7 @@ fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> Strin
     }
     let _ = writeln!(
         brief,
-        "\nWhen finished, end your response with this line, ARTIFACT replaced by the path or port id you produced and the closing >>> kept:\n<<<AHJO-DONE run-id={} status=ok artifact=ARTIFACT>>>",
+        "\nWhen finished, end your last message with this line, ARTIFACT replaced by the path or port id you produced and the closing >>> kept:\n<<<AHJO-DONE run-id={} status=ok artifact=ARTIFACT>>>",
         request.run_id
     );
     brief

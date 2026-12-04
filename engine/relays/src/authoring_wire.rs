@@ -181,7 +181,7 @@ pub(crate) fn apply(doc: &mut DocumentMut, relay: &Relay, patch: RelayChange) ->
                 to = format!("{to_node}:{}", port.id);
             }
             if id.is_empty() {
-                id = crate::authoring::id("edge")?;
+                id = crate::authoring::id("wire")?;
             } else if id == "." || id == ".." || id.contains(['/', '\\', '\0']) {
                 return Err(Error::new("not_found", "invalid wire id"));
             } else if relay.wires.iter().any(|c| c.id == id) {

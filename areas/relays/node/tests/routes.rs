@@ -273,7 +273,7 @@ async fn run_changes_arrive_on_the_socket_through_completion() {
                     let request = shown["asks"].as_array().unwrap().iter().find(|ask| ask["gate"] == gate.gate_id).unwrap();
                     assert_eq!(request["request"]["requested_seq"], gate.requested_seq);
                     for (body, code) in [
-                        (json!({"run":id,"gate":gate.gate_id,"seq":gate.requested_seq,"relayed_by":"-invalid"}), "invalid_input"),
+                        (json!({"run":id,"gate":gate.gate_id,"seq":gate.requested_seq,"seat":"-invalid"}), "invalid_input"),
                         (json!({"run":id,"gate":gate.gate_id,"seq":1}), "conflict"),
                     ] {
                         assert_eq!(node.call("run_approve", body).await.unwrap_err().code, code);

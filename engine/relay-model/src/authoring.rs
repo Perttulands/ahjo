@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     Comments, Effort, End, EndOutcome, Formation, Gate, GateKind, Harness, InputCard, Layout,
-    LayoutCard, LayoutEdge, Limit, PortKind, Relay, RelayInput, RelayOutput, Step, UserChannel,
+    LayoutCard, LayoutWire, Limit, PortKind, Relay, RelayInput, RelayOutput, Step, UserChannel,
     WhenSpent,
 };
 
@@ -628,7 +628,7 @@ pub enum LayoutPatch {
     Cards(Vec<LayoutCard>),
     /// Arrange's own places: the board may lay its cards out again.
     Arranged(Vec<LayoutCard>),
-    Edges(Vec<LayoutEdge>),
+    Wires(Vec<LayoutWire>),
 }
 
 #[derive(Clone, Debug)]

@@ -57,7 +57,7 @@ pub struct PublicEvent {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct PublicInputRef {
-    pub edge_id: String,
+    pub wire_id: String,
     pub from_card_id: String,
     pub from_port_id: String,
     pub to_port_id: String,

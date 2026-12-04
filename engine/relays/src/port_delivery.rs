@@ -47,7 +47,7 @@ pub struct RoutedInput {
     pub feedback: Option<Box<GateFeedback>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<Box<GateReason>>,
-    pub edge_id: String,
+    pub wire_id: String,
     pub from_card_id: String,
     pub from_port_id: String,
     pub to_port_id: String,

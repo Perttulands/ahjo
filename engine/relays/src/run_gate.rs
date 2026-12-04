@@ -399,7 +399,7 @@ pub(crate) fn settle_gate(
         data["route_port"] = result.verdict.clone().into();
         data["verdict"] = result.verdict.clone().into();
         data["reason"] = result.reason.clone().into();
-        data["routed_edges"] = crate::graph::outgoing_from_port(relay, &gate.id, &result.verdict)
+        data["routed_wires"] = crate::graph::outgoing_from_port(relay, &gate.id, &result.verdict)
             .map(|edge| edge.id.clone())
             .collect::<Vec<_>>()
             .into();

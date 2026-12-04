@@ -190,7 +190,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             since: "2026-12-03T10:00:00Z".into(),
             end_ids: vec!["end_1".into()],
             input_refs: vec![relays::PublicInputRef {
-                edge_id: "edge_1".into(),
+                wire_id: "wire_1".into(),
                 from_card_id: "card_in".into(),
                 from_port_id: "port_1".into(),
                 to_port_id: "port_2".into(),

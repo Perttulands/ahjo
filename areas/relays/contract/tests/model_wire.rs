@@ -32,7 +32,7 @@ fn responses_read_back_with_their_empty_fields_left_out() {
         "events": [
             {"seq": 1, "type": "run_started"},
             {"seq": 2, "type": "user_input_requested", "gate_id": "gte_a", "attempt": 1,
-             "input_refs": [{"edge_id": "edg_a", "from_card_id": "fmn_a", "from_port_id": "out",
+             "input_refs": [{"wire_id": "edg_a", "from_card_id": "fmn_a", "from_port_id": "out",
                             "to_port_id": "in", "origin": null}]}
         ]
     }));
@@ -97,12 +97,12 @@ fn requests_read_back_whole() {
     }));
     assert_eq!(resume.mode, ResumeMode::Redispatch);
     let verdict = reads_back::<UserVerdict>(json!({
-        "requested_seq": 2, "verdict": "pass", "reason": "fine", "relayed_by": "",
+        "requested_seq": 2, "verdict": "pass", "reason": "fine", "seat": "",
         "actor": "user"
     }));
     assert_eq!(verdict.reason, "fine");
     reads_back::<UserPick>(json!({
-        "requested_seq": 2, "attempt": 1, "reason": "best", "relayed_by": "w1",
+        "requested_seq": 2, "attempt": 1, "reason": "best", "seat": "w1",
         "actor": "user"
     }));
 }

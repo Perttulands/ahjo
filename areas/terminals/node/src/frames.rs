@@ -144,7 +144,7 @@ mod tests {
         .unwrap();
         assert!(
             json.ends_with(
-                r#""rows":50,"home":"/home/me","users":["alice","bob"],"notifyOff":"no \"hooks\""}"#
+                r#""rows":50,"home":"/home/me","users":["alice","bob"],"notify_off":"no \"hooks\""}"#
             ),
             "{json}"
         );

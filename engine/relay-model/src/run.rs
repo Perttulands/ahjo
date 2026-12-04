@@ -106,7 +106,8 @@ pub struct UserVerdict {
     pub requested_seq: u64,
     pub verdict: String,
     pub reason: String,
-    pub relayed_by: String,
+    /// The seat ID of the seat whose agent typed a verdict the actor made.
+    pub seat: String,
     pub actor: String,
 }
 
@@ -121,8 +122,8 @@ pub struct UserPick {
     pub step: String,
     pub attempt: i64,
     pub reason: String,
-    /// The seat ID of the seat that typed a pick the actor made.
-    pub relayed_by: String,
+    /// The seat ID of the seat whose agent typed a pick the actor made.
+    pub seat: String,
     pub actor: String,
 }
 

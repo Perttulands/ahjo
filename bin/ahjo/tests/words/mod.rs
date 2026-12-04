@@ -2,9 +2,10 @@
 //! _Avoid_ in `/srv/GLOSSARY.md` or Ahjo's `GLOSSARY.md` is an old or wrong
 //! name, and it stays out of Ahjo's core docs, `docs/` (not the ADRs, which
 //! record what was said), the two skills, the strings its apps show, the
-//! CLI's help and the MCP tools' descriptions (`areas.rs` reads those two
-//! from a node of its own). Upgrade code, which must name the old words, is in
-//! none of these.
+//! strings its nodes, contracts and engine say (errors, answers, briefs), the
+//! CLI's help and the MCP tools' descriptions, property names and enum values
+//! (`areas.rs` reads those from a node of its own). Upgrade code, which must
+//! name the old words, is in none of these.
 //!
 //! Most words are avoided outright. A word that also has a sense the glossary
 //! keeps has a rule in `RULES` that says where it is still wrong; a new such
@@ -128,6 +129,21 @@ const RULES: &[Rule] = &[
         why: "a connection stays a network's; a line on a relay's board is a wire",
     },
     Rule {
+        word: "edge",
+        look: Look::Only(&[
+            "edge id",
+            "routed edge",
+            "layout edge",
+            "relay edge",
+            "relay's edge",
+            "edge between cards",
+            "edge from a card",
+            "edge to a card",
+            "new edge",
+        ]),
+        why: "an edge stays the side of a card, a window or a screen; a line on a relay's board is a wire",
+    },
+    Rule {
         word: "flow",
         look: Look::Only(&[
             "flows",
@@ -169,8 +185,11 @@ const RULES: &[Rule] = &[
             "video thread",
             "panic on thread",
             "# threads",
+            "`threads`",
+            "walk thread",
+            "proc thread",
         ]),
-        why: "a thread of a process stays a thread, named as one; a project, a conversation and a comment are not",
+        why: "a thread of a process stays a thread, named as one (a host's `threads`, Windows' Proc Thread Attribute); a project, a conversation and a comment are not",
     },
     Rule {
         word: "task",
@@ -288,6 +307,21 @@ struct Allowed {
 }
 
 const ALLOWED: &[Allowed] = &[
+    Allowed {
+        source: "bin/ahjo/src/lib.rs",
+        phrase: "work item",
+        why: "the search vocabulary maps the words people use to the command names' words",
+    },
+    Allowed {
+        source: "areas/host/node/src/host/timers.rs",
+        phrase: "iteration #",
+        why: "systemctl's own label, which the timer's next time is read from",
+    },
+    Allowed {
+        source: "engine/relays/src/harness/transcript/antigravity.rs",
+        phrase: "background task with task id",
+        why: "Antigravity's own words, which its transcript is read for",
+    },
     Allowed {
         source: "bin/ahjo-desk/",
         phrase: "round",
@@ -697,11 +731,34 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The names of modules declared `#[cfg(test)] mod name;`.
+/// The length of the `#[cfg(..)]` that `rest` starts with when it builds
+/// only for tests, as `#[cfg(test)]` and `#[cfg(all(test, unix))]` do.
+fn test_cfg(rest: &[char]) -> Option<usize> {
+    const OPEN: &str = "#[cfg(";
+    if rest.len() < OPEN.len() || rest[..OPEN.len()].iter().copied().ne(OPEN.chars()) {
+        return None;
+    }
+    let len = rest.iter().position(|&c| c == ']')? + 1;
+    let attribute: String = rest[..len].iter().collect();
+    let only_tests = (attribute == "#[cfg(test)]" || attribute.starts_with("#[cfg(all(test,"))
+        && !attribute.contains("not(test");
+    only_tests.then_some(len)
+}
+
+/// The names of modules declared `#[cfg(test)] mod name;` (or under any
+/// other attribute [`test_cfg`] reads as tests only).
 fn test_modules(source: &str) -> Vec<String> {
-    source
-        .split("#[cfg(test)]")
-        .skip(1)
+    let chars: Vec<char> = source.chars().collect();
+    let mut afters = Vec::new();
+    for (at, _) in source.char_indices().filter(|(_, c)| *c == '#') {
+        let index = source[..at].chars().count();
+        if let Some(len) = test_cfg(&chars[index..]) {
+            afters.push(chars[index + len..].iter().collect::<String>());
+        }
+    }
+    afters
+        .iter()
+        .map(String::as_str)
         .filter_map(|after| {
             let item = after.trim_start().strip_prefix("mod ")?;
             let (name, rest) = item.split_once(|c: char| !c.is_alphanumeric() && c != '_')?;
@@ -752,9 +809,9 @@ fn literals(source: &str) -> Vec<(usize, String)> {
             }
             continue;
         }
-        if at(i, "#[cfg(test)]") {
+        if let Some(len) = test_cfg(&s[i..]) {
             pending = true;
-            i += "#[cfg(test)]".len();
+            i += len;
             continue;
         }
         // A raw string: r"..", r#".."#, br"..".
@@ -874,7 +931,8 @@ fn shown(text: &str) -> Option<String> {
     (words.trim().contains(char::is_whitespace) || capitalised).then_some(words)
 }
 
-/// The docs, skills and app strings: each finding.
+/// The docs, skills and the strings of apps, nodes, contracts and the
+/// engine: each finding.
 fn check_sources() -> Vec<String> {
     let root = root();
     let mut check = Check::new();
@@ -932,6 +990,49 @@ fn check_sources() -> Vec<String> {
         }
     }
     assert!(counts.len() > 50, "too few app sources read: {counts:?}");
+    let mut nodes = Vec::new();
+    for area in std::fs::read_dir(root.join("areas")).unwrap() {
+        let area = area.unwrap().path();
+        for side in ["node/src", "contract/src"] {
+            if area.join(side).is_dir() {
+                app_sources(&area.join(side), &mut nodes);
+            }
+        }
+    }
+    for engine in std::fs::read_dir(root.join("engine")).unwrap() {
+        let src = engine.unwrap().path().join("src");
+        if src.is_dir() {
+            app_sources(&src, &mut nodes);
+        }
+    }
+    for dir in ["kit/node-kit/src", "kit/core/src", "bin/ahjo/src"] {
+        app_sources(&root.join(dir), &mut nodes);
+    }
+    // Upgrade code must name the old words it moves a stored file off.
+    nodes.retain(|file| {
+        let stem = file.file_stem().unwrap().to_str().unwrap();
+        !stem.contains("migrat") && !stem.contains("upgrade")
+    });
+    let mut node_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for node in &nodes {
+        let name = node
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        for (line, text) in literals(&std::fs::read_to_string(node).unwrap()) {
+            if let Some(words) = shown(&text) {
+                *node_counts.entry(name.clone()).or_default() += 1;
+                check.text(&name, line, &words);
+            }
+        }
+    }
+    assert!(
+        node_counts.len() > 100,
+        "too few node, contract and engine sources read: {}",
+        node_counts.len()
+    );
     check.finish(&[
         "VISION",
         "DESIGN",
@@ -946,7 +1047,7 @@ fn check_sources() -> Vec<String> {
 }
 
 #[test]
-fn docs_skills_and_app_strings_say_the_glossary_words() {
+fn docs_skills_and_code_strings_say_the_glossary_words() {
     let found = check_sources();
     assert!(
         found.is_empty(),
@@ -982,10 +1083,23 @@ fn a_name_in_camel_case_is_read_as_its_words() {
     assert!(found.contains("“workflow”"), "{found}");
 }
 
+/// A property name a client writes is read as its words, in backticks: a
+/// narrowed word's phrase is still found, and Beads' `task` is not.
+#[test]
+fn a_property_name_is_read_as_its_words() {
+    let mut check = Check::new();
+    check.text("test", 1, "`edge_id`\n`task`");
+    let found = check.found.join("\n");
+    assert!(
+        found.contains("“edge_id”") && !found.contains("task"),
+        "{found}"
+    );
+}
+
 #[test]
 fn app_literals_are_read_as_written() {
-    let source = "fn a() { let s = \"Say \\\"hi\\\"\\n\"; let c = '\"'; let l: &'a str = r#\"raw \"x\"\"#; }\n// \"comment\"\n#[cfg(test)]\nmod tests {\n    const X: &str = \"test only\";\n}\nconst Y: &str = \"after\";\n#[cfg(test)]\nmod journey;\n";
+    let source = "fn a() { let s = \"Say \\\"hi\\\"\\n\"; let c = '\"'; let l: &'a str = r#\"raw \"x\"\"#; }\n// \"comment\"\n#[cfg(test)]\nmod tests {\n    const X: &str = \"test only\";\n}\nconst Y: &str = \"after\";\n#[cfg(test)]\nmod journey;\n#[cfg(all(test, unix))]\nmod tmux {\n    const Z: &str = \"unix test\";\n}\n#[cfg(all(test, unix))]\nmod against;\n";
     let found: Vec<String> = literals(source).into_iter().map(|(_, text)| text).collect();
     assert_eq!(found, ["Say \"hi\" ", "raw \"x\"", "after"]);
-    assert_eq!(test_modules(source), ["journey"]);
+    assert_eq!(test_modules(source), ["journey", "against"]);
 }

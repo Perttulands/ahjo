@@ -66,7 +66,7 @@ impl Store {
                 "layout ETag is required",
             ));
         }
-        if current.etag == "*" && (expected_etag != "*" || matches!(patch, LayoutPatch::Edges(_))) {
+        if current.etag == "*" && (expected_etag != "*" || matches!(patch, LayoutPatch::Wires(_))) {
             return Err(Error::new("not_found", "layout"));
         }
         if current.etag != expected_etag {
@@ -90,7 +90,7 @@ impl Store {
             &mut doc,
             match &patch {
                 LayoutPatch::Cards(_) | LayoutPatch::Arranged(_) => &["card"],
-                LayoutPatch::Edges(_) => &["edge"],
+                LayoutPatch::Wires(_) => &["wire"],
             },
         );
         match &patch {
@@ -98,7 +98,7 @@ impl Store {
             LayoutPatch::Arranged(_) => {
                 doc.remove("by_hand");
             }
-            LayoutPatch::Edges(_) => {}
+            LayoutPatch::Wires(_) => {}
         }
         match patch {
             LayoutPatch::Cards(cards) | LayoutPatch::Arranged(cards) => {
@@ -114,15 +114,15 @@ impl Store {
                     }
                 }
             }
-            LayoutPatch::Edges(edges) => {
-                for edge in edges {
-                    if edge.id.is_empty() {
+            LayoutPatch::Wires(wires) => {
+                for wire in wires {
+                    if wire.id.is_empty() {
                         continue;
                     }
-                    if let Some(table) = entry(&mut doc, "edge", &edge.id) {
-                        crate::write::set(table, "lane", value(edge.lane));
+                    if let Some(table) = entry(&mut doc, "wire", &wire.id) {
+                        crate::write::set(table, "lane", value(wire.lane));
                     } else {
-                        crate::authoring_create::append(&mut doc, "edge", &edge)?;
+                        crate::authoring_create::append(&mut doc, "wire", &wire)?;
                     }
                 }
             }

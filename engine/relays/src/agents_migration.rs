@@ -8,6 +8,12 @@ use serde::Deserialize;
 
 use crate::{Error, links};
 
+/// The orchestrator starter's instructions, and what they said before
+/// ahjo-b5j.13, which the upgrade puts right where nobody changed them.
+const ORCHESTRATOR: &str = "Leads the other agents in its step: splits the work between them, orders what depends on what, and checks their results before the step ends.";
+const OLD_ORCHESTRATOR: &str =
+    "Coordinates role-specialized agents, dependencies, handoffs, and completion gates.";
+
 const BUILTIN: &[(&str, &str, &str, &[&str])] = &[
     (
         "scout",
@@ -36,7 +42,7 @@ const BUILTIN: &[(&str, &str, &str, &[&str])] = &[
     (
         "orchestrator",
         "Orchestrator",
-        "Coordinates role-specialized agents, dependencies, handoffs, and completion gates.",
+        ORCHESTRATOR,
         &["orchestrate", "coordinate"],
     ),
     (
@@ -108,10 +114,10 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     // The marker holds the last upgrade done: 1 for the roles, 2 for the track
-    // record, 3 for the user's name in it.
+    // record, 3 for the user's name in it, 4 for the orchestrator's words.
     let marker = dir.join(".migrated");
     match std::fs::read_to_string(&marker) {
-        Ok(done) if done.trim() == "3" => return Ok(()),
+        Ok(done) if done.trim() == "4" => return Ok(()),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => from_roles(dir, &root)?,
         Err(error) => return Err(crate::error::io(error)),
@@ -123,12 +129,28 @@ pub(crate) fn upgrade(dir: &Path) -> Result<(), Error> {
             let Ok(source) = links::read_definition(&path) else {
                 continue;
             };
-            if let Some(upgraded) = track_record_source(&source) {
+            let upgraded = track_record_source(&source);
+            let worded = orchestrator_words(upgraded.as_deref().unwrap_or(&source));
+            if let Some(upgraded) = worded.or(upgraded) {
                 crate::write::atomic(&path, upgraded.as_bytes()).map_err(crate::error::io)?;
             }
         }
     }
-    crate::write::atomic(&marker, b"3\n").map_err(crate::error::io)
+    crate::write::atomic(&marker, b"4\n").map_err(crate::error::io)
+}
+
+/// A saved agent whose instructions are still the orchestrator starter's
+/// old words, with today's; None for any other.
+fn orchestrator_words(source: &str) -> Option<String> {
+    let mut document: toml_edit::DocumentMut = source.parse().ok()?;
+    let instructions = document.get_mut("instructions")?.as_value_mut()?;
+    if instructions.as_str()? != OLD_ORCHESTRATOR {
+        return None;
+    }
+    let decor = instructions.decor().clone();
+    *instructions = ORCHESTRATOR.into();
+    *instructions.decor_mut() = decor;
+    Some(document.to_string())
 }
 
 /// An older saved agent at the current schema, the rest kept as written; None

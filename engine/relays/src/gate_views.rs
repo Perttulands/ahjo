@@ -60,9 +60,9 @@ impl Coordinator {
                             .filter(|s| !s.is_empty())
                             .unwrap_or(&answer.actor)
                             .into(),
-                        relayed_by: answer
+                        seat: answer
                             .data
-                            .get("relayed_by")
+                            .get("seat")
                             .and_then(Value::as_str)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned),

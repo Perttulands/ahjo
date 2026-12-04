@@ -108,7 +108,7 @@ pub struct EditLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_hand: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub edges: Option<Vec<LayoutEdge>>,
+    pub wires: Option<Vec<LayoutWire>>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]

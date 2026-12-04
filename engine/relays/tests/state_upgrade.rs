@@ -270,7 +270,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
         "{saved}"
     );
     let layout = store.layout_edit("old").unwrap().layout;
-    assert_eq!((layout.schema, layout.cards[0].x), (4, 40));
+    assert_eq!((layout.schema, layout.cards[0].x), (5, 40));
     assert!(!root.join("notes").exists());
     assert!(
         root.join("comments/gone.comments.toml.deleted-archive_1")

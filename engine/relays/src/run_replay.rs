@@ -81,7 +81,7 @@ impl Replay {
                             continue;
                         };
                         let input = RoutedInput {
-                            edge_id: edge.id.clone(),
+                            wire_id: edge.id.clone(),
                             from_card_id: event.card_id.clone(),
                             from_port_id: port.into(),
                             to_port_id: endpoint_port(&edge.to).into(),
@@ -165,7 +165,7 @@ impl Replay {
                         .unwrap_or("");
                     let routed: HashSet<&str> = event
                         .data
-                        .get("routed_edges")
+                        .get("routed_wires")
                         .and_then(|v| v.as_array())
                         .into_iter()
                         .flatten()
@@ -233,7 +233,7 @@ impl Replay {
                             }
                         }
                         if route == "fail" {
-                            next.edge_id = edge.id.clone();
+                            next.wire_id = edge.id.clone();
                             next.from_card_id = event.gate_id.clone();
                             next.from_port_id = route.into();
                         }
@@ -454,7 +454,7 @@ mod tests {
             1,
             "gate_verdict",
             "gate",
-            json!({"route_port":"pass","routed_edges":["edge_b"],"input_ref":{"text":"work"}}),
+            json!({"route_port":"pass","routed_wires":["edge_b"],"input_ref":{"text":"work"}}),
         );
         verdict.gate_id = "gate".into();
         let replay = Replay::read(&relay, &[verdict]);
@@ -524,7 +524,7 @@ mod tests {
             3,
             "gate_verdict",
             "gate",
-            json!({"requested_seq":1,"route_port":"pass","routed_edges":["edge"],"input_ref":{"text":"work"}}),
+            json!({"requested_seq":1,"route_port":"pass","routed_wires":["edge"],"input_ref":{"text":"work"}}),
         );
         verdict.gate_id = "gate".into();
         let replay = Replay::read(&relay, &[decision, verdict]);

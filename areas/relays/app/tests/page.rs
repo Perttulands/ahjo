@@ -363,7 +363,7 @@ fn opens_a_relay_layout_comments_and_run_written_before_the_wire_upgrade(cx: &mu
 
     for (path, schema, field) in [
         ("relays/hello.relay.toml", 9, "input_card"),
-        ("layout/hello.layout.toml", 4, "relay_id"),
+        ("layout/hello.layout.toml", 5, "relay_id"),
         ("comments/hello.comments.toml", 6, "kind = \"change\""),
         ("runs/run_legacy.snapshot.toml", 9, "input_card"),
         ("runs/run_legacy.bindings.toml", 7, "relay_id"),

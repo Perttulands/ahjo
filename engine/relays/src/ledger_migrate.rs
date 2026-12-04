@@ -238,6 +238,7 @@ fn upgrade_ledger(text: &str) -> io::Result<Option<String>> {
         rename_fields(&mut event)?;
         rename_user_words(&mut event);
         rename_changed_flag(&mut event);
+        rename_wire_words(&mut event)?;
         out.push_str(&serde_json::to_string(&event)?);
         out.push('\n');
     }
@@ -530,6 +531,27 @@ const USER_EVENTS: [(&str, &str); 2] = [
     ("human_input_requested", "user_input_requested"),
     ("human_verdict_recorded", "user_verdict_recorded"),
 ];
+
+/// A wire was recorded as an edge, and the seat that typed a user's
+/// decision as `relayed_by`, until ahjo-b5j.5.
+fn rename_wire_words(event: &mut Value) -> io::Result<bool> {
+    let mut refused = None;
+    let changed = each_recorded_object(event, &mut |fields| {
+        let mut changed = false;
+        for (old, new) in [
+            ("edge_id", "wire_id"),
+            ("routed_edges", "routed_wires"),
+            ("relayed_by", "seat"),
+        ] {
+            match rename_json_field(fields, old, new) {
+                Ok(renamed) => changed |= renamed,
+                Err(error) => refused = Some(error),
+            }
+        }
+        changed
+    });
+    refused.map_or(Ok(changed), Err)
+}
 
 /// What a run blocked by a folder conflict was told to pass to `ahjo run
 /// show` for every changed path: `--changed-paths` in a build of
@@ -1182,6 +1204,22 @@ mod tests {
             "the folder changed at 12 paths (`ahjo run show r1 --changed` lists all of them)"
         );
         assert_eq!(events[1]["data"]["reason"], old);
+
+        // A wire was an edge, and the seat that typed a user's decision
+        // was `relayed_by`, until ahjo-b5j.5.
+        let edged = "{\"schema\":3,\"seq\":1,\"type\":\"card_started\",\"data\":{\"input_refs\":[{\"edge_id\":\"w1\"}]}}\n\
+             {\"seq\":2,\"type\":\"gate_verdict\",\"data\":{\"routed_edges\":[\"w1\"]}}\n\
+             {\"seq\":3,\"type\":\"user_verdict_recorded\",\"data\":{\"relayed_by\":\"seat_lead\",\"actor\":\"user\"}}\n";
+        let upgraded = upgrade_ledger(edged).unwrap().unwrap();
+        let events: Vec<Value> = upgraded
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(events[0]["schema"], LEDGER_SCHEMA);
+        assert_eq!(events[0]["data"]["input_refs"][0]["wire_id"], "w1");
+        assert_eq!(events[1]["data"]["routed_wires"][0], "w1");
+        assert_eq!(events[2]["data"]["seat"], "seat_lead");
+        assert!(!upgraded.contains("edge") && !upgraded.contains("relayed_by"));
 
         let both = format!(
             r#"{{"type":"gate_verdict","data":{{"input_ref":{{"reason":{{}},"response":{approved}}}}}}}"#

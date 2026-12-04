@@ -91,7 +91,7 @@ async fn document_commands_keep_bytes_and_reject_a_missing_or_stale_revision() {
     assert_eq!(model.id, "rel_example");
     assert_eq!(model.steps[0].seats[0].id, "seat_write");
     let layout = stored_layout(&node, "post").await;
-    assert!(layout.cards.iter().any(|n| n.id == "fmn_write"));
+    assert!(layout.cards.iter().any(|n| n.id == "step_write"));
 
     let exported = cli_relay(&node, &["export", "post"]).await;
     assert_eq!(exported, source.as_bytes());
@@ -162,9 +162,9 @@ step = [
         preview["assigned_ids"],
         json!([
             "rel_sample_draft",
-            "fmn_first_draft",
+            "step_first_draft",
             "port_brief",
-            "fmn_first_draft_2"
+            "step_first_draft_2"
         ])
     );
     assert!(
@@ -189,7 +189,7 @@ step = [
     let original = std::fs::read_to_string(&path).unwrap();
     let model = Relay::parse(&original).unwrap();
     assert_eq!(model.steps[0].inputs[0].id, "port_brief");
-    assert_eq!(model.steps[0].id, "fmn_first_draft");
+    assert_eq!(model.steps[0].id, "step_first_draft");
     assert_eq!(model.rev, 1);
     let placed = stored_layout(&node, "draft").await;
     assert_eq!(placed.cards.len(), 2);
@@ -294,7 +294,7 @@ id = "relay_parts"
 slug = "parts"
 title = "Parts"
 [[step]]
-id = "fmn_plan"
+id = "step_plan"
 title = "Plan"
 formation = "solo"
 [[step.input]]
@@ -317,9 +317,9 @@ label = "Planner"
         )
     };
     let seat = comment("Plan:Planner").await.unwrap();
-    assert_eq!(seat["comment"]["on"], "fmn_plan:seat_plan");
-    let port = comment("fmn_plan:port_out").await.unwrap();
-    assert_eq!(port["comment"]["on"], "fmn_plan:port_out");
+    assert_eq!(seat["comment"]["on"], "step_plan:seat_plan");
+    let port = comment("step_plan:port_out").await.unwrap();
+    assert_eq!(port["comment"]["on"], "step_plan:port_out");
     for (on, code) in [
         ("Plan:Nobody", "not_found"),
         ("Nowhere:Planner", "not_found"),
@@ -349,7 +349,7 @@ label = "Planner"
         .unwrap_err();
     assert_eq!(refused.code, "conflict");
     assert!(
-        refused.message.contains("fmn_plan:seat_plan"),
+        refused.message.contains("step_plan:seat_plan"),
         "{refused:?}"
     );
     let seat_id = seat["comment"]["id"].as_str().unwrap();

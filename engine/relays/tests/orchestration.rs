@@ -577,7 +577,15 @@ async fn cli_runs_orchestration_to_end_with_lead_and_worker_seats() {
                 .iter()
                 .find(|seat| seat["id"] == entry.dispatch.seat_id)
                 .unwrap();
-            assert!(seat.get("session").is_none());
+            // `relay show` names the session as the run does, but for the
+            // part each run makes its own.
+            let pattern = seat["session"].as_str().unwrap();
+            let (before_run, _) = pattern.split_once("<run>").unwrap();
+            assert!(
+                entry.seat.session_name.starts_with(before_run),
+                "{pattern} against {}",
+                entry.seat.session_name
+            );
             assert_eq!(entry.dispatch.name, entry.seat.session_name);
         }
         let lead = entries

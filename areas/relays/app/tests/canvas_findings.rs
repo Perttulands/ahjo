@@ -67,8 +67,8 @@ fn canvas_shows_exact_findings_on_cards_and_edges_and_clears_them(cx: &mut TestA
     until(cx, "step, gate and edge marks", |cx| {
         cx.debug_bounds("validation-card-step_work").is_some()
             && cx.debug_bounds("validation-card-gate_review").is_some()
-            && cx.debug_bounds("validation-edge-edge_duplicate").is_some()
-            && cx.debug_bounds("validation-edge-edge_dangling").is_some()
+            && cx.debug_bounds("validation-wire-edge_duplicate").is_some()
+            && cx.debug_bounds("validation-wire-edge_dangling").is_some()
     });
     until(cx, "gate reply control", |cx| {
         cx.debug_bounds("canvas-comment-pin-gate_review").is_some()
@@ -171,6 +171,6 @@ fn canvas_shows_exact_findings_on_cards_and_edges_and_clears_them(cx: &mut TestA
     assert!(cx.debug_bounds("canvas-findings").is_none());
     assert!(cx.debug_bounds("validation-card-step_work").is_none());
     assert!(cx.debug_bounds("validation-card-gate_review").is_none());
-    assert!(cx.debug_bounds("validation-edge-edge_duplicate").is_none());
-    assert!(cx.debug_bounds("validation-edge-edge_dangling").is_none());
+    assert!(cx.debug_bounds("validation-wire-edge_duplicate").is_none());
+    assert!(cx.debug_bounds("validation-wire-edge_dangling").is_none());
 }

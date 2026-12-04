@@ -870,8 +870,8 @@ fn fresh_node(label: &str) -> Option<(Server, Node)> {
 }
 
 /// What the CLI's help and every MCP tool say, their arguments' and answers'
-/// descriptions and each tool set's instructions included, uses the
-/// glossary's words (`words`).
+/// descriptions, property names and enum values and each tool set's
+/// instructions included, uses the glossary's words (`words`).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn help_and_tool_descriptions_say_the_glossary_words() {
@@ -921,7 +921,8 @@ async fn help_and_tool_descriptions_say_the_glossary_words() {
     );
 }
 
-/// Checks each title and description in `value` once, wherever it stands.
+/// Checks each title, description, property name and enum value in `value`
+/// once, wherever it stands.
 #[cfg(unix)]
 fn descriptions(
     at: &str,
@@ -933,12 +934,32 @@ fn descriptions(
         Value::Object(fields) => {
             for (key, value) in fields {
                 match value.as_str() {
-                    Some(text) if matches!(key.as_str(), "title" | "description") => {
+                    Some(text) if matches!(key.as_str(), "title" | "description" | "const") => {
                         if seen.insert(text.to_owned()) {
                             check.text(at, 1, text);
                         }
                     }
-                    _ => descriptions(at, value, seen, check),
+                    _ => {
+                        // A property's name and an enum's values are what a
+                        // client writes, read as their words (`edge_id` as
+                        // "edge id"), each in backticks as a name in code is.
+                        let names: Vec<&str> = match (key.as_str(), value) {
+                            ("properties", Value::Object(properties)) => {
+                                properties.keys().map(String::as_str).collect()
+                            }
+                            ("enum", Value::Array(items)) => {
+                                items.iter().filter_map(Value::as_str).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        for name in names {
+                            if seen.insert(format!("name {name}")) {
+                                // In backticks, as a name a client writes.
+                                check.text(at, 1, &format!("`{name}`"));
+                            }
+                        }
+                        descriptions(at, value, seen, check)
+                    }
                 }
             }
         }

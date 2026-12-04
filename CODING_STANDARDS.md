@@ -46,7 +46,9 @@ Take domain words from `GLOSSARY.md`.
 - Use one verb per action, whatever the noun: `list`, `show`, `create`,
   `edit`, `delete`.
 
-Fix names where your change touches them. Do not run a renaming campaign.
+Fix names where your change touches them. Do not run a renaming campaign,
+except for a word the glossary avoids, which is renamed everywhere at once
+(ARCHITECTURE.md, Words).
 
 Why: `--role` was stored as `agentId` and shown as role, and `sessionStem` held
 a role id (ahjo-biq.1). Both names pass a spelling check, and readers built on
