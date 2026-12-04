@@ -78,14 +78,18 @@ pub fn commands(m: &Relays) -> Vec<Command> {
                 deleted: args.run,
             })
         }),
-        command(m, Reads, |m, args: RunConversation| {
-            Ok(RunConversationShown {
+        command(m, Reads, |m, args: RunRead| {
+            Ok(RunReadShown {
                 node: m.node.clone(),
                 conversation: m.coordinator.conversation(
                     required(&args.run, "run")?,
                     required(&args.step, "step")?,
                     args.seat.as_deref(),
                     args.attempt,
+                    &ahjo_relay_engine::Here {
+                        node: &m.node,
+                        roots: &m.roots,
+                    },
                 )?,
             })
         }),

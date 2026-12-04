@@ -3,17 +3,29 @@
 //! conversation file a seat's turn was found in (`seat_prompt_consumed`),
 //! and the attempt's part of it runs from the seat's first dispatch in the
 //! attempt to its first dispatch in a later one. Nothing is copied into
-//! the run (ARCHITECTURE.md, Relays' conversations).
+//! the run (ARCHITECTURE.md, Relays' conversations). Only a file in the
+//! harness's own folder on this node is read.
 
 use crate::RunEvent;
+use crate::TranscriptRoots;
 use crate::conversation_story::{self, Story, Window};
 use ahjo_relay_model::SeatConversation;
 use serde_json::Value;
 use std::{
     fs,
     io::{self, BufRead, BufReader},
-    path::Path,
+    path::{Component, Path},
 };
+
+/// How a harness's conversation is told.
+type Teller = fn(&[Value], Window, &mut Story);
+
+/// The node a conversation is asked on: its id, and where its harnesses
+/// keep their conversations.
+pub struct Here<'a> {
+    pub node: &'a str,
+    pub roots: &'a TranscriptRoots,
+}
 
 fn data<'a>(event: &'a RunEvent, key: &str) -> &'a str {
     event.data.get(key).and_then(Value::as_str).unwrap_or("")
@@ -28,6 +40,7 @@ impl crate::Coordinator {
         step: &str,
         seat: Option<&str>,
         attempt: Option<i64>,
+        here: &Here,
     ) -> Result<SeatConversation, crate::Error> {
         let relay = self.frozen_relay(run).map_err(|error| {
             crate::Error::new("unknown_run", format!("run {run:?}: {}", error.message))
@@ -95,6 +108,14 @@ impl crate::Coordinator {
         };
         let first = dispatched(attempt);
         let harness = first.map(|e| data(e, "harness")).unwrap_or("").to_owned();
+        // The node the seat's session was made on in this attempt.
+        let node = events
+            .iter()
+            .filter(of_seat)
+            .find(|e| e.kind == "seat_created" && e.attempt.max(1) == attempt)
+            .map(|e| data(e, "node"))
+            .unwrap_or("")
+            .to_owned();
         // A harness may stamp its rows to the second, so a row of the
         // dispatch's own second counts.
         let slack = time::Duration::seconds(2);
@@ -127,6 +148,7 @@ impl crate::Coordinator {
             attempt,
             attempts,
             harness,
+            node,
             files,
             ..SeatConversation::default()
         };
@@ -135,9 +157,16 @@ impl crate::Coordinator {
                 "The agent never took its brief, so no conversation was found for it.".into();
             return Ok(told);
         }
-        let read: fn(&[Value], Window, &mut Story) = match told.harness.as_str() {
-            "claude-code" => conversation_story::claude,
-            "openai-codex" => conversation_story::codex,
+        if !told.node.is_empty() && told.node != here.node {
+            told.missing = format!(
+                "The seat ran on node {}, so its conversation is there; this node reads only its own.",
+                told.node
+            );
+            return Ok(told);
+        }
+        let (read, folder): (Teller, &Path) = match told.harness.as_str() {
+            "claude-code" => (conversation_story::claude, &here.roots.claude),
+            "openai-codex" => (conversation_story::codex, &here.roots.codex),
             other => {
                 told.missing = format!(
                     "Ahjo tells Claude Code's and Codex's conversations, not {}'s; its file is there to open.",
@@ -148,9 +177,17 @@ impl crate::Coordinator {
         };
         let mut story = Story::told_from(std::env::var("HOME").ok());
         let mut gone = vec![];
+        let mut elsewhere = vec![];
         for file in &told.files {
+            if !inside(Path::new(file), folder) {
+                elsewhere.push(file.as_str());
+                continue;
+            }
             match rows(Path::new(file)) {
-                Ok(rows) => read(&rows, window, &mut story),
+                Ok((rows, skipped)) => {
+                    story.skipped += skipped;
+                    read(&rows, window, &mut story)
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => gone.push(file.as_str()),
                 Err(error) => {
                     return Err(crate::Error::new(
@@ -160,32 +197,68 @@ impl crate::Coordinator {
                 }
             }
         }
-        if gone.len() == told.files.len() {
-            told.missing = format!(
-                "The harness no longer keeps this conversation: {} is gone.",
-                gone.join(", ")
-            );
+        let mut missing = vec![];
+        if !elsewhere.is_empty() {
+            missing.push(format!(
+                "{} is not in {}'s own folder ({}), so it is not read.",
+                elsewhere.join(", "),
+                crate::harness_word(&told.harness),
+                folder.display()
+            ));
         }
+        if !gone.is_empty() {
+            let whole = gone.len() == told.files.len();
+            missing.push(format!(
+                "The harness no longer keeps {}this conversation: {} is gone.",
+                if whole { "" } else { "part of " },
+                gone.join(", ")
+            ));
+        }
+        told.missing = missing.join(" ");
         told.said = story.said;
         told.truncated = story.truncated;
+        told.skipped = story.skipped;
         Ok(told)
     }
 }
 
-/// A conversation file's rows. A row the harness is still writing, or
-/// cannot be read, is passed over.
-fn rows(path: &Path) -> io::Result<Vec<Value>> {
+/// Whether `file` is inside `folder`, as written: no `..` steps out.
+fn inside(file: &Path, folder: &Path) -> bool {
+    !folder.as_os_str().is_empty()
+        && file.starts_with(folder)
+        && !file.components().any(|c| c == Component::ParentDir)
+}
+
+/// A conversation file's rows, and how many of its lines did not read as
+/// one. The last line may be one the harness is still writing, so it is
+/// not counted.
+fn rows(path: &Path) -> io::Result<(Vec<Value>, u32)> {
     let mut input = BufReader::new(fs::File::open(path)?);
     let mut line = Vec::new();
     let mut rows = Vec::new();
+    let mut bad = 0;
+    let mut last_bad = false;
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        if let Ok(row) = serde_json::from_slice(&line) {
-            rows.push(row);
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice(&line) {
+            Ok(row) => {
+                rows.push(row);
+                last_bad = false;
+            }
+            Err(_) => {
+                bad += 1;
+                last_bad = true;
+            }
         }
     }
-    Ok(rows)
+    if last_bad {
+        bad -= 1;
+    }
+    Ok((rows, bad))
 }

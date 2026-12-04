@@ -1,10 +1,11 @@
 //! A harness's conversation told as a story: what the agent said, and under
 //! each thing it said, the actions it took before it said more, each summed
-//! up as a tool and what it acted on. Claude Code's and Codex's own files
-//! are read; the harness's own reasoning, and what a tool answered, are
-//! left in the raw files.
+//! up as a tool and what it acted on, with the file it read or changed and
+//! the change it made. Claude Code's and Codex's own files are read; the
+//! harness's own reasoning, and what a tool answered, are left in the raw
+//! files. A line in a shape not known here is counted, not dropped quietly.
 
-use ahjo_relay_model::{Action, Said};
+use ahjo_relay_model::{Action, Said, Speaker};
 use serde_json::Value;
 use std::collections::HashMap;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -13,6 +14,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const TEXT_MAX: usize = 16 << 10;
 /// The longest target an action carries.
 const TARGET_MAX: usize = 240;
+/// The longest change an action carries.
+const DIFF_MAX: usize = 8 << 10;
 /// The most one story carries, in bytes of text, before it is cut.
 const STORY_MAX: usize = 1 << 20;
 
@@ -25,9 +28,9 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    fn holds(&self, at: &str) -> bool {
-        let Some(at) = parse(at) else {
-            // A row without a time belongs to the one before it.
+    /// A row without a time belongs with the one before it.
+    fn holds(&self, at: Option<OffsetDateTime>) -> bool {
+        let Some(at) = at else {
             return true;
         };
         self.from.is_none_or(|from| at >= from) && self.until.is_none_or(|until| at < until)
@@ -38,8 +41,32 @@ pub(crate) fn parse(at: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(at, &Rfc3339).ok()
 }
 
-fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+fn unix_ms(at: OffsetDateTime) -> u64 {
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or(0)
+}
+
+/// The text under `key` of a JSON object, or nothing.
+fn text_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
+}
+
+/// What one tool use amounts to, before it joins the story.
+#[derive(Default)]
+struct Did {
+    tool: String,
+    target: String,
+    path: String,
+    diff: String,
+}
+
+impl Did {
+    fn of(tool: &str, target: &str) -> Self {
+        Did {
+            tool: tool.to_owned(),
+            target: target.to_owned(),
+            ..Did::default()
+        }
+    }
 }
 
 /// The story so far.
@@ -47,13 +74,17 @@ fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 pub(crate) struct Story {
     pub said: Vec<Said>,
     pub truncated: bool,
+    /// Lines in a shape not known here, left out.
+    pub skipped: u32,
     bytes: usize,
     /// The folder paths are told from, when one is under it.
     cwd: String,
     /// The node's home folder, told as `~`.
     home: Option<String>,
+    /// The last row's time, for a row without one.
+    last_ms: u64,
     /// Open actions by their call id: where they are and when they began.
-    open: HashMap<String, (usize, usize, Option<OffsetDateTime>)>,
+    open: HashMap<String, (usize, usize, u64)>,
 }
 
 impl Story {
@@ -65,21 +96,30 @@ impl Story {
         }
     }
 
-    fn full(&mut self, more: usize) -> bool {
-        if self.bytes + more > STORY_MAX {
+    /// Whether `more` bytes still fit. Once one thing does not, the story
+    /// stops there: nothing later is added, so nothing in it is a hole.
+    fn room(&mut self, more: usize) -> bool {
+        if self.truncated || self.bytes + more > STORY_MAX {
             self.truncated = true;
-            return true;
+            return false;
         }
         self.bytes += more;
-        false
+        true
     }
 
-    fn say(&mut self, at: &str, by: &str, text: &str) {
-        let text = text.trim();
-        if text.is_empty() || self.full(text.len()) {
+    /// The time of a row that holds `at`, or of the one before it.
+    fn at_ms(&mut self, at: Option<OffsetDateTime>) -> u64 {
+        if let Some(at) = at {
+            self.last_ms = unix_ms(at);
+        }
+        self.last_ms
+    }
+
+    fn say(&mut self, at_ms: u64, by: Speaker, text: &str) {
+        let text = cap(text.trim(), TEXT_MAX);
+        if text.is_empty() || !self.room(text.len()) {
             return;
         }
-        let text = cap(text, TEXT_MAX);
         // The agent's words in a row, with nothing done between, are one.
         if let Some(last) = self.said.last_mut()
             && last.by == by
@@ -91,23 +131,28 @@ impl Story {
             return;
         }
         self.said.push(Said {
-            at: at.to_owned(),
-            by: by.to_owned(),
+            at_ms,
+            by,
             text,
             actions: vec![],
         });
     }
 
     /// The agent took an action; `call` names it for its result.
-    fn act(&mut self, at: &str, call: &str, tool: &str, target: &str) {
-        let target = self.told(target);
-        if self.full(tool.len() + target.len()) {
+    fn act(&mut self, at_ms: u64, call: &str, did: Did) {
+        let target = self.told(&did.target);
+        let diff = cap(&did.diff, DIFF_MAX);
+        if !self.room(did.tool.len() + target.len() + did.path.len() + diff.len()) {
             return;
         }
-        if self.said.last().is_none_or(|last| last.by != "agent") {
+        if self
+            .said
+            .last()
+            .is_none_or(|last| last.by != Speaker::Agent)
+        {
             self.said.push(Said {
-                at: at.to_owned(),
-                by: "agent".into(),
+                at_ms,
+                by: Speaker::Agent,
                 text: String::new(),
                 actions: vec![],
             });
@@ -116,15 +161,22 @@ impl Story {
         let actions = &mut self.said[i].actions;
         // The same action again, straight after: counted, not repeated.
         let j = match actions.last_mut() {
-            Some(last) if last.tool == tool && last.target == target => {
+            Some(last)
+                if last.tool == did.tool
+                    && last.target == target
+                    && last.diff.is_empty()
+                    && diff.is_empty() =>
+            {
                 last.times += 1;
                 actions.len() - 1
             }
             _ => {
                 actions.push(Action {
-                    at: at.to_owned(),
-                    tool: tool.to_owned(),
+                    at_ms,
+                    tool: did.tool,
                     target,
+                    path: did.path,
+                    diff,
                     took_ms: 0,
                     failed: false,
                     times: 1,
@@ -133,26 +185,42 @@ impl Story {
             }
         };
         if !call.is_empty() {
-            self.open.insert(call.to_owned(), (i, j, parse(at)));
+            self.open.insert(call.to_owned(), (i, j, at_ms));
         }
     }
 
     /// An action's result came: how long it took and whether it failed.
-    fn ended(&mut self, call: &str, at: &str, failed: bool) {
+    fn ended(&mut self, call: &str, at_ms: u64, failed: bool) {
         let Some((i, j, began)) = self.open.remove(call) else {
             return;
         };
-        let took = began
-            .zip(parse(at))
-            .map(|(from, to)| (to - from).whole_milliseconds().max(0) as u64)
-            .unwrap_or(0);
-        self.finish(i, j, took, failed);
+        self.finish(i, j, at_ms.saturating_sub(began), failed);
     }
 
     fn finish(&mut self, i: usize, j: usize, took_ms: u64, failed: bool) {
         if let Some(action) = self.said.get_mut(i).and_then(|s| s.actions.get_mut(j)) {
             action.took_ms += took_ms;
             action.failed |= failed;
+        }
+    }
+
+    /// The last action taken, to finish when its result is in the row
+    /// that tells it.
+    fn finish_last(&mut self, took_ms: u64, failed: bool) {
+        if let Some(i) = self.said.len().checked_sub(1)
+            && let Some(j) = self.said[i].actions.len().checked_sub(1)
+        {
+            self.finish(i, j, took_ms, failed);
+        }
+    }
+
+    /// A path in full: from the conversation's folder when it is relative.
+    fn full_path(&self, path: &str) -> String {
+        let path = path.strip_prefix("file://").unwrap_or(path);
+        if path.is_empty() || path.starts_with('/') || self.cwd.is_empty() {
+            path.to_owned()
+        } else {
+            format!("{}/{path}", self.cwd.trim_end_matches('/'))
         }
     }
 
@@ -192,6 +260,23 @@ fn cap(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
+/// Each line of `text` marked with `mark`: a file's lines removed or added.
+fn marked(mark: char, text: &str) -> String {
+    text.lines()
+        .map(|line| format!("{mark}{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One replacement as diff lines: what went, then what came.
+fn replaced(old: &str, new: &str) -> String {
+    [marked('-', old), marked('+', new)]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Text blocks of a message's content, or the content itself.
 fn words(content: &Value) -> String {
     if let Some(text) = content.as_str() {
@@ -202,8 +287,13 @@ fn words(content: &Value) -> String {
         .map(|blocks| {
             blocks
                 .iter()
-                .filter(|b| matches!(s(b, "type"), "text" | "Text" | "input_text" | "output_text"))
-                .map(|b| s(b, "text"))
+                .filter(|b| {
+                    matches!(
+                        text_of(b, "type"),
+                        "text" | "Text" | "input_text" | "output_text"
+                    )
+                })
+                .map(|b| text_of(b, "text"))
                 .collect::<Vec<_>>()
                 .join("\n\n")
         })
@@ -219,28 +309,34 @@ fn typed(text: &str) -> bool {
 
 /// Claude Code's conversation: rows of `user` and `assistant` messages,
 /// a tool's use in the assistant's content and its result in the user's.
-/// A helper agent's rows (`isSidechain`) are its own story.
+/// A helper agent's rows (`isSidechain`) are its own story. Rows of other
+/// types are the harness's own bookkeeping.
 pub(crate) fn claude(rows: &[Value], window: Window, story: &mut Story) {
     for r in rows {
-        let at = s(r, "timestamp");
+        let at = parse(text_of(r, "timestamp"));
         if r["isSidechain"] == true || !window.holds(at) {
             continue;
         }
+        let at = story.at_ms(at);
         if story.cwd.is_empty() {
-            story.cwd = s(r, "cwd").to_owned();
+            story.cwd = text_of(r, "cwd").to_owned();
         }
         let content = &r["message"]["content"];
-        match s(r, "type") {
+        match text_of(r, "type") {
             "assistant" => {
-                for block in content.as_array().into_iter().flatten() {
-                    match s(block, "type") {
-                        "text" => story.say(at, "agent", s(block, "text")),
+                let Some(blocks) = content.as_array() else {
+                    story.skipped += 1;
+                    continue;
+                };
+                for block in blocks {
+                    match text_of(block, "type") {
+                        "text" => story.say(at, Speaker::Agent, text_of(block, "text")),
                         "tool_use" => {
-                            let tool = s(block, "name");
-                            let target = claude_target(tool, &block["input"], story);
-                            story.act(at, s(block, "id"), tool, &target)
+                            let did = claude_action(text_of(block, "name"), &block["input"], story);
+                            story.act(at, text_of(block, "id"), did)
                         }
-                        _ => {}
+                        "thinking" | "redacted_thinking" => {}
+                        _ => story.skipped += 1,
                     }
                 }
             }
@@ -249,19 +345,28 @@ pub(crate) fn claude(rows: &[Value], window: Window, story: &mut Story) {
             "user" if r["isMeta"] != true && r["isCompactSummary"] != true => {
                 if let Some(text) = content.as_str() {
                     if typed(text) {
-                        story.say(at, "user", text);
+                        story.say(at, Speaker::User, text);
                     }
                     continue;
                 }
-                for block in content.as_array().into_iter().flatten() {
-                    match s(block, "type") {
-                        "tool_result" => {
-                            story.ended(s(block, "tool_use_id"), at, block["is_error"] == true)
+                let Some(blocks) = content.as_array() else {
+                    story.skipped += 1;
+                    continue;
+                };
+                for block in blocks {
+                    match text_of(block, "type") {
+                        "tool_result" => story.ended(
+                            text_of(block, "tool_use_id"),
+                            at,
+                            block["is_error"] == true,
+                        ),
+                        "text" => {
+                            if typed(text_of(block, "text")) {
+                                story.say(at, Speaker::User, text_of(block, "text"))
+                            }
                         }
-                        "text" if typed(s(block, "text")) => {
-                            story.say(at, "user", s(block, "text"))
-                        }
-                        _ => {}
+                        "image" | "document" => {}
+                        _ => story.skipped += 1,
                     }
                 }
             }
@@ -270,39 +375,60 @@ pub(crate) fn claude(rows: &[Value], window: Window, story: &mut Story) {
     }
 }
 
-/// What a Claude Code tool acted on, from its input.
-fn claude_target(tool: &str, input: &Value, story: &Story) -> String {
+/// What a Claude Code tool use amounts to, from its input: what it acted
+/// on, the file when it is one, and the change when it made one.
+fn claude_action(tool: &str, input: &Value, story: &Story) -> Did {
     let first = |keys: &[&str]| {
         keys.iter()
-            .map(|k| s(input, k))
+            .map(|k| text_of(input, k))
             .find(|v| !v.is_empty())
             .unwrap_or("")
             .to_owned()
     };
+    let file = first(&["file_path", "notebook_path"]);
+    let mut did = Did::of(tool, "");
     match tool {
-        "Grep" => {
-            let path = s(input, "path");
-            if path.is_empty() {
-                s(input, "pattern").to_owned()
-            } else {
-                format!("{} in {}", s(input, "pattern"), story.told(path))
-            }
+        "Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+            did.target = file.clone();
+            did.path = story.full_path(&file);
         }
-        "Agent" | "Task" => first(&["description", "subagent_type", "prompt"]),
-        "TodoWrite" => String::new(),
-        _ => first(&[
-            "file_path",
-            "notebook_path",
-            "path",
-            "command",
-            "pattern",
-            "url",
-            "query",
-            "skill",
-            "description",
-            "prompt",
-        ]),
+        "Grep" => {
+            let path = text_of(input, "path");
+            did.target = if path.is_empty() {
+                text_of(input, "pattern").to_owned()
+            } else {
+                format!("{} in {}", text_of(input, "pattern"), story.told(path))
+            };
+        }
+        "Agent" | "Task" => did.target = first(&["description", "subagent_type", "prompt"]),
+        "TodoWrite" => {}
+        _ => {
+            did.target = first(&[
+                "path",
+                "command",
+                "pattern",
+                "url",
+                "query",
+                "skill",
+                "description",
+                "prompt",
+            ])
+        }
     }
+    did.diff = match tool {
+        "Edit" => replaced(text_of(input, "old_string"), text_of(input, "new_string")),
+        "MultiEdit" => input["edits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|edit| replaced(text_of(edit, "old_string"), text_of(edit, "new_string")))
+            .collect::<Vec<_>>()
+            .join("\n@@\n"),
+        "Write" => marked('+', text_of(input, "content")),
+        "NotebookEdit" => marked('+', text_of(input, "new_source")),
+        _ => String::new(),
+    };
+    did
 }
 
 /// Codex's conversation. Codex records each item it finished
@@ -314,111 +440,136 @@ pub(crate) fn codex(rows: &[Value], window: Window, story: &mut Story) {
     if story.cwd.is_empty() {
         story.cwd = rows
             .iter()
-            .find(|r| s(r, "type") == "session_meta")
-            .map(|r| s(&r["payload"], "cwd").to_owned())
+            .find(|r| text_of(r, "type") == "session_meta")
+            .map(|r| text_of(&r["payload"], "cwd").to_owned())
             .unwrap_or_default();
     }
-    let items = rows
-        .iter()
-        .any(|r| s(r, "type") == "event_msg" && s(&r["payload"], "type") == "item_completed");
+    let items = rows.iter().any(|r| {
+        text_of(r, "type") == "event_msg" && text_of(&r["payload"], "type") == "item_completed"
+    });
     for r in rows {
-        let at = s(r, "timestamp");
+        let at = parse(text_of(r, "timestamp"));
         if !window.holds(at) {
             continue;
         }
+        let at = story.at_ms(at);
         let p = &r["payload"];
         if items {
-            if s(r, "type") == "event_msg" && s(p, "type") == "item_completed" {
+            if text_of(r, "type") == "event_msg" && text_of(p, "type") == "item_completed" {
                 codex_item(at, &p["item"], story);
             }
-        } else if s(r, "type") == "response_item" {
+        } else if text_of(r, "type") == "response_item" {
             codex_response(at, p, story);
         }
     }
 }
 
-fn codex_item(at: &str, item: &Value, story: &mut Story) {
-    match s(item, "type") {
-        "AgentMessage" => story.say(at, "agent", &words(&item["content"])),
+fn codex_item(at: u64, item: &Value, story: &mut Story) {
+    match text_of(item, "type") {
+        "AgentMessage" => story.say(at, Speaker::Agent, &words(&item["content"])),
         "UserMessage" => {
             let text = words(&item["content"]);
             if typed(&text) {
-                story.say(at, "user", &text);
+                story.say(at, Speaker::User, &text);
             }
         }
         "CommandExecution" => {
             let took = item["duration"]["secs"].as_u64().unwrap_or(0) * 1000
                 + item["duration"]["nanos"].as_u64().unwrap_or(0) / 1_000_000;
             // The row is written when the command ended.
-            let began = parse(at)
-                .and_then(|end| end.checked_sub(time::Duration::milliseconds(took as i64)))
-                .and_then(|t| t.format(&Rfc3339).ok())
-                .unwrap_or_else(|| at.to_owned());
-            let (tool, target) = codex_command(item);
-            story.act(&began, "", &tool, &target);
+            let did = codex_command(item, story);
+            story.act(at.saturating_sub(took), "", did);
             let failed = item["exit_code"].as_i64().is_some_and(|code| code != 0)
-                || s(item, "status") == "failed";
-            if let Some(last) = story.said.last() {
-                let i = story.said.len() - 1;
-                let j = last.actions.len().saturating_sub(1);
-                story.finish(i, j, took, failed);
-            }
+                || text_of(item, "status") == "failed";
+            story.finish_last(took, failed);
         }
         "FileChange" => {
-            let paths: Vec<&str> = item["changes"]
+            let changes: Vec<(String, Value)> = item["changes"]
                 .as_object()
-                .map(|c| c.keys().map(String::as_str).collect())
+                .map(|c| c.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
-            for path in paths {
-                story.act(at, "", "Edit", path);
+            for (path, change) in changes {
+                let (tool, diff) = match text_of(&change, "type") {
+                    "add" => ("Write", marked('+', text_of(&change, "content"))),
+                    "delete" => ("Delete", marked('-', text_of(&change, "content"))),
+                    _ => ("Edit", text_of(&change, "unified_diff").to_owned()),
+                };
+                let mut did = Did::of(tool, &path);
+                did.path = story.full_path(&path);
+                did.diff = diff;
+                story.act(at, "", did);
             }
         }
-        "ImageView" => story.act(at, "", "View", s(item, "path")),
+        "ImageView" => {
+            let mut did = Did::of("View", text_of(item, "path"));
+            did.path = story.full_path(text_of(item, "path"));
+            story.act(at, "", did);
+        }
         "Extension" => {
-            let kind = s(item, "kind");
+            let kind = text_of(item, "kind");
             let target = match kind {
                 "clock.sleep" => format!("{} s", item["durationMs"].as_u64().unwrap_or(0) / 1000),
-                _ => s(item, "query").to_owned(),
+                _ => text_of(item, "query").to_owned(),
             };
             let tool = match kind {
                 "web.search" => "Web",
                 "clock.sleep" => "Sleep",
                 other => other,
             };
-            story.act(at, "", tool, &target);
+            story.act(at, "", Did::of(tool, &target));
         }
-        "SubAgentActivity" if s(item, "kind") == "started" => {
-            story.act(at, "", "Agent", s(item, "agent_path"))
+        "SubAgentActivity" => {
+            if text_of(item, "kind") == "started" {
+                story.act(at, "", Did::of("Agent", text_of(item, "agent_path")))
+            }
         }
-        _ => {}
+        "McpToolCall" => {
+            let tool = format!("{}.{}", text_of(item, "server"), text_of(item, "tool"));
+            story.act(at, "", Did::of(&tool, text_of(&item["arguments"], "title")));
+            story.finish_last(0, text_of(item, "status") == "failed");
+        }
+        "CollabAgentToolCall" => story.act(at, "", Did::of("Agents", text_of(item, "tool"))),
+        "Reasoning" => {}
+        _ => story.skipped += 1,
     }
 }
 
 /// A command Codex ran, as the tool it amounts to: reading, searching or
 /// listing files when Codex read it so, else the command line itself.
-fn codex_command(item: &Value) -> (String, String) {
+fn codex_command(item: &Value, story: &Story) -> Did {
     let parsed: Vec<&Value> = item["parsed_cmd"]
         .as_array()
         .into_iter()
         .flatten()
         .collect();
-    let all = |kind: &str| !parsed.is_empty() && parsed.iter().all(|p| s(p, "type") == kind);
+    let all = |kind: &str| !parsed.is_empty() && parsed.iter().all(|p| text_of(p, "type") == kind);
     let joined = |key: &str| {
         parsed
             .iter()
-            .map(|p| s(p, key))
+            .map(|p| text_of(p, key))
             .filter(|v| !v.is_empty())
             .collect::<Vec<_>>()
             .join(", ")
     };
     if all("read") {
-        return ("Read".into(), joined("path"));
+        let mut did = Did::of("Read", &joined("path"));
+        if let [one] = parsed.as_slice() {
+            let path = text_of(one, "path");
+            let cwd = text_of(item, "cwd");
+            let cwd = cwd.strip_prefix("file://").unwrap_or(cwd);
+            did.path = if path.starts_with('/') || cwd.is_empty() {
+                story.full_path(path)
+            } else {
+                format!("{}/{path}", cwd.trim_end_matches('/'))
+            };
+        }
+        return did;
     }
     if all("search") {
-        return ("Search".into(), joined("query"));
+        return Did::of("Search", &joined("query"));
     }
     if all("list_files") {
-        return ("List".into(), joined("path"));
+        return Did::of("List", &joined("path"));
     }
     let command = item["command"].as_array();
     let line = match command.map(Vec::as_slice) {
@@ -431,22 +582,26 @@ fn codex_command(item: &Value) -> (String, String) {
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(" "),
-        None => s(item, "command").to_owned(),
+        None => text_of(item, "command").to_owned(),
     };
-    ("Bash".into(), line)
+    Did::of("Bash", &line)
 }
 
-fn codex_response(at: &str, p: &Value, story: &mut Story) {
-    match s(p, "type") {
-        "message" if s(p, "role") == "assistant" => story.say(at, "agent", &words(&p["content"])),
-        "message" if s(p, "role") == "user" => {
-            let text = words(&p["content"]);
-            if typed(&text) {
-                story.say(at, "user", &text);
+fn codex_response(at: u64, p: &Value, story: &mut Story) {
+    match text_of(p, "type") {
+        "message" => match text_of(p, "role") {
+            "assistant" => story.say(at, Speaker::Agent, &words(&p["content"])),
+            "user" => {
+                let text = words(&p["content"]);
+                if typed(&text) {
+                    story.say(at, Speaker::User, &text);
+                }
             }
-        }
+            // The harness's own instructions to the model.
+            _ => {}
+        },
         "function_call" => {
-            let args: Value = serde_json::from_str(s(p, "arguments")).unwrap_or(Value::Null);
+            let args: Value = serde_json::from_str(text_of(p, "arguments")).unwrap_or(Value::Null);
             let target = match &args["command"] {
                 Value::Array(parts) => parts
                     .iter()
@@ -456,18 +611,28 @@ fn codex_response(at: &str, p: &Value, story: &mut Story) {
                 Value::String(line) => line.clone(),
                 _ => ["cmd", "path", "query"]
                     .iter()
-                    .map(|k| s(&args, k))
+                    .map(|k| text_of(&args, k))
                     .find(|v| !v.is_empty())
                     .unwrap_or("")
                     .to_owned(),
             };
-            story.act(at, s(p, "call_id"), s(p, "name"), &target);
+            story.act(
+                at,
+                text_of(p, "call_id"),
+                Did::of(text_of(p, "name"), &target),
+            );
         }
-        "custom_tool_call" => story.act(at, s(p, "call_id"), s(p, "name"), s(p, "input")),
+        "custom_tool_call" => story.act(
+            at,
+            text_of(p, "call_id"),
+            Did::of(text_of(p, "name"), text_of(p, "input")),
+        ),
         "function_call_output" | "custom_tool_call_output" => {
-            story.ended(s(p, "call_id"), at, false)
+            story.ended(text_of(p, "call_id"), at, false)
         }
-        _ => {}
+        "reasoning" | "agent_message" | "additional_tools" | "web_search_call"
+        | "local_shell_call" => {}
+        _ => story.skipped += 1,
     }
 }
 
@@ -481,12 +646,20 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
     }
+    fn clock(ms: u64) -> String {
+        let at = OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000).unwrap();
+        format!("{:02}:{:02}:{:02}", at.hour(), at.minute(), at.second())
+    }
     fn lines(story: &Story) -> Vec<String> {
         let mut out = vec![];
         for said in &story.said {
-            out.push(format!("{} {}: {}", &said.at[11..19], said.by, said.text));
+            let by = match said.by {
+                Speaker::Agent => "agent",
+                Speaker::User => "user",
+            };
+            out.push(format!("{} {by}: {}", clock(said.at_ms), said.text));
             for a in &said.actions {
-                let mut line = format!("  {} {} {}", &a.at[11..19], a.tool, a.target);
+                let mut line = format!("  {} {} {}", clock(a.at_ms), a.tool, a.target);
                 if a.times > 1 {
                     line += &format!(" ×{}", a.times);
                 }
@@ -500,6 +673,9 @@ mod tests {
             }
         }
         out
+    }
+    fn actions(story: &Story) -> Vec<&Action> {
+        story.said.iter().flat_map(|s| &s.actions).collect()
     }
 
     #[test]
@@ -524,7 +700,14 @@ mod tests {
                 "10:00:30 agent: Done. The test passes.",
             ]
         );
+        let all = actions(&story);
+        // The files it read and changed are there in full, with the change.
+        assert_eq!(all[0].path, "/w/brief.md");
+        assert_eq!(all[2].path, "/w/src/x.rs");
+        assert!(all[2].diff.starts_with('-') && all[2].diff.contains("\n+"));
+        assert_eq!((all[1].path.as_str(), all[1].diff.as_str()), ("", ""));
         assert!(!story.truncated);
+        assert_eq!(story.skipped, 0);
     }
 
     #[test]
@@ -550,17 +733,17 @@ mod tests {
                 "08:00:40 agent: Done.",
             ]
         );
+        let all = actions(&story);
+        assert_eq!(all[0].path, "/w/brief.md");
+        assert_eq!(all[3].path, "/w/src/lib.rs");
+        assert!(all[3].diff.contains("@@"), "{:?}", all[3].diff);
+        assert_eq!(story.skipped, 0);
     }
 
     #[test]
     fn the_home_folder_is_told_as_a_tilde() {
         let mut story = Story::told_from(Some("/home/u".into()));
-        story.act(
-            "2026-12-01T10:00:00Z",
-            "",
-            "Bash",
-            "cat /home/u/a /home/u/b",
-        );
+        story.act(0, "", Did::of("Bash", "cat /home/u/a /home/u/b"));
         assert_eq!(story.said[0].actions[0].target, "cat ~/a ~/b");
     }
 
@@ -599,5 +782,52 @@ mod tests {
                 "  08:00:02 shell bash -lc ls 3000ms"
             ]
         );
+    }
+
+    #[test]
+    fn a_shape_not_known_here_is_counted() {
+        let mut story = Story::default();
+        claude(
+            &rows(
+                r#"{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"content":[{"type":"hologram"},{"type":"text","text":"Hi."}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:01Z","message":{"content":"flat"}}
+{"type":"file-history-snapshot","timestamp":"2026-12-01T10:00:02Z"}"#,
+            ),
+            Window::default(),
+            &mut story,
+        );
+        assert_eq!(story.skipped, 2);
+        assert_eq!(story.said.len(), 1);
+        let mut story = Story::default();
+        codex(
+            &rows(
+                r#"{"timestamp":"2026-12-01T08:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Teleport"}}}
+{"timestamp":"2026-12-01T08:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning"}}}"#,
+            ),
+            Window::default(),
+            &mut story,
+        );
+        assert_eq!(story.skipped, 1);
+    }
+
+    #[test]
+    fn a_story_too_long_stops_where_it_is_full_and_leaves_no_hole() {
+        let mut story = Story::default();
+        let long = "a".repeat(TEXT_MAX * 2);
+        let mut n = 0;
+        while !story.truncated {
+            story.say(n, Speaker::Agent, "Short.");
+            story.act(n, "", Did::of("Bash", "x"));
+            story.say(n, Speaker::Agent, &long);
+            story.act(n, "", Did::of("Read", "y"));
+            n += 1;
+        }
+        let kept = story.said.len();
+        // A message that no longer fits ends the story; later short ones
+        // are not added after the gap.
+        story.say(n, Speaker::Agent, "After.");
+        assert_eq!(story.said.len(), kept);
+        assert!(story.said.iter().all(|s| s.text.len() <= TEXT_MAX + 3));
+        assert!(story.said.last().unwrap().text != "After.");
     }
 }

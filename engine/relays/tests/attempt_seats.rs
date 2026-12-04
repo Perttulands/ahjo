@@ -1,8 +1,10 @@
 //! A run's attempts record who worked each seat and what it spent, read
 //! from the harness's own transcript: a seat left on the harness default
 //! learns its model only there.
-use ahjo_relay_engine::{Coordinator, LocalSeats, RunSettings, SeatExecutor, TranscriptRoots};
-use ahjo_relay_model::{AttemptTokens, RunStart};
+use ahjo_relay_engine::{
+    Coordinator, Here, LocalSeats, RunSettings, SeatExecutor, TranscriptRoots,
+};
+use ahjo_relay_model::{AttemptTokens, RunStart, Speaker};
 use ahjo_testkit::{
     node::Node,
     tmux::{Server, stubbed_path, write_script},
@@ -118,7 +120,7 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
         node.sessions(),
         server.dir().join("seats"),
         "local".into(),
-        roots,
+        roots.clone(),
     );
     let root = server.dir().join("relays-root");
     std::fs::create_dir_all(root.join("relays")).unwrap();
@@ -227,25 +229,30 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
 
     // What the agent did reads back from the same conversation: what it
     // was sent, the command it ran, then its words with the done line.
+    let here = Here {
+        node: "local",
+        roots: &roots,
+    };
     let told = coordinator
-        .conversation(&run, "fmn_work", None, None)
+        .conversation(&run, "fmn_work", None, None, &here)
         .unwrap();
     assert_eq!(
         (
             told.seat_id.as_str(),
             told.attempt,
-            told.attempts.as_slice()
+            told.attempts.as_slice(),
+            told.node.as_str()
         ),
-        ("seat_work", 1, &[1][..])
+        ("seat_work", 1, &[1][..], "local")
     );
     assert_eq!(told.files.len(), 1, "{told:?}");
     assert!(told.missing.is_empty(), "{told:?}");
-    let shape: Vec<(&str, Vec<(&str, &str)>)> = told
+    let shape: Vec<(Speaker, Vec<(&str, &str)>)> = told
         .said
         .iter()
         .map(|said| {
             (
-                said.by.as_str(),
+                said.by,
                 said.actions
                     .iter()
                     .map(|a| (a.tool.as_str(), a.target.as_str()))
@@ -256,15 +263,53 @@ async fn an_attempt_records_the_model_its_transcript_names_and_the_four_token_pa
     assert_eq!(
         shape,
         [
-            ("user", vec![]),
-            ("agent", vec![("Bash", "true")]),
-            ("agent", vec![])
+            (Speaker::User, vec![]),
+            (Speaker::Agent, vec![("Bash", "true")]),
+            (Speaker::Agent, vec![])
         ],
         "{told:?}"
     );
     assert!(told.said[0].text.starts_with("Read the file "), "{told:?}");
     assert!(told.said[2].text.contains("AHJO-DONE"), "{told:?}");
-    let unknown = coordinator.conversation(&run, "fmn_work", Some("seat_none"), None);
+    let unknown = coordinator.conversation(&run, "fmn_work", Some("seat_none"), None, &here);
     assert_eq!(unknown.unwrap_err().code, "unknown_seat");
+    // Asked on another node, it says where the conversation is.
+    let there = coordinator
+        .conversation(
+            &run,
+            "fmn_work",
+            None,
+            None,
+            &Here {
+                node: "other",
+                roots: &roots,
+            },
+        )
+        .unwrap();
+    assert!(
+        there.said.is_empty() && there.missing.contains("node local"),
+        "{there:?}"
+    );
+    // A file outside the harness's own folder is not read.
+    let elsewhere = TranscriptRoots {
+        claude: server.dir().join("not-claude"),
+        ..roots.clone()
+    };
+    let outside = coordinator
+        .conversation(
+            &run,
+            "fmn_work",
+            None,
+            None,
+            &Here {
+                node: "local",
+                roots: &elsewhere,
+            },
+        )
+        .unwrap();
+    assert!(
+        outside.said.is_empty() && outside.missing.contains("own folder"),
+        "{outside:?}"
+    );
     node.stop().await;
 }

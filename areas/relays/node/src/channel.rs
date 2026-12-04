@@ -148,6 +148,7 @@ mod tests {
             changes: broadcast::channel(32).0,
             resolver: std::sync::Arc::new(NoResolver),
             node: "test".into(),
+            roots: Default::default(),
         };
         let mut socket = Connection::new(relays.clone());
         socket.receive(&[WATCH, 1]).unwrap();
@@ -185,6 +186,7 @@ mod tests {
             changes: broadcast::channel(32).0,
             resolver: std::sync::Arc::new(NoResolver),
             node: "test".into(),
+            roots: Default::default(),
         };
         let mut channel = Connection::new(relays);
         // Refused, and Channel::receive drops the refusal without a log:
@@ -214,6 +216,7 @@ mod tests {
             changes: broadcast::channel(32).0,
             resolver: std::sync::Arc::new(NoResolver),
             node: "test".into(),
+            roots: Default::default(),
         };
         let ledger = Ledger::new(root.join("runs/run_test.ndjson"), "run_test");
         let event = |kind: &str| RunEvent {

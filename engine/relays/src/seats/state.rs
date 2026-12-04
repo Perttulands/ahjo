@@ -62,7 +62,9 @@ pub(super) fn stuck_reason(state: &str, screen: Option<&ahjo_term::Screen>) -> S
     };
     let said = screen.map(screen_words).unwrap_or_default();
     if said.is_empty() {
-        format!("seat_stuck: {why}. Open its terminal to see why, then resume the run.")
+        format!(
+            "seat_stuck: {why}. Its step's panel on the run shows its session or what it did; resume the run once it is fixed."
+        )
     } else {
         format!("seat_stuck: {why}. Its screen says: {said}")
     }
@@ -95,7 +97,7 @@ pub(super) fn idle_reason(
         }
     };
     format!(
-        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {REMINDERS} reminders. Open its session, or read what it did in the step's panel, to see where it stopped, then resume the run.{said}"
+        "seat_idle_without_sentinel: the agent stopped without saying it was done, even after {REMINDERS} reminders. Its step's panel on the run shows what it did and where it stopped; then resume the run.{said}"
     )
 }
 
@@ -351,7 +353,7 @@ mod tests {
         // Nothing said: the reason is as before.
         assert_eq!(
             idle_reason(true, "  ", None),
-            "seat_idle_without_sentinel: the agent stopped without saying it was done, even after 2 reminders. Open its session, or read what it did in the step's panel, to see where it stopped, then resume the run."
+            "seat_idle_without_sentinel: the agent stopped without saying it was done, even after 2 reminders. Its step's panel on the run shows what it did and where it stopped; then resume the run."
         );
     }
     #[test]

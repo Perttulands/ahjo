@@ -55,6 +55,8 @@ struct Relays {
     changes: broadcast::Sender<()>,
     resolver: Arc<dyn ahjo_issue_contract::Resolver>,
     node: String,
+    /// Where this node's harnesses keep their conversations.
+    roots: TranscriptRoots,
     notify_task: Option<Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>>,
 }
 impl Relays {
@@ -102,7 +104,8 @@ pub fn build_with_executor(
         let resolver = provided
             .get::<dyn ahjo_issue_contract::Resolver>()
             .context("relays needs Work reference resolution")?;
-        let seats = LocalSeats::new(sessions, &root, node.clone(), TranscriptRoots::from_host())
+        let roots = TranscriptRoots::from_host();
+        let seats = LocalSeats::new(sessions, &root, node.clone(), roots.clone())
             .with_repositories(repositories.clone());
         let executor = SeatExecutor::new(Arc::new(seats), tokio::runtime::Handle::current());
         let blocked_events = events.clone();
@@ -139,6 +142,7 @@ pub fn build_with_executor(
             changes: broadcast::channel(32).0,
             resolver,
             node,
+            roots,
             notify_task,
         }))
     })

@@ -146,7 +146,7 @@ pub struct RunLand {
 /// them (a tool and what it acted on), and the conversation's raw files.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RunConversation {
+pub struct RunRead {
     pub run: String,
     pub step: String,
     /// The seat; the step's only seat when omitted.
@@ -156,7 +156,7 @@ pub struct RunConversation {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct RunConversationShown {
+pub struct RunReadShown {
     pub node: String,
     pub conversation: SeatConversation,
 }
@@ -324,7 +324,7 @@ ahjo_core::typed_commands! {
     RunAbort => "run_abort", RunChanged;
     RunLand => "run_land", RunLanded;
     RunDelete => "run_delete", RunDeleted;
-    RunConversation => "run_read", RunConversationShown;
+    RunRead => "run_read", RunReadShown;
 }
 
 fn is_zero(n: &usize) -> bool {

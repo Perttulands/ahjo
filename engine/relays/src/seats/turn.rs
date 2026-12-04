@@ -139,7 +139,7 @@ impl TurnWatch<'_> {
                     harness::input_clear(kind, screen) && !adapter.working(screen)
                 });
             if unseen.observe(lost, Instant::now()) {
-                return Err("seat_stuck: the agent was sent its brief, but its harness kept no record of the turn where Ahjo reads it, so Ahjo cannot tell when it is done. Open its terminal to see what it did, then run the step again.".into());
+                return Err("seat_stuck: the agent was sent its brief, but its harness kept no record of the turn where Ahjo reads it, so Ahjo cannot tell when it is done. Its step's panel on the run shows its session; run the step again once it is fixed.".into());
             }
             let idle = turn.consumed
                 && !matches!(turn.state, TurnState::BackgroundWork)

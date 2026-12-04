@@ -15,11 +15,15 @@ pub struct SeatConversation {
     /// Every attempt the seat sat in, oldest first.
     pub attempts: Vec<i64>,
     pub harness: String,
-    /// The conversation's own files on the node, as the harness wrote them,
-    /// oldest first: the raw conversation.
+    /// The node the seat ran on, where its conversation's files are.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node: String,
+    /// The conversation's own files on that node, as the harness wrote
+    /// them, oldest first: the raw conversation.
     pub files: Vec<String>,
-    /// Why there is nothing to read, when there is not: the agent never
-    /// took its brief, or the harness no longer keeps the file.
+    /// Why some or all of it cannot be told: the agent never took its
+    /// brief, the seat ran on another node, or the harness no longer keeps
+    /// a file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub missing: String,
     /// What was said in the attempt, in order.
@@ -28,6 +32,21 @@ pub struct SeatConversation {
     /// its files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// Lines of the files that were not understood and are left out: a
+    /// harness writing a shape Ahjo does not know yet.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub skipped: u32,
+}
+
+/// Who said something.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaker {
+    #[default]
+    Agent,
+    /// What was typed to the agent: its brief's pointer, a reminder, the
+    /// user's words.
+    User,
 }
 
 /// One thing said, by the agent or to it, with the actions the agent took
@@ -35,12 +54,10 @@ pub struct SeatConversation {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Said {
-    /// RFC 3339.
-    pub at: String,
-    /// `agent`, or `user` for what was typed to it (its brief's pointer, a
-    /// reminder, the user's words). Empty text with actions: the agent
-    /// acted before it said anything.
-    pub by: String,
+    /// Unix ms.
+    pub at_ms: u64,
+    pub by: Speaker,
+    /// Empty with actions: the agent acted before it said anything.
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
@@ -51,11 +68,18 @@ pub struct Said {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Action {
-    /// RFC 3339, when it started.
-    pub at: String,
+    /// Unix ms, when it started.
+    pub at_ms: u64,
     pub tool: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target: String,
+    /// The file it read or changed, in full, on the seat's node.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// The change it made to that file, as diff lines (`-` removed, `+`
+    /// added, `@@` where), when it made one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
     /// How long it took, summed over its repeats, when the conversation
     /// says.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -69,6 +93,9 @@ pub struct Action {
 }
 
 fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 fn one() -> u32 {
