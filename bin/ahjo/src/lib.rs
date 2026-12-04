@@ -78,8 +78,9 @@ pub const CHATGPT: ToolSet = ToolSet {
 /// these clients reach the node through one connector. The brain's tools
 /// are the brain's own, forwarded from its MCP bridge (`[brain] bridge`) as
 /// it serves them to every client, so a client sees one brain interface
-/// whichever connector it uses (ctx-rxi). Published as
-/// `ahjo.perttuland.dev/mcp/assistant` behind Cloudflare Access (srv-nzg1.3).
+/// whichever connector it uses (ctx-rxi). Published at `/mcp/assistant`
+/// through a tunnel behind Cloudflare Access
+/// (`deploy/ahjo-mcp-tunnel.example.yml`, srv-nzg1.3).
 pub const ASSISTANT: ToolSet = ToolSet {
     name: "assistant",
     output_schemas: false,

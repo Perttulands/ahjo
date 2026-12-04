@@ -1,0 +1,13 @@
+# Example Cloudflare tunnel config publishing only the node's assistant tool
+# set (/mcp/assistant) for remote connectors such as Grok and Claude. Put
+# Cloudflare Access in front of the hostname, list the hostname in
+# [node] names of ~/.config/ahjo/config.toml (otherwise the node answers 403),
+# and keep the credentials file, the tunnel's secret, outside any repository.
+# Run it with: cloudflared --no-autoupdate --config <this file> tunnel run
+tunnel: <tunnel-id>
+credentials-file: ~/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: <hostname>
+    path: ^/mcp/assistant$
+    service: http://127.0.0.1:7310
+  - service: http_status:404

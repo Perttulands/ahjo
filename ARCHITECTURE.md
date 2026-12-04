@@ -951,9 +951,11 @@ signals only the node, and a tmux server the node started keeps running.
   Tailscale serves that as tailnet port 7300.
 - the ChatGPT tunnel's unit and profile. They reach the node's `/mcp/chatgpt`
   tool set.
-- `ahjo-mcp-tunnel`'s unit and profile, publishing the `/mcp/assistant` tool
-  set for the Grok and Claude connectors behind Cloudflare Access. The node
-  must list that hostname in `[node] names`.
+- `ahjo-mcp-tunnel.example.yml`, a Cloudflare tunnel config publishing only
+  the `/mcp/assistant` tool set for the Grok and Claude connectors behind
+  Cloudflare Access. The node must list that hostname in `[node] names`. The
+  user's own copy, which names the real hostname and tunnel, lives outside
+  this public repository.
 
 A remote tool set runs every command as the user, as VISION's "No permissions
 inside Swarm" says. Its guards are at the edges: the tunnel or Access decides
