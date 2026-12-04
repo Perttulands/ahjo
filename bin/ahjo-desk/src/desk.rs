@@ -347,12 +347,15 @@ pub async fn asks(base: String) -> Result<Vec<Ask>, Unread> {
     serde_json::from_slice(&bytes).map_err(|e| Unread::Wrong(unreadable(DESK, "asks", e)))
 }
 
-/// A desk on another project, as `/api/desks` names it.
+/// A desk on another project, as `/api/desks` names it: `port` is where
+/// it listens on its own host, `url` where other machines reach it (empty
+/// from a desk older than that).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Listed {
     pub name: String,
     pub port: u16,
+    pub url: String,
 }
 
 pub async fn desks(base: String) -> Result<Vec<Listed>, Error> {
@@ -425,23 +428,45 @@ pub async fn world(base: String) -> Result<WorldGiven, Error> {
     }
 }
 
-/// The listed desks as places on the host `base` is on: the app reaches
-/// them where it reaches that one.
-pub fn siblings(base: &str, listed: &[Listed]) -> Vec<Place> {
+/// The listed desks the app does not know yet, as places it reaches them
+/// at. A desk named on loopback runs on this machine, where every desk's
+/// own port answers; from another machine a desk is reached at its listed
+/// `url`, or on `base`'s host at its port when it lists none. A desk in
+/// `known` by either address is left out, so a configured desk and its
+/// listed twin show once.
+pub fn siblings(base: &str, listed: &[Listed], known: &[&str]) -> Vec<Place> {
     let (scheme, rest) = base.split_once("://").unwrap_or(("http", base));
     let host = rest.split('/').next().unwrap_or(rest);
     let host = match host.rsplit_once(':') {
         Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
         _ => host,
     };
-    listed
-        .iter()
-        .filter(|d| d.port != 0)
-        .map(|d| Place {
+    let here = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
+    let mut seen: Vec<String> = known.iter().map(|u| u.to_string()).collect();
+    let mut found = Vec::new();
+    for d in listed {
+        let own = (d.port != 0).then(|| format!("{scheme}://{host}:{}", d.port));
+        let given = d.url.trim().trim_end_matches('/');
+        let url = match (&own, given) {
+            (Some(own), _) if here || given.is_empty() => own.clone(),
+            (_, "") => continue,
+            (_, given) => given.to_string(),
+        };
+        let twins: Vec<String> = [Some(url.clone()), own, Some(given.to_string())]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .collect();
+        if twins.iter().any(|t| seen.iter().any(|k| same_place(k, t))) {
+            continue;
+        }
+        seen.extend(twins);
+        found.push(Place {
             name: d.name.clone(),
-            url: format!("{scheme}://{host}:{}", d.port),
-        })
-        .collect()
+            url,
+        });
+    }
+    found
 }
 
 /// Two addresses of the same desk (`localhost` is `127.0.0.1`).
@@ -719,13 +744,14 @@ mod tests {
             Listed {
                 name: "Korpi".into(),
                 port: 8778,
+                ..Listed::default()
             },
             Listed {
                 name: "Broken".into(),
-                port: 0,
+                ..Listed::default()
             },
         ];
-        let found = siblings("http://100.64.0.7:8774", &listed);
+        let found = siblings("http://100.64.0.7:8774", &listed, &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].url, "http://100.64.0.7:8778");
         assert!(same_place(
@@ -736,6 +762,50 @@ mod tests {
             media_path("KQ3", 2, "m1", true),
             "/thumb/KQ3/r2/m1".to_string()
         );
+    }
+}
+
+#[cfg(test)]
+mod sibling_tests {
+    use super::*;
+
+    /// What a desk behind a tailnet proxy lists: each desk listens on its
+    /// own port and is reached from other machines at another.
+    fn listed() -> Vec<Listed> {
+        [("Ahjo", 8782, 18782), ("Korpi", 8778, 18778)]
+            .map(|(name, port, outside)| Listed {
+                name: name.into(),
+                port,
+                url: format!("http://desks.example:{outside}/"),
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn from_another_machine_a_desk_is_reached_at_its_listed_url_and_shows_once() {
+        let base = "http://desks.example:18782";
+        let found = siblings(base, &listed(), &[base]);
+        assert_eq!(
+            found,
+            [Place {
+                name: "Korpi".into(),
+                url: "http://desks.example:18778".into()
+            }]
+        );
+        // Every desk already configured by its url: nothing is added twice.
+        let all = [base, "http://desks.example:18778/"];
+        assert!(siblings(base, &listed(), &all).is_empty());
+    }
+
+    #[test]
+    fn on_this_machine_a_desk_is_reached_at_its_own_port_and_shows_once() {
+        let base = "http://localhost:8782";
+        let found = siblings(base, &listed(), &[base]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].url, "http://localhost:8778");
+        // Configured by its outside url, the desk is still known here.
+        let known = ["http://desks.example:18778", base];
+        assert!(siblings(base, &listed(), &known).is_empty());
     }
 }
 

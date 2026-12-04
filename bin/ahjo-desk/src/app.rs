@@ -2596,14 +2596,10 @@ impl DeskApp {
                     return;
                 };
                 let _ = this.update(cx, |app, cx| {
-                    for place in desk::siblings(&base, &found) {
-                        if app
-                            .desks
-                            .iter()
-                            .any(|d| desk::same_place(&d.place.url, &place.url))
-                        {
-                            continue;
-                        }
+                    let known: Vec<String> =
+                        app.desks.iter().map(|d| d.place.url.clone()).collect();
+                    let known: Vec<&str> = known.iter().map(String::as_str).collect();
+                    for place in desk::siblings(&base, &found, &known) {
                         app.desks.push(DeskState::new(place));
                         let d = app.desks.len() - 1;
                         app.refresh(d, cx);
