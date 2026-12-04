@@ -209,6 +209,8 @@ pub const WORDS: Vocabulary = &[
     ("happening", "overview"),
     ("inbox", "overview"),
     ("needs me", "overview"),
+    // An agent waiting for input is one needing it, not a wait to follow.
+    ("waiting for input", "needing"),
     ("going on", "overview"),
     // What the commands do.
     ("remove", "delete"),

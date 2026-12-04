@@ -169,6 +169,7 @@ async fn speaks_the_mcp_lifecycle_and_offers_every_session_tool() {
             "session_edit_mouse",
             "session_mark_seen",
             "session_show",
+            "session_wait",
             "session_reply",
             "project_search",
         ]

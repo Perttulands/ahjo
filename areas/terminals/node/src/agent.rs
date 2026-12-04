@@ -120,20 +120,23 @@ fn look(ctx: &Ctx, session: &str, pane: PaneId, kind: Option<Harness>) -> Look {
         kind.or_else(|| session_harness(info)),
         ctx.hub.text(pane),
     );
-    let state = match state {
-        SessionState::Working => State::Working,
-        SessionState::NeedsInput => State::NeedsInput,
-        SessionState::Idle if report.as_ref().is_some_and(|r| r.kind == Kind::Finished) => {
-            State::Finished
-        }
-        SessionState::Idle => State::Idle,
-    };
+    let state = agent_state(state, report.as_ref());
     Look {
         state,
         question,
         report,
         screen,
         last_output: last_output(info),
+    }
+}
+
+/// An idle agent whose last report says it finished is finished.
+fn agent_state(state: SessionState, report: Option<&Event>) -> State {
+    match state {
+        SessionState::Working => State::Working,
+        SessionState::NeedsInput => State::NeedsInput,
+        SessionState::Idle if report.is_some_and(|r| r.kind == Kind::Finished) => State::Finished,
+        SessionState::Idle => State::Idle,
     }
 }
 
@@ -576,6 +579,95 @@ pub async fn show(ctx: Arc<Ctx>, args: SessionShow) -> Result<SessionShown> {
         say: None,
         waited_seconds: (wait > 0).then(|| begun.elapsed().as_secs()),
     })
+}
+
+/// How long `session wait` waits for a change when not told.
+const WAIT_DEFAULT: u64 = 60;
+
+/// `session wait`: the states of the sessions asked for, once they differ
+/// from what `since` stood for or the wait ends. They are looked at again
+/// only when the sessions change (an agent's output starting or stopping,
+/// a question, a report or its being seen, a session coming or going),
+/// never on a timer, so a client that always waits costs the node nothing
+/// while nothing happens (ahjo-y5sq).
+pub async fn wait(ctx: Arc<Ctx>, args: SessionWait) -> Result<SessionsWaited> {
+    let seconds = args.seconds.unwrap_or(WAIT_DEFAULT).min(MAX_WAIT);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut changes = ctx.hub.watch();
+    let mut now = waited(&ctx, &args.session).await;
+    let mut cursor = cursor_of(&now);
+    while args.since.as_ref() == Some(&cursor) {
+        tokio::select! {
+            changed = changes.changed() => if changed.is_err() { break },
+            () = sleep_until(deadline) => break,
+        }
+        now = waited(&ctx, &args.session).await;
+        cursor = cursor_of(&now);
+    }
+    Ok(SessionsWaited {
+        node: ctx.node.clone(),
+        sessions: now,
+        changed: args.since.as_ref() != Some(&cursor),
+        cursor,
+    })
+}
+
+/// Where each session asked for is now; every session when none are.
+async fn waited(ctx: &Ctx, wanted: &[String]) -> Vec<SessionWaited> {
+    let sessions = ctx.hub.sessions();
+    let mut reports = ctx.hub.events(&sessions);
+    let chosen: Vec<Result<&SessionInfo, &String>> = if wanted.is_empty() {
+        sessions.iter().map(Ok).collect()
+    } else {
+        (wanted.iter())
+            .map(|w| {
+                (sessions.iter())
+                    .find(|s| &s.id == w || &s.name == w)
+                    .ok_or(w)
+            })
+            .collect()
+    };
+    let mut out = Vec::with_capacity(chosen.len());
+    for one in chosen {
+        let Ok(info) = one else {
+            out.push(SessionWaited {
+                session: one.err().cloned().unwrap_or_default(),
+                name: None,
+                state: State::Gone,
+                report: None,
+            });
+            continue;
+        };
+        let report = reports.remove(&info.id);
+        // The pane is read only if the node already follows it: a wait
+        // never starts reading a session's output.
+        let pane = ctx.hub.active_pane(&info.id).await.ok();
+        let text = pane.and_then(|pane| ctx.hub.text(pane));
+        let (state, _, _) = observe(ctx, info, pane, session_harness(info), text);
+        out.push(SessionWaited {
+            session: info.id.clone(),
+            name: Some(info.name.clone()),
+            state: agent_state(state, report.as_ref()),
+            report: report.map(|event| SessionReport {
+                report: report_summary(&event),
+                seen: event.seen,
+            }),
+        });
+    }
+    out
+}
+
+/// What a wait compares: each session, its name, state and report.
+fn cursor_of(sessions: &[SessionWaited]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    for s in sessions {
+        (&s.session, &s.name, s.state.word()).hash(&mut hash);
+        (s.report.as_ref())
+            .map(|r| (r.report.at, r.seen))
+            .hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
 }
 
 /// `session reply`: the text typed into the agent and submitted, or, while

@@ -714,3 +714,125 @@ async fn a_claude_turn_is_working_until_it_ends() {
     );
     h.node.stop().await;
 }
+
+/// One `session wait` on the session `kauri`, from `since`.
+async fn wait_on(h: &Agents, since: Option<&str>, seconds: u64) -> Value {
+    h.call(
+        "session_wait",
+        json!({ "session": ["kauri"], "since": since, "seconds": seconds }),
+    )
+    .await
+    .unwrap()
+}
+
+/// Waits from `since` until the session's state and report are as `wanted`
+/// says, each wait answering because something changed, never because it
+/// ran out. Returns the answer that matched.
+async fn wait_until(h: &Agents, since: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(20));
+    let mut cursor = since.to_owned();
+    loop {
+        let answer = wait_on(h, Some(&cursor), 30).await;
+        assert_eq!(answer["changed"], true, "a wait ran out: {answer}");
+        if wanted(&answer["sessions"][0]) {
+            return answer;
+        }
+        assert!(Instant::now() < deadline, "never as wanted: {answer}");
+        cursor = answer["cursor"].as_str().unwrap().to_owned();
+    }
+}
+
+/// ahjo-y5sq: a program that shows sessions' states (Totem) follows them
+/// with `session wait` instead of listing every two seconds. Without a
+/// cursor it answers at once; from a cursor it waits while nothing changes
+/// and answers as soon as the agent works, finishes, its report is seen or
+/// the session goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_answers_when_an_agents_state_changes() {
+    let Some(h) = Agents::start("agent-wait").await else {
+        return;
+    };
+    h.call(
+        "session_launch",
+        json!({ "harness": "stand-in", "folder": h.project("games/kauri"), "name": "kauri" }),
+    )
+    .await
+    .unwrap();
+    let now = wait_on(&h, None, 0).await;
+    let idle = match now["sessions"][0]["state"] == "idle" {
+        true => now,
+        false => {
+            wait_until(&h, now["cursor"].as_str().unwrap(), |s| {
+                s["state"] == "idle"
+            })
+            .await
+        }
+    };
+    let id = idle["sessions"][0]["session"].as_str().unwrap().to_owned();
+    assert_eq!(idle["sessions"][0]["name"], "kauri", "{idle}");
+    let cursor = idle["cursor"].as_str().unwrap().to_owned();
+
+    // Nothing happens: the wait runs its time and says so.
+    let begun = Instant::now();
+    let quiet = wait_on(&h, Some(&cursor), 1).await;
+    assert!(begun.elapsed() >= Duration::from_secs(1), "{quiet}");
+    assert_eq!(quiet["changed"], false, "{quiet}");
+    assert_eq!(quiet["cursor"], cursor.as_str(), "{quiet}");
+
+    // The agent is given work: the wait answers as it starts.
+    let send = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.call(
+            "session_send",
+            json!({ "session": "kauri", "text": "Fix it." }),
+        )
+        .await
+        .unwrap();
+    };
+    let begun = Instant::now();
+    let (working, ()) = tokio::join!(wait_on(&h, Some(&cursor), 30), send);
+    assert_eq!(working["changed"], true, "{working}");
+    assert_eq!(working["sessions"][0]["state"], "working", "{working}");
+    assert!(begun.elapsed() < Duration::from_secs(10), "{working}");
+
+    // Its turn ends and its hook reports: finished, and news.
+    let cursor = working["cursor"].as_str().unwrap().to_owned();
+    let idle = wait_until(&h, &cursor, |s| s["state"] == "idle").await;
+    let url = format!(
+        "{}/api/agent/event?session=%24{}&event=finished",
+        h.node.url(),
+        &id[1..]
+    );
+    tokio::task::spawn_blocking(move || {
+        ahjo_node_kit::hook::report(&[url, "{\"message\":\"Fixed it\"}".into()])
+    })
+    .await
+    .unwrap();
+    let finished = wait_until(&h, idle["cursor"].as_str().unwrap(), |s| {
+        s["state"] == "finished"
+    })
+    .await;
+    let report = &finished["sessions"][0]["report"];
+    assert_eq!(report["summary"], "Fixed it", "{finished}");
+    assert_eq!(report["seen"], false, "{finished}");
+
+    // Someone looks at it: seen.
+    h.call("session_mark_seen", json!({ "session": "kauri" }))
+        .await
+        .unwrap();
+    let seen = wait_until(&h, finished["cursor"].as_str().unwrap(), |s| {
+        s["report"]["seen"] == true
+    })
+    .await;
+
+    // The session ends: gone, under the name it was asked by.
+    h.call("session_delete", json!({ "session": "kauri" }))
+        .await
+        .unwrap();
+    let gone = wait_until(&h, seen["cursor"].as_str().unwrap(), |s| {
+        s["state"] == "gone"
+    })
+    .await;
+    assert_eq!(gone["sessions"][0]["session"], "kauri", "{gone}");
+    h.node.stop().await;
+}

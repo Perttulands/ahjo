@@ -35,6 +35,7 @@ session_delete destroys
 session_edit_mouse sets
 session_mark_seen sets
 session_show reads
+session_wait reads
 session_reply writes
 project_search reads
 scheduled_list reads

@@ -174,6 +174,19 @@ pub struct SessionShow {
     pub lines: Option<NonZeroUsize>,
 }
 
+/// Follow sessions' agents over time, for a program that shows them (a light, a dashboard): blocks until any one's state changes or its report is seen, then lists every state with a cursor to pass back next call. To look at one session now, use session_show.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionWait {
+    /// Session ids or names to follow; every session on the node when none are given.
+    #[serde(default)]
+    pub session: Vec<String>,
+    /// The cursor the last call returned. Without one the states come at once.
+    pub since: Option<String>,
+    /// How many seconds to wait for a change. Defaults to 60 and is capped at 90.
+    pub seconds: Option<u64>,
+}
+
 /// Reply to an agent's menu with an option key or send the text as a follow-up, and wait to see the agent take it.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -471,6 +484,28 @@ pub struct SessionShown {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct SessionsWaited {
+    pub node: NodeId,
+    /// Each session followed, in the order asked for, or the node's order.
+    pub sessions: Vec<SessionWaited>,
+    /// What to pass as `since` next time, to wait for the next change.
+    pub cursor: String,
+    /// Something differs from `since`; false when the wait ended first.
+    pub changed: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct SessionWaited {
+    /// The session's id, or the id or name asked for when it is gone.
+    pub session: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub state: AgentState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<SessionReport>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct AgentDetail {
     pub question: Option<String>,
     pub report: Option<AgentReport>,
@@ -582,6 +617,7 @@ ahjo_core::typed_commands! {
     SessionEditMouse => "session_edit_mouse", MouseSet;
     SessionMarkSeen => "session_mark_seen", SessionSeenResult;
     SessionShow => "session_show", SessionShown;
+    SessionWait => "session_wait", SessionsWaited;
     SessionReply => "session_reply", SessionReplied;
     ProjectSearch => "project_search", ProjectsFound;
 }

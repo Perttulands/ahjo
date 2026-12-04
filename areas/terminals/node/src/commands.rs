@@ -79,6 +79,7 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
         command(ctx, Effect::Sets, mouse),
         command(ctx, Effect::Sets, seen),
         command(ctx, Effect::Reads, agent::show),
+        command(ctx, Effect::Reads, agent::wait),
         command(ctx, Effect::Writes, agent::reply),
         command(ctx, Effect::Reads, agent::find_project),
     ]
