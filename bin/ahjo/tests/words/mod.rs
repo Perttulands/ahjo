@@ -310,6 +310,31 @@ const RULES: &[Rule] = &[
         look: Look::Only(&["brain ask", "brain's ask"]),
         why: "an ask is an item on a decision desk; the brain's question answering is ask-context",
     },
+    Rule {
+        word: "human",
+        look: Look::Only(&["the human", "human gate", "human step", "human decides"]),
+        why: "a human in general stays (a human reads it); the person the system works for is the user, and the gate kind is user",
+    },
+    Rule {
+        word: "role",
+        look: Look::Only(&["agent role", "agent's role", "agent roles", "role of an agent"]),
+        why: "a seat's role in a relay and a role in a UI stay; an agent is not called a role",
+    },
+    Rule {
+        word: "iteration",
+        look: Look::Only(&["step iteration", "iteration of a step", "iterations of a step"]),
+        why: "a loop's iteration in code stays; one try at a step is an attempt",
+    },
+    Rule {
+        word: "character",
+        look: Look::Only(&["agent character", "saved character", "agent's character"]),
+        why: "a text character and a game character stay; a kept agent setup is a saved agent",
+    },
+    Rule {
+        word: "slot",
+        look: Look::Only(&["step slot", "slot in a step", "agent slot", "slots in a step"]),
+        why: "a GPU or heavy slot stays; a place in a step for one agent is a seat",
+    },
 ];
 
 /// Places where a word under _Avoid_ is the right one: text that holds this
@@ -332,11 +357,6 @@ const ALLOWED: &[Allowed] = &[
         why: "the search vocabulary maps the words people use to the command names' words",
     },
     Allowed {
-        source: "areas/host/node/src/host/timers.rs",
-        phrase: "iteration #",
-        why: "systemctl's own label, which the timer's next time is read from",
-    },
-    Allowed {
         source: "engine/relays/src/harness/transcript/antigravity.rs",
         phrase: "background task with task id",
         why: "Antigravity's own words, which its transcript is read for",
@@ -350,11 +370,6 @@ const ALLOWED: &[Allowed] = &[
         source: "CODING_STANDARDS.md",
         phrase: "`--role` was stored as `agent id` and shown as role, and `session stem`",
         why: "the rule's reason quotes the old names it replaced",
-    },
-    Allowed {
-        source: "CODING_STANDARDS.md",
-        phrase: "role id",
-        why: "the rule's reason quotes the old name it replaced",
     },
 ];
 

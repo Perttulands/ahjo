@@ -1,5 +1,5 @@
 **User**:
-_Avoid_: operator, human
+_Avoid_: operator, human (as a name for the user)
 **srv**:
 **Tavern**:
 **Ahjo AI Oy**:
@@ -7,23 +7,23 @@ _Avoid_: Ahjo (for the company), Ahjo-AI (that is its GitHub organisation).
 **Ahjo**:
 **Inner ring**:
 **Project**:
-_Avoid_: workstream, initiative, thread, area (for a project)
+_Avoid_: workstream, initiative, thread (for a project), area (for a project)
 **Store**:
 **Core doc**:
 _Avoid_: current direction, now page
 **Epic**:
 **Issue**:
 _Also_: Bead
-_Avoid_: task, work item, ticket
+_Avoid_: task (for an issue), work item, ticket
 **Paused**, **retired**:
 **Agent**:
-_Avoid_: bot, persona, role
+_Avoid_: bot, persona, role (for an agent)
 **Saved agent**:
-_Avoid_: agent (for the setup), profile
+_Avoid_: agent (for the setup), profile (for a saved agent), character (for a saved agent)
 **Harness**:
 **Session**:
 **Conversation**:
-_Avoid_: session (for this), thread
+_Avoid_: session (for this), thread (for a conversation)
 **Brief**:
 **Report**:
 **Handoff**:
@@ -35,12 +35,13 @@ _Avoid_: mission, workflow (for a relay), pipeline, flow
 **Run**:
 **Step**:
 **Seat**:
+_Avoid_: slot (for a seat)
 **Gate**:
 **judge**
 **Attempt**:
-_Avoid_: round, lap, iteration
+_Avoid_: round (for an attempt), lap, iteration (for an attempt)
 **Comment**:
-_Avoid_: note, thread
+_Avoid_: note (for a comment), thread (for a comment and its replies)
 **Ask**:
 **ask-context**
 _Avoid_: Ask (for ask-context)
@@ -60,7 +61,7 @@ _Avoid_: note (for this), capture, statement
 **Freshness**:
 **Device**:
 **Environment**:
-_Avoid_: place, home
+_Avoid_: place (for an environment), home (for an environment)
 **Node**:
 **Repository**:
 **area**
