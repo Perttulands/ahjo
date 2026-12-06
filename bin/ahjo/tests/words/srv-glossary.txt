@@ -1,5 +1,5 @@
 **User**:
-_Avoid_: operator, human (as a name for the user)
+_Avoid_: operator (as a name for the user), human (as a name for the user)
 **srv**:
 **Tavern**:
 **Ahjo AI Oy**:
@@ -14,10 +14,10 @@ _Avoid_: current direction, now page
 **Epic**:
 **Issue**:
 _Also_: Bead
-_Avoid_: task (for an issue), work item, ticket
+_Avoid_: task (for an issue), work item, ticket (for an issue)
 **Paused**, **retired**:
 **Agent**:
-_Avoid_: bot, persona, role (for an agent)
+_Avoid_: bot (for an agent), persona, role (for an agent)
 **Saved agent**:
 _Avoid_: agent (for the setup), profile (for a saved agent), character (for a saved agent)
 **Harness**:
@@ -31,7 +31,7 @@ _Avoid_: handoff (for starting or following an agent; those are session commands
 **Lead**:
 **Lane**:
 **Relay**:
-_Avoid_: mission, workflow (for a relay), pipeline, flow
+_Avoid_: mission, workflow (for a relay), pipeline (for a relay), flow
 **Run**:
 **Step**:
 **Seat**:
@@ -39,7 +39,7 @@ _Avoid_: slot (for a seat)
 **Gate**:
 **judge**
 **Attempt**:
-_Avoid_: round (for an attempt), lap, iteration (for an attempt)
+_Avoid_: round (for an attempt), lap (for an attempt), iteration (for an attempt)
 **Comment**:
 _Avoid_: note (for a comment), thread (for a comment and its replies)
 **Ask**:
@@ -56,7 +56,7 @@ _Avoid_: Ask (for ask-context)
 **Silver**
 **Gold**
 **User's note**:
-_Avoid_: note (for this), capture, statement
+_Avoid_: note (for this), capture, statement (for this)
 **Support**:
 **Freshness**:
 **Device**:

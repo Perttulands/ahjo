@@ -317,12 +317,21 @@ const RULES: &[Rule] = &[
     },
     Rule {
         word: "role",
-        look: Look::Only(&["agent role", "agent's role", "agent roles", "role of an agent"]),
+        look: Look::Only(&[
+            "agent role",
+            "agent's role",
+            "agent roles",
+            "role of an agent",
+        ]),
         why: "a seat's role in a relay and a role in a UI stay; an agent is not called a role",
     },
     Rule {
         word: "iteration",
-        look: Look::Only(&["step iteration", "iteration of a step", "iterations of a step"]),
+        look: Look::Only(&[
+            "step iteration",
+            "iteration of a step",
+            "iterations of a step",
+        ]),
         why: "a loop's iteration in code stays; one try at a step is an attempt",
     },
     Rule {
@@ -332,8 +341,43 @@ const RULES: &[Rule] = &[
     },
     Rule {
         word: "slot",
-        look: Look::Only(&["step slot", "slot in a step", "agent slot", "slots in a step"]),
+        look: Look::Only(&[
+            "step slot",
+            "slot in a step",
+            "agent slot",
+            "slots in a step",
+        ]),
         why: "a GPU or heavy slot stays; a place in a step for one agent is a seat",
+    },
+    Rule {
+        word: "operator",
+        look: Look::Only(&["the operator", "operator's", "operator decides", "operator gate"]),
+        why: "an operator in code or a phone operator stays; the person the system works for is the user",
+    },
+    Rule {
+        word: "ticket",
+        look: Look::Only(&["beads ticket", "a ticket in", "ticket id", "open tickets"]),
+        why: "a support ticket stays; one thing to be done in a store is an issue",
+    },
+    Rule {
+        word: "bot",
+        look: Look::Only(&["agent bot", "the bot runs", "bots in a relay", "coding bot"]),
+        why: "a Telegram or chat bot stays; a model at work in a harness is an agent",
+    },
+    Rule {
+        word: "pipeline",
+        look: Look::Only(&["agent pipeline", "relay pipeline", "pipeline of agents", "pipeline step"]),
+        why: "a data or build pipeline stays; a defined chain of agents is a relay",
+    },
+    Rule {
+        word: "lap",
+        look: Look::Only(&["step lap", "lap of a step", "laps of a step"]),
+        why: "a lap of a race stays; one try at a step is an attempt",
+    },
+    Rule {
+        word: "statement",
+        look: Look::Only(&["user statement", "user's statement", "dictated statement"]),
+        why: "a bank statement or a code statement stays; the user's own words are a user's note",
     },
 ];
 
