@@ -7,35 +7,24 @@ use super::super::page::Terminals;
 use crate::term::{drag, mouse};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
-use gpui::{Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point, px};
+use gpui::{Context, MouseMoveEvent, Pixels, Point, Window, point, px};
 
 impl Terminals {
     /// The pointer moved anywhere in the app while a press from a window is
     /// in flight. Moves with no press are the grid's own (links, motion).
     pub fn term_drag(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.divider.is_some() {
-            if e.pressed_button == Some(MouseButton::Left) {
-                self.drag_divider(e.position, cx);
-            } else {
-                // The button came up where no window heard it.
-                self.divider = None;
-                self.save(cx);
-            }
-            return;
-        }
         if let Some((i, b)) = self.mouse_down_in {
             self.drag_report(i, b, e, cx);
-            return;
         }
-        let Some(i) = self.selecting else {
-            return;
-        };
-        if e.pressed_button != Some(MouseButton::Left) {
-            return;
-        }
+    }
+
+    /// A selection's drag moved to `at`, anywhere on the window
+    /// (`drag::Held`): the selection follows, and held above or below the
+    /// grid its history scrolls.
+    pub(super) fn drag_selection(&mut self, i: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
         // Reading back on the live screen, a selection runs on into the
         // docked input: it is the same screen's rows.
-        if let Some((p, side)) = self.dock_point(i, e.position) {
+        if let Some((p, side)) = self.dock_point(i, at) {
             self.extend_selection(i, p, side, 0);
             self.end_drag();
             cx.notify();
@@ -44,8 +33,8 @@ impl Terminals {
         let Some((top, bottom)) = self.view_span(i) else {
             return;
         };
-        let amount = drag::scroll_amount(f32::from(e.position.y - top), f32::from(bottom - top));
-        let held = point(e.position.x, e.position.y.clamp(top, bottom - px(0.5)));
+        let amount = drag::scroll_amount(f32::from(at.y - top), f32::from(bottom - top));
+        let held = point(at.x, at.y.clamp(top, bottom - px(0.5)));
         if let Some((p, side)) = self.grid_point(i, held) {
             self.extend_selection(i, p, side, amount);
         }
@@ -77,7 +66,11 @@ impl Terminals {
     /// the selection to the row that came into view. False stops the ticks.
     fn drag_scroll_tick(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
         let amount = self.drag_scroll;
-        let Some(h) = self.histories.get(&i).filter(|_| self.selecting == Some(i)) else {
+        let Some(h) = self
+            .histories
+            .get(&i)
+            .filter(|_| self.selecting.state(cx) == Some(i))
+        else {
             self.drag_scroll_task = None;
             return false;
         };

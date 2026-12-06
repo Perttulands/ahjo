@@ -9,8 +9,8 @@
 //! does what a move means.
 
 use gpui::{
-    App, DispatchPhase, ElementId, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Window,
+    App, AppContext, DispatchPhase, ElementId, Entity, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Window,
 };
 
 /// A drag that may be held: what its press knew, kept from one frame to the
@@ -34,6 +34,12 @@ pub fn held<D: Clone + 'static>(
 }
 
 impl<D: Clone + 'static> Held<D> {
+    /// A drag its owner keeps in its own state, rather than under a key
+    /// from one frame to the next.
+    pub fn new(cx: &mut App) -> Self {
+        Self(cx.new(|_| None))
+    }
+
     /// A press at `at` holds the pointer, with what the drag needs to know
     /// (where it started, the size then). The drag goes on as soon as the
     /// window draws again.
@@ -51,21 +57,24 @@ impl<D: Clone + 'static> Held<D> {
         self.0.read(cx).is_some()
     }
 
-    /// Follows the held drag through this frame; nothing while it is not
-    /// held. Call it while painting, every frame, from what stays drawn
-    /// while the drag goes on. `moved` hears each move of the pointer,
-    /// anywhere on the window, and no one else does; `ended` hears once
-    /// where it ended.
+    /// The owner lets go of the drag, which then ends without a word: what
+    /// it moved went away (a window's history left while selecting in it).
+    pub fn let_go(&self, cx: &mut App) {
+        self.0.update(cx, |h, _| *h = None);
+    }
+
+    /// Follows the drag through this frame. Call it while painting, every
+    /// frame, from what stays drawn while the drag goes on, held or not: a
+    /// press may start it and its release come before the window draws
+    /// again (a tap on a touchpad), and the release must still be heard.
+    /// `moved` hears each move of the pointer, anywhere on the window, and
+    /// no one else does; `ended` hears once where it ended.
     pub fn follow(
         &self,
         window: &mut Window,
-        cx: &App,
         moved: impl Fn(&D, Point<Pixels>, &mut Window, &mut App) + 'static,
         ended: impl Fn(D, Point<Pixels>, &mut Window, &mut App) + 'static,
     ) {
-        if !self.is_held(cx) {
-            return;
-        }
         let ended = std::rc::Rc::new(ended);
         let (moving, lost) = (self.0.clone(), ended.clone());
         // Heard while capturing, before anything drawn over or after the
@@ -143,11 +152,10 @@ mod tests {
                         .child(
                             canvas(
                                 |_, _, _| (),
-                                move |_, _, window, cx| {
+                                move |_, _, window, _| {
                                     let (moves, ends) = (moves.clone(), ends.clone());
                                     follow.follow(
                                         window,
-                                        cx,
                                         move |from, at, _, _| {
                                             moves.borrow_mut().push(format!(
                                                 "moved {} from {from}",
@@ -201,8 +209,8 @@ mod tests {
     ) {
         let (heard, row_moves, cx) = square(cx);
         let none = Modifiers::none();
+        // No frame is drawn between the press, the move and the release.
         cx.simulate_mouse_down(point(px(10.), px(10.)), MouseButton::Left, none);
-        cx.run_until_parked();
         cx.simulate_mouse_move(point(px(250.), px(50.)), MouseButton::Left, none);
         cx.simulate_mouse_up(point(px(260.), px(50.)), MouseButton::Left, none);
         cx.simulate_mouse_move(point(px(270.), px(50.)), None, none);

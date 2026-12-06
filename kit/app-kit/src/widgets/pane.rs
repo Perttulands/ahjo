@@ -373,7 +373,6 @@ fn scrollbar(
             let handle = handle.clone();
             held.follow(
                 window,
-                cx,
                 move |grip, at, _, cx| {
                     let (view, most) = (handle.view(cx), handle.most(cx));
                     let Some(thumb) = thumb(grip.axis, view, most, handle.offset(cx)) else {

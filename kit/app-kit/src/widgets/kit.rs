@@ -698,11 +698,10 @@ pub fn grip(
         .child(
             gpui::canvas(
                 |_, _, _| (),
-                move |_, _, window, cx| {
+                move |_, _, window, _| {
                     let (on_moving, on_release) = (on_moving.clone(), on_release.clone());
                     follow.follow(
                         window,
-                        cx,
                         move |&(from, width), at, window, cx| {
                             on_moving(
                                 width_at(from, width, f32::from(at.x)),

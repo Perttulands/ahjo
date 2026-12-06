@@ -314,7 +314,7 @@ pub struct Terminals {
     /// as last painted: what a launch into it asks the node for (#161).
     pub launch_grids: Rc<RefCell<[Option<Grid>; MAX_WINDOWS]>>,
     /// The window a drag selection started in.
-    pub selecting: Option<usize>,
+    pub selecting: ahjo_app_kit::widgets::drag::Held<usize>,
     /// Lines a selection drag held outside its grid scrolls each tick, and
     /// the ticks while it does.
     pub drag_scroll: i32,
@@ -412,7 +412,7 @@ pub struct Terminals {
     /// What is being dragged over the windows.
     pub in_air: Option<super::tiles::Dragged>,
     /// A divider between windows being dragged.
-    pub divider: Option<super::tiles::DividerDrag>,
+    pub divider: ahjo_app_kit::widgets::drag::Held<super::tiles::DividerDrag>,
     /// Each group of the layout as last laid out, by its path, which a
     /// divider's drag is a share of.
     pub group_bounds: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
@@ -511,7 +511,7 @@ impl Terminals {
             chips: Rc::default(),
             pictures: Default::default(),
             launch_grids: Rc::default(),
-            selecting: None,
+            selecting: ahjo_app_kit::widgets::drag::Held::new(cx),
             drag_scroll: 0,
             scroll_rest: (0, 0.),
             codex_scroll_rest: None,
@@ -559,7 +559,7 @@ impl Terminals {
             tile_bounds: Rc::default(),
             drop_at: None,
             in_air: None,
-            divider: None,
+            divider: ahjo_app_kit::widgets::drag::Held::new(cx),
             group_bounds: Default::default(),
             rail_scroll: Default::default(),
             menu_at: Point::default(),

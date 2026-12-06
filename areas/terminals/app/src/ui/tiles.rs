@@ -237,6 +237,7 @@ impl Render for DragPreview {
 /// A divider being dragged: the group it divides (its path in the
 /// layout), the part it follows, where the press was, the group's shares
 /// then and how many pixels the two parts either side of it had.
+#[derive(Clone)]
 pub struct DividerDrag {
     pub path: Vec<usize>,
     pub after: usize,
@@ -311,8 +312,29 @@ impl Terminals {
         let grid = grid.child(
             canvas(
                 |_, _, _| (),
-                move |_, _, window, _| {
+                move |_, _, window, cx| {
                     let entity = entity.clone();
+                    let (divider, selecting) = {
+                        let s = entity.read(cx);
+                        (s.divider.clone(), s.selecting.clone())
+                    };
+                    let (moves, ends) = (entity.clone(), entity.clone());
+                    divider.follow(
+                        window,
+                        move |d, at, _, cx| moves.update(cx, |s, cx| s.drag_divider(d, at, cx)),
+                        move |_, _, _, cx| {
+                            ends.update(cx, |s, cx| {
+                                s.save(cx);
+                                cx.notify();
+                            })
+                        },
+                    );
+                    let (moves, ends) = (entity.clone(), entity.clone());
+                    selecting.follow(
+                        window,
+                        move |&i, at, _, cx| moves.update(cx, |s, cx| s.drag_selection(i, at, cx)),
+                        move |i, at, _, cx| ends.update(cx, |s, cx| s.selection_ended(i, at, cx)),
+                    );
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble {
                             entity.update(cx, |s, cx| s.term_drag(e, window, cx));
@@ -414,10 +436,7 @@ impl Terminals {
     ) -> AnyElement {
         let reach = size::TILE_GAP + 2. * size::SEAM_PAD;
         let out = px(-(size::TILE_GAP + size::SEAM_PAD));
-        let held = self
-            .divider
-            .as_ref()
-            .is_some_and(|d| d.path == path && d.after == after);
+        let held = (self.divider.state(cx)).is_some_and(|d| d.path == path && d.after == after);
         let name = format!(
             "divider-{}{after}",
             path.iter().map(|k| format!("{k}.")).collect::<String>()
@@ -458,9 +477,9 @@ impl Terminals {
                 .child(line.group_hover("divider", |d| d.bg(t.accent_soft())))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |s, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        s.press_divider(&path, after, axis, e, cx);
+                        s.press_divider(&path, after, axis, e, window, cx);
                     }),
                 ),
         )
@@ -474,6 +493,7 @@ impl Terminals {
         after: usize,
         axis: Axis,
         e: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some((_, parts)) = self.settings.workspace.tab().layout.group(path) else {
@@ -481,7 +501,6 @@ impl Terminals {
         };
         let shares: Vec<u16> = parts.iter().map(|p| p.0).collect();
         if kit::second_press(e) {
-            self.divider = None;
             if let Some((_, parts)) = self.settings.workspace.layout_mut().group_mut(path) {
                 for p in parts.iter_mut() {
                     p.0 = layout::EVEN;
@@ -501,23 +520,26 @@ impl Terminals {
         let room = length - (shares.len() as f32 - 1.) * size::TILE_GAP;
         let all: f32 = shares.iter().map(|s| f32::from(*s)).sum();
         let pair = room * (f32::from(shares[after]) + f32::from(shares[after + 1])) / all;
-        self.divider = Some(DividerDrag {
+        let drag = DividerDrag {
             path: path.to_vec(),
             after,
             axis,
             from: e.position,
             shares,
             pair,
-        });
+        };
+        self.divider.start(drag, e.position, window, cx);
         cx.notify();
     }
 
     /// A divider's drag moved to `p`: the parts either side share their
     /// room as it says.
-    pub(super) fn drag_divider(&mut self, p: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(d) = &self.divider else {
-            return;
-        };
+    pub(super) fn drag_divider(
+        &mut self,
+        d: &DividerDrag,
+        p: gpui::Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if d.pair <= 0. {
             return;
         }
@@ -535,7 +557,7 @@ impl Terminals {
                     part.0 = s;
                 }
             }
-            _ => self.divider = None,
+            _ => self.divider.let_go(cx),
         }
         cx.notify();
     }
@@ -2262,7 +2284,7 @@ impl Terminals {
                 if let Some((screen, _)) = self.shown_screen(i) {
                     screen.lock().term.selection = Some(Selection::new(ty, p, side));
                 }
-                self.selecting = Some(i);
+                self.selecting.start(i, e.position, window, cx);
                 cx.notify();
             }
             MouseButton::Middle => {
@@ -2299,7 +2321,7 @@ impl Terminals {
         cx: &mut Context<Self>,
     ) {
         // A press from a window is followed everywhere (`term_drag`).
-        if self.selecting.is_some() || self.mouse_down_in.is_some() {
+        if self.selecting.is_held(cx) || self.mouse_down_in.is_some() {
             return;
         }
         let Some(i) = self.window_at(e.position) else {
@@ -2432,33 +2454,28 @@ impl Terminals {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.divider.take().is_some() {
-            self.save(cx);
-            cx.notify();
-            return;
+        if let Some((i, b)) = self.mouse_down_in.take()
+            && let Some((mode, pane)) = self.mouse_mode(i, false)
+            && let Some((col, row, _)) = self.cell_at(i, e.position)
+        {
+            let button = match b {
+                0 => mouse::Button::Left,
+                1 => mouse::Button::Middle,
+                _ => mouse::Button::Right,
+            };
+            let mods = (e.modifiers.shift, e.modifiers.alt, e.modifiers.control);
+            self.fleet.input(
+                &pane.node,
+                pane.pane,
+                &mouse::report(mode, button, false, false, col, row, mods),
+            );
+            self.flush(cx);
         }
-        if let Some((i, b)) = self.mouse_down_in.take() {
-            if let Some((mode, pane)) = self.mouse_mode(i, false)
-                && let Some((col, row, _)) = self.cell_at(i, e.position)
-            {
-                let button = match b {
-                    0 => mouse::Button::Left,
-                    1 => mouse::Button::Middle,
-                    _ => mouse::Button::Right,
-                };
-                let mods = (e.modifiers.shift, e.modifiers.alt, e.modifiers.control);
-                self.fleet.input(
-                    &pane.node,
-                    pane.pane,
-                    &mouse::report(mode, button, false, false, col, row, mods),
-                );
-                self.flush(cx);
-            }
-            return;
-        }
-        let Some(i) = self.selecting.take() else {
-            return;
-        };
+    }
+
+    /// A selection's drag ended at `at`: what it selected is copied, or a
+    /// plain click opens the link it landed on.
+    fn selection_ended(&mut self, i: usize, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.end_drag();
         let Some((screen, _)) = self.shown_screen(i) else {
             return;
@@ -2474,8 +2491,8 @@ impl Terminals {
             // link it lands on.
             _ => {
                 screen.lock().term.selection = None;
-                if let Some((_, _, link)) = self.link_at(i, e.position) {
-                    self.open_link(i, link, e.position, cx);
+                if let Some((_, _, link)) = self.link_at(i, at) {
+                    self.open_link(i, link, at, cx);
                 }
             }
         }
@@ -2627,8 +2644,8 @@ impl Terminals {
     /// Shows window `i`'s live pane again in place of its history.
     pub fn leave_history(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.histories.remove(&i).is_some() {
-            if self.selecting == Some(i) {
-                self.selecting = None;
+            if self.selecting.state(cx) == Some(i) {
+                self.selecting.let_go(cx);
                 self.end_drag();
             }
             cx.notify();
