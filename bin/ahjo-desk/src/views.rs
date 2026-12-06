@@ -688,7 +688,7 @@ impl DeskApp {
                     .text_color(t.text2)
                     .child("All"),
             )
-            .tooltip(kit::tip("Every desk's asks · Alt+0"))
+            .tooltip(kit::tip("Every desk's asks"))
             .on_mouse_down(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Desk(None), cx),
@@ -722,7 +722,7 @@ impl DeskApp {
                 Reach::Failed(_) => "answers wrongly".to_string(),
             };
             let key = if d < 9 {
-                format!(" · Alt+{}", d + 1)
+                format!(" · Ctrl+{}", d + 1)
             } else {
                 String::new()
             };
@@ -868,7 +868,11 @@ impl DeskApp {
                     .text_color(gt.text2)
                     .child(format!("{waiting} waiting")),
             )
-            .tooltip(kit::tip(format!("Only {name}'s asks · Alt+{}", d + 1)))
+            .tooltip(kit::tip(if d < 9 {
+                format!("Only {name}'s asks · Ctrl+{}", d + 1)
+            } else {
+                format!("Only {name}'s asks")
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Desk(Some(d)), cx),

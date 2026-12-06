@@ -2712,13 +2712,17 @@ impl DeskApp {
         if !self.frame.read(cx).stack.is_empty() {
             return;
         }
-        // The rail: Alt+1 and on show one desk's asks alone, Alt+0 every
-        // desk's.
-        if m.alt && !m.control && self.desks.len() > 1 {
-            let n = key.parse::<usize>().ok().filter(|n| *n <= self.desks.len());
+        // The rail: Ctrl+1 and on show one desk's asks alone and the same
+        // key again every desk's, as Ctrl and a number picks a tab in Swarm
+        // (AH73); Ctrl+0 is zoom's.
+        if m.control && !m.alt && !m.shift && self.desks.len() > 1 {
+            let n = key
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=self.desks.len().min(9)).contains(n));
             if let Some(n) = n {
                 cx.stop_propagation();
-                return self.set_only(n.checked_sub(1), cx);
+                return self.set_only(Some(n - 1), cx);
             }
         }
         if m.control && !m.alt {

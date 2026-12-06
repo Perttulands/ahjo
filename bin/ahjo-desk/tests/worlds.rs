@@ -90,9 +90,12 @@ fn every_desk_in_one_list_and_one_desk_alone_on_the_rail(cx: &mut gpui::TestAppC
     click(cx, "rail-desk-1");
     assert_eq!(ids(&app, cx).len(), 3, "chosen again, every desk's");
 
-    cx.simulate_keystrokes("alt-1");
+    cx.simulate_keystrokes("ctrl-1");
     assert_eq!(ids(&app, cx), ["KQ2", "KQ1"]);
-    cx.simulate_keystrokes("alt-0");
+    cx.simulate_keystrokes("ctrl-1");
+    assert_eq!(ids(&app, cx).len(), 3, "the same key again, every desk's");
+    // Alt and a number is no desk key any more (AH73).
+    cx.simulate_keystrokes("alt-1");
     assert_eq!(ids(&app, cx).len(), 3);
 
     app.update(cx, |a, cx| a.set_order(Order::ByProject, cx));
