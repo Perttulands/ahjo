@@ -1016,6 +1016,8 @@ struct Prepaint {
     lines: Vec<(usize, WrappedLine)>,
     quads: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
+    /// Its width changed since the last frame.
+    resized: bool,
 }
 
 impl IntoElement for TextElement {
@@ -1189,6 +1191,14 @@ impl Element for TextElement {
             .iter()
             .map(|(_, l)| l.size(lh).height.max(lh))
             .fold(px(0.), |a, b| a + b);
+        // Its box is known from here on in this frame, so what reads it
+        // later in the frame, such as its thumb placing where a press
+        // takes it, reads where it is now, not where it was last frame.
+        let resized = self.field.update(cx, |f, _| {
+            let resized = f.bounds.map(|b| b.size.width) != Some(bounds.size.width);
+            f.bounds = Some(bounds);
+            resized
+        });
         // A capped text area keeps its caret in view as it moves or the
         // text changes; the wheel moves it otherwise.
         let scroll_y = self.field.update(cx, |f, _| {
@@ -1284,6 +1294,7 @@ impl Element for TextElement {
             lines,
             quads,
             cursor,
+            resized,
         }
     }
     fn paint(
@@ -1324,14 +1335,12 @@ impl Element for TextElement {
         let lines = std::mem::take(&mut pre.lines);
         let resized = self.field.update(cx, |f, cx| {
             f.lines = lines;
-            let resized = f.bounds.map(|b| b.size.width) != Some(bounds.size.width);
-            f.bounds = Some(bounds);
             let drawn = (f.cursor(), f.text.len(), bounds.size.height);
             if drawn != f.drawn {
                 f.drawn = drawn;
                 cx.emit(FieldEvent::Moved);
             }
-            f.multiline && resized
+            f.multiline && pre.resized
         });
         // A multiline field's height is measured at its last width: a new
         // width lays it out again on the next frame (a notify while drawing
@@ -1622,6 +1631,66 @@ mod tests {
             assert_eq!(f.scroll_y, room, "dragged to the end");
             assert_eq!(f.cursor(), 0, "the caret stays where it was");
         });
+    }
+
+    /// A capped text area kept at the foot of its window, as a send box is.
+    struct Foot(Entity<TextField>);
+
+    impl Render for Foot {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(self.0.clone())
+        }
+    }
+
+    /// The window grows shorter and the text area moves up with its foot,
+    /// at the same width: its thumb is taken where it is drawn now, not
+    /// where it was before the window changed.
+    #[gpui::test]
+    fn a_moved_area_is_dragged_where_its_thumb_is_drawn(cx: &mut gpui::TestAppContext) {
+        use gpui::Modifiers;
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let lines = (1..=40)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (foot, cx) = cx.add_window_view(|_, cx| {
+            Foot(cx.new(|cx| TextField::new(cx, "").prose().max_lines(6)))
+        });
+        let f = foot.read_with(cx, |foot, _| foot.0.clone());
+        cx.simulate_resize(sz(px(300.), px(800.)));
+        f.update(cx, |f, cx| {
+            f.set(&lines, false, cx);
+            f.move_to(0, cx);
+        });
+        cx.run_until_parked();
+        let before = f.read_with(cx, |f, _| f.bounds.unwrap());
+        cx.simulate_resize(sz(px(300.), px(500.)));
+        cx.run_until_parked();
+        let (b, room) = f.read_with(cx, |f, _| {
+            let b = f.bounds.unwrap();
+            (b, f.content_h - b.size.height)
+        });
+        assert_eq!(b.size, before.size, "only its place changed");
+        assert!(
+            b.top() < before.top() - px(100.),
+            "it moved up with the foot"
+        );
+        let grab = point(b.right() + px(PAD_X / 2.), b.top() + px(4.));
+        cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+        let to = point(grab.x, b.bottom() + px(40.));
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            f.read_with(cx, |f, _| f.scroll_y),
+            room,
+            "dragged to the end"
+        );
     }
 
     #[gpui::test]
