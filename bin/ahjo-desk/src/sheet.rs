@@ -222,15 +222,12 @@ impl DeskApp {
     }
 
     fn place_mark(&mut self, kind: &str, r: Range<usize>, text: String, cx: &mut Context<Self>) {
-        let quote = self.paper().map(|p| paper::quote(&p.text, &r));
+        let Some(paper) = self.paper() else {
+            return;
+        };
         let mark = Mark {
             id: marks::next_id(&self.marks()),
-            kind: kind.into(),
-            start: Some(r.start),
-            end: Some(r.end),
-            quote: quote.filter(|q| !q.is_empty()),
-            text,
-            ..Default::default()
+            ..paper::text_mark(&paper.text, kind, r, text)
         };
         self.edit_marks(|m| paper::place(m, mark));
         self.close_paper(cx);

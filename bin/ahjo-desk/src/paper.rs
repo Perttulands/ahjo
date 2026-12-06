@@ -831,6 +831,24 @@ pub fn text_marks(marks: &[Mark]) -> Vec<Mark> {
     v
 }
 
+/// His mark of `kind` on the passage `r` of the document `src`. Its quote
+/// is the passage's own characters, line breaks and all, because the desk
+/// refuses a mark whose quote is not exactly its stretch of the document;
+/// [`quote`] is the one-line form for showing it.
+pub fn text_mark(src: &[char], kind: &str, r: Range<usize>, text: String) -> Mark {
+    let quote: String = src[r.start.min(src.len())..r.end.min(src.len())]
+        .iter()
+        .collect();
+    Mark {
+        kind: kind.into(),
+        start: Some(r.start),
+        end: Some(r.end),
+        quote: Some(quote).filter(|q| !q.is_empty()),
+        text,
+        ..Default::default()
+    }
+}
+
 /// Puts `mark` among `marks`: one verdict to a passage, so a tick, cut or
 /// rewrite on exactly the same words replaces the one there; a note is a
 /// word beside them and replaces only an earlier note.
@@ -1508,6 +1526,21 @@ pub fn join_lines(mut rects: Vec<Rect>) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SQ7 (desk-b0y): a note on a sentence that runs over a line break was
+    /// refused with "Mark quote does not match the document", because the
+    /// quote sent had its line break folded into a space.
+    #[test]
+    fn a_text_mark_quotes_the_document_exactly() {
+        let src = chars(
+            "## Disk\n\nIts image on C: stays the size it is, and the\n  space inside it is reused.\n",
+        );
+        let r = 9..src.len() - 1;
+        let m = text_mark(&src, "note", r.clone(), "remove this sentence".into());
+        let exact: String = src[r].iter().collect();
+        assert!(exact.contains('\n'));
+        assert_eq!(m.quote.as_deref(), Some(exact.as_str()));
+    }
 
     fn chars(s: &str) -> Vec<char> {
         s.chars().collect()
