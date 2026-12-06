@@ -60,14 +60,20 @@ const CONNECTOR_TOOLS: &[&str] = &[
     "swarm_read",
 ];
 
+/// The connector tools whose every call the user is mailed at once: they
+/// start or steer an agent, which then works on its own. Every other change
+/// a connector makes is only recorded (ahjo-qbmf; Perttu, 2026-12-06: "Only
+/// mail me if I need to do something or really know something").
+const CONNECTOR_ALERTS: &[&str] = &["session_launch", "session_reply"];
+
 /// What every connector is told after its first lines.
 macro_rules! connector_rules {
     () => {
         "Every tool runs as the user, with the user's access; the user sees the same \
-        sessions in the Swarm app and can type into them, and is told of every change \
-        made here. Run what swarm_search finds with swarm_read if it only reads; a change \
-        runs only through this connector's own tools, as swarm_search names them. A change \
-        that takes idempotency_key is safe to retry with the same key. An error says its \
+        sessions in the Swarm app and can type into them, and every change made here is \
+        recorded for them. Run what swarm_search finds with swarm_read if it only \
+        reads; a change runs only through this connector's own tools, as swarm_search \
+        names them. A change that takes idempotency_key is safe to retry with the same key. An error says its \
         code and what to do next: base_required means file_read first and pass its \
         version as base; guard_paused means a guard stopped the write, so tell the user \
         its reason before repeating it. To see a screenshot or render an agent made, \
@@ -85,6 +91,7 @@ pub const CHATGPT: ToolSet = ToolSet {
     leaves: &["brain"],
     forward: None,
     tools: CONNECTOR_TOOLS,
+    alerts: CONNECTOR_ALERTS,
     instructions: concat!(
         "Ahjo Swarm is the user's agent workspace: coding \
         agents (Codex, Claude Code) in terminal sessions, Beads and GitHub issues, relays, \
@@ -112,6 +119,7 @@ macro_rules! assistant {
             leaves: &[],
             forward: Some("brain"),
             tools: CONNECTOR_TOOLS,
+            alerts: CONNECTOR_ALERTS,
             instructions: concat!(
                 "Ahjo Swarm is the user's agent workspace: coding \
                 agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \

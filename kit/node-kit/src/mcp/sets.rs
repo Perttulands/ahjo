@@ -54,6 +54,10 @@ pub struct ToolSet {
     /// tools after its own, as the server lists them, and calls them
     /// through it. The set leaves the area's own commands.
     pub forward: Option<&'static str>,
+    /// The tools whose every call through the connectors' door the user is
+    /// told of at once, such as launching or steering an agent. Any other
+    /// change there is only recorded (`connector-writes.jsonl`).
+    pub alerts: &'static [&'static str],
 }
 
 impl ToolSet {

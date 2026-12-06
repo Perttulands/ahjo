@@ -229,10 +229,14 @@ pub async fn start_with_config_commit(
         false,
         format!("Ahjo {} started on {here}", crate::VERSION),
     );
-    let mcp = Arc::new(
-        Mcp::new(node.id.clone(), groups, off.clone(), sets)
-            .notifying(connectors.as_ref().and_then(|(_, notify)| notify.clone())),
-    );
+    let mcp = Arc::new(Mcp::new(node.id.clone(), groups, off.clone(), sets).door(
+        match &connectors {
+            Some((_, notify)) => Some(crate::mcp::Door::open(&dir, notify.clone()).with_context(
+                || format!("opening the connectors' door's record in {}", dir.display()),
+            )?),
+            None => None,
+        },
+    ));
     // Areas run one another's commands through the same calls, filled now
     // that every command is known.
     setup.commands.fill(

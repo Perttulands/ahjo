@@ -91,6 +91,9 @@ async fn message(mcp: &Mcp, reach: &Reach, connector: bool, request: Request) ->
         connector,
         ..caller(&parts, "mcp")
     };
+    if connector {
+        mcp.arrived(reach, &caller.who, &parts.headers);
+    }
     let said = rpc::Said {
         protocol: said(&parts.headers, "mcp-protocol-version"),
         method: said(&parts.headers, "mcp-method"),

@@ -23,6 +23,7 @@ use crate::{Command, Effect};
 
 pub use calls::Commands;
 pub use http::PATH;
+pub(crate) use notice::Door;
 pub use sets::{SET_TOOLS, ToolSet, Vocabulary, check};
 pub use stdio::stdio;
 pub use upstream::Upstream;
@@ -96,6 +97,9 @@ struct Set {
     leaves: Vec<&'static str>,
     /// The server whose tools it lists after its own and calls through.
     forward: Option<std::sync::Arc<Upstream>>,
+    /// The tools whose calls through the connectors' door are mailed
+    /// ([`ToolSet::alerts`]).
+    alerts: &'static [&'static str],
 }
 
 /// The tools: every built area's commands, by area, and the tool sets.
@@ -107,8 +111,8 @@ pub(crate) struct Mcp {
     sets: Vec<Set>,
     /// Areas the config turned off, named when a client asks for one.
     off: Vec<&'static str>,
-    /// Run for every change through the connectors' door ([`notice`]).
-    notify: Option<std::path::PathBuf>,
+    /// What the connectors' door keeps and tells ([`notice`]).
+    door: Option<notice::Door>,
 }
 
 /// What one endpoint serves: groups, as indexes into [`Mcp::groups`], or
@@ -176,6 +180,7 @@ impl Mcp {
                         .filter(|&name| set.leaves(name))
                         .collect(),
                     forward,
+                    alerts: set.alerts,
                 }
             })
             .collect();
@@ -185,14 +190,14 @@ impl Mcp {
             groups,
             sets,
             off,
-            notify: None,
+            door: None,
         }
     }
 
-    /// Tells the user of every change through the connectors' door with
-    /// `command` ([`notice`]).
-    pub(crate) fn notifying(mut self, command: Option<std::path::PathBuf>) -> Mcp {
-        self.notify = command;
+    /// Keeps the changes through the connectors' door and tells the user
+    /// of what needs them ([`notice`]).
+    pub(crate) fn door(mut self, door: Option<notice::Door>) -> Mcp {
+        self.door = door;
         self
     }
 
@@ -213,10 +218,24 @@ impl Mcp {
         }
     }
 
-    /// Tells the user of a change `caller` made through the connectors' door.
+    /// Records a change `caller` made through the connectors' door, and
+    /// tells the user if its set alerts on `tool` ([`notice`]).
     fn notice(&self, caller: &rpc::Caller, tool: &str, args: Option<String>, ok: bool) {
-        if let Some(args) = args {
-            notice::send(self.notify.as_deref(), caller, tool, &args, ok);
+        let (Some(door), Some(args)) = (&self.door, args) else {
+            return;
+        };
+        let alert = self
+            .sets
+            .iter()
+            .find(|set| Some(set.name) == caller.set)
+            .is_some_and(|set| set.alerts.contains(&tool));
+        door.wrote(caller, tool, &args, ok, alert);
+    }
+
+    /// A message came through the connectors' door to the set `reach`.
+    fn arrived(&self, reach: &Reach, who: &str, headers: &axum::http::HeaderMap) {
+        if let (Some(door), Some(set)) = (&self.door, self.set_name(reach)) {
+            door.arrived(set, who, headers);
         }
     }
 

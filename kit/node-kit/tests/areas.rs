@@ -120,6 +120,16 @@ async fn start_with(areas: &[Listing], sets: &[ToolSet], config: &str) -> anyhow
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
+    start_in(dir, areas, sets, config).await
+}
+
+/// A node whose dir is `dir`, which may be another's that has stopped.
+async fn start_in(
+    dir: std::path::PathBuf,
+    areas: &[Listing],
+    sets: &[ToolSet],
+    config: &str,
+) -> anyhow::Result<Running> {
     std::fs::create_dir_all(&dir)?;
     let config = Config::parse(config, dir.clone())?;
     ahjo_node_kit::start_with(
@@ -1034,6 +1044,7 @@ const HOME: ToolSet = ToolSet {
     vocabulary: &[],
     leaves: &[],
     forward: None,
+    alerts: &[],
 };
 
 /// One `tools/call` on `path`: the tool's answer, or its error's code.
@@ -1619,6 +1630,7 @@ const HOME_CAMERA: ToolSet = ToolSet {
     vocabulary: &[],
     leaves: &[],
     forward: None,
+    alerts: &[],
 };
 
 /// A command knows which door its call came in by, on a blocking thread
@@ -1661,6 +1673,7 @@ async fn a_command_knows_its_calls_transport() {
         vocabulary: &[],
         leaves: &[],
         forward: None,
+        alerts: &[],
     };
     let node = start_with(&[listed("door", &[], &["door_mark"], &door)], &[SET], "")
         .await
@@ -1685,26 +1698,38 @@ async fn a_command_knows_its_calls_transport() {
     node.stop().await.unwrap();
 }
 
-/// A set for a connector: the clock, its reset as its own tool, and the
-/// reads of the rest; nothing that runs any change.
+/// A set for a connector: the clock, its reset and wind as its own tools,
+/// and the reads of the rest; nothing that runs any change. Winding it
+/// alerts the user.
 const DOOR: ToolSet = ToolSet {
     name: "door",
     output_schemas: false,
-    tools: &["clock_read", "clock_reset", "swarm_search", "swarm_read"],
+    tools: &[
+        "clock_read",
+        "clock_reset",
+        "clock_wind",
+        "swarm_search",
+        "swarm_read",
+    ],
     instructions: "The door.",
     vocabulary: &[],
     leaves: &[],
     forward: None,
+    alerts: &["clock_wind"],
 };
 
-/// The connectors' door serves the tool sets alone, and each change made
-/// through it runs the notify command with a notice naming the set and the
-/// tool; a read, or the same change through the node's own door, does not.
+/// The connectors' door serves the tool sets alone. Each change made
+/// through it is recorded in the node's dir; the notify command is run only
+/// for a tool the set alerts on and for a client the door has not seen
+/// before, even after a restart. A read, or a change through the node's own
+/// door, is neither recorded nor told.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_connectors_door_serves_only_tool_sets_and_tells_of_each_change() {
+async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_clients() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = std::env::temp_dir().join(format!("ahjo-door-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
+    let dir = scratch.join("node");
     let notices = scratch.join("notices");
     let notify = scratch.join("notify");
     std::fs::write(
@@ -1720,13 +1745,44 @@ async fn the_connectors_door_serves_only_tool_sets_and_tells_of_each_change() {
         "[node]\nconnectors = {{ listen = \"127.0.0.1:0\", notify_command = \"{}\" }}\n",
         notify.display()
     );
-    let node = start_with(&[LIGHTS_LISTED, CLOCK_LISTED], &[DOOR], &config)
-        .await
-        .unwrap();
+    let start = || {
+        start_in(
+            dir.clone(),
+            &[LIGHTS_LISTED, CLOCK_LISTED],
+            &[DOOR],
+            &config,
+        )
+    };
+    let node = start().await.unwrap();
     let door = node.connectors.expect("the door is open");
     let call = |name: &str| {
         json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": { "name": name, "arguments": {} } })
+    };
+    // The subjects told so far, once the notices due have come.
+    let told = |count: usize| {
+        let notices = notices.clone();
+        async move {
+            for _ in 0..100 {
+                let text = std::fs::read_to_string(&notices).unwrap_or_default();
+                if text.lines().filter(|l| !l.trim().is_empty()).count() >= count {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            // Long enough for a wrong further notice to have come.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            std::fs::read_to_string(&notices)
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| {
+                    let notice: Value = serde_json::from_str(l).unwrap();
+                    assert_eq!(notice["kind"], "connector_write", "{notice}");
+                    notice["subject"].as_str().unwrap().to_owned()
+                })
+                .collect::<Vec<_>>()
+        }
     };
 
     // Only a tool set answers at the door.
@@ -1734,37 +1790,47 @@ async fn the_connectors_door_serves_only_tool_sets_and_tells_of_each_change() {
         let (status, _) = post_at(door, path, call("clock_reset")).await;
         assert_eq!(status, 404, "{path}");
     }
+    assert!(told(0).await.is_empty(), "a refused path is no client");
 
     let (status, body) = post_at(door, "/mcp/door", call("clock_read")).await;
     assert_eq!(status, 200, "{body}");
     let (_, body) = post_at(door, "/mcp/door", call("clock_reset")).await;
     assert!(body.contains("\"isError\":false"), "{body}");
-    // The same change through the node's own door tells no one.
+    // The same changes through the node's own door are neither kept nor told.
     let (_, body) = rpc(&node, "/mcp/door", call("clock_reset")).await;
     assert!(body.contains("\"isError\":false"), "{body}");
-
-    let mut told = String::new();
-    for _ in 0..100 {
-        told = std::fs::read_to_string(&notices).unwrap_or_default();
-        if !told.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    // Long enough for a wrong second notice to have come.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let told = std::fs::read_to_string(&notices).unwrap_or(told);
-    let lines: Vec<Value> = told
+    let (_, body) = rpc(&node, "/mcp/door", call("clock_wind")).await;
+    assert!(body.contains("\"isError\":false"), "{body}");
+    // The first client is new; its routine reset is only recorded.
+    assert_eq!(
+        told(1).await,
+        ["Ahjo: a new client is using the door connector"]
+    );
+    let (_, body) = post_at(door, "/mcp/door", call("clock_wind")).await;
+    assert!(body.contains("\"isError\":false"), "{body}");
+    let (_, body) = post_as(door, "/mcp/door", Some("curl/8.5.0"), call("clock_read")).await;
+    assert!(body.contains("\"isError\":false"), "{body}");
+    // Another version of the same client is not new.
+    post_as(door, "/mcp/door", Some("curl/8.6.0"), call("clock_read")).await;
+    assert_eq!(
+        told(3).await,
+        [
+            "Ahjo: a new client is using the door connector",
+            "Ahjo: the door connector ran clock_wind",
+            "Ahjo: a new client is using the door connector",
+        ]
+    );
+    let writes: Vec<Value> = std::fs::read_to_string(dir.join("connector-writes.jsonl"))
+        .unwrap()
         .lines()
-        .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 1, "{told}");
-    assert_eq!(lines[0]["kind"], "connector_write");
-    assert_eq!(
-        lines[0]["subject"],
-        "Ahjo: the door connector ran clock_reset"
-    );
+    let recorded: Vec<_> = writes
+        .iter()
+        .map(|w| (w["set"].as_str().unwrap(), w["tool"].as_str().unwrap()))
+        .collect();
+    assert_eq!(recorded, [("door", "clock_reset"), ("door", "clock_wind")]);
+    assert_eq!(writes[0]["outcome"], "done");
 
     // Search finds the change with the tool that runs it here.
     let (_, body) = post_at(
@@ -1776,17 +1842,37 @@ async fn the_connectors_door_serves_only_tool_sets_and_tells_of_each_change() {
     .await;
     assert!(body.contains("\"run_with\":\"clock_reset\""), "{body}");
     node.stop().await.unwrap();
+
+    // The clients seen are kept: after a restart, the same ones are not new.
+    let node = start().await.unwrap();
+    let door = node.connectors.expect("the door is open");
+    post_at(door, "/mcp/door", call("clock_read")).await;
+    post_as(door, "/mcp/door", Some("curl/8.5.0"), call("clock_read")).await;
+    assert_eq!(told(3).await.len(), 3);
+    node.stop().await.unwrap();
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// One JSON-RPC message posted to `path` at `address`.
 async fn post_at(address: std::net::SocketAddr, path: &str, message: Value) -> (u16, String) {
+    post_as(address, path, None, message).await
+}
+
+/// One JSON-RPC message posted to `path` at `address` by a client whose
+/// User-Agent is `agent`.
+async fn post_as(
+    address: std::net::SocketAddr,
+    path: &str,
+    agent: Option<&str>,
+    message: Value,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let body = message.to_string();
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let agent = agent.map_or_else(String::new, |a| format!("User-Agent: {a}\r\n"));
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+         {agent}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).await.unwrap();
