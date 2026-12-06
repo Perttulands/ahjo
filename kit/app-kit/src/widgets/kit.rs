@@ -650,8 +650,8 @@ pub fn grip(
     let name: SharedString = name.into();
     let id = ElementId::Name(name.clone());
     // Where the press was, and the width then, while held.
-    let held = window.use_keyed_state(id.clone(), cx, |_, _| None::<(f32, f32)>);
-    let is_held = held.read(cx).is_some();
+    let held = super::drag::held::<(f32, f32)>(id.clone(), window, cx);
+    let is_held = held.is_held(cx);
     let on = std::rc::Rc::new(on);
     let width_at = move |from: f32, width: f32, x: f32| {
         let moved = if edge == GripEdge::Right {
@@ -661,7 +661,7 @@ pub fn grip(
         };
         (width + moved).clamp(range.0, range.1.max(range.0))
     };
-    let (press, moving, release) = (held.clone(), held.clone(), held);
+    let (press, follow) = (held.clone(), held);
     let (on_moving, on_release, on_reset) = (on.clone(), on.clone(), on);
     let line = div()
         .w(px(size::GRIP))
@@ -687,60 +687,39 @@ pub fn grip(
         .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {
             cx.stop_propagation();
             if second_press(e) {
-                press.update(cx, |h, _| *h = None);
                 on_reset(now, Phase::Reset, window, cx);
                 return;
             }
-            let x = f32::from(e.position.x);
-            press.update(cx, |h, cx| {
-                *h = Some((x, now));
-                cx.notify();
-            });
+            press.start((f32::from(e.position.x), now), e.position, window, cx);
         })
         // The drag and its release are the window's while held, so the
-        // pointer may leave the thin edge without a cover over the window.
+        // pointer may leave the thin edge without a cover over the window;
+        // a release the window never heard keeps the width last shown.
         .child(
             gpui::canvas(
                 |_, _, _| (),
                 move |_, _, window, cx| {
-                    if moving.read(cx).is_none() {
-                        return;
-                    }
-                    let (moving, release) = (moving.clone(), release.clone());
                     let (on_moving, on_release) = (on_moving.clone(), on_release.clone());
-                    window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, window, cx| {
-                        let Some((from, width)) = *moving.read(cx) else {
-                            return;
-                        };
-                        if phase == gpui::DispatchPhase::Bubble {
+                    follow.follow(
+                        window,
+                        cx,
+                        move |&(from, width), at, window, cx| {
                             on_moving(
-                                width_at(from, width, f32::from(e.position.x)),
+                                width_at(from, width, f32::from(at.x)),
                                 Phase::Moving,
                                 window,
                                 cx,
-                            );
-                            window.refresh();
-                        }
-                    });
-                    window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, window, cx| {
-                        if phase != gpui::DispatchPhase::Bubble
-                            || e.button != gpui::MouseButton::Left
-                        {
-                            return;
-                        }
-                        let Some((from, width)) = release.update(cx, |h, cx| {
-                            cx.notify();
-                            h.take()
-                        }) else {
-                            return;
-                        };
-                        on_release(
-                            width_at(from, width, f32::from(e.position.x)),
-                            Phase::Kept,
-                            window,
-                            cx,
-                        );
-                    });
+                            )
+                        },
+                        move |(from, width), at, window, cx| {
+                            on_release(
+                                width_at(from, width, f32::from(at.x)),
+                                Phase::Kept,
+                                window,
+                                cx,
+                            )
+                        },
+                    );
                 },
             )
             .absolute()
