@@ -104,7 +104,10 @@ Swarm must cover these areas:
   works, and its track record says how it has done.
 - **Operations and Host.** Scheduled prompts and the rest the machine does on
   its own (timers) in time; services, health, settings, and
-  install and upgrade. None of these ever stops a session.
+  install and upgrade. None of these ever stops a session. Host also shows
+  how the machine is used, cleans up its disks, and decides when each heavy
+  job may run. `areas/host/README.md` says what Host is for and what good
+  looks like.
 - **Relays.** A relay lets one user get much more done. You define a
   graph of work for several agents, set up what it needs, start it, and come
   back to the result. A relay rarely waits for a person. When the user is
@@ -129,12 +132,10 @@ what exists.
 
 ## Not Swarm
 
-Two things are not Swarm's job:
+One thing is not Swarm's job:
 
 - **Resident agents**: agents that live on the machine and keep running on
   their own.
-- **Compute admission**: deciding when a heavy job may run. `heavy` and
-  `gpu-lock` own it.
 
 The brain and the decision desk are separate apps, each with one purpose:
 

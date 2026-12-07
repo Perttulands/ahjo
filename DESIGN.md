@@ -225,7 +225,9 @@ before it is sent.
   its shape and each state by its colour. Relay runs are not here: a relay is
   started on purpose, so its runs show on its board in Relays. A prompt is made by
   pressing the time it should go.
-- **Host**: whether this machine is all right now.
+- **Host**: what this machine is doing now and what it did before, by
+  project, session and job, and which work is waiting for room. What Host is
+  for and what good looks like: `areas/host/README.md`.
 - **Settings**: every setting, explained plainly and changed where it is shown.
 
 **Desk**: an immersive review.
