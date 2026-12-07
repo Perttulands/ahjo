@@ -1,5 +1,5 @@
 [package]
-name = "ahjo-overview"
+name = "ahjo-attention"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 ahjo-core = { path = "../../../kit/core" }
 ahjo-node-kit = { path = "../../../kit/node-kit" }
-ahjo-overview-contract = { path = "../contract" }
+ahjo-attention-contract = { path = "../contract" }
 ahjo-terminals-contract = { path = "../../terminals/contract" }
 ahjo-relays-contract = { path = "../../relays/contract" }
 ahjo-scheduled-contract = { path = "../../scheduled/contract" }

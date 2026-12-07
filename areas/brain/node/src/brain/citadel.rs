@@ -16,7 +16,7 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use tokio::net::TcpStream;
 
-use super::Guard;
+use super::Precondition;
 use super::refusal::Refusal;
 
 /// How many results a search asks for: Citadel's most.
@@ -98,22 +98,22 @@ impl Citadel {
     }
 
     /// Writes `content` to the page at `path` in the checkout at `root` and
-    /// commits it, with `message`, as `guard` allows: Citadel holds the
-    /// guards for every client (ctx-1hm).
+    /// commits it, with `message`, as `precondition` allows: Citadel holds the
+    /// preconditions for every client (ctx-1hm).
     pub async fn write(
         &self,
         root: &Path,
         path: &str,
         content: &str,
         message: &str,
-        guard: &Guard,
+        precondition: &Precondition,
     ) -> Result<Changed, Refusal> {
         let mut body = serde_json::json!({ "path": path, "content": content, "message": message });
-        match guard {
-            Guard::New => body["new"] = true.into(),
-            Guard::Base(base) => body["base"] = base.as_str().into(),
-            Guard::Replace => body["replace"] = true.into(),
-            Guard::None => {}
+        match precondition {
+            Precondition::New => body["new"] = true.into(),
+            Precondition::Base(base) => body["base"] = base.as_str().into(),
+            Precondition::Replace => body["replace"] = true.into(),
+            Precondition::None => {}
         }
         self.change("write", root, &body).await
     }

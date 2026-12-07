@@ -1,4 +1,4 @@
-//! The overview: `overview_show`, one read of what needs attention across
+//! The attention area: `attention_show`, one read of what needs attention across
 //! the node's sessions, relay runs, scheduled prompts and issues. It keeps
 //! nothing. Each answer is worked out when it is asked from the owning
 //! areas' own list commands, run through the node's one API
@@ -6,49 +6,49 @@
 //! area is off, fails or does not answer in time is named under
 //! `unavailable`, never left out unsaid.
 //!
-//! It has no config of its own beyond `[overview] enabled`, and no page.
+//! It has no config of its own beyond `[attention] enabled`, and no page.
 
 mod shape;
 
 use std::time::Duration;
 
+use ahjo_attention_contract::{AttentionShow, AttentionShown, Unavailable};
 use ahjo_core::{Error, TypedCommand};
 use ahjo_issue_contract::commands::{IssuesListed, ListIssues};
 use ahjo_node_kit::{Area, Built, Command, Commands, Effect, Listing, Setup};
-use ahjo_overview_contract::{OverviewShow, OverviewShown, Unavailable};
 
 pub use shape::{Read, shape};
 
 pub const LISTING: Listing = Listing {
-    name: "overview",
+    name: "attention",
     kinds: &[],
-    commands: ahjo_overview_contract::NAMES,
+    commands: ahjo_attention_contract::NAMES,
     build: &build,
 };
 
 /// How long each owning area has to answer.
 pub const WAIT: Duration = Duration::from_secs(5);
 
-/// The name the call log gives the overview's calls.
-const CALLER: &str = "overview";
+/// The name the call log gives the attention area's calls.
+const CALLER: &str = "attention";
 
 pub fn build(setup: &Setup) -> anyhow::Result<Built> {
-    Built::now(Overview {
+    Built::now(Attention {
         commands: setup.commands.clone(),
         node: setup.node.id.to_string(),
     })
 }
 
-struct Overview {
+struct Attention {
     commands: Commands,
     node: String,
 }
 
-impl Area for Overview {
+impl Area for Attention {
     fn commands(&self) -> Vec<Command> {
         let commands = self.commands.clone();
         let node = self.node.clone();
-        vec![Command::for_request::<OverviewShow, _, _>(
+        vec![Command::for_request::<AttentionShow, _, _>(
             Effect::Reads,
             move |request| show(commands.clone(), node.clone(), request),
         )]
@@ -58,8 +58,8 @@ impl Area for Overview {
 async fn show(
     commands: Commands,
     node: String,
-    request: OverviewShow,
-) -> Result<OverviewShown, Error> {
+    request: AttentionShow,
+) -> Result<AttentionShown, Error> {
     let since = match request.since.as_deref() {
         None => None,
         Some(since) => Some(since.parse::<jiff::Timestamp>().map_err(|error| {
@@ -125,12 +125,7 @@ async fn every_open_issue(commands: &Commands) -> (&'static str, Result<IssuesLi
             request.cursor = page.next_cursor.clone();
             match &mut every {
                 None => every = Some(page),
-                // Each page names every project, in the same order.
-                Some(every) => {
-                    for (kept, more) in every.projects.iter_mut().zip(page.projects) {
-                        kept.items.extend(more.items);
-                    }
-                }
+                Some(every) => join(every, page),
             }
             if request.cursor.is_none() {
                 break;
@@ -151,6 +146,22 @@ async fn every_open_issue(commands: &Commands) -> (&'static str, Result<IssuesLi
     (ListIssues::NAME, answer)
 }
 
+/// Adds a later page of issue_list to the pages before it, each project's
+/// items to the same project by name: a project can appear or vanish
+/// between pages when a store is added, removed or fails to read.
+fn join(every: &mut IssuesListed, page: IssuesListed) {
+    for more in page.projects {
+        match every
+            .projects
+            .iter_mut()
+            .find(|p| p.project == more.project)
+        {
+            Some(kept) => kept.items.extend(more.items),
+            None => every.projects.push(more),
+        }
+    }
+}
+
 /// The answer, or none with the part named as unavailable.
 fn kept<T>(
     part: &str,
@@ -168,5 +179,70 @@ fn kept<T>(
             });
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ahjo_issue_contract::list::{Line, Listed};
+
+    use super::*;
+
+    fn page(projects: &[(&str, &[&str])]) -> IssuesListed {
+        IssuesListed {
+            node: "n".into(),
+            projects: projects
+                .iter()
+                .map(|(project, ids)| Listed {
+                    project: (*project).into(),
+                    total: ids.len(),
+                    items: ids
+                        .iter()
+                        .map(|id| Line {
+                            id: (*id).into(),
+                            ..Line::default()
+                        })
+                        .collect(),
+                    ..Listed::default()
+                })
+                .collect(),
+            none: None,
+            next_cursor: None,
+        }
+    }
+
+    fn ids(every: &IssuesListed) -> Vec<(String, Vec<String>)> {
+        every
+            .projects
+            .iter()
+            .map(|p| {
+                let ids = p.items.iter().map(|i| i.id.clone()).collect();
+                (p.project.clone(), ids)
+            })
+            .collect()
+    }
+
+    /// ahjo-wlia: a project that appears or vanishes between pages moves
+    /// no item to another project.
+    #[test]
+    fn pages_join_by_project_name_not_position() {
+        let mut every = page(&[("/srv/a", &["a-1"]), ("/srv/b", &["b-1"])]);
+        // /srv/a vanished and /srv/c appeared ahead of /srv/b.
+        join(
+            &mut every,
+            page(&[("/srv/c", &["c-1"]), ("/srv/b", &["b-2"])]),
+        );
+        let own = |project: &str, items: &[&str]| {
+            let items = items.iter().map(|i| (*i).to_owned()).collect();
+            (project.to_owned(), items)
+        };
+        assert_eq!(
+            ids(&every),
+            vec![
+                own("/srv/a", &["a-1"]),
+                own("/srv/b", &["b-1", "b-2"]),
+                own("/srv/c", &["c-1"]),
+            ]
+        );
     }
 }

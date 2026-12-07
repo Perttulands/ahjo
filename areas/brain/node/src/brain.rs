@@ -28,7 +28,7 @@ pub use refusal::Refusal;
 
 /// What a write may change.
 #[derive(Debug, PartialEq)]
-pub enum Guard {
+pub enum Precondition {
     /// Create the page; there must be none.
     New,
     /// Change the page, whose newest commit as the caller read it this is.
@@ -114,18 +114,18 @@ impl Brain {
     }
 
     /// Has Citadel write the page at `path` and commit it, with `summary` as
-    /// its message (`Edit <path>` when empty), as `guard` allows. Citadel
-    /// holds the guards (ctx-1hm): a new page only where there is none, a
-    /// change only from the page's newest commit (`Guard::Base`) or over
-    /// whatever it holds (`Guard::Replace`), otherwise base_required naming
+    /// its message (`Edit <path>` when empty), as `precondition` allows. Citadel
+    /// holds the preconditions (ctx-1hm): a new page only where there is none, a
+    /// change only from the page's newest commit (`Precondition::Base`) or over
+    /// whatever it holds (`Precondition::Replace`), otherwise base_required naming
     /// that commit; text the page already holds is no change, whatever the
-    /// guard, so a retry of a write that landed answers that nothing changed.
+    /// precondition, so a retry of a write that landed answers that nothing changed.
     pub async fn save(
         &self,
         path: &str,
         text: &str,
         summary: &str,
-        guard: Guard,
+        precondition: Precondition,
     ) -> Result<Saved, Refusal> {
         let corpus = self.corpus()?;
         let citadel = self.writer()?;
@@ -145,7 +145,9 @@ impl Brain {
         finished(async move {
             let _one = one;
             let root = corpus.root().to_owned();
-            let changed = citadel.write(&root, &path, &text, &message, &guard).await?;
+            let changed = citadel
+                .write(&root, &path, &text, &message, &precondition)
+                .await?;
             let commit = latest(&root, &path).await?.unwrap_or_default();
             Ok(Saved {
                 path: changed.path,

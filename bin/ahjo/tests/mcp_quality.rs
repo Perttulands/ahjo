@@ -87,8 +87,9 @@ const TUNED: &[Query] = &[
     ("mark a bead as blocked by another", &["issue_link"]),
     ("duplicate of another issue", &["issue_link"]),
     ("add a note to a bead", &["issue_comment"]),
-    ("what needs my attention", &["overview_show"]),
-    ("what changed since I last looked", &["overview_show"]),
+    ("what needs my attention", &["attention_show"]),
+    ("what changed since I last looked", &["attention_show"]),
+    ("show the overview", &["attention_show"]),
 ];
 
 /// Intents written after the vocabulary was, to see that it generalises.

@@ -427,7 +427,7 @@ async fn citadel_writes(root: &Path, asked: Asked) -> String {
             .to_owned();
         let file = root.join(rel);
         let before = std::fs::read_to_string(&file).ok();
-        // Citadel's guards, as context-citadel's lib/library.js holds them
+        // Citadel's preconditions, as context-citadel's lib/library.js holds them
         // (ctx-1hm): text the page holds is no change; then one of new,
         // base and replace, or base_required naming the newest commit.
         let base = body.get("base").and_then(Value::as_str);
@@ -996,7 +996,7 @@ async fn an_edit_is_one_commit_through_citadel() {
 /// so a retry of one that landed is safe.
 #[tokio::test]
 async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit() {
-    let corpus = shelved("guards");
+    let corpus = shelved("preconditions");
     let asked = Asked::default();
     let writes = citadel_writes(&corpus.0, asked.clone()).await;
     let addr = serve_brain(Some(&corpus.0), Some(&writes)).await;
@@ -1036,8 +1036,8 @@ async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit()
         "{body}"
     );
     // A change with no base or replace is refused, naming the commit.
-    let unguarded = json!({"path": tiles, "text": "# Tiles\n\nOverlap.\n"});
-    let (status, body) = request(addr, "brain_write", unguarded).await;
+    let no_precondition = json!({"path": tiles, "text": "# Tiles\n\nOverlap.\n"});
+    let (status, body) = request(addr, "brain_write", no_precondition).await;
     assert_eq!(status, 428, "{body}");
     assert_eq!(body["error"]["code"], "base_required");
     assert!(error(&body).contains(&newest(tiles)), "{body}");
@@ -1081,7 +1081,7 @@ async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit()
     assert_eq!(asked.lock().unwrap().last().unwrap()["replace"], true);
 
     // A page that is not there is changed by nothing but new.
-    for guard in [
+    for precondition in [
         json!({"base": read_at}),
         json!({"replace": true}),
         json!({}),
@@ -1090,12 +1090,12 @@ async fn a_write_creates_new_pages_and_changes_one_only_from_its_newest_commit()
         write
             .as_object_mut()
             .unwrap()
-            .extend(guard.as_object().unwrap().clone());
+            .extend(precondition.as_object().unwrap().clone());
         let (status, body) = request(addr, "brain_write", write).await;
         assert_eq!(status, 404, "{body}");
         assert!(error(&body).contains("new: true"), "{body}");
     }
-    // One guard at a time.
+    // One precondition at a time.
     let both = json!({"path": tiles, "text": "# T\n", "new": true, "replace": true});
     assert_eq!(request(addr, "brain_write", both).await.0, 400);
     let both = json!({"path": tiles, "text": "# T\n", "base": read_at, "replace": true});

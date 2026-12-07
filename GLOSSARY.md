@@ -92,6 +92,10 @@ it; `session show` says where the agent in any session is; `session reply`
 answers it.
 _Avoid_: session stem, handoff (for these)
 
+**Attention**:
+What needs the user across sessions, relay runs, scheduled prompts and
+issues, in one read: `attention_show` (`ahjo attention show`).
+
 ## Scheduled prompts
 
 **Scheduled prompt**:

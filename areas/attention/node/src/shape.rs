@@ -1,11 +1,11 @@
-//! The overview worked out from what the owning areas answered: which lines
+//! The answer worked out from what the owning areas answered: which lines
 //! need attention, what each part holds, bounded, newest or soonest first.
 
-use ahjo_issue_contract::commands::IssuesListed;
-use ahjo_overview_contract::{
-    IssuesOverview, Lines, OverviewLine, OverviewShown, ProjectCounts, RunsOverview,
-    ScheduledOverview, SessionsOverview,
+use ahjo_attention_contract::{
+    AttentionIssues, AttentionLine, AttentionRuns, AttentionScheduled, AttentionSessions,
+    AttentionShown, Lines, ProjectCounts,
 };
+use ahjo_issue_contract::commands::IssuesListed;
 use ahjo_relays_contract::RunSummary;
 use ahjo_relays_contract::run_commands::RunsListed;
 use ahjo_scheduled_contract::commands::{ListedPrompt, ScheduledListed};
@@ -23,7 +23,7 @@ const IN_PROGRESS: usize = 8;
 const PROJECTS: usize = 20;
 /// The longest name or why a line carries, in characters.
 const TEXT: usize = 80;
-/// How long an ended run stays in the overview without since.
+/// How long an ended run stays in the answer without since.
 const RECENT: SignedDuration = SignedDuration::from_hours(24);
 
 /// What each owning area answered; none for a part that is unavailable.
@@ -38,21 +38,21 @@ pub struct Read {
 /// One line before it is bounded: whether it needs attention, and what
 /// orders it.
 struct Found {
-    line: OverviewLine,
+    line: AttentionLine,
     at: Option<Timestamp>,
 }
 
-/// The overview of `read` at `now`, with only the lines changed after
+/// What needs attention in `read` at `now`, with only the lines changed after
 /// `since` when it is given. Its node and unavailable parts are the
 /// caller's to fill.
-pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewShown {
+pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> AttentionShown {
     let changed = |at: Option<Timestamp>| match (since, at) {
         (Some(since), Some(at)) => at > since,
         _ => true,
     };
     let mut attention = Vec::new();
 
-    let mut sessions = SessionsOverview::default();
+    let mut sessions = AttentionSessions::default();
     if let Some(listed) = read.sessions {
         let mut working = Vec::new();
         for session in &listed.sessions {
@@ -80,7 +80,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
         sessions.agents_working = bounded(working, AGENTS_WORKING);
     }
 
-    let mut runs = RunsOverview::default();
+    let mut runs = AttentionRuns::default();
     if let Some(listed) = read.runs {
         let (mut running, mut waiting, mut ended) = (Vec::new(), Vec::new(), Vec::new());
         for run in &listed.runs {
@@ -124,7 +124,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
         runs.ended = bounded(ended, RUNS);
     }
 
-    let mut scheduled = ScheduledOverview::default();
+    let mut scheduled = AttentionScheduled::default();
     if let Some(listed) = read.scheduled {
         let mut active = Vec::new();
         for prompt in &listed.scheduled_prompts {
@@ -136,7 +136,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
                     .last_send
                     .map_or(prompt.updated_at, |sent| sent.max(prompt.updated_at)),
             );
-            let line = |why: String| OverviewLine {
+            let line = |why: String| AttentionLine {
                 reference: prompt.id.clone(),
                 name: cut(&prompt.name),
                 why: cut(&why),
@@ -146,7 +146,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
             if !prompt.held.is_empty() {
                 // A hold is a standing state with no time of its own.
                 attention.push(Found {
-                    line: OverviewLine {
+                    line: AttentionLine {
                         at: None,
                         ..line(format!("held: {}", prompt.held))
                     },
@@ -181,7 +181,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
         );
     }
 
-    let mut issues = IssuesOverview::default();
+    let mut issues = AttentionIssues::default();
     if let Some(listed) = read.issues {
         let mut projects = Vec::new();
         let mut in_progress = Vec::new();
@@ -197,7 +197,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
                     counts.in_progress += 1;
                     in_progress.push((
                         item.priority.unwrap_or(u8::MAX),
-                        OverviewLine {
+                        AttentionLine {
                             reference: item.id.clone(),
                             name: cut(&item.title),
                             why: match item.assignees.as_slice() {
@@ -245,7 +245,7 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> OverviewSh
         (Some(_), None) => std::cmp::Ordering::Greater,
         (Some(a), Some(b)) => b.cmp(&a),
     });
-    OverviewShown {
+    AttentionShown {
         node: String::new(),
         at: now.to_string(),
         attention: bounded(attention, ATTENTION),
@@ -289,8 +289,8 @@ fn session_attention(session: &SessionSummary) -> Option<Found> {
     })
 }
 
-fn session_line(session: &SessionSummary, why: String, at: Option<Timestamp>) -> OverviewLine {
-    OverviewLine {
+fn session_line(session: &SessionSummary, why: String, at: Option<Timestamp>) -> AttentionLine {
+    AttentionLine {
         reference: session.id.clone(),
         name: cut(&session.name),
         why: cut(&why),
@@ -299,13 +299,13 @@ fn session_line(session: &SessionSummary, why: String, at: Option<Timestamp>) ->
     }
 }
 
-fn run_line(run: &RunSummary, why: String, at: Option<Timestamp>) -> OverviewLine {
+fn run_line(run: &RunSummary, why: String, at: Option<Timestamp>) -> AttentionLine {
     let why = match (why.is_empty(), run.issue.is_empty()) {
         (_, true) => why,
         (true, false) => format!("for {}", run.issue),
         (false, false) => format!("{why}, for {}", run.issue),
     };
-    OverviewLine {
+    AttentionLine {
         reference: run.run_id.clone(),
         name: cut(&format!("{} #{}", run.relay_slug, run.number)),
         why: cut(&why),

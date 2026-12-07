@@ -17,7 +17,7 @@ pub const AREAS: &[Listing] = &[
     ahjo_brain::LISTING,
     ahjo_files::LISTING,
     ahjo_relays::LISTING,
-    ahjo_overview::LISTING,
+    ahjo_attention::LISTING,
     ahjo_plugins::LISTING,
 ];
 
@@ -33,7 +33,7 @@ pub const TOOL_SETS: &[ToolSet] = &[CHATGPT, CLAUDE, GROK, ASSISTANT];
 /// arbitrary change: the writes are the ones a chat has used, each its own
 /// tool, so the client asks for each by name and the user is told of it.
 const CONNECTOR_TOOLS: &[&str] = &[
-    "overview_show",
+    "attention_show",
     "project_search",
     "session_launch",
     "session_show",
@@ -143,7 +143,7 @@ pub const CHATGPT: ToolSet = ToolSet {
     instructions: concat!(
         "Ahjo Swarm is the user's agent workspace: coding \
         agents (Codex, Claude Code) in terminal sessions, Beads and GitHub issues, relays, \
-        scheduled prompts and services. Start with overview_show for what needs attention; \
+        scheduled prompts and services. Start with attention_show for what needs attention; \
         each item names what to act on. To hand work to an agent: \
         project_search, then session_launch with a brief that stands on its own; follow with \
         session_show (wait long-polls). swarm_search finds any other command from your own \
@@ -173,7 +173,7 @@ macro_rules! assistant {
                 "Ahjo Swarm is the user's agent workspace: coding \
                 agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \
                 issues, relays, scheduled prompts, services and the company brain. Start with \
-                overview_show for what needs attention; each item names what to act on. To \
+                attention_show for what needs attention; each item names what to act on. To \
                 hand work to an agent: project_search, then session_launch with a brief that \
                 stands on its own; follow with session_show (wait long-polls). swarm_search \
                 finds any other command from your own words.\n\n",
@@ -260,15 +260,15 @@ pub const WORDS: Vocabulary = &[
     ("settings", "config"),
     ("screen", "view"),
     ("app", "view"),
-    ("attention", "overview"),
-    ("dashboard", "overview"),
-    ("summary", "overview"),
-    ("happening", "overview"),
-    ("inbox", "overview"),
-    ("needs me", "overview"),
+    ("overview", "attention"),
+    ("dashboard", "attention"),
+    ("summary", "attention"),
+    ("happening", "attention"),
+    ("inbox", "attention"),
+    ("needs me", "attention"),
     // An agent waiting for input is one needing it, not a wait to follow.
     ("waiting for input", "needing"),
-    ("going on", "overview"),
+    ("going on", "attention"),
     // What the commands do.
     ("remove", "delete"),
     ("kill", "delete"),

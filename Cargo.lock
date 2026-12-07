@@ -126,6 +126,7 @@ dependencies = [
 name = "ahjo"
 version = "0.0.1"
 dependencies = [
+ "ahjo-attention",
  "ahjo-brain",
  "ahjo-core",
  "ahjo-files",
@@ -136,7 +137,6 @@ dependencies = [
  "ahjo-issue",
  "ahjo-issue-contract",
  "ahjo-node-kit",
- "ahjo-overview",
  "ahjo-plugins",
  "ahjo-relays",
  "ahjo-relays-contract",
@@ -265,6 +265,39 @@ dependencies = [
  "serde_json",
  "windows 0.62.2",
  "x11rb",
+]
+
+[[package]]
+name = "ahjo-attention"
+version = "0.0.1"
+dependencies = [
+ "ahjo-attention-contract",
+ "ahjo-core",
+ "ahjo-issue",
+ "ahjo-issue-contract",
+ "ahjo-node-kit",
+ "ahjo-relay-engine",
+ "ahjo-relays",
+ "ahjo-relays-contract",
+ "ahjo-scheduled",
+ "ahjo-scheduled-contract",
+ "ahjo-terminals",
+ "ahjo-terminals-contract",
+ "ahjo-testkit",
+ "anyhow",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ahjo-attention-contract"
+version = "0.0.1"
+dependencies = [
+ "ahjo-core",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -589,39 +622,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml 1.2.1+spec-1.1.0",
-]
-
-[[package]]
-name = "ahjo-overview"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "ahjo-issue",
- "ahjo-issue-contract",
- "ahjo-node-kit",
- "ahjo-overview-contract",
- "ahjo-relay-engine",
- "ahjo-relays",
- "ahjo-relays-contract",
- "ahjo-scheduled",
- "ahjo-scheduled-contract",
- "ahjo-terminals",
- "ahjo-terminals-contract",
- "ahjo-testkit",
- "anyhow",
- "jiff",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "ahjo-overview-contract"
-version = "0.0.1"
-dependencies = [
- "ahjo-core",
- "schemars",
- "serde",
 ]
 
 [[package]]

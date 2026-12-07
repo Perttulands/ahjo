@@ -1,4 +1,4 @@
-use crate::brain::{Brain, Guard, Refusal};
+use crate::brain::{Brain, Precondition, Refusal};
 use ahjo_brain_contract::{
     BAD_REQUEST, BASE_REQUIRED, BRAIN_ERROR, CHECK_REFUSED, NOT_FOUND, UNAVAILABLE,
     commands::{
@@ -150,14 +150,14 @@ async fn collection(
 }
 
 /// What a write's arguments allow it to change.
-fn guard(args: &BrainWrite) -> Result<Guard, Error> {
+fn precondition(args: &BrainWrite) -> Result<Precondition, Error> {
     let new = args.new.unwrap_or(false);
     let replace = args.replace.unwrap_or(false);
     match (new, replace, args.base.clone()) {
-        (false, false, None) => Ok(Guard::None),
-        (true, false, None) => Ok(Guard::New),
-        (false, true, None) => Ok(Guard::Replace),
-        (false, false, Some(base)) => Ok(Guard::Base(base)),
+        (false, false, None) => Ok(Precondition::None),
+        (true, false, None) => Ok(Precondition::New),
+        (false, true, None) => Ok(Precondition::Replace),
+        (false, false, Some(base)) => Ok(Precondition::Base(base)),
         _ => Err(Error::new(
             BAD_REQUEST,
             "Give one of new (create the page), base (change it from that commit) \
@@ -167,7 +167,7 @@ fn guard(args: &BrainWrite) -> Result<Guard, Error> {
 }
 
 async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
-    let guard = guard(&args)?;
+    let precondition = precondition(&args)?;
     // Finish the page save and commit even if the caller stops waiting.
     let brain = ctx.brain.clone();
     let task = tokio::spawn(async move {
@@ -176,7 +176,7 @@ async fn save(ctx: Arc<Ctx>, args: BrainWrite) -> Result<BrainSaved, Error> {
                 &args.path,
                 &args.text,
                 args.summary.as_deref().unwrap_or(""),
-                guard,
+                precondition,
             )
             .await
     });

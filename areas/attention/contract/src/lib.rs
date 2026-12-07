@@ -1,4 +1,4 @@
-//! The overview's wire types: one read of what needs attention across the
+//! The attention area's wire types: one read of what needs attention across the
 //! node's sessions, relay runs, scheduled prompts and issues, worked out
 //! from the owning areas' commands when it is asked.
 
@@ -8,23 +8,23 @@ use serde::{Deserialize, Serialize};
 /// What needs attention across sessions, relay runs, scheduled prompts and issues, in one short read: call it first for "what needs my attention" or "what changed since I last looked" (since).
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OverviewShow {
+pub struct AttentionShow {
     /// Only lines that changed after this time (RFC 3339, such as an earlier answer's at). Counts stay whole, and a line with no time of its own, such as a held prompt, stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct OverviewShown {
+pub struct AttentionShown {
     pub node: String,
     /// When this was worked out: give it as since to see only what changed after.
     pub at: String,
     /// Sessions waiting for an answer or with a report nobody has seen, runs at a user gate, blocked or failed, and scheduled prompts held or whose last send failed.
     pub attention: Lines,
-    pub sessions: SessionsOverview,
-    pub runs: RunsOverview,
-    pub scheduled: ScheduledOverview,
-    pub issues: IssuesOverview,
+    pub sessions: AttentionSessions,
+    pub runs: AttentionRuns,
+    pub scheduled: AttentionScheduled,
+    pub issues: AttentionIssues,
     /// The parts that could not be read, and why: their area is off, failed or did not answer in time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable: Vec<Unavailable>,
@@ -33,7 +33,7 @@ pub struct OverviewShown {
 /// Some of the lines of one kind, with how many more there were.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 pub struct Lines {
-    pub lines: Vec<OverviewLine>,
+    pub lines: Vec<AttentionLine>,
     /// How many more there were than are shown.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub left_out: usize,
@@ -41,7 +41,7 @@ pub struct Lines {
 
 /// One thing, by the reference its own command takes.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-pub struct OverviewLine {
+pub struct AttentionLine {
     /// What its command takes: a session's id, a run's id, a scheduled prompt's id or an issue's id.
     #[serde(rename = "ref")]
     pub reference: String,
@@ -58,7 +58,7 @@ pub struct OverviewLine {
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-pub struct SessionsOverview {
+pub struct AttentionSessions {
     /// Sessions in all.
     pub total: usize,
     pub working: usize,
@@ -69,7 +69,7 @@ pub struct SessionsOverview {
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-pub struct RunsOverview {
+pub struct AttentionRuns {
     pub running: Lines,
     /// Waiting for the user at a gate, or blocked.
     pub waiting: Lines,
@@ -78,14 +78,14 @@ pub struct RunsOverview {
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-pub struct ScheduledOverview {
+pub struct AttentionScheduled {
     /// Prompts that will send, soonest first.
     pub active: Lines,
     pub paused: usize,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-pub struct IssuesOverview {
+pub struct AttentionIssues {
     /// Each project with items not closed, busiest first.
     pub projects: Vec<ProjectCounts>,
     /// How many more projects there were than are shown.
@@ -110,7 +110,7 @@ pub struct ProjectCounts {
     pub error: Option<String>,
 }
 
-/// A part of the overview that could not be read.
+/// A part that could not be read.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Unavailable {
     /// sessions, runs, scheduled or issues.
@@ -128,5 +128,5 @@ fn is_zero(count: &usize) -> bool {
 
 ahjo_core::typed_commands! {
     names NAMES;
-    OverviewShow => "overview_show", OverviewShown;
+    AttentionShow => "attention_show", AttentionShown;
 }

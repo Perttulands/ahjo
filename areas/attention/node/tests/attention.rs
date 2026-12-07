@@ -1,4 +1,4 @@
-//! The overview on a node with the areas it reads: terminals over a real
+//! The attention area on a node with the areas it reads: terminals over a real
 //! tmux on a scratch socket, scheduled prompts, issues from a stand-in
 //! `bd`, and relays with the lab executor. What needs attention appears
 //! with a reference its own command takes; an area turned off is named
@@ -39,11 +39,11 @@ const AREAS: &[Listing] = &[
         build: &relays,
         ..ahjo_relays::LISTING
     },
-    ahjo_overview::LISTING,
+    ahjo_attention::LISTING,
 ];
 
 const BEADS: &str = r#"[
-  {"id": "tst-1", "title": "Make the overview", "status": "in_progress", "priority": 1,
+  {"id": "tst-1", "title": "Make the attention read", "status": "in_progress", "priority": 1,
    "issue_type": "task", "assignee": "agent-one", "created_at": "2026-12-01T10:00:00Z",
    "updated_at": "2026-12-03T10:00:00Z"},
   {"id": "tst-2", "title": "Read it on the phone", "status": "open", "priority": 2,
@@ -83,12 +83,12 @@ fn find<'a>(lines: &'a [Value], reference: &str) -> &'a Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_needs_attention_appears_with_references_its_commands_take() {
-    let Some(tmux) = Server::start_in("overview") else {
+    let Some(tmux) = Server::start_in("attention") else {
         return;
     };
     tmux.new_session("alpha", 100, 30);
     tmux.new_session("beta", 100, 30);
-    let store = ahjo_testkit::fresh_dir("overview-store");
+    let store = ahjo_testkit::fresh_dir("attention-store");
     std::fs::create_dir(store.join(".beads")).unwrap();
     std::fs::write(store.join(".beads/list.json"), BEADS).unwrap();
     let bd = store.join("fake-bd");
@@ -173,7 +173,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
         .unwrap();
     assert_eq!(waited["outcome"], "needs-you", "{waited}");
 
-    let shown = node.call("overview_show", json!({})).await.unwrap();
+    let shown = node.call("attention_show", json!({})).await.unwrap();
     let text = shown.to_string();
     assert!(shown.get("unavailable").is_none(), "{text}");
     let attention = lines(&shown, &["attention"]);
@@ -197,7 +197,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
         "{held}"
     );
     let doing = find(lines(&shown, &["issues", "in_progress"]), "tst-1");
-    assert_eq!(doing["name"], "Make the overview");
+    assert_eq!(doing["name"], "Make the attention read");
     assert_eq!(doing["why"], "held by agent-one", "{doing}");
     let project = &shown["issues"]["projects"][0];
     assert_eq!(project["open"], 2, "{project}");
@@ -222,7 +222,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
     let since = shown["at"].as_str().unwrap();
     tokio::time::sleep(Duration::from_millis(10)).await;
     let later = node
-        .call("overview_show", json!({"since": since}))
+        .call("attention_show", json!({"since": since}))
         .await
         .unwrap();
     let attention = lines(&later, &["attention"]);
@@ -236,7 +236,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
     );
     assert_eq!(later["sessions"]["total"], 2);
     let refused = node
-        .call("overview_show", json!({"since": "yesterday"}))
+        .call("attention_show", json!({"since": "yesterday"}))
         .await
         .unwrap_err();
     assert_eq!(refused.code, "invalid_argument");
@@ -246,7 +246,7 @@ async fn what_needs_attention_appears_with_references_its_commands_take() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_area_turned_off_or_missing_is_named_unavailable() {
-    let Some(tmux) = Server::start_in("overview-off") else {
+    let Some(tmux) = Server::start_in("attention-off") else {
         return;
     };
     tmux.new_session("alpha", 100, 30);
@@ -258,13 +258,13 @@ async fn an_area_turned_off_or_missing_is_named_unavailable() {
         &[
             ahjo_terminals::LISTING,
             ahjo_scheduled::LISTING,
-            ahjo_overview::LISTING,
+            ahjo_attention::LISTING,
         ],
         &config,
     )
     .await
     .unwrap();
-    let shown = node.call("overview_show", json!({})).await.unwrap();
+    let shown = node.call("attention_show", json!({})).await.unwrap();
     let unavailable = shown["unavailable"].as_array().unwrap();
     let part = |name: &str| {
         unavailable

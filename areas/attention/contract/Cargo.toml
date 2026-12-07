@@ -1,5 +1,5 @@
 [package]
-name = "ahjo-overview-contract"
+name = "ahjo-attention-contract"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

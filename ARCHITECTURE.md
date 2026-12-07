@@ -95,7 +95,7 @@ name of the brain area's node crate. The app's binary has the name the user
 runs.
 
 The areas are terminals, files, issue, brain, host, scheduled, harness,
-relays, overview and plugins. Fleet is planned as an area after the first release.
+relays, attention and plugins. Fleet is planned as an area after the first release.
 
 - **Brain in Swarm.** The brain area appears in Swarm only as the Brain that
   Ctrl+Shift+B opens in the window's one panel, beside the terminals. A page without a
@@ -122,7 +122,7 @@ relays, overview and plugins. Fleet is planned as an area after the first releas
   written more than `[terminals] keep_sends_days` (7) ago: no timer, as
   nothing needs them gone sooner, and a sweep that fails is logged without
   failing the send.
-- **Overview.** The overview area has one command, `overview_show`, and no
+- **Attention.** The attention area has one command, `attention_show`, and no
   page: what needs attention across sessions, relay runs, scheduled prompts
   and issues, worked out when asked from those areas' list commands, run
   through the one API (One API). It keeps nothing, and names a part whose
