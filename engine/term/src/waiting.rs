@@ -7,10 +7,12 @@
 //! with a footer that says Esc cancels (or names Enter and Esc, as Codex's
 //! "enter continue · esc skip" does), or options that answer yes or no. A
 //! screen counts as waiting only when it has both, so other programs stay
-//! active or idle, never wrongly waiting. Antigravity marks an unnumbered
-//! option with `>` over a footer naming the arrows and Enter
-//! (`↑/↓ Navigate · enter Confirm`); its composer is marked `>` too, so
-//! there the footer decides. Harness completion hooks (CHROTE
+//! active or idle, never wrongly waiting. Antigravity, and Claude Code's
+//! folder-trust question since 2.1.337, mark one of two or more options
+//! that carry no numbers (`>`, `❯`), right over a footer that says how to
+//! choose (`↑/↓ Navigate · enter Confirm`, `Enter to confirm · Esc to
+//! cancel`); their composers carry the same marks, so there the menu's
+//! shape and its footer decide. Harness completion hooks (CHROTE
 //! 2's `needs-input` event) can become a second source later.
 
 pub mod harness;
@@ -31,11 +33,13 @@ const MAX_QUESTION: usize = 200;
 /// rows above and below it. The question is empty if neither is on screen,
 /// as when a narrow pane cuts it.
 pub fn waiting<'a>(rows: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let drawn: Vec<&str> = rows.into_iter().map(str::trim_end).collect();
     // The rows with text, each with whether a blank row came before it.
     let mut blank = false;
     let mut heads = vec![];
-    let rows: Vec<&str> = rows
-        .into_iter()
+    let rows: Vec<&str> = drawn
+        .iter()
+        .copied()
         .map(unframe)
         .filter(|row| {
             let empty = row.is_empty();
@@ -48,7 +52,14 @@ pub fn waiting<'a>(rows: impl IntoIterator<Item = &'a str>) -> Option<String> {
         .collect();
     let bottom = rows.len().saturating_sub(MARK_WITHIN);
     let Some(marked) = (bottom..rows.len()).rev().find(|&i| marked_option(rows[i])) else {
-        return arrow_menu(&rows);
+        let menu = unnumbered_menu(&drawn)?;
+        let above: Vec<&str> = (drawn[..menu.first].iter().copied())
+            .map(unframe)
+            .filter(|row| !row.is_empty())
+            .collect();
+        return Some(question(
+            &above[above.len().saturating_sub(QUESTION_WITHIN)..],
+        ));
     };
     let near = &rows[marked.saturating_sub(QUESTION_WITHIN)..];
     let answers = near
@@ -78,44 +89,97 @@ pub fn waiting<'a>(rows: impl IntoIterator<Item = &'a str>) -> Option<String> {
     Some(heading.map_or(asked, |i| clip(rows[i].to_owned())))
 }
 
-/// Antigravity's menu: the question above an option marked `>`, over a
-/// footer that names the arrows and Enter.
-fn arrow_menu(rows: &[&str]) -> Option<String> {
-    let bottom = rows.len().saturating_sub(MARK_WITHIN);
-    let footer = (bottom..rows.len()).rev().find(|&i| {
-        let row = rows[i].to_lowercase();
-        !row.starts_with('>') && row.contains("navigate") && row.contains("enter confirm")
-    })?;
-    let marked = (footer.saturating_sub(MARK_WITHIN)..footer)
+/// A menu whose options carry no numbers, in rows as drawn.
+struct Menu {
+    /// The row of its first option.
+    first: usize,
+    /// How many options it has.
+    count: usize,
+    /// Which of them is marked, from 0.
+    marked: usize,
+}
+
+/// The menu whose options carry no numbers at the bottom of `rows` (as
+/// drawn, each trimmed at its end), or `None`: two or more options at one
+/// indent, one of them marked, with only blank rows between the last and a
+/// footer that says how to choose.
+fn unnumbered_menu(rows: &[&str]) -> Option<Menu> {
+    let text: Vec<usize> = (0..rows.len())
+        .filter(|&i| !rows[i].trim().is_empty())
+        .collect();
+    let bottom = text.len().saturating_sub(MARK_WITHIN);
+    let (footer, marks) = (bottom..text.len())
         .rev()
-        .find(|&i| rows[i].starts_with("> "))?;
-    Some(question(
-        &rows[marked.saturating_sub(QUESTION_WITHIN)..marked],
-    ))
+        .find_map(|k| unnumbered_footer(rows[text[k]]).map(|marks| (k, marks)))?;
+    let last = text[footer.checked_sub(1)?];
+    let (marked, column) = (text[..footer].iter().rev().take(MARK_WITHIN))
+        .find_map(|&i| unnumbered_option(rows[i], marks).map(|column| (i, column)))?;
+    // The other options' text stands where the marked one's does.
+    let indent = column + 2;
+    let option = |row: &str| {
+        let row = row.as_bytes();
+        row.len() > indent && row[..indent].iter().all(|&b| b == b' ') && row[indent] != b' '
+    };
+    if !rows[marked + 1..=last].iter().all(|row| option(row)) {
+        return None;
+    }
+    let first = marked
+        - (rows[..marked].iter().rev())
+            .take_while(|row| option(row))
+            .count();
+    let count = last + 1 - first;
+    (count > 1).then_some(Menu {
+        first,
+        count,
+        marked: marked - first,
+    })
+}
+
+/// The marks a chosen option may carry over this footer of a menu whose
+/// options carry no numbers, or `None` if the row is no such footer.
+/// Antigravity marks it `>` over `↑/↓ Navigate · enter Confirm`; Claude
+/// Code 2.1.337 marks its folder-trust question's `❯` over `Enter to
+/// confirm · Esc to cancel` (ahjo-iclt). A row that starts with a mark is
+/// a composer's, never a footer.
+fn unnumbered_footer(row: &str) -> Option<&'static [char]> {
+    let row = row.trim_start();
+    if row.starts_with(['>', '❯', '›']) {
+        return None;
+    }
+    let row = row.to_lowercase();
+    if row.contains("navigate") && row.contains("enter confirm") {
+        Some(&['>'])
+    } else if row.contains("enter to confirm") && row.contains("esc to cancel") {
+        Some(&['❯', '›'])
+    } else {
+        None
+    }
+}
+
+/// Where the mark stands in a row that holds an option marked with one of
+/// `marks` and not numbered (`> Yes, I trust this folder`, ` ❯ No, exit`);
+/// `None` if the row holds none.
+fn unnumbered_option(row: &str, marks: &[char]) -> Option<usize> {
+    let text = row.trim_start();
+    let rest = text.strip_prefix(marks)?.strip_prefix(' ')?;
+    (!rest.trim().is_empty() && option_text(rest).is_none()).then(|| row.len() - text.len())
 }
 
 /// The keys that choose option `n` (from 1) of a menu whose options are
-/// not numbered, Antigravity's: arrows from the marked option to it, then
-/// Enter. `None` when the screen shows no such menu, or it has no option
-/// `n`; a numbered menu's key is its number.
+/// not numbered (Antigravity's, Claude Code's folder-trust question):
+/// arrows from the marked option to it, then Enter. `None` when the screen
+/// shows no such menu, or it has no option `n`; a numbered menu's key is
+/// its number.
 pub fn menu_keys<'a>(rows: impl IntoIterator<Item = &'a str>, n: usize) -> Option<Vec<u8>> {
     let rows: Vec<&str> = rows.into_iter().map(str::trim_end).collect();
-    let footer = rows.iter().rposition(|row| {
-        let row = row.trim_start().to_lowercase();
-        !row.starts_with('>') && row.contains("navigate") && row.contains("enter confirm")
-    })?;
-    let marked = rows[..footer]
-        .iter()
-        .rposition(|row| row.starts_with("> "))?;
-    let option = |row: &&&str| row.starts_with("  ") && !row.trim().is_empty();
-    let first = marked - rows[..marked].iter().rev().take_while(option).count();
-    let count = marked + 1 - first + rows[marked + 1..footer].iter().take_while(option).count();
-    let (at, to) = (marked - first, n.checked_sub(1)?);
-    if to >= count {
-        return None;
-    }
-    let arrow: &[u8] = if to > at { b"\x1b[B" } else { b"\x1b[A" };
-    let mut keys = arrow.repeat(to.abs_diff(at));
+    let menu = unnumbered_menu(&rows)?;
+    let to = n.checked_sub(1).filter(|&to| to < menu.count)?;
+    let arrow: &[u8] = if to > menu.marked {
+        b"\x1b[B"
+    } else {
+        b"\x1b[A"
+    };
+    let mut keys = arrow.repeat(to.abs_diff(menu.marked));
     keys.push(b'\r');
     Some(keys)
 }
@@ -204,6 +268,82 @@ mod tests {
             fixture("claude-permission.txt").as_deref(),
             Some("Do you want to proceed?")
         );
+    }
+
+    /// Claude Code 2.1.337 asks to trust a folder with options that carry
+    /// no numbers, `No, exit` chosen first: a brief pasted with Enter
+    /// there quit it (ahjo-iclt).
+    #[test]
+    fn claude_codes_unnumbered_trust_question_asks() {
+        let text = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/waiting/claude-trust-unnumbered.txt",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let asked = Some("Is this a project you created or one you trust?");
+        assert_eq!(waiting(text.lines()).as_deref(), asked);
+        assert_eq!(menu_keys(text.lines(), 1).as_deref(), Some(&b"\r"[..]));
+        assert_eq!(
+            menu_keys(text.lines(), 2).as_deref(),
+            Some(&b"\x1b[B\r"[..])
+        );
+        assert_eq!(menu_keys(text.lines(), 3), None);
+        // With the other option chosen.
+        let moved = text
+            .replace(" ❯ No, exit", "   No, exit")
+            .replace("   Yes, I trust", " ❯ Yes, I trust");
+        assert_eq!(waiting(moved.lines()).as_deref(), asked);
+        assert_eq!(
+            menu_keys(moved.lines(), 1).as_deref(),
+            Some(&b"\x1b[A\r"[..])
+        );
+        assert_eq!(menu_keys(moved.lines(), 2).as_deref(), Some(&b"\r"[..]));
+    }
+
+    /// Claude Code's composer carries the mark its menus do: a draft in it
+    /// asks nothing, idle or mid-turn.
+    #[test]
+    fn a_draft_in_claude_codes_composer_does_not_ask() {
+        for name in ["claude-agents.txt", "claude-working.txt"] {
+            let path = format!(
+                "{}/tests/fixtures/waiting/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let text = std::fs::read_to_string(&path).unwrap();
+            let composer = |row: &&str| row.trim() == "❯";
+            assert!(text.lines().any(|row| composer(&row)), "{name}");
+            let drafted = text.lines().map(|row| match composer(&row) {
+                true => "❯ Should we cancel? Enter to confirm",
+                false => row,
+            });
+            assert_eq!(waiting(drafted), None, "{name}");
+        }
+    }
+
+    /// A menu without numbers is two or more options right over its
+    /// footer: a lone marked row, or rows that are not options between
+    /// them, ask nothing, and are never answered with keys.
+    #[test]
+    fn a_menu_without_numbers_needs_its_options_over_its_footer() {
+        let footer = " Enter to confirm · Esc to cancel";
+        let menu = [" ❯ No, exit", "   Yes, I trust this folder", "", footer];
+        assert!(waiting(menu).is_some());
+        let not_menus: [&[&str]; 5] = [
+            // A draft, or an echoed prompt, over a reply in those words.
+            &["❯ draft the plan", "", footer],
+            // A wrapped draft, its composer closed by a border.
+            &["❯ draft the plan", "  and the rest", "──────", footer],
+            // A row between the options and the footer.
+            &[menu[0], menu[1], "Checking the folder", "", footer],
+            // A row that is not an option among them.
+            &[menu[0], "     (it may run code)", menu[1], "", footer],
+            // Only half the footer's words.
+            &[menu[0], menu[1], "", " Esc to cancel"],
+        ];
+        for rows in not_menus {
+            assert_eq!(waiting(rows.iter().copied()), None, "{rows:?}");
+            assert_eq!(menu_keys(rows.iter().copied(), 1), None, "{rows:?}");
+        }
     }
 
     #[test]

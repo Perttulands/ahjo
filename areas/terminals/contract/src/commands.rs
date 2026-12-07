@@ -521,6 +521,8 @@ pub struct BriefOutcome {
     pub state: AgentState,
     #[serde(flatten)]
     pub detail: AgentDetail,
+    /// Whether the harness got the brief: false when it was not sent, or
+    /// when the harness quit as it went in.
     pub brief_sent: bool,
     pub say: String,
     pub follow: String,

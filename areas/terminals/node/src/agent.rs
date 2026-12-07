@@ -473,13 +473,26 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         }
     };
 
-    // Then until the agent has taken it: working, or already done.
+    // Then until the agent has taken it: working, or already done. A
+    // harness whose shell runs nothing again has quit, the brief untaken:
+    // a question Ahjo did not read as one took the brief's Enter as its
+    // answer (ahjo-iclt).
     let mut now = look(&ctx, &session, pane, kind);
+    let mut quit = false;
     if sent.is_ok() {
-        while now.state == State::Idle && Instant::now() < deadline {
+        loop {
+            quit = ctx.hub.shell_runs_nothing(pane).await == Some(true);
+            if quit || now.state != State::Idle || Instant::now() >= deadline {
+                break;
+            }
             next_look(&ctx, &mut changed).await;
             now = look(&ctx, &session, pane, kind);
         }
+    }
+    if quit {
+        // What it wrote as it quit says why: let the screen catch up.
+        next_look(&ctx, &mut changed).await;
+        now = look(&ctx, &session, pane, kind);
     }
     let follow = format!(
         "Follow it with session_show (session {}, wait up to {MAX_WAIT} seconds while it works) \
@@ -487,6 +500,11 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         info.name, info.name
     );
     let said = match (&sent, &now.state) {
+        (Ok(()), _) if quit => format!(
+            "Opened {} in Swarm, but {} quit as the brief went in and did not take it: its \
+             shell runs nothing again. Its screen says why; launch again once that is put right.",
+            info.name, harness.id
+        ),
         (Ok(()), State::Working | State::Finished) => format!(
             "Opened {} in Swarm: {} in {folder} took the brief and is {}.",
             info.name,
@@ -522,7 +540,7 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         brief: Some(BriefOutcome {
             state: now.state,
             detail: detail(&now, TAIL),
-            brief_sent: sent.is_ok(),
+            brief_sent: sent.is_ok() && !quit,
             say: said,
             follow,
         }),

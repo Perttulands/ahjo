@@ -211,6 +211,29 @@ impl Hub {
             .collect()
     }
 
+    /// Whether the shell `pane` started with runs nothing now: what was
+    /// typed into it (a harness, or the program it was started through) has
+    /// ended. `None` where that cannot be read: off Linux, as with the
+    /// Windows holder's panes, or when tmux does not answer, which is
+    /// logged.
+    pub async fn shell_runs_nothing(&self, pane: PaneId) -> Option<bool> {
+        let shell = async {
+            let (server, pane) = self.pane(pane).context("unknown pane")?;
+            let target = format!("%{pane}");
+            server
+                .backend()
+                .command(&["display-message", "-p", "-t", &target, "#{pane_pid}"])
+                .await
+        };
+        match shell.await {
+            Ok(pid) => runs_nothing(pid.trim()),
+            Err(error) => {
+                eprintln!("ahjo: the shell of %{pane}: {error:#}");
+                None
+            }
+        }
+    }
+
     /// The pane an unattended send or read goes to (CHROTE's rule): the
     /// session's one pane, or else the active pane of its active window.
     /// Refused when none is clearly active, rather than guessing a pane
@@ -599,6 +622,19 @@ fn active(listed: &str) -> Option<PaneId> {
         let pane = parts.next()?.strip_prefix('%')?.parse().ok()?;
         (parts.next()? == "1" && parts.next()? == "1").then_some(pane)
     })
+}
+
+/// Whether process `pid` has no child left, as `/proc` lists them.
+#[cfg(target_os = "linux")]
+fn runs_nothing(pid: &str) -> Option<bool> {
+    let pid: u32 = pid.parse().ok()?;
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    Some(children.trim().is_empty())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn runs_nothing(_: &str) -> Option<bool> {
+    None
 }
 
 #[cfg(test)]

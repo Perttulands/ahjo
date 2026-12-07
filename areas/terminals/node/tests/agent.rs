@@ -531,6 +531,148 @@ async fn a_brief_waits_for_no_question_and_says_so() {
     h.node.stop().await;
 }
 
+/// A stand-in Claude Code 2.1.337 in a folder it does not trust: bracketed
+/// paste on, it asks whether to trust the folder with options that carry
+/// no numbers, `No, exit` chosen. The arrows move the choice and Enter
+/// takes it: no quits, yes comes to its prompt, which echoes what it gets.
+/// With `--unread` it asks in words no screen reader knows, and Enter
+/// quits it.
+const TRUST: &str = r#"
+use std::io::{self, BufRead, Write};
+
+fn ask(yes: bool, unread: bool) {
+    let mut screen = String::from("\x1b[?2004h\x1b[2J\x1b[H");
+    if unread {
+        screen.push_str(" Trust the files here? Enter leaves.");
+    } else {
+        let mark = |on: bool| if on { " ❯ " } else { "   " };
+        screen.push_str(&format!(
+            " Accessing workspace:\n\n /work/kauri\n\n Quick safety check: Is this a project you \
+             created or one you trust? (Like your own\n code, or work from your team).\n\n Claude \
+             Code'll be able to read, edit, and execute files here.\n\n Security guide\n\n\
+             {}No, exit\n{}Yes, I trust this folder\n\n Enter to confirm · Esc to cancel",
+            mark(!yes),
+            mark(yes)
+        ));
+    }
+    print!("{screen}");
+    io::stdout().flush().unwrap();
+}
+
+fn main() {
+    let unread = std::env::args().any(|a| a == "--unread");
+    std::process::Command::new("stty").arg("-echo").status().unwrap();
+    let mut lines = io::stdin().lock().lines();
+    ask(false, unread);
+    let Some(Ok(answer)) = lines.next() else { return };
+    if unread || !answer.contains("\x1b[B") {
+        println!("\nClaude Code didn't start because this folder isn't trusted.");
+        std::process::exit(1);
+    }
+    print!("\x1b[2J\x1b[H");
+    loop {
+        print!("❯ \x1b[?2004h");
+        io::stdout().flush().unwrap();
+        let Some(Ok(line)) = lines.next() else { return };
+        println!("\x1b[?2004lgot: {}", line.replace("\x1b[200~", "").replace("\x1b[201~", ""));
+    }
+}
+"#;
+
+/// Claude Code's folder-trust question, whose options carry no numbers,
+/// holds the brief: pasted with its Enter, it would choose `No, exit` and
+/// quit (ahjo-iclt). Answered with the second option, the agent comes to
+/// its prompt and takes the brief as a reply.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_brief_waits_for_claudes_trust_question() {
+    let Some(h) = Agents::start("agent-trust").await else {
+        return;
+    };
+    compile_program(&h.tmux.dir().canonicalize().unwrap().join("claude"), TRUST);
+    let begun = Instant::now();
+    let started = h
+        .call(
+            "session_launch",
+            json!({ "folder": "kauri", "brief": "Tidy the island.", "harness": "claude", "name": "kauri-trust" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["brief_sent"], false, "{started}");
+    assert_eq!(started["state"], "needs-input", "{started}");
+    assert_eq!(
+        started["question"],
+        "Is this a project you created or one you trust?"
+    );
+    assert!(
+        begun.elapsed() < Duration::from_secs(30),
+        "a question ends the wait"
+    );
+    assert!(!screen(&started).contains("didn't start"), "{started}");
+
+    // The second option is the one under the chosen one.
+    let trusted = h
+        .call(
+            "session_reply",
+            json!({ "session": "kauri-trust", "text": "2" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(trusted["sent"], "key", "{trusted}");
+    assert_ne!(trusted["state"], "needs-input", "{trusted}");
+    assert!(!screen(&trusted).contains("didn't start"), "{trusted}");
+    h.call(
+        "session_reply",
+        json!({ "session": "kauri-trust", "text": "Tidy the island." }),
+    )
+    .await
+    .unwrap();
+    let sessions = h.node.sessions();
+    eventually("the agent takes the brief", || {
+        session_text(sessions.as_ref(), "kauri-trust")?
+            .contains("got: Tidy the island.")
+            .then_some(())
+    })
+    .await;
+    h.node.stop().await;
+}
+
+/// A harness that quits as its brief goes in did not take it, whatever
+/// made it quit: a launch says so, rather than that the brief was sent
+/// (ahjo-iclt).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_quits_as_its_brief_goes_in_did_not_take_it() {
+    let Some(h) = Agents::start("agent-quits").await else {
+        return;
+    };
+    compile_program(&h.tmux.dir().canonicalize().unwrap().join("claude"), TRUST);
+    let begun = Instant::now();
+    let started = h
+        .call(
+            "session_launch",
+            json!({ "folder": "kauri", "brief": "Tidy the island.", "harness": "claude", "flags": "--unread", "name": "kauri-quits" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["brief_sent"], false, "{started}");
+    let say = started["say"].as_str().unwrap();
+    assert!(say.contains("quit"), "{started}");
+    assert!(!say.contains("session_reply"), "{started}");
+    let sessions = h.node.sessions();
+    eventually("the harness's reason on screen", || {
+        session_text(sessions.as_ref(), "kauri-quits")?
+            .contains("didn't start")
+            .then_some(())
+    })
+    .await;
+    let front = h.tmux.display("kauri-quits", "#{pane_current_command}");
+    assert_ne!(front, "claude", "Claude Code is gone: {started}");
+    assert!(
+        begun.elapsed() < Duration::from_secs(30),
+        "the quit ends the wait: {started}"
+    );
+    h.node.stop().await;
+}
+
 /// A stand-in Claude Code, laid out as a live pane was when `session show`
 /// read it as idle mid-turn (ahjo-xb6): its editor between rules, a footer
 /// saying `esc to interrupt` while a turn runs, and its background agents
