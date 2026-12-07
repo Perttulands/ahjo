@@ -332,21 +332,8 @@ impl Launcher {
             .filter(|h| l.harnesses.iter().any(|x| &x.id == h))
             .or_else(|| l.harnesses.first().map(|h| h.id.clone()))?;
         let h = l.harnesses.iter().find(|x| x.id == harness)?;
-        let typed_folder = self.folder.read(cx).chosen(cx);
-        let folder = if typed_folder.is_empty() {
-            launch::folders(
-                self.launched(shell, &node.node),
-                &l.folders,
-                &node.sessions,
-                &self.user,
-                self.home(l),
-            )
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "~".into())
-        } else {
-            typed_folder
-        };
+        // What the Folder field shows: never a row only lit.
+        let folder = self.folder.read(cx).chosen();
         let flags = if self.flags_touched {
             self.flags.read(cx).text.clone()
         } else {
@@ -364,10 +351,16 @@ impl Launcher {
             .filter(|s| s.user.as_deref().unwrap_or("") == self.user)
             .map(|s| s.name.as_str())
             .collect();
-        let name = if self.named {
-            self.name.read(cx).text.trim().to_string()
+        let name = if !self.named {
+            let field = self.folder.read(cx);
+            ahjo_terminals_contract::session_name::from_folder(
+                &folder,
+                &field.projects(),
+                self.home(l),
+                &taken,
+            )
         } else {
-            ahjo_terminals_contract::session_name::from_folder(&folder, &taken)
+            self.name.read(cx).text.trim().to_string()
         };
         Some((harness, folder, flags, name, h.command.clone()))
     }
@@ -529,10 +522,10 @@ pub(super) fn notify_offered(command: &str, user: &str) -> bool {
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
-        let Some(shell) = self.shell.upgrade() else {
+        let Some(page) = self.shell.upgrade() else {
             return div();
         };
-        let shell = shell.read(cx);
+        let shell = page.read(cx);
         let target = self.node(shell);
         let rows = where_rows(shell);
         let client = self.client(shell);
@@ -558,6 +551,13 @@ impl Render for Launcher {
             })
             .unwrap_or_default();
         let notify_on = shell.settings.install_completion_hooks;
+        // The Folder field knows the node and its offered folders before
+        // anything asks it which folder a launch takes.
+        let at = target.clone().unwrap_or_default();
+        let home = conf.as_ref().and_then(|c| self.home(c)).map(str::to_string);
+        self.folder
+            .update(cx, |f, cx| f.serve(&at, &self.user, offered, home, cx));
+        let shell = page.read(cx);
         let values = self.values(shell, cx);
         let nodes = self.nodes(&rows, target.as_deref(), cx);
         let alone = |nodes: Option<gpui::AnyElement>, note: String| {
@@ -582,25 +582,13 @@ impl Render for Launcher {
             self.flags.update(cx, |f, cx| f.set(&flags, false, cx));
             self.flags_touched = false;
         }
+        // The name the folder gives, until one is typed; not while the
+        // field has the keyboard, where an emptied name is about to be
+        // typed again.
         if !self.named && self.name.read(cx).text != name && !self.name.read(cx).is_focused(window)
         {
             self.name.update(cx, |f, cx| f.set(&name, false, cx));
-            self.named = false;
         }
-        let at = target.clone().unwrap_or_default();
-        let home = self.home(&conf).map(str::to_string);
-        let field_empty = self.folder.read(cx).text(cx).is_empty();
-        let field_focused = self.folder.read(cx).field.read(cx).is_focused(window);
-        self.folder.update(cx, |f, cx| {
-            f.serve(&at, &self.user, offered, home, cx);
-            if field_empty {
-                f.field
-                    .update(cx, |field, _| field.set_placeholder(&folder));
-            }
-            if field_empty && !field_focused {
-                f.set(&folder, cx);
-            }
-        });
         let i = self.index;
         let mut harnesses = div().flex().flex_col().gap(px(8.));
         for h in &conf.harnesses {

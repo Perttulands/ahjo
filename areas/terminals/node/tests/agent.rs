@@ -836,3 +836,38 @@ async fn a_wait_answers_when_an_agents_state_changes() {
     assert_eq!(gone["sessions"][0]["session"], "kauri", "{gone}");
     h.node.stop().await;
 }
+
+/// A session launched by path in a folder inside a project is named after
+/// the project's folder and its own (ahjo-9exi): `engine` alone grouped
+/// with nothing. The node names it from the projects it last walked and
+/// never waits on a walk for a launch.
+#[tokio::test]
+async fn a_session_in_a_folder_inside_a_project_starts_with_the_projects_name() {
+    let Some(h) = Agents::start("project-names").await else {
+        return;
+    };
+    let engine = h.projects.join("games/kauri/engine");
+    std::fs::create_dir_all(&engine).unwrap();
+    let launch = |folder: String| {
+        let h = &h;
+        async move {
+            h.call("session_launch", json!({ "folder": folder }))
+                .await
+                .unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let first = launch(engine.display().to_string()).await;
+    assert!(
+        first == "engine" || first == "kauri-engine",
+        "before a walk, the folder alone or with its project: {first}"
+    );
+    // Once the node has walked its projects, the name carries the project.
+    h.call("project_list", json!({})).await.unwrap();
+    let second = launch(engine.display().to_string()).await;
+    assert!(second.starts_with("kauri-engine"), "{second}");
+    assert_eq!(launch(h.project("games/kauri")).await, "kauri");
+    h.node.stop().await;
+}

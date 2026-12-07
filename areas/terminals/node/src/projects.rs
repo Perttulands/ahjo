@@ -224,6 +224,29 @@ impl Projects {
         }
     }
 
+    /// The projects the last walk found, without waiting: for what must
+    /// not wait on a walk, such as naming a session. Before the first walk
+    /// none, and one starts behind the answer, for the next ask.
+    pub fn known(self: &Arc<Self>) -> Arc<Vec<ProjectSummary>> {
+        if let Some(w) = self.last.lock().unwrap().as_ref() {
+            return w.projects.clone();
+        }
+        if !std::mem::replace(&mut *self.walking.lock().unwrap(), true) {
+            let search = self.clone();
+            tokio::spawn(async move {
+                let roots = search.roots();
+                search.walk(roots).await;
+                *search.walking.lock().unwrap() = false;
+            });
+        }
+        Arc::default()
+    }
+
+    /// The folder `~` names for the node's own user.
+    pub fn home(&self) -> Option<&std::path::Path> {
+        self.home.as_deref()
+    }
+
     /// The roots the walk looks under now.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.launcher.look();

@@ -331,7 +331,9 @@ async fn folder(ctx: &Ctx, folder: &str) -> Result<String> {
 }
 
 /// A session name from the folder's, free on `user`'s server (none: the
-/// node's own): the rule the launcher shares (`session_name::from_folder`).
+/// node's own): the rule the launcher shares (`session_name::from_folder`),
+/// with the projects the last walk found; a launch never waits on a walk.
+/// Another user's `~` is not the node's, so only the node's own reads it.
 fn session_name(ctx: &Ctx, folder: &str, user: Option<&str>) -> String {
     let sessions = ctx.hub.sessions();
     let taken: Vec<&str> = sessions
@@ -339,7 +341,13 @@ fn session_name(ctx: &Ctx, folder: &str, user: Option<&str>) -> String {
         .filter(|s| s.user.as_deref() == user)
         .map(|s| s.name.as_str())
         .collect();
-    ahjo_terminals_contract::session_name::from_folder(folder, &taken)
+    let projects = ctx.projects.known();
+    let projects: Vec<&str> = projects.iter().map(|p| p.path.as_str()).collect();
+    let home = match user {
+        None => ctx.projects.home().map(|h| h.display().to_string()),
+        Some(_) => None,
+    };
+    ahjo_terminals_contract::session_name::from_folder(folder, &projects, home.as_deref(), &taken)
 }
 
 /// `session launch`: a session running a harness in a folder; with a

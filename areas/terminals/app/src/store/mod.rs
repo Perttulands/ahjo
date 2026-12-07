@@ -3,6 +3,7 @@
 
 pub mod devices;
 pub mod find;
+pub mod folder;
 pub mod launch;
 pub mod launch_flags;
 pub mod layout;

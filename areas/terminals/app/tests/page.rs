@@ -3467,7 +3467,7 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
 /// keyboard from the field, so the next frame shrank the list to the
 /// recent folders and the release found no row, or another one. The field
 /// keeps the keyboard, so typing and the arrows go on, and the pointer's
-/// motion and the arrows move one lit row that Enter launches in. The
+/// motion and the arrows move one lit row that Enter takes. The
 /// wheel over the rows moves them alone, not the launcher's fields.
 #[gpui::test]
 fn a_folder_clicked_in_a_scrolled_list_is_gone_into_and_enter_launches_there(
@@ -3540,10 +3540,11 @@ fn a_folder_clicked_in_a_scrolled_list_is_gone_into_and_enter_launches_there(
                 .is_some_and(|r| r.contains(&list.center()))
         })
         .expect("a row under the pointer");
-    let label = format!("launch-label-0-Launch fake in {under}");
+    let lit: &'static str = Box::leak(
+        format!("folder-lit-0-{}", running.fixture.join(&under).display()).into_boxed_str(),
+    );
     until(cx, "the row under the pointer lit", |cx| {
-        cx.debug_bounds(Box::leak(label.clone().into_boxed_str()))
-            .is_some()
+        cx.debug_bounds(lit).is_some()
     });
 
     let at = cx.debug_bounds(row("f10")).unwrap().center();
@@ -3563,12 +3564,25 @@ fn a_folder_clicked_in_a_scrolled_list_is_gone_into_and_enter_launches_there(
     until(cx, "typing narrowed the folders", |cx| {
         cx.debug_bounds(row("f10/other")).is_none() && cx.debug_bounds(row("f10/inner2")).is_some()
     });
-    // The pointer lights inner1; Down goes on from it to inner2.
+    // The pointer lights inner1; Down goes on from it to inner2, Enter
+    // takes it into the field and the button names it, and Enter again
+    // launches there.
     let inner1 = cx.debug_bounds(row("f10/inner1")).unwrap().center();
     cx.simulate_mouse_move(inner1, None, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_keystrokes("down");
-    until(cx, "the button names the lit folder", |cx| {
+    let inner2: &'static str = Box::leak(
+        format!(
+            "folder-lit-0-{}",
+            running.fixture.join("f10/inner2").display()
+        )
+        .into_boxed_str(),
+    );
+    until(cx, "Down lit inner2", |cx| {
+        cx.debug_bounds(inner2).is_some()
+    });
+    cx.simulate_keystrokes("enter");
+    until(cx, "the button names the folder taken", |cx| {
         cx.debug_bounds("launch-label-0-Launch fake in inner2")
             .is_some()
     });
@@ -3583,6 +3597,117 @@ fn a_folder_clicked_in_a_scrolled_list_is_gone_into_and_enter_launches_there(
             })
         })
     });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// The pointer passing over the launcher's folders lights a row and does
+/// nothing more: the button, the session's name and where a launch goes
+/// stay the folder the field shows (ahjo-9exi). The button and the name
+/// once followed every row the pointer crossed, and Enter launched in the
+/// row last crossed. Enter on a lit row now takes it into the field, and
+/// the launch goes where the field then shows, under its name.
+#[gpui::test]
+fn a_folder_the_pointer_passes_over_is_not_where_the_launch_goes(cx: &mut TestAppContext) {
+    let Some(running) = start_with_restart_harness("terminals-folder-hover", true, true) else {
+        return;
+    };
+    for n in 1..=3 {
+        std::fs::create_dir(running.fixture.join(format!("f{n:02}"))).unwrap();
+    }
+    let settings = ahjo_testkit::fresh_dir("folder-hover-settings").join("app.json");
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (url, path) = (running.url.clone(), settings.clone());
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[terminals], Some(url), Some(path), window, cx)
+    });
+    until(cx, "fake harness offered", |cx| {
+        cx.debug_bounds("harness-0-fake").is_some()
+    });
+    click(cx, "harness-0-fake".into());
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    cx.update(|window, cx| {
+        page.update(cx, |p, cx| {
+            p.launchers[0].update(cx, |l, cx| l.focus_first(window, cx))
+        })
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&format!("{}/", running.fixture.display()));
+    let row = |name: &str| -> &'static str {
+        let path = running.fixture.join(name);
+        Box::leak(format!("folder-row-0-{}", path.display()).into_boxed_str())
+    };
+    until(cx, "the folders listed", |cx| {
+        cx.debug_bounds(row("f02")).is_some()
+    });
+    let here = running
+        .fixture
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let label: &'static str =
+        Box::leak(format!("launch-label-0-Launch fake in {here}").into_boxed_str());
+    until(cx, "the button names the folder typed", |cx| {
+        cx.debug_bounds(label).is_some()
+    });
+    let f02 = cx.debug_bounds(row("f02")).unwrap().center();
+    cx.simulate_mouse_move(f02, None, Modifiers::none());
+    let lit: &'static str = Box::leak(
+        format!("folder-lit-0-{}", running.fixture.join("f02").display()).into_boxed_str(),
+    );
+    until(cx, "the row under the pointer lit", |cx| {
+        cx.debug_bounds(lit).is_some()
+    });
+    assert!(
+        cx.debug_bounds(label).is_some(),
+        "the pointer over f02 changed where the launch goes"
+    );
+    // Enter takes the lit row: the field and the button show it, and
+    // nothing launches yet.
+    let f03 = cx.debug_bounds(row("f03")).unwrap().center();
+    cx.simulate_mouse_move(f03, None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    until(cx, "the button names the folder Enter took", |cx| {
+        cx.debug_bounds("launch-label-0-Launch fake in f03")
+            .is_some()
+    });
+    for _ in 0..5 {
+        until(cx, "a frame", |_| true);
+    }
+    assert!(
+        !running.fixture.join("runs").exists(),
+        "Enter on a lit row launched before the field showed it"
+    );
+    scroll_to_launch(cx, "launcher-scroll-0");
+    until(cx, "launch available", |cx| {
+        cx.debug_bounds("launch-0")
+            .zip(cx.debug_bounds("launcher-scroll-0"))
+            .is_some_and(|(button, viewport)| viewport.contains(&button.center()))
+    });
+    click(cx, "launch-0".into());
+    let want = running.fixture.join("f03").canonicalize().unwrap();
+    until(cx, "agent started in the folder the field showed", |_| {
+        std::fs::read_to_string(running.fixture.join("runs")).is_ok_and(|runs| {
+            runs.lines().any(|line| {
+                line.split_once('|').is_some_and(|(folder, _)| {
+                    std::path::Path::new(folder).canonicalize().ok().as_ref() == Some(&want)
+                })
+            })
+        })
+    });
+    let runs = std::fs::read_to_string(running.fixture.join("runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "one launch: {runs}");
+    until(
+        cx,
+        "the session named after the folder the field showed",
+        |_| {
+            tmux(&running, &["list-sessions", "-F", "#{session_name}"])
+                .lines()
+                .any(|s| s == "f03")
+        },
+    );
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 

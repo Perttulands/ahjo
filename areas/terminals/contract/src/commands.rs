@@ -60,7 +60,8 @@ pub struct SessionLaunch {
     pub issue: Option<String>,
     /// A harness from the node's launcher, by its id or its program's name, such as shell, claude, codex or grok. Defaults to the first agent in the launcher.
     pub harness: Option<String>,
-    /// Letters, digits, _ and -, at most 50. Defaults to a free name based on the folder.
+    /// Letters, digits, _ and -, at most 50. Defaults to a free name from the folder's, after
+    /// its project's folder when inside a project (ahjo-engine).
     pub name: Option<String>,
     /// The whole flag line. Defaults to the harness's configured flags.
     pub flags: Option<String>,

@@ -686,6 +686,15 @@ the real list.
     has one fill (`pick::lit_fill`); its rows draw no hover tint of their
     own, so two rows never look lit. A row the keys lit is brought into
     view; one the pointer lit is already under it.
+  - **The launcher's folder.** The lit row is what Enter, Tab or a click
+    would take; the folder a launch takes is the one the Folder field shows
+    (a typed path, a fragment's best match, or the first folder offered as
+    its placeholder), and the button and the suggested name follow it
+    alone. Enter on a lit row that is not that folder takes it into the
+    field; Enter on that folder launches. The pointer passing over the
+    folders, the wheel and the arrows therefore never change where a launch
+    goes or what it is named: they once did, and Enter launched in a folder
+    the pointer had crossed (ahjo-9exi, `store::folder`).
   - **Rows by key.** A row's id is made from its key (a path, an id), never
     its place. GPUI matches a click to the element id pressed and runs it on
     the release, with that id's handler in the newest frame. Rows numbered
