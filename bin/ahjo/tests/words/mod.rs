@@ -351,7 +351,12 @@ const RULES: &[Rule] = &[
     },
     Rule {
         word: "operator",
-        look: Look::Only(&["the operator", "operator's", "operator decides", "operator gate"]),
+        look: Look::Only(&[
+            "the operator",
+            "operator's",
+            "operator decides",
+            "operator gate",
+        ]),
         why: "an operator in code or a phone operator stays; the person the system works for is the user",
     },
     Rule {
@@ -366,7 +371,12 @@ const RULES: &[Rule] = &[
     },
     Rule {
         word: "pipeline",
-        look: Look::Only(&["agent pipeline", "relay pipeline", "pipeline of agents", "pipeline step"]),
+        look: Look::Only(&[
+            "agent pipeline",
+            "relay pipeline",
+            "pipeline of agents",
+            "pipeline step",
+        ]),
         why: "a data or build pipeline stays; a defined chain of agents is a relay",
     },
     Rule {
