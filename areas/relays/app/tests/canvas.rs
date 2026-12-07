@@ -362,3 +362,55 @@ fn a_board_placed_by_hand_keeps_its_places_when_loaded_again(cx: &mut TestAppCon
         "the places set by hand were laid out again"
     );
 }
+
+/// A card carried off the board and let go there, over the relays list,
+/// keeps its move: the drag follows the pointer across the window and ends
+/// where the button came up (ahjo-c2hi.2, ADR 0009). It used to hear only
+/// the board, so the card went back and the move was lost.
+#[gpui::test]
+fn a_card_let_go_off_the_board_keeps_its_move(cx: &mut TestAppContext) {
+    let running = start();
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[ahjo_relays_app::build], Some(url), None, window, cx)
+    });
+    let relay: &'static str = Box::leak(format!("relay-{}-hello", running.id).into_boxed_str());
+    until(cx, "relay", |cx| cx.debug_bounds(relay).is_some());
+    let at = cx.debug_bounds(relay).unwrap().center();
+    cx.simulate_click(at, Modifiers::none());
+    until(cx, "canvas", |cx| {
+        cx.debug_bounds("relay-card-fmn_work").is_some()
+    });
+    let fit = cx.debug_bounds("canvas-fit").unwrap().center();
+    cx.simulate_click(fit, Modifiers::none());
+    cx.run_until_parked();
+    let board = cx.debug_bounds("relay-canvas").unwrap();
+    let before = cx.debug_bounds("relay-card-fmn_work").unwrap();
+    let start = before.center();
+    // Left of the board, over the list of relays.
+    let off = point(board.origin.x - px(40.), start.y);
+    assert!(
+        board.origin.x > px(60.),
+        "the relays list stands left of the board: {board:?}"
+    );
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(start.x - px(20.), start.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(off, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(off, MouseButton::Left, Modifiers::none());
+    until(cx, "the move is saved", |cx| {
+        cx.debug_bounds("undo").is_some()
+    });
+    let after = cx.debug_bounds("relay-card-fmn_work").unwrap();
+    let carried = f32::from(before.origin.x - after.origin.x);
+    assert!(
+        (carried - f32::from(start.x - off.x)).abs() < 2.,
+        "the card stays where it was let go: carried {carried}px of {}",
+        f32::from(start.x - off.x)
+    );
+}

@@ -68,11 +68,13 @@ impl<D: Clone + 'static> Held<D> {
     /// press may start it and its release come before the window draws
     /// again (a tap on a touchpad), and the release must still be heard.
     /// `moved` hears each move of the pointer, anywhere on the window, and
-    /// no one else does; `ended` hears once where it ended.
+    /// no one else does; what it changes in the drag is kept for the next
+    /// move and the end (how far a card has gone). `ended` hears once where
+    /// it ended.
     pub fn follow(
         &self,
         window: &mut Window,
-        moved: impl Fn(&D, Point<Pixels>, &mut Window, &mut App) + 'static,
+        moved: impl Fn(&mut D, Point<Pixels>, &mut Window, &mut App) + 'static,
         ended: impl Fn(D, Point<Pixels>, &mut Window, &mut App) + 'static,
     ) {
         let ended = std::rc::Rc::new(ended);
@@ -91,7 +93,7 @@ impl<D: Clone + 'static> Held<D> {
                 }
                 return;
             }
-            let Some(state) = moving.update(cx, |h, _| {
+            let Some(mut state) = moving.update(cx, |h, _| {
                 h.as_mut().map(|(state, last)| {
                     *last = e.position;
                     state.clone()
@@ -99,7 +101,14 @@ impl<D: Clone + 'static> Held<D> {
             }) else {
                 return;
             };
-            moved(&state, e.position, window, cx);
+            // Taken out while the move is heard, so `moved` may read or let
+            // go of this drag; kept only if it is still held after.
+            moved(&mut state, e.position, window, cx);
+            moving.update(cx, |h, _| {
+                if let Some((held, _)) = h {
+                    *held = state;
+                }
+            });
             cx.stop_propagation();
             window.refresh();
         });

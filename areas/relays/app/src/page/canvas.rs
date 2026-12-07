@@ -9,8 +9,8 @@ use ahjo_relays_contract::{
     WhenSpent,
 };
 use gpui::{
-    AnyElement, Bounds, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, Pixels, Point, ScrollEvent, SharedString, Stateful, canvas, point,
+    AnyElement, Bounds, Hsla, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, ScrollEvent,
+    SharedString, Stateful, canvas, point,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -59,8 +59,10 @@ const GATE_ART_SCALE: f32 = 3.;
 const OUTLINE: f32 = 6.;
 /// A seat's mark: a harness's, or an empty seat's ring.
 const SEAT: f32 = 16.;
+/// What the pointer holds on the board, from its press until it is let go
+/// (ADR 0009).
 #[derive(Clone, Debug)]
-enum Drag {
+pub(super) enum Drag {
     Pan(Point<Pixels>, (f32, f32)),
     Card {
         id: String,
@@ -80,7 +82,6 @@ enum Drag {
 pub(super) struct View {
     zoom: f32,
     pan: (f32, f32),
-    drag: Option<Drag>,
     bounds: Rc<Cell<(f32, f32, f32, f32)>>,
     /// The window's size when the board was last drawn.
     window: Rc<Cell<(f32, f32)>>,
@@ -99,7 +100,6 @@ impl Default for View {
         Self {
             zoom: 1.,
             pan: (PAD, PAD),
-            drag: None,
             bounds: Rc::new(Cell::new((0., 0., 0., 0.))),
             window: Rc::new(Cell::new((0., 0.))),
             fitted: false,
@@ -111,6 +111,31 @@ impl Default for View {
     }
 }
 impl View {
+    /// The pointer held at `at`: the board pans, the card goes along, or
+    /// the loose wire's end follows.
+    fn drag_to(&mut self, drag: &mut Drag, at: Point<Pixels>) {
+        match drag {
+            Drag::Pan(from, pan) => {
+                let d = at - *from;
+                self.pan = (pan.0 + f32::from(d.x), pan.1 + f32::from(d.y));
+                self.fitted = true;
+                self.touched |= f32::from(d.x).hypot(f32::from(d.y)) > DRAG_SLOP;
+            }
+            Drag::Card {
+                at: down,
+                from,
+                now,
+                moved,
+                ..
+            } => {
+                let d = at - *down;
+                let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                *moved |= dx.hypot(dy) > DRAG_SLOP;
+                *now = (from.0 + dx / self.zoom, from.1 + dy / self.zoom);
+            }
+            Drag::Wire { now, .. } => *now = self.world(at),
+        }
+    }
     pub(super) fn position(&self, x: f32, y: f32) -> (f32, f32) {
         (x * self.zoom + self.pan.0, y * self.zoom + self.pan.1)
     }
@@ -278,7 +303,7 @@ impl RelaysPage {
     /// The board as drawn: at its saved places, or until it has any, in
     /// reading rows shaped for the room it has, each card keeping room
     /// under it for its comments.
-    pub(super) fn shown_board(&self, relay: &Relay, running: bool) -> board::Board {
+    pub(super) fn shown_board(&self, relay: &Relay, running: bool, cx: &gpui::App) -> board::Board {
         let flow = flow::build(relay);
         // Places nobody chose by hand (Arrange's own, or none) give way to
         // the reading rows for this room.
@@ -307,7 +332,7 @@ impl RelaysPage {
                 .collect();
             layout.extend(shaped);
         }
-        if let Some(Drag::Card { id, now, .. }) = &self.canvas.drag {
+        if let Some(Drag::Card { id, now, .. }) = &self.board_drag.state(cx) {
             layout.retain(|p| p.id != *id);
             layout.push(LayoutCard {
                 id: id.clone(),
@@ -353,7 +378,8 @@ impl RelaysPage {
         running: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let board = self.shown_board(relay, running);
+        self.board_shown = Some(running);
+        let board = self.shown_board(relay, running, cx);
         if let Some(id) = self.canvas.follow.clone() {
             match board.cards.iter().find(|c| c.id == id) {
                 Some(c) if self.editor.as_ref().is_some_and(|e| e.id == id) => {
@@ -372,8 +398,41 @@ impl RelaysPage {
             self.canvas_findings()
         };
         let view = self.canvas.clone();
-        let drag_ports = ports.clone();
-        let wires_here = board.wires.clone();
+        let held = self.board_drag.clone();
+        let loose = match held.state(cx) {
+            Some(Drag::Wire { start, now, .. }) => Some((start, now)),
+            _ => None,
+        };
+        // The drag goes on wherever the pointer goes, off the board too,
+        // and ends where it is let go.
+        let follow = {
+            let (page, ports, wires_here) = (cx.weak_entity(), ports.clone(), board.wires.clone());
+            let moving = page.clone();
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let (moving, page) = (moving.clone(), page.clone());
+                    let (ports, wires_here) = (ports.clone(), wires_here.clone());
+                    held.follow(
+                        window,
+                        move |drag, at, _, cx| {
+                            let _ = moving.update(cx, |p, cx| {
+                                p.canvas.drag_to(drag, at);
+                                cx.notify();
+                            });
+                        },
+                        move |drag, at, _, cx| {
+                            let _ = page.update(cx, |p, cx| {
+                                p.drag_ended(drag, at, &ports, &wires_here, cx);
+                                cx.notify();
+                            });
+                        },
+                    )
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         let mut layer = div()
             .id("relay-canvas")
             .debug_selector(|| "relay-canvas".into())
@@ -384,10 +443,10 @@ impl RelaysPage {
             .cursor_grab()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|p, e: &MouseDownEvent, _, cx| {
-                    p.canvas.drag = Some(Drag::Pan(e.position, p.canvas.pan));
+                cx.listener(|p, e: &MouseDownEvent, window, cx| {
                     p.canvas.follow = None;
-                    cx.notify();
+                    let pan = Drag::Pan(e.position, p.canvas.pan);
+                    p.board_drag.start(pan, e.position, window, cx);
                 }),
             )
             .when(!running, |d| {
@@ -398,76 +457,6 @@ impl RelaysPage {
                     }),
                 )
             })
-            .on_mouse_move(cx.listener(|p, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button != Some(MouseButton::Left) {
-                    p.canvas.drag = None;
-                    return;
-                }
-                let world = p.canvas.world(e.position);
-                let z = p.canvas.zoom;
-                match &mut p.canvas.drag {
-                    None => return,
-                    Some(Drag::Pan(from, pan)) => {
-                        let d = e.position - *from;
-                        p.canvas.pan = (pan.0 + f32::from(d.x), pan.1 + f32::from(d.y));
-                        p.canvas.fitted = true;
-                        p.canvas.touched |= f32::from(d.x).hypot(f32::from(d.y)) > DRAG_SLOP;
-                    }
-                    Some(Drag::Card {
-                        at,
-                        from,
-                        now,
-                        moved,
-                        ..
-                    }) => {
-                        let d = e.position - *at;
-                        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                        *moved |= dx.hypot(dy) > DRAG_SLOP;
-                        *now = (from.0 + dx / z, from.1 + dy / z);
-                    }
-                    Some(Drag::Wire { now, .. }) => *now = world,
-                }
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |p, e: &MouseUpEvent, _, cx| {
-                    let at = p.canvas.world(e.position);
-                    match p.canvas.drag.take() {
-                        Some(Drag::Card {
-                            id,
-                            from,
-                            now,
-                            moved,
-                            ..
-                        }) => {
-                            if moved {
-                                p.canvas_move(&id, from, now, cx);
-                            } else {
-                                p.edit_step(&id, cx);
-                            }
-                        }
-                        Some(Drag::Wire { from, lifted, .. }) => {
-                            let target = board::drop_target(&drag_ports, &from, at)
-                                .map(|port| port.endpoint.clone());
-                            p.canvas_wire(from, lifted, target, cx);
-                        }
-                        // A click on the board, not a pan: a wire under it
-                        // opens its panel.
-                        Some(Drag::Pan(down, _)) => {
-                            let d = e.position - down;
-                            let reach = WIRE_REACH / p.canvas.zoom;
-                            if f32::from(d.x).hypot(f32::from(d.y)) <= DRAG_SLOP
-                                && let Some(wire) = board::wire_at(&wires_here, at, reach)
-                            {
-                                p.open_wire(wire.id.clone(), cx);
-                            }
-                        }
-                        _ => (),
-                    }
-                    cx.notify();
-                }),
-            )
             .on_scroll(cx.listener(|p, e: &ScrollEvent, _, cx| {
                 let delta = e.delta.pixel_delta(px(size::ROW));
                 // Ctrl+wheel zooms, as on every surface (app-kit's zoom).
@@ -488,11 +477,13 @@ impl RelaysPage {
                 cx.notify();
             }))
             // Its Ctrl+wheel is the board's zoom, not the whole app's.
-            .child(ahjo_app_kit::zoom::claim(|_, _| true));
+            .child(ahjo_app_kit::zoom::claim(|_, _| true))
+            .child(follow);
         layer = layer.child(wires(
             t,
             &board,
             view.clone(),
+            loose,
             cx.weak_entity(),
             self.generation,
             &findings,
@@ -1092,14 +1083,15 @@ impl RelaysPage {
         }
         rendered.on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |p, e: &MouseDownEvent, _, cx| {
-                p.canvas.drag = Some(Drag::Card {
+            cx.listener(move |p, e: &MouseDownEvent, window, cx| {
+                let card = Drag::Card {
                     id: id.clone(),
                     at: e.position,
                     from,
                     now: from,
                     moved: false,
-                });
+                };
+                p.board_drag.start(card, e.position, window, cx);
                 cx.stop_propagation();
             }),
         )
@@ -1150,9 +1142,9 @@ impl RelaysPage {
             .hover(move |d| d.border_color(accent))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |p, _, _, cx| {
+                cx.listener(move |p, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    p.canvas.drag = if out {
+                    let wire = if out {
                         Some(Drag::Wire {
                             from: endpoint.clone(),
                             start: at,
@@ -1167,7 +1159,9 @@ impl RelaysPage {
                             now: at,
                         })
                     };
-                    cx.notify();
+                    if let Some(wire) = wire {
+                        p.board_drag.start(wire, e.position, window, cx);
+                    }
                 }),
             )
     }
@@ -1180,6 +1174,49 @@ impl RelaysPage {
     ) {
         if let Some(patch) = wire_patch(&from, lifted.as_deref(), to.as_deref()) {
             self.write_board(patch, WriteMode::Edit, cx);
+        }
+    }
+    /// The pointer let go at `at`, on the board or anywhere else: a moved
+    /// card stays where it was let go, a still one opens, a wire lands on
+    /// the port under it or comes off, and a click on the board, not a
+    /// pan, opens the wire under it.
+    fn drag_ended(
+        &mut self,
+        drag: Drag,
+        at: Point<Pixels>,
+        ports: &[board::Port],
+        wires: &[board::Wire],
+        cx: &mut Context<Self>,
+    ) {
+        let world = self.canvas.world(at);
+        match drag {
+            Drag::Card {
+                id,
+                from,
+                now,
+                moved,
+                ..
+            } => {
+                if moved {
+                    self.canvas_move(&id, from, now, cx);
+                } else {
+                    self.edit_step(&id, cx);
+                }
+            }
+            Drag::Wire { from, lifted, .. } => {
+                let target =
+                    board::drop_target(ports, &from, world).map(|port| port.endpoint.clone());
+                self.canvas_wire(from, lifted, target, cx);
+            }
+            Drag::Pan(down, _) => {
+                let d = at - down;
+                let reach = WIRE_REACH / self.canvas.zoom;
+                if f32::from(d.x).hypot(f32::from(d.y)) <= DRAG_SLOP
+                    && let Some(wire) = board::wire_at(wires, world, reach)
+                {
+                    self.open_wire(wire.id.clone(), cx);
+                }
+            }
         }
     }
     fn canvas_move(&mut self, id: &str, from: (f32, f32), to: (f32, f32), cx: &mut Context<Self>) {
@@ -1200,7 +1237,7 @@ impl RelaysPage {
         let unsaved = |c: &board::Card| !saved.is_some_and(|n| n.iter().any(|p| p.id == c.id));
         let rest: Vec<LayoutCard> = match self.state.relay.as_ref() {
             Some(m) => {
-                let board = self.shown_board(m, false);
+                let board = self.shown_board(m, false, cx);
                 if self.state.layout_arranged || board.cards.iter().any(unsaved) {
                     board
                         .cards
@@ -1344,6 +1381,7 @@ fn wires(
     t: &ahjo_app_kit::theme::Theme,
     board: &board::Board,
     view: View,
+    loose: Option<((f32, f32), (f32, f32))>,
     entity: gpui::WeakEntity<RelaysPage>,
     generation: u64,
     findings: &[(ahjo_relays_contract::Finding, bool)],
@@ -1367,10 +1405,6 @@ fn wires(
         ahjo_app_kit::theme::alpha(t.text, GRID_ALPHA),
     );
     let bounds = view.bounds.clone();
-    let loose = match &view.drag {
-        Some(Drag::Wire { start, now, .. }) => Some((*start, *now)),
-        _ => None,
-    };
     canvas(
         |_, _, _| (),
         boundary::paint(move |b: Bounds<Pixels>, _, window, cx| {
@@ -1416,7 +1450,7 @@ fn wires(
                             // Laid out for the board as it now is, and
                             // framed so.
                             if let Some(m) = page.state.relay.clone() {
-                                let board = page.shown_board(&m, running);
+                                let board = page.shown_board(&m, running, cx);
                                 page.canvas.open(&board, READABLE, false);
                             }
                             if page.canvas.fitted {

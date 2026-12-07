@@ -702,7 +702,7 @@ pub fn grip(
                     let (on_moving, on_release) = (on_moving.clone(), on_release.clone());
                     follow.follow(
                         window,
-                        move |&(from, width), at, window, cx| {
+                        move |&mut (from, width), at, window, cx| {
                             on_moving(
                                 width_at(from, width, f32::from(at.x)),
                                 Phase::Moving,

@@ -332,7 +332,9 @@ impl Terminals {
                     let (moves, ends) = (entity.clone(), entity.clone());
                     selecting.follow(
                         window,
-                        move |&i, at, _, cx| moves.update(cx, |s, cx| s.drag_selection(i, at, cx)),
+                        move |&mut i, at, _, cx| {
+                            moves.update(cx, |s, cx| s.drag_selection(i, at, cx))
+                        },
                         move |i, at, _, cx| ends.update(cx, |s, cx| s.selection_ended(i, at, cx)),
                     );
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {

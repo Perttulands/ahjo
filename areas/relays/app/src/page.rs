@@ -68,6 +68,10 @@ pub struct RelaysPage {
     navigator: navigator::Navigator,
     manage: manage::Manage,
     canvas: canvas::View,
+    /// The board's pan, card or wire while the pointer holds it.
+    board_drag: ahjo_app_kit::widgets::drag::Held<canvas::Drag>,
+    /// The board drawn last frame, a run's or the relay's, if any.
+    board_shown: Option<bool>,
     /// Flow beside the board, as the user last left it; until then,
     /// open when the detail is wide enough for both.
     flow_open: Option<bool>,
@@ -220,6 +224,8 @@ impl RelaysPage {
             navigator: navigator::Navigator::new(cx),
             manage: manage::Manage::default(),
             canvas: canvas::View::default(),
+            board_drag: ahjo_app_kit::widgets::drag::Held::new(cx),
+            board_shown: None,
             flow_open: None,
             flow_words: false,
             head_fold: Default::default(),
@@ -612,6 +618,7 @@ impl RelaysPage {
         self.reset_run(cx);
         if self.state.selected.as_ref() != Some(&(node.clone(), slug.clone())) {
             self.canvas = canvas::View::default();
+            self.board_drag.let_go(cx);
             self.flow_focus = None;
             self.run_tried = false;
             self.todo_open = false;
@@ -1026,7 +1033,7 @@ impl RelaysPage {
                 self.flow_scroll.set_offset(gpui::point(offset.x, px(-y)));
             }
         } else if let Some(m) = self.state.relay.as_ref() {
-            let board = self.shown_board(m, false);
+            let board = self.shown_board(m, false, cx);
             if let Some(card) = board.cards.iter().find(|c| c.id == id) {
                 self.canvas.show((card.x, card.y, card.w, card.h));
             }
@@ -1389,7 +1396,7 @@ impl RelaysPage {
             return;
         };
         let before = self
-            .shown_board(&m, false)
+            .shown_board(&m, false, cx)
             .cards
             .iter()
             .map(|c| ahjo_relays_contract::LayoutCard {
@@ -2300,6 +2307,7 @@ impl Render for RelaysPage {
         let side = self.host.side_room(cx);
         let room = f32::from(window.viewport_size().width) - side - size::LIST;
         let list = self.render_navigator(&t, cx);
+        let board_was = self.board_shown.take();
         let mut errors = self
             .state
             .frame_errors()
@@ -2457,6 +2465,12 @@ impl Render for RelaysPage {
                 },
             )
         };
+        // A drag held on a board that is no longer drawn, or swapped for
+        // another, ends without a word: nothing follows it while it is
+        // gone, and its press meant nothing on the board shown now.
+        if self.board_shown != board_was {
+            self.board_drag.let_go(cx);
+        }
         pane::page(&t, list, detail)
             .id("relays-root")
             .track_focus(&self.focus)
