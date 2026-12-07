@@ -84,6 +84,10 @@ pub struct Action {
     /// says.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub took_ms: u64,
+    /// Of that, how long it waited for `heavy` to admit it, as heavy's own
+    /// `admitted after Ns` line in its output says.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub queued_ms: u64,
     /// It ended in an error (a tool's error, or a command's exit code).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,

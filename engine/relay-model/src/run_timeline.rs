@@ -41,6 +41,49 @@ pub struct RunTimeline {
     pub spans: Vec<TimelineSpan>,
     /// In the order they happened.
     pub marks: Vec<TimelineMark>,
+    /// Waits inside a seat's turn that the ledger cannot see, read from
+    /// the seat's own conversation: a heavy queue, a CI watch, a sleep or
+    /// poll loop. In the order they began; each lies inside its attempt's
+    /// work span. Given with `ahjo run show --timeline`, which reads the
+    /// conversations on this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turn_waits: Vec<TurnWait>,
+    /// Why some conversation could not be read for `turn_waits`, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub turn_waits_error: String,
+}
+
+/// A wait inside a seat's turn, as its conversation tells it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct TurnWait {
+    pub kind: TurnWaitKind,
+    /// The step whose attempt waited, and the seat whose agent did.
+    pub card_id: String,
+    pub attempt: i64,
+    pub seat_id: String,
+    pub from: String,
+    pub from_ms: u64,
+    pub until: String,
+    pub until_ms: u64,
+    /// `until_ms - from_ms`.
+    pub ms: u64,
+    /// The wait in plain words, such as `Waited 4 min for a heavy slot`.
+    pub said: String,
+    /// The command that waited, as the conversation names it.
+    pub command: String,
+}
+
+/// What a seat's agent waited for inside its turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnWaitKind {
+    /// Its build or test queued for a heavy slot.
+    Heavy,
+    /// It watched a CI run (`gh run watch`, `gh pr checks --watch`).
+    Ci,
+    /// It slept or polled in a loop.
+    Sleep,
 }
 
 /// Something that lasted. A step's attempt is one span from its start to

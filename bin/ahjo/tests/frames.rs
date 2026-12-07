@@ -186,6 +186,9 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             seat_node: "0123abcd".into(),
             session_id: "$3".into(),
             state: "ready".into(),
+            // Added at protocol 20 and left out when empty, so a frame
+            // without it reads as before (ahjo-bch6).
+            phase: String::new(),
             detail: "d".into(),
             since: "2026-12-03T10:00:00Z".into(),
             end_ids: vec!["end_1".into()],

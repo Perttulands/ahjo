@@ -58,6 +58,7 @@ mod run_attempts;
 mod run_bindings;
 mod run_capture;
 mod run_conversation;
+mod turn_waits;
 pub use run_conversation::Here;
 mod run_delete;
 mod run_dispatch;
@@ -109,7 +110,7 @@ pub use contract_verdict::{JudgeVerdict, parse_verdict};
 pub use coordinator::{AdmissionFailure, Coordinator, OnBlock, RunSettings};
 pub use executor::{
     ExecutionEvent, ExecutionSink, Executor, JudgeCorrection, LabExecutor, LeftSeat, OpenDispatch,
-    StepExecution, StepResult, UnavailableExecutor,
+    StepExecution, StepResult, UnavailableExecutor, seat_session_name,
 };
 pub use harness::{
     Antigravity, Claude, Codex, Grok, HarnessAdapter, Harnesses, Keys, Launch, Pi, Pointer,

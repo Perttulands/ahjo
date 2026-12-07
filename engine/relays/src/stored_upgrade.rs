@@ -4,12 +4,14 @@
 //! archived (`.deleted-*`) ones and every kept revision in `history`.
 //!
 //! An upgrade keeps the old file (`<file>.bak`, with its `.ahjo-migration`
-//! marker) until a later start of the build that upgraded it, which finds
-//! the file current and only then drops the copy. Until then `ahjo
-//! upgrade` can put each copy back ([`put_back`]) when the new build fails
-//! its health check, so the build it returns to reads its own files. A
-//! file that will not upgrade stays as it was, with its copy, and is
-//! answered to the caller, which says so where the host's health is read.
+//! marker naming the build that upgraded it and what it wrote) until a
+//! start of another build, which has outlived it and drops the copy. A
+//! restart of the same build keeps it. Until then `ahjo upgrade` can put
+//! each copy back ([`put_back`]) when the new build fails its health check,
+//! so the build it returns to reads its own files; a file changed since its
+//! upgrade is not put back, and is named. A file that will not upgrade
+//! stays as it was, with its copy, and is answered to the caller, which
+//! says so where the host's health is read.
 
 use std::path::{Path, PathBuf};
 
@@ -41,10 +43,10 @@ impl std::fmt::Display for NotUpgraded {
 }
 
 /// Upgrades the documents of `store`, answering those that would not.
-pub(crate) fn upgrade(store: &Store) -> Vec<NotUpgraded> {
+pub(crate) fn upgrade(store: &Store, build: &str) -> Vec<NotUpgraded> {
     let (files, mut stuck) = stored(store.root());
     for (path, kind) in files {
-        if let Err(error) = upgrade_one(store, &path, kind) {
+        if let Err(error) = upgrade_one(store, &path, kind, build) {
             stuck.push(NotUpgraded { path, error });
         }
     }
@@ -58,15 +60,27 @@ pub(crate) fn put_back(root: &Path) -> Result<Vec<PathBuf>, Error> {
     if let Some(first) = stuck.into_iter().next() {
         return Err(first.error);
     }
-    let mut back = Vec::new();
+    let (mut back, mut refused) = (Vec::new(), Vec::new());
     for (path, _) in files {
-        if crate::write::put_back(&path)
-            .map_err(|error| Error::new("io", format!("{}: {error}", path.display())))?
-        {
-            back.push(path);
+        match crate::write::put_back(&path) {
+            Ok(true) => back.push(path),
+            Ok(false) => {}
+            Err(error) => refused.push(format!("{}: {error}", path.display())),
         }
     }
-    Ok(back)
+    if refused.is_empty() {
+        Ok(back)
+    } else {
+        Err(Error::new(
+            "io",
+            format!(
+                "{} put back, {} not: {}",
+                back.len(),
+                refused.len(),
+                refused.join("; ")
+            ),
+        ))
+    }
 }
 
 /// Every stored document under `root` with its kind, and the folders that
@@ -114,9 +128,19 @@ fn unlisted(folder: PathBuf, error: std::io::Error) -> NotUpgraded {
     }
 }
 
-fn upgrade_one(store: &Store, path: &Path, kind: DocumentKind) -> Result<(), Error> {
+fn upgrade_one(store: &Store, path: &Path, kind: DocumentKind, build: &str) -> Result<(), Error> {
     let lock = crate::write::file_lock(path);
     let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    // A copy another build's upgrade kept is one this build has outlived:
+    // it started, so it is not the build an upgrade returns to. A copy
+    // this build kept stays, so a restart after a crash (systemd starts a
+    // failed node again) leaves the copies for `ahjo upgrade` to put back.
+    if crate::write::backup_build(path)
+        .map_err(crate::error::io)?
+        .is_some_and(|kept_by| kept_by.is_empty() || kept_by != build)
+    {
+        crate::write::remove_backup(path).map_err(crate::error::io)?;
+    }
     let text = crate::links::read_raw(path)?;
     let created = matches!(kind, DocumentKind::Comments)
         .then(|| crate::links::relay_created(path))
@@ -129,15 +153,10 @@ fn upgrade_one(store: &Store, path: &Path, kind: DocumentKind) -> Result<(), Err
         created.as_deref(),
     )?;
     match upgraded {
-        // Current when this start began: a copy beside it is an earlier
-        // start's, which a build that reads the file has outlived.
-        None => {
-            kind.validate(&text)?;
-            crate::write::remove_backup(path).map_err(crate::error::io)
-        }
+        None => kind.validate(&text),
         Some(upgraded) => {
             kind.validate(&upgraded)?;
-            crate::write::publish_upgrade(path, text.as_bytes(), upgraded.as_bytes())
+            crate::write::publish_upgrade(path, text.as_bytes(), upgraded.as_bytes(), build)
                 .map_err(crate::error::io)
         }
     }

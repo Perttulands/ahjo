@@ -21,8 +21,12 @@ const UNIT: &str = "ahjo-install-test";
 /// `systemctl --user` for one scratch folder: calls go to `calls`, a
 /// started unit's process id to `<unit>.pid`, its output to `<unit>.log`.
 /// With a file `show-fails` there, `show` fails as systemd's bus does.
+/// With a file `watch` naming a path, each call notes in `seen` the
+/// command and what that path holds.
 const FAKE_SYSTEMCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$FAKE_SYSTEMD/calls"
+# With a file `watch` naming a path, each call notes what that path holds.
+[ -f "$FAKE_SYSTEMD/watch" ] && echo "$2 $(cat "$(cat "$FAKE_SYSTEMD/watch")" 2>/dev/null)" >> "$FAKE_SYSTEMD/seen"
 [ "$1" = --user ] || { echo "fake systemctl: only --user" >&2; exit 2; }
 shift
 command=$1
@@ -343,6 +347,73 @@ async fn a_build_that_fails_its_health_check_is_rolled_back() {
     let health = health(&machine.listen()).await;
     assert_eq!(health["status"], "ok");
     shows(&machine, "alpha", "kept-42").await;
+}
+
+/// A build that upgraded a stored relay file and then failed its health
+/// check is stopped first, then the file goes back as the build before it
+/// wrote it, then that build starts (ahjo-pza8). Out of order the old
+/// build would start on the newer file, or the new one would upgrade it
+/// again after the put-back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_stops_the_new_build_then_puts_its_upgraded_files_back_then_starts() {
+    let Some(tmux) = Server::start_in("ahjo-rollback-files") else {
+        return;
+    };
+    let machine = Machine::new(&tmux);
+    let first = machine.build("first");
+    succeeded(&machine.install(&first));
+    let relays = machine.dir.join("xdg/ahjo/relays/relays");
+    let relay = relays.join("x.relay.toml");
+
+    // A build that upgrades the file as a start does, keeping its old copy
+    // and the marker naming what it wrote, then cannot serve.
+    let broken = machine.dir.join("builds/broken");
+    std::fs::create_dir(&broken).unwrap();
+    let broken = broken.join("ahjo");
+    let d = relays.display();
+    write_script(
+        &broken,
+        format!(
+            "#!/bin/sh
+case \"$1\" in serve)
+  mkdir -p '{d}'
+  printf old > '{d}/x.relay.toml.bak'
+  printf '%s\\n%s\\nbroken\\n' \"$(printf old | sha256sum | cut -d' ' -f1)\" \"$(printf new | sha256sum | cut -d' ' -f1)\" > '{d}/x.relay.toml.bak.ahjo-migration'
+  printf new > '{d}/x.relay.toml'
+  echo 'broken build' >&2; exit 3 ;;
+esac\nexec {AHJO} \"$@\"\n"
+        ),
+    );
+    std::fs::write(machine.dir.join("systemd/watch"), relay.to_str().unwrap()).unwrap();
+    let out = machine.ahjo(
+        &first,
+        "upgrade",
+        &["--from", broken.to_str().unwrap(), "--timeout", "3"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "upgrade_failed", "{error}");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("with the 1 stored relay files"),
+        "{message}"
+    );
+
+    let seen = std::fs::read_to_string(machine.dir.join("systemd/seen")).unwrap();
+    let seen: Vec<&str> = seen.lines().collect();
+    let stop = seen
+        .iter()
+        .rposition(|line| line.starts_with("stop "))
+        .unwrap();
+    let start = seen
+        .iter()
+        .rposition(|line| line.starts_with("start "))
+        .unwrap();
+    assert!(stop < start, "{seen:?}");
+    assert_eq!(seen[stop], "stop new", "{seen:?}");
+    assert_eq!(seen[start], "start old", "{seen:?}");
+    assert!(!relays.join("x.relay.toml.bak").exists());
+    assert_eq!(health(&machine.listen()).await["status"], "ok");
 }
 
 /// A rollback to a build from before `/api/health` said its process takes

@@ -48,7 +48,9 @@ pub fn read_definition(path: &Path) -> Result<String, Error> {
         .transpose()?
     {
         Some(Some(upgraded)) => {
-            crate::write::publish_upgrade(path, text.as_bytes(), upgraded.as_bytes())
+            // Read before the start upgraded it: the build is not known
+            // here, so the next start of any build drops the copy.
+            crate::write::publish_upgrade(path, text.as_bytes(), upgraded.as_bytes(), "")
                 .map_err(crate::error::io)?;
             Ok(upgraded)
         }

@@ -170,7 +170,17 @@ fn show(m: &Relays, args: RunShow) -> Result<RunShown, Error> {
     // evidence still show, and the answer says why the timeline did not.
     let (timeline, timeline_error) = match args.timeline.then(|| m.coordinator.timeline(id)) {
         None => (None, String::new()),
-        Some(Ok(timeline)) => (Some(timeline), String::new()),
+        Some(Ok(mut timeline)) => {
+            m.coordinator.read_turn_waits(
+                id,
+                &mut timeline,
+                &ahjo_relay_engine::Here {
+                    node: &m.node,
+                    roots: &m.roots,
+                },
+            );
+            (Some(timeline), String::new())
+        }
         Some(Err(error)) => (None, format!("{}: {}", error.code, error.message)),
     };
     let relay = args

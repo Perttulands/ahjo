@@ -64,6 +64,14 @@ fn decode(text: &str) -> Result<BTreeMap<String, OutputPayload>, String> {
         .collect())
 }
 
+/// The info string of a fence opening where the outputs block should close:
+/// another block was written inside the outputs block.
+fn nested_fence(closing: &str) -> Option<&str> {
+    let line = closing.lines().next()?.trim();
+    let inner = line.strip_prefix("```")?.trim();
+    (!inner.is_empty()).then_some(inner)
+}
+
 /// Return display text and the routed payloads. Port validation and ref
 /// materialization are performed by the caller against its step.
 pub fn parse_outputs(
@@ -80,6 +88,12 @@ pub fn parse_outputs(
                 .find("```")
                 .map(|n| body + n)
                 .ok_or_else(|| "output fence is missing closing fence".to_string())?;
+            if let Some(inner) = nested_fence(&text[end..]) {
+                return Err(format!(
+                    "a fenced `{inner}` block is inside the `{}` block; close the outputs block with its own ``` line first and put the `{inner}` block after it, never inside it",
+                    crate::contract_names::OUTPUTS
+                ));
+            }
             let outputs = decode(text[body..end].trim())?;
             if outputs.is_empty() {
                 return Err("output block must contain at least one payload".into());
@@ -128,5 +142,18 @@ mod tests {
             parse_outputs("{\"port_report\":{\"ref\":\"/tmp/long/\n path.md\"}}").unwrap();
         assert_eq!(output["port_report"].r#ref, "/tmp/long/path.md");
         assert!(parse_outputs("```ahjo-outputs\n{}\n```").is_err());
+    }
+
+    /// ahjo-jp7d: a judge wrote its verdict block inside the outputs block's
+    /// JSON text; the rejection names the nesting, not a JSON position.
+    #[test]
+    fn a_block_nested_in_the_outputs_block_is_named() {
+        let text = "```ahjo-outputs\n{\"port_verdict\":{\"text\":\"\n```ahjo-verdict\n{\"verdict\":\"pass\",\"reason\":\"ok\",\"evidence\":[]}\n```\n\"}}\n```";
+        let error = parse_outputs(text).unwrap_err().message;
+        assert!(
+            error.contains("`ahjo-verdict` block is inside the `ahjo-outputs` block"),
+            "{error}"
+        );
+        assert!(!error.contains("EOF"), "{error}");
     }
 }

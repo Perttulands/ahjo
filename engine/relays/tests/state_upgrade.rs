@@ -214,7 +214,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     assert!(ledger.contains("\"mission_id\""), "{ledger}");
     assert!(ledger.contains("/missions/"), "{ledger}");
 
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
 
     let root = Store::root_in(&node);
     assert!(!node.join("missions").exists());
@@ -289,7 +289,7 @@ fn an_old_node_folder_moves_into_place_and_reads_as_before() {
     );
 
     // Done once: a second start finds nothing to move.
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
     std::fs::remove_dir_all(node).unwrap();
 }
 
@@ -298,7 +298,7 @@ fn an_old_folder_beside_a_new_one_is_left_for_the_user() {
     let node = ahjo_testkit::fresh_dir("state-upgrade-both");
     write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
     write(&node.join("relays/relays/b.relay.toml"), OLD_RELAY);
-    let error = Store::upgrade_in(&node).unwrap_err();
+    let error = Store::upgrade_in(&node, "build-1").unwrap_err();
     assert_eq!(error.code, "upgrade_failed");
     assert!(node.join("missions/missions/a.mission.toml").is_file());
     assert!(!node.join("relays/relays/a.relay.toml").exists());
@@ -311,7 +311,7 @@ fn an_agent_in_both_places_stops_the_move_and_says_what_to_do() {
     write(&node.join("missions/agents/writer.toml"), "old");
     write(&node.join("agents/writer.toml"), "new");
     write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
-    let error = Store::upgrade_in(&node).unwrap_err();
+    let error = Store::upgrade_in(&node, "build-1").unwrap_err();
     assert_eq!(error.code, "upgrade_failed");
     assert!(error.message.contains("keep one of the two"), "{error}");
     assert!(error.message.contains("start the node again"), "{error}");
@@ -320,7 +320,7 @@ fn an_agent_in_both_places_stops_the_move_and_says_what_to_do() {
 
     // Settled by the user, the next start carries on.
     std::fs::remove_file(node.join("missions/agents/writer.toml")).unwrap();
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
     assert!(node.join("relays/relays/a.relay.toml").is_file());
     assert_eq!(
         std::fs::read_to_string(node.join("agents/writer.toml")).unwrap(),
@@ -346,7 +346,7 @@ fn a_move_stopped_part_way_finishes_on_the_next_start() {
             old.display()
         ),
     );
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
     assert!(!old.exists());
     assert!(node.join("agents/first.toml").is_file());
     assert!(node.join("agents/second.toml").is_file());
@@ -403,7 +403,7 @@ fn a_run_worktree_is_repaired_and_one_that_will_not_stops_every_start() {
     );
     write(&node.join("missions/missions/a.mission.toml"), OLD_RELAY);
 
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
     let moved = node.join("relays/workspaces/run_x/fmn_work/1");
     assert!(git(&repo, &["worktree", "list"]).contains(moved.to_str().unwrap()));
     git(&moved, &["status", "--short"]);
@@ -414,14 +414,14 @@ fn a_run_worktree_is_repaired_and_one_that_will_not_stops_every_start() {
     std::fs::rename(node.join("relays"), node.join("missions")).unwrap();
     std::fs::remove_dir_all(&repo).unwrap();
     for _ in 0..2 {
-        let error = Store::upgrade_in(&node).unwrap_err();
+        let error = Store::upgrade_in(&node, "build-1").unwrap_err();
         assert_eq!(error.code, "upgrade_failed");
         assert!(error.message.contains("worktree repair"), "{error}");
     }
     assert!(node.join("relays/worktree-repair.pending").is_file());
     std::fs::remove_dir_all(node.join("relays/workspaces/run_x")).unwrap();
     std::fs::remove_file(node.join("relays/worktree-repair.pending")).unwrap();
-    Store::upgrade_in(&node).unwrap();
+    Store::upgrade_in(&node, "build-1").unwrap();
     std::fs::remove_dir_all(node).unwrap();
 }
 
@@ -513,7 +513,7 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
             write(&root.join("history/old.000001.toml"), &first_save(at));
         }
         write(&root.join("notes/old.notes.toml"), NOTES_4);
-        Store::upgrade_in(&node).unwrap();
+        Store::upgrade_in(&node, "build-1").unwrap();
         assert!(!root.join("notes").exists());
 
         let store = Store::new(&root);
@@ -538,8 +538,9 @@ fn notes_of_a_relays_folder_become_comments_with_their_state() {
         let copy = root.join("comments/old.comments.toml.bak");
         assert!(copy.exists());
 
-        // Done once: a second start leaves it be, and drops the copy.
-        Store::upgrade_in(&node).unwrap();
+        // Done once: a start of the next build leaves it be, and drops
+        // the copy.
+        Store::upgrade_in(&node, "build-2").unwrap();
         assert_eq!(store.comments_edit("old").unwrap().comments, comments);
         assert!(!copy.exists());
         std::fs::remove_dir_all(node).unwrap();

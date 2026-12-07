@@ -516,6 +516,13 @@ impl Store {
             moves.push((kept, archived));
         }
         moves.push((target, archived_relay));
+        // Each file's kept copy goes with it, so none is left to be put
+        // back over a new relay of the same name (ahjo-pza8).
+        let mut copies = Vec::new();
+        for (from, to) in &moves {
+            copies.extend(crate::write::backup_moves(from, to).map_err(crate::error::io)?);
+        }
+        moves.extend(copies);
         crate::relay_archives::move_archives(moves)?;
         Ok(RelayDeletion {
             id: current.relay.id,

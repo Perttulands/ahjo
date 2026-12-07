@@ -165,26 +165,66 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Keep the exact old bytes before replacing a document with its upgraded form.
-/// A stale backup is never overwritten.
-pub(crate) fn publish_upgrade(path: &Path, original: &[u8], upgraded: &[u8]) -> io::Result<()> {
+/// What a migration marker records beside the copy it guards: the digest
+/// of the copy (the file before the upgrade), the digest of what the
+/// upgrade wrote, and the build that wrote it. A marker written before
+/// ahjo-pza8 holds only the first line.
+struct Marker {
+    original: String,
+    upgraded: String,
+    build: String,
+}
+
+impl Marker {
+    fn parse(text: &str) -> Self {
+        let mut lines = text.lines().map(str::trim);
+        let mut next = || lines.next().unwrap_or_default().to_owned();
+        Marker {
+            original: next(),
+            upgraded: next(),
+            build: next(),
+        }
+    }
+
+    fn text(&self) -> String {
+        format!("{}\n{}\n{}\n", self.original, self.upgraded, self.build)
+    }
+}
+
+/// The marker beside `backup`, None when there is none; an error when
+/// something other than a regular file stands there.
+fn read_marker(marker: &Path) -> io::Result<Option<Marker>> {
+    match std::fs::symlink_metadata(marker) {
+        Ok(metadata) if metadata.file_type().is_file() => {
+            Ok(Some(Marker::parse(&std::fs::read_to_string(marker)?)))
+        }
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a regular migration marker", marker.display()),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Keep the exact old bytes before replacing a document with its upgraded
+/// form, marked with what replaced them and the `build` that did. A copy
+/// already there is kept, not overwritten: it holds the oldest bytes.
+pub(crate) fn publish_upgrade(
+    path: &Path,
+    original: &[u8],
+    upgraded: &[u8],
+    build: &str,
+) -> io::Result<()> {
     let backup = backup_path(path)?;
     let marker = marker_path(&backup);
     let fingerprint = digest(original);
-    let marker_hash = match std::fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.file_type().is_file() => Some(std::fs::read_to_string(&marker)?),
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("{} is not a regular migration marker", marker.display()),
-            ));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    let existing = read_marker(&marker)
+        .map_err(|error| io::Error::new(io::ErrorKind::AlreadyExists, error.to_string()))?;
     let backup_exists = match std::fs::symlink_metadata(&backup) {
-        Ok(metadata) if marker_hash.is_some() && metadata.file_type().is_file() => {
-            if digest(&std::fs::read(&backup)?) != marker_hash.as_deref().unwrap_or_default() {
+        Ok(metadata) if existing.is_some() && metadata.file_type().is_file() => {
+            let kept = existing.as_ref().map(|m| m.original.as_str());
+            if Some(digest(&std::fs::read(&backup)?).as_str()) != kept {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("{} does not match its migration marker", backup.display()),
@@ -202,9 +242,9 @@ pub(crate) fn publish_upgrade(path: &Path, original: &[u8], upgraded: &[u8]) -> 
         Err(error) => return Err(error),
     };
     if !backup_exists
-        && marker_hash
-            .as_deref()
-            .is_some_and(|hash| hash != fingerprint)
+        && existing
+            .as_ref()
+            .is_some_and(|marker| marker.original != fingerprint)
     {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -214,10 +254,12 @@ pub(crate) fn publish_upgrade(path: &Path, original: &[u8], upgraded: &[u8]) -> 
             ),
         ));
     }
-    if marker_hash.is_none() {
-        let staged = prepare(&marker, fingerprint.as_bytes())?;
-        std::fs::hard_link(&staged.temp, &marker)?;
-    }
+    let next = Marker {
+        original: existing.map_or(fingerprint, |marker| marker.original),
+        upgraded: digest(upgraded),
+        build: build.to_owned(),
+    };
+    prepare(&marker, next.text().as_bytes())?.publish()?;
     if !backup_exists {
         let staged = prepare(&backup, original)?;
         std::fs::hard_link(&staged.temp, &backup)?;
@@ -236,24 +278,22 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
 }
 
+/// The build whose upgrade kept a copy of `path`: None when no copy is
+/// kept, empty when the marker does not say (an upgrade on reading, or a
+/// marker from before builds were recorded).
+pub(crate) fn backup_build(path: &Path) -> io::Result<Option<String>> {
+    Ok(read_marker(&marker_path(&backup_path(path)?))?.map(|marker| marker.build))
+}
+
 pub(crate) fn remove_backup(path: &Path) -> io::Result<()> {
     let backup = backup_path(path)?;
     let marker = marker_path(&backup);
-    let marker_type = match std::fs::symlink_metadata(&marker) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
+    let Some(expected) = read_marker(&marker)? else {
+        return Ok(());
     };
-    if !marker_type.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "migration marker is not a regular file",
-        ));
-    }
-    let expected = std::fs::read_to_string(&marker)?;
     match std::fs::symlink_metadata(&backup) {
         Ok(metadata) if metadata.file_type().is_file() => {
-            if digest(&std::fs::read(&backup)?) != expected {
+            if digest(&std::fs::read(&backup)?) != expected.original {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -276,31 +316,55 @@ pub(crate) fn remove_backup(path: &Path) -> io::Result<()> {
     std::fs::remove_file(marker)
 }
 
+/// The renames that take the copy an upgrade kept of `from`, and its
+/// marker, along when `from` is renamed to `to` in the same folder, so an
+/// archived file keeps its copy and none is left for a new file of the
+/// old name. A link keeps its copy beside the file it names.
+pub(crate) fn backup_moves(from: &Path, to: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+    if std::fs::symlink_metadata(from)?.file_type().is_symlink() {
+        return Ok(Vec::new());
+    }
+    let backup = backup_path(from)?;
+    let marker = marker_path(&backup);
+    let mut to_backup = backup.with_file_name(to.file_name().unwrap_or_default());
+    to_backup.as_mut_os_string().push(".bak");
+    let to_marker = marker_path(&to_backup);
+    Ok([(backup, to_backup), (marker, to_marker)]
+        .into_iter()
+        .filter(|(from, _)| std::fs::symlink_metadata(from).is_ok())
+        .collect())
+}
+
 /// Puts the copy an upgrade kept of `path` back in its place and drops it,
 /// so the build before the upgrade reads the file as it wrote it. False
-/// when no upgrade kept one.
+/// when no upgrade kept one. A file changed since the upgrade wrote it is
+/// left as it is, with its copy: putting the copy back would lose the
+/// change, or put an old file's copy over a new file of the same name.
 pub(crate) fn put_back(path: &Path) -> io::Result<bool> {
     let lock = file_lock(path);
     let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
     let backup = backup_path(path)?;
     let marker = marker_path(&backup);
-    let expected = match std::fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.file_type().is_file() => std::fs::read_to_string(&marker)?,
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "migration marker is not a regular file",
-            ));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+    let Some(expected) = read_marker(&marker)? else {
+        return Ok(false);
     };
     let old = std::fs::read(&backup)?;
-    if digest(&old) != expected {
+    if digest(&old) != expected.original {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
                 "{} no longer matches its migration marker",
+                backup.display()
+            ),
+        ));
+    }
+    // A marker from before ahjo-pza8 does not say what the upgrade wrote.
+    if !expected.upgraded.is_empty() && digest(&std::fs::read(path)?) != expected.upgraded {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} changed since its upgrade, so its old copy {} was not put back",
+                path.display(),
                 backup.display()
             ),
         ));

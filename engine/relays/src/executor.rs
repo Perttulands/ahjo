@@ -56,8 +56,21 @@ impl StepExecution {
             identity.update([0]);
         }
         let suffix = hex::encode(&identity.finalize()[..8]);
-        format!("{}-{}-{suffix}", self.prefix, self.step.session_part(seat))
+        seat_session_name(&self.prefix, &self.step, seat, &suffix)
     }
+}
+
+/// The session name a step's seat gets in a run: the relay's session
+/// prefix, the step's part for that seat, and `run_part`, which tells one
+/// run's seat from another's. Before a run there is no run part, and a
+/// reader shows a stand-in such as `<run>` there.
+pub fn seat_session_name(
+    prefix: &str,
+    step: &ahjo_relay_model::Step,
+    seat: &Seat,
+    run_part: &str,
+) -> String {
+    format!("{prefix}-{}-{run_part}", step.session_part(seat))
 }
 
 #[derive(Clone, Debug)]

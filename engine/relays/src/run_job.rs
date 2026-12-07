@@ -530,6 +530,77 @@ pub(crate) struct JobContext<'a> {
     pub drain: Option<&'a mut std::collections::HashSet<String>>,
 }
 
+/// Whether a step whose inputs are all there, one of them new, should wait
+/// because an input it already read is about to be refreshed: a card that
+/// leads to that input's producer, and that the new input's producer leads
+/// to, is running or ready to run. Without the wait a send-back starts the
+/// step on a new report beside the old review that the new report is
+/// also about to replace (ahjo-tfhu). Paths through the step itself do not
+/// count: its own output is what its inputs answer.
+fn refreshing(
+    relay: &Relay,
+    replay: &crate::run_replay::Replay,
+    running: &std::collections::HashSet<String>,
+    step_id: &str,
+) -> bool {
+    use crate::graph::{endpoint_card, endpoint_port};
+    let Some(ports) = replay.ports.get(step_id) else {
+        return false;
+    };
+    let producers = |unread: bool| -> Vec<&str> {
+        relay
+            .wires
+            .iter()
+            .filter(|wire| {
+                endpoint_card(&wire.to) == step_id
+                    && ports
+                        .get(endpoint_port(&wire.to))
+                        .is_some_and(|(_, is_unread)| *is_unread == unread)
+            })
+            .map(|wire| endpoint_card(&wire.from))
+            .collect()
+    };
+    let (fresh, stale) = (producers(true), producers(false));
+    if stale.is_empty() {
+        return false;
+    }
+    let reach = |from: &str| {
+        let mut reached = std::collections::HashSet::from([from.to_owned()]);
+        let mut queue = std::collections::VecDeque::from([from.to_owned()]);
+        while let Some(card) = queue.pop_front() {
+            for wire in crate::graph::outgoing(relay, &card) {
+                let next = endpoint_card(&wire.to);
+                if next != step_id && reached.insert(next.to_owned()) {
+                    queue.push_back(next.to_owned());
+                }
+            }
+        }
+        reached
+    };
+    let downstream: std::collections::HashSet<String> =
+        fresh.iter().flat_map(|card| reach(card)).collect();
+    let busy = |card: &str| {
+        card != step_id
+            && (running.contains(card)
+                || running.contains(&format!("gate:{card}"))
+                || replay.open.contains_key(card)
+                || replay
+                    .queue
+                    .get(card)
+                    .is_some_and(|queue| !queue.is_empty())
+                || relay.step(card).is_some_and(|other| {
+                    replay.ports.get(card).is_some_and(|other_ports| {
+                        other.inputs.iter().all(|p| other_ports.contains_key(&p.id))
+                            && other_ports.values().any(|(_, unread)| *unread)
+                    })
+                }))
+    };
+    downstream.iter().filter(|card| busy(card)).any(|card| {
+        let reached = reach(card);
+        stale.iter().any(|producer| reached.contains(*producer))
+    })
+}
+
 pub(crate) fn start_ready(
     context: JobContext<'_>,
     running: &mut std::collections::HashSet<String>,
@@ -549,7 +620,17 @@ pub(crate) fn start_ready(
         wake: wake_tx,
         mut drain,
     } = context;
-    for step in &relay.steps {
+    // A join held for a refresh starts anyway once nothing else runs, so a
+    // run never stops on two joins holding for each other (ahjo-tfhu).
+    let passes: &[bool] = if running.is_empty() {
+        &[true, false]
+    } else {
+        &[true]
+    };
+    for (&hold_joins, step) in passes
+        .iter()
+        .flat_map(|hold| relay.steps.iter().map(move |step| (hold, step)))
+    {
         if drain.as_ref().is_some_and(|d| !d.contains(&step.id)) {
             continue;
         }
@@ -579,6 +660,7 @@ pub(crate) fn start_ready(
             };
             if !step.inputs.iter().all(|p| ports.contains_key(&p.id))
                 || !ports.values().any(|(_, unread)| *unread)
+                || (hold_joins && refreshing(relay, replay, running, &step.id))
             {
                 continue;
             }

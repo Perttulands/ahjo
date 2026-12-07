@@ -1090,15 +1090,7 @@ impl Coordinator {
         pick: UserPick,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let seat = pick.seat_id.as_bytes();
-        if pick.requested_seq == 0
-            || (!seat.is_empty()
-                && (seat.len() > 64
-                    || !seat[0].is_ascii_alphanumeric()
-                    || !seat
-                        .iter()
-                        .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')))
-        {
+        if pick.requested_seq == 0 || !crate::verdict::answering_seat_id(&pick.seat_id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "requested_seq, an attempt and a seat id of letters, digits, _ and - required",

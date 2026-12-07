@@ -48,19 +48,22 @@ impl Store {
 
     /// [`Store::upgrade_agents_in`], then brings every stored relay,
     /// layout and comments file to the current schema (`stored_upgrade`),
-    /// once per start: the relays area calls it. Answers the files that
-    /// would not upgrade.
-    pub fn upgrade_in(node_dir: &Path) -> Result<Vec<NotUpgraded>, Error> {
+    /// once per start of `build` (the node's version, which names its
+    /// commit): the relays area calls it. Answers the files that would not
+    /// upgrade.
+    pub fn upgrade_in(node_dir: &Path, build: &str) -> Result<Vec<NotUpgraded>, Error> {
         // A relay's upgrade reads its seats' agents in their own shape.
         Self::upgrade_agents_in(node_dir)?;
-        Ok(crate::stored_upgrade::upgrade(&Store::new(Self::root_in(
-            node_dir,
-        ))))
+        Ok(crate::stored_upgrade::upgrade(
+            &Store::new(Self::root_in(node_dir)),
+            build,
+        ))
     }
 
-    /// Puts back the old copy of every stored file the last start
-    /// upgraded, for the build before it, which `ahjo upgrade` returns to
-    /// when the new one fails. Answers the files put back.
+    /// Puts back the old copy of every stored file the running build's
+    /// starts upgraded, for the build before it, which `ahjo upgrade`
+    /// returns to when the new one fails. Answers the files put back; a
+    /// file changed since its upgrade stays, and the error names it.
     pub fn put_back_upgrades_in(node_dir: &Path) -> Result<Vec<PathBuf>, Error> {
         crate::stored_upgrade::put_back(&Self::root_in(node_dir))
     }

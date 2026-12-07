@@ -12,15 +12,9 @@ impl Coordinator {
         request: UserVerdict,
     ) -> Result<RunProjection, crate::Error> {
         (|| -> io::Result<RunProjection> {
-        let seat = request.seat_id.as_bytes();
         if request.requested_seq == 0
             || !["pass", "fail"].contains(&request.verdict.as_str())
-            || (!seat.is_empty()
-                && (seat.len() > 64
-                    || !seat[0].is_ascii_alphanumeric()
-                    || !seat
-                        .iter()
-                        .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')))
+            || !answering_seat_id(&request.seat_id)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -83,4 +77,17 @@ impl Coordinator {
         self.run(run).map_err(crate::error::to_io)
      })().map_err(crate::error::io)
     }
+}
+
+/// Whether an answer's seat id is empty (the user answered) or names a
+/// seat: at most 64 letters, digits, `_` and `-`, starting with a letter
+/// or digit.
+pub(crate) fn answering_seat_id(seat_id: &str) -> bool {
+    let seat = seat_id.as_bytes();
+    seat.is_empty()
+        || (seat.len() <= 64
+            && seat[0].is_ascii_alphanumeric()
+            && seat
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-'))
 }

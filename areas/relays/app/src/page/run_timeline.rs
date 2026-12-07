@@ -11,7 +11,7 @@ use super::*;
 use crate::store::timeline::{self, Scale};
 use ahjo_app_kit::theme::Theme;
 use ahjo_relays_contract::{
-    MarkKind, Relay, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan,
+    MarkKind, Relay, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, TurnWait,
 };
 use gpui::{Hsla, SharedString, relative};
 use std::collections::BTreeMap;
@@ -21,6 +21,9 @@ use std::collections::BTreeMap;
 const LANE: f32 = 50.;
 const BAR: f32 = 20.;
 const BAR_TOP: f32 = 24.;
+/// A wait inside a turn: a band this high along the foot of its bar,
+/// under the bar's words.
+const TURN_WAIT: f32 = 4.;
 /// The least share of the track between one moment's word and the next.
 const WORD_GAP: f32 = 0.01;
 /// Past this share of the track a moment's word stands left of its dot.
@@ -42,6 +45,45 @@ struct Piece<'a> {
     several: bool,
     first: bool,
     worked: u64,
+}
+
+/// A wait inside a seat's turn (a heavy queue, a CI watch, a sleep or poll
+/// loop) as a band along the foot of its attempt's work bar, in the
+/// colour a wait for the user has, saying on hover what waited and for
+/// how long.
+fn turn_wait(
+    t: &Theme,
+    scale: &Scale,
+    wait: &TurnWait,
+    index: usize,
+    relay: &Relay,
+) -> gpui::Stateful<Div> {
+    let (x0, x1) = (scale.x(wait.from_ms), scale.x(wait.until_ms));
+    let width = (x1 - x0).max(LEAST);
+    let took = timeline::span(wait.ms);
+    let mut tip = format!(
+        "{}, attempt {}: {} from {} to {}, {took}.",
+        relay.card_name(&wait.card_id),
+        wait.attempt,
+        wait.said,
+        timeline::clock(wait.from_ms),
+        timeline::clock(wait.until_ms),
+    );
+    if !wait.command.is_empty() {
+        tip = format!("{tip}\n{}", wait.command);
+    }
+    let selector = format!("timeline-turn-wait-{}-{}", wait.card_id, wait.attempt);
+    div()
+        .id((SharedString::from(selector.clone()), index))
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(BAR_TOP + BAR - TURN_WAIT - 1.))
+        .h(px(TURN_WAIT))
+        .left(relative(x0.min(1. - width)))
+        .w(relative(width))
+        .rounded(px(size::RADIUS_SMALL))
+        .bg(t.needs)
+        .tooltip(kit::tip(tip))
 }
 
 /// One lane: a step or gate, or the run itself (`card` empty).
@@ -237,6 +279,13 @@ impl RelaysPage {
                     worked,
                 };
                 track = track.child(self.bar(t, scale, piece, relay, now, cx));
+            }
+            // A wait inside a turn, as a band along its work bar's foot in the
+            // colour of waiting.
+            for (index, wait) in (timeline.turn_waits.iter().enumerate())
+                .filter(|(_, wait)| wait.card_id == lane.card)
+            {
+                track = track.child(turn_wait(t, scale, wait, index, relay));
             }
             // A moment's word shows where the next one leaves it room,
             // the latest first: how it ended matters most.

@@ -44,6 +44,14 @@ pub struct PublicEvent {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub state: String,
+    /// On `seat_dispatch`: which turn on the seat this is: `initial`,
+    /// `output-correction` after the answer's outputs were rejected,
+    /// `judge-correction` after a verdict was, `continue-<n>` after a
+    /// resume, or `continue-<n>-correction`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phase: String,
+    /// Why, in words. On a correction's `seat_dispatch`: why the answer
+    /// before it was rejected.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]

@@ -18,6 +18,18 @@ pub(super) fn render_worker(request: &StepExecution, seat: &Seat) -> String {
     brief
 }
 
+/// Whether `cwd` is a folder run's copy for one step
+/// (`folder-attempts/<run>/<step>/work`, [`crate::run_folder::prepare`]),
+/// which lands in the run's folder and is then removed (ahjo-rcbo).
+fn folder_copy(cwd: &std::path::Path) -> bool {
+    cwd.file_name().is_some_and(|name| name == "work")
+        && cwd
+            .ancestors()
+            .nth(3)
+            .and_then(|folder| folder.file_name())
+            .is_some_and(|name| name == "folder-attempts")
+}
+
 fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> String {
     let mut brief = String::new();
     let _ = writeln!(
@@ -52,6 +64,11 @@ fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> Strin
         let _ = writeln!(
             brief,
             "The working directory is a checkout made for this attempt: go there first, wherever your session started. What you leave in it is committed to the run's branch and the checkout is then removed, so name a file by its path inside it, not by an absolute path.\n"
+        );
+    } else if folder_copy(&request.cwd) {
+        let _ = writeln!(
+            brief,
+            "The working directory is a copy of the run's folder made for this step: go there first, wherever your session started. What you leave in it goes into the run's folder once the step is accepted, and the copy is then removed, so in your answer name a file by its path inside the working directory, not by an absolute path.\n"
         );
     }
     if let Some(turn) = &request.turn {
@@ -124,6 +141,9 @@ fn render_for(request: &StepExecution, seat: &Seat, final_output: bool) -> Strin
         ));
     } else if final_output && request.judge {
         brief.push_str("Return exactly one fenced `ahjo-verdict` block containing JSON with exactly `verdict` (pass or fail), `reason` (string), and `evidence` (array of strings).\n");
+        if !request.step.outputs.is_empty() {
+            brief.push_str("The `ahjo-verdict` block stands on its own: close the `ahjo-outputs` block with its ``` line first, then write the verdict block after it. Never put one block inside the other, nor a fence inside a port's text.\n");
+        }
     }
     let _ = writeln!(
         brief,
@@ -254,6 +274,54 @@ mod tests {
             );
             assert!(parts[3].text.contains(last), "{parts:#?}");
         }
+    }
+
+    /// A folder run's step works in a copy that is removed once it lands,
+    /// so its brief asks for paths inside it (ahjo-rcbo: a designer's
+    /// answer named files in the removed copy).
+    #[test]
+    fn a_folder_runs_copy_is_named_as_one_that_goes_away() {
+        let mut request = execution("", "");
+        let text = render(&request, &Seat::default());
+        assert!(!text.contains("copy of the run's folder"), "{text}");
+        request.cwd = "/n/relays/folder-attempts/run_1/ab12/work".into();
+        let text = render(&request, &Seat::default());
+        assert!(
+            text.contains("copy of the run's folder made for this step"),
+            "{text}"
+        );
+        assert!(
+            text.contains("name a file by its path inside the working directory"),
+            "{text}"
+        );
+    }
+
+    /// A judge with output ports is told its verdict is a block of its own
+    /// after the outputs block (ahjo-jp7d: judges nested it inside).
+    #[test]
+    fn a_judges_verdict_block_stands_after_its_outputs_block() {
+        let mut request = execution("", "");
+        request.judge = true;
+        let text = render(&request, &Seat::default());
+        assert!(
+            text.contains("Return exactly one fenced `ahjo-verdict`"),
+            "{text}"
+        );
+        assert!(!text.contains("stands on its own"), "{text}");
+        request.step.outputs = vec![ahjo_relay_model::Port {
+            id: "port_review".into(),
+            ..ahjo_relay_model::Port::default()
+        }];
+        let text = render(&request, &Seat::default());
+        let outputs = text.find("```ahjo-outputs").unwrap();
+        let apart = text
+            .find("The `ahjo-verdict` block stands on its own")
+            .unwrap();
+        assert!(outputs < apart, "{text}");
+        assert!(
+            text.contains("Never put one block inside the other"),
+            "{text}"
+        );
     }
 
     /// An input the goal holds by its `{name}` is not copied again into

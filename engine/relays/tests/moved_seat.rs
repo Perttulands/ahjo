@@ -186,5 +186,17 @@ async fn a_correction_is_followed_after_the_agent_changed_folder() {
         "the brief, then one correction of its output"
     );
     assert_eq!(kinds(&c, &id, "seat_created"), 1, "a second seat was made");
+    // The run's events say the second dispatch is a correction, and why
+    // the first answer was rejected (ahjo-bch6).
+    let dispatches: Vec<_> = (run.events.iter())
+        .filter(|e| e.kind == "seat_dispatch")
+        .map(|e| (e.phase.as_str(), e.detail.as_str()))
+        .collect();
+    assert_eq!(dispatches[0], ("initial", ""), "{dispatches:?}");
+    assert_eq!(dispatches[1].0, "output-correction", "{dispatches:?}");
+    assert!(
+        dispatches[1].1.starts_with("invalid_output_ref"),
+        "{dispatches:?}"
+    );
     node.stop().await;
 }

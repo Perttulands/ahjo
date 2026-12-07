@@ -72,7 +72,8 @@ pub use run_projection::{
     RunSendBack, WaitingGate, plain_reason,
 };
 pub use run_timeline::{
-    MarkKind, NamedPaths, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, named_paths,
+    MarkKind, NamedPaths, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, TurnWait,
+    TurnWaitKind, named_paths,
 };
 pub use seat_brief::{BriefPart, Part, brief_parts};
 pub use sessions::valid_prefix;

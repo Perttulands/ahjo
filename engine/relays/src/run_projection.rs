@@ -193,11 +193,19 @@ pub fn project_run(events: &[RunEvent], run_id: &str) -> Result<RunProjection, c
                     String::new()
                 },
                 state: string(event, "state"),
-                detail: if sent_back
+                phase: if event.kind == "seat_dispatch" {
+                    string(event, "phase")
+                } else {
+                    String::new()
+                },
+                detail: if event.kind == "seat_dispatch" {
+                    string(event, "rejection")
+                } else if sent_back
                     || matches!(
                         event.kind.as_str(),
                         "user_verdict_recorded" | "run_canceled"
-                    ) {
+                    )
+                {
                     string(event, "reason")
                 } else if event.kind == "run_blocked" && string(event, "detail").is_empty() {
                     // A block says why in its reason when it has no detail.

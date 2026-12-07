@@ -39,11 +39,16 @@ impl SeatExecutor {
             judges: Mutex::new(HashMap::new()),
         }
     }
+    /// A turn on the seat. `rejection` is why the answer before it was
+    /// rejected when this turn asks for a correction, else empty; the
+    /// dispatch record carries it so a run's events say why.
+    #[allow(clippy::too_many_arguments)]
     fn turn(
         &self,
         request: &StepExecution,
         definition: &Seat,
         phase: &str,
+        rejection: &str,
         prompt: String,
         original: Option<&str>,
         sink: &ExecutionSink,
@@ -52,6 +57,7 @@ impl SeatExecutor {
             request,
             definition,
             phase,
+            rejection,
             prompt,
             original,
             sink,
@@ -65,6 +71,7 @@ impl SeatExecutor {
         request: &StepExecution,
         definition: &Seat,
         phase: &str,
+        rejection: &str,
         prompt: String,
         original: Option<&str>,
         sink: &ExecutionSink,
@@ -78,7 +85,7 @@ impl SeatExecutor {
                 None => self.prepare(request, definition, phase, &prompt, original, sink).await?,
             };
             let mut events = self.seats.events(&id, 0).map_err(|error| error.message)?;
-            let data = dispatch_data(&id, &request.step.id, definition, &seat, &path, &prompt, phase, true);
+            let data = dispatch_data(&id, &request.step.id, definition, &seat, &path, &prompt, phase, rejection, true);
             if let Err(error) = sink.emit(ExecutionEvent { kind: "seat_dispatch".into(), seat_id: definition.id.clone(), data }).map_err(|e| format!("seat_ledger_unavailable: {e}")) {
                 if request.stopping.load(Ordering::Acquire) { self.detach(original.unwrap_or(&id), &seat, &definition.id, sink).await?; }
                 return Err(error);
@@ -690,6 +697,7 @@ impl SeatExecutor {
             request,
             lead,
             "initial",
+            "",
             prompt.clone(),
             None,
             sink,
@@ -706,6 +714,7 @@ impl SeatExecutor {
                             request,
                             lead,
                             "output-correction",
+                            &error,
                             correction_prompt(&prompt, &error),
                             Some(&id),
                             sink,
@@ -850,10 +859,10 @@ impl Executor for SeatExecutor {
             definition.effort = original.effort.parse()?;
             // The turns that followed on the same seat: continuations after a
             // resume, then the output correction the last of them owed.
-            let follow = |replay: &mut Vec<ExecutionEvent>, id: String, label: String, events: Vec<ExecutionEvent>, seat: Option<(SeatId, String)>| -> Result<(), String> {
+            let follow = |replay: &mut Vec<ExecutionEvent>, id: String, label: String, rejection: &str, events: Vec<ExecutionEvent>, seat: Option<(SeatId, String)>| -> Result<(), String> {
                 let (seat, path) = seat.ok_or("follow-up seat missing")?;
                 let brief = self.seats.dispatch_info(&id).map_err(|error| error.message)?.brief;
-                let data = dispatch_data(&id, &request.step_id, &definition, &seat, &path, &brief, &label, false);
+                let data = dispatch_data(&id, &request.step_id, &definition, &seat, &path, &brief, &label, rejection, false);
                 replay.push(ExecutionEvent { kind: "seat_dispatch".into(), seat_id: request.seat_id.clone(), data });
                 replay.extend(events);
                 Ok(())
@@ -869,17 +878,17 @@ impl Executor for SeatExecutor {
                     break;
                 }
                 let (events, seat) = self.replay(request, &id).await?;
-                follow(&mut replay, id.clone(), next.clone(), events, seat)?;
+                follow(&mut replay, id.clone(), next.clone(), "", events, seat)?;
                 answer = id;
                 phase = next;
             }
             if let Some(result) = self.seats.result(&answer).map_err(|error| error.message)?
-                && let Some((id, _)) = owed_correction(request, &phase, &result)
+                && let Some((id, rejection)) = owed_correction(request, &phase, &result)
                 && matches!(self.seats.result(&id), Ok(Some(_)))
             {
                 let (events, seat) = self.replay(request, &id).await?;
                 let label = if phase == "initial" { "output-correction".to_owned() } else { format!("{phase}-correction") };
-                follow(&mut replay, id.clone(), label, events, seat)?;
+                follow(&mut replay, id.clone(), label, &rejection, events, seat)?;
                 answer = id;
             }
             if let Some((seat, _)) = prepared {
@@ -1003,6 +1012,7 @@ impl Executor for SeatExecutor {
                 &request,
                 &definition,
                 "initial",
+                "",
                 prompt.clone(),
                 None,
                 &sink,
@@ -1015,6 +1025,7 @@ impl Executor for SeatExecutor {
                         &request,
                         &definition,
                         "output-correction",
+                        &error,
                         prompt,
                         Some(&original),
                         &sink,
@@ -1082,6 +1093,7 @@ impl Executor for SeatExecutor {
             &held.request,
             &held.definition,
             "judge-correction",
+            &correction.error,
             prompt,
             Some(&held.original),
             &sink,
@@ -1153,13 +1165,38 @@ fn recovered_result(
 fn step_outputs(step: &ahjo_relay_model::Step, text: &str) -> Result<Map<String, Value>, String> {
     let (_, payloads) =
         parse_outputs(text).map_err(|e| format!("invalid_output_payloads: {}", e.message))?;
-    if payloads.len() != step.outputs.len()
-        || step
-            .outputs
-            .iter()
-            .any(|port| !payloads.contains_key(&port.id))
-    {
-        return Err("invalid_output_payloads: expected all and only declared output ports".into());
+    let missing: Vec<&str> = step
+        .outputs
+        .iter()
+        .filter(|port| !payloads.contains_key(&port.id))
+        .map(|port| port.id.as_str())
+        .collect();
+    let extra: Vec<&str> = payloads
+        .keys()
+        .filter(|id| !step.outputs.iter().any(|port| &port.id == *id))
+        .map(String::as_str)
+        .collect();
+    if payloads.is_empty() && !missing.is_empty() {
+        return Err(format!(
+            "invalid_output_payloads: no fenced `{}` block naming the ports {}",
+            crate::contract_names::OUTPUTS,
+            missing.join(", ")
+        ));
+    }
+    if !missing.is_empty() || !extra.is_empty() {
+        return Err(format!(
+            "invalid_output_payloads: expected all and only declared output ports (missing: {}; not declared: {})",
+            if missing.is_empty() {
+                "none".into()
+            } else {
+                missing.join(", ")
+            },
+            if extra.is_empty() {
+                "none".into()
+            } else {
+                extra.join(", ")
+            },
+        ));
     }
     let mut result = serde_json::to_value(payloads)
         .map_err(|e| e.to_string())?
@@ -1224,10 +1261,14 @@ fn dispatch_data(
     path: &str,
     prompt: &str,
     phase: &str,
+    rejection: &str,
     recorded_before_send: bool,
 ) -> Map<String, Value> {
     let prompt_sha = hex::encode(Sha256::digest(prompt.as_bytes()));
-    let data = json!({"dispatch_id":id,"step_id":node,"seat_id":definition.id,"agent":definition.agent,"harness":definition.harness,"session":seat.session_name,"session_ref":format!("terminal:{}",seat.session_name),"brief_path":path,"prompt_sha256":prompt_sha,"prompt_ref":"","phase":phase,"recorded_before_send":recorded_before_send,"native_ack":false});
+    let mut data = json!({"dispatch_id":id,"step_id":node,"seat_id":definition.id,"agent":definition.agent,"harness":definition.harness,"session":seat.session_name,"session_ref":format!("terminal:{}",seat.session_name),"brief_path":path,"prompt_sha256":prompt_sha,"prompt_ref":"","phase":phase,"recorded_before_send":recorded_before_send,"native_ack":false});
+    if !rejection.is_empty() {
+        data["rejection"] = rejection.into();
+    }
     data.as_object().cloned().unwrap_or_default()
 }
 fn dispatch_id(request: &StepExecution, definition: &Seat, phase: &str) -> String {

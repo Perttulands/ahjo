@@ -356,10 +356,11 @@ fn worker(
                     harness: settings.harness,
                     model: settings.model,
                     effort: settings.effort,
-                    session: format!(
-                        "{}-{}-<run>",
-                        relay.session_prefix(),
-                        step.session_part(seat)
+                    session: ahjo_relay_engine::seat_session_name(
+                        &relay.session_prefix(),
+                        step,
+                        seat,
+                        "<run>",
                     ),
                 }
             })

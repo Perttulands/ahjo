@@ -113,6 +113,7 @@ mod tests {
             path: String::new(),
             diff: String::new(),
             took_ms,
+            queued_ms: 0,
             failed: false,
             times,
         }

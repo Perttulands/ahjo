@@ -178,6 +178,7 @@ impl Story {
                     path: did.path,
                     diff,
                     took_ms: 0,
+                    queued_ms: 0,
                     failed: false,
                     times: 1,
                 });
@@ -189,28 +190,30 @@ impl Story {
         }
     }
 
-    /// An action's result came: how long it took and whether it failed.
-    fn ended(&mut self, call: &str, at_ms: u64, failed: bool) {
+    /// An action's result came: how long it took, whether it failed, and
+    /// what it printed.
+    fn ended(&mut self, call: &str, at_ms: u64, failed: bool, output: &str) {
         let Some((i, j, began)) = self.open.remove(call) else {
             return;
         };
-        self.finish(i, j, at_ms.saturating_sub(began), failed);
+        self.finish(i, j, at_ms.saturating_sub(began), failed, output);
     }
 
-    fn finish(&mut self, i: usize, j: usize, took_ms: u64, failed: bool) {
+    fn finish(&mut self, i: usize, j: usize, took_ms: u64, failed: bool, output: &str) {
         if let Some(action) = self.said.get_mut(i).and_then(|s| s.actions.get_mut(j)) {
             action.took_ms += took_ms;
+            action.queued_ms += heavy_queue_ms(output);
             action.failed |= failed;
         }
     }
 
     /// The last action taken, to finish when its result is in the row
     /// that tells it.
-    fn finish_last(&mut self, took_ms: u64, failed: bool) {
+    fn finish_last(&mut self, took_ms: u64, failed: bool, output: &str) {
         if let Some(i) = self.said.len().checked_sub(1)
             && let Some(j) = self.said[i].actions.len().checked_sub(1)
         {
-            self.finish(i, j, took_ms, failed);
+            self.finish(i, j, took_ms, failed, output);
         }
     }
 
@@ -249,6 +252,23 @@ impl Story {
         }
         told
     }
+}
+
+/// How long `heavy` held a command before admitting it, from the line it
+/// prints when it admits a job that waited (`[heavy] admitted after 240s:
+/// <note>`); 0 when there is none. Several (nested or repeated jobs) add up.
+fn heavy_queue_ms(output: &str) -> u64 {
+    output
+        .match_indices("[heavy] admitted after ")
+        .filter_map(|(at, marker)| {
+            let rest = &output[at + marker.len()..];
+            let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+            (rest[digits..].starts_with('s'))
+                .then(|| rest[..digits].parse::<u64>().ok())
+                .flatten()
+        })
+        .sum::<u64>()
+        * 1000
 }
 
 /// Cuts at a character boundary, marking the cut.
@@ -359,6 +379,7 @@ pub(crate) fn claude(rows: &[Value], window: Window, story: &mut Story) {
                             text_of(block, "tool_use_id"),
                             at,
                             block["is_error"] == true,
+                            &words(&block["content"]),
                         ),
                         "text" => {
                             if typed(text_of(block, "text")) {
@@ -481,7 +502,7 @@ fn codex_item(at: u64, item: &Value, story: &mut Story) {
             story.act(at.saturating_sub(took), "", did);
             let failed = item["exit_code"].as_i64().is_some_and(|code| code != 0)
                 || text_of(item, "status") == "failed";
-            story.finish_last(took, failed);
+            story.finish_last(took, failed, text_of(item, "aggregated_output"));
         }
         "FileChange" => {
             let changes: Vec<(String, Value)> = item["changes"]
@@ -526,7 +547,7 @@ fn codex_item(at: u64, item: &Value, story: &mut Story) {
         "McpToolCall" => {
             let tool = format!("{}.{}", text_of(item, "server"), text_of(item, "tool"));
             story.act(at, "", Did::of(&tool, text_of(&item["arguments"], "title")));
-            story.finish_last(0, text_of(item, "status") == "failed");
+            story.finish_last(0, text_of(item, "status") == "failed", "");
         }
         "CollabAgentToolCall" => story.act(at, "", Did::of("Agents", text_of(item, "tool"))),
         "Reasoning" => {}
@@ -628,7 +649,7 @@ fn codex_response(at: u64, p: &Value, story: &mut Story) {
             Did::of(text_of(p, "name"), text_of(p, "input")),
         ),
         "function_call_output" | "custom_tool_call_output" => {
-            story.ended(text_of(p, "call_id"), at, false)
+            story.ended(text_of(p, "call_id"), at, false, text_of(p, "output"))
         }
         "reasoning" | "agent_message" | "additional_tools" | "web_search_call"
         | "local_shell_call" => {}
@@ -829,5 +850,21 @@ mod tests {
         assert_eq!(story.said.len(), kept);
         assert!(story.said.iter().all(|s| s.text.len() <= TEXT_MAX + 3));
         assert!(story.said.last().unwrap().text != "After.");
+    }
+}
+
+#[cfg(test)]
+mod heavy_queue {
+    use super::heavy_queue_ms;
+
+    /// Heavy's admission line says how long a command queued; several add up,
+    /// and a job admitted at once says nothing.
+    #[test]
+    fn heavy_says_how_long_a_command_queued() {
+        let output = "[heavy] waiting: slice full\n[heavy] admitted after 240s: cargo test\nok\n\
+                      [heavy] admitted after 12s: nested";
+        assert_eq!(heavy_queue_ms(output), 252_000);
+        assert_eq!(heavy_queue_ms("[heavy] admitted after soon"), 0);
+        assert_eq!(heavy_queue_ms("test result: ok"), 0);
     }
 }

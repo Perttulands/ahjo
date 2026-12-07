@@ -41,18 +41,27 @@ fn sorted(events: &[RunEvent]) -> Vec<&RunEvent> {
 /// What a running step's seat last reported about itself when that is not
 /// plain work: an agent that ended its turn without finishing, or the one
 /// nudge the coordinator sent it. Blank once the seat works or finishes.
+/// While a turn that corrects a rejected answer runs, it says why the
+/// answer was rejected (ahjo-bch6).
 pub fn seat_note(events: &[RunEvent], node: &str) -> Option<String> {
-    let last = sorted(events)
+    let mine: Vec<&RunEvent> = sorted(events)
         .into_iter()
-        .rev()
-        .find(|e| e.card_id == node)?;
+        .filter(|e| e.card_id == node)
+        .collect();
+    let last = mine.last()?;
     match last.kind.as_str() {
         "seat_state" if last.state != "working" && !last.detail.is_empty() => {
-            Some(last.detail.clone())
+            return Some(last.detail.clone());
         }
-        "seat_idle_recovery" if !last.detail.is_empty() => Some(last.detail.clone()),
-        _ => None,
+        "seat_idle_recovery" if !last.detail.is_empty() => return Some(last.detail.clone()),
+        _ => {}
     }
+    let turn = mine.iter().rposition(|e| e.kind == "seat_dispatch")?;
+    let dispatch = mine[turn];
+    (dispatch.phase.ends_with("correction")
+        && !dispatch.detail.is_empty()
+        && !mine[turn..].iter().any(|e| e.kind == "seat_result"))
+    .then(|| format!("Output rejected: {}; asked to correct it", dispatch.detail))
 }
 
 /// A recorded problem as it reads now: a block the run has since resumed
@@ -637,6 +646,35 @@ mod tests {
             state: "working".into(),
             ..ev(3, "seat_state", "work")
         });
+        assert_eq!(seat_note(&events, "work"), None);
+    }
+
+    #[test]
+    fn a_turn_correcting_a_rejected_answer_says_why() {
+        let correction = RunEvent {
+            phase: "output-correction".into(),
+            detail: "invalid_output_ref: /w is not a regular file".into(),
+            ..ev(3, "seat_dispatch", "work")
+        };
+        let mut events = vec![
+            RunEvent {
+                phase: "initial".into(),
+                ..ev(1, "seat_dispatch", "work")
+            },
+            ev(2, "seat_result", "work"),
+            correction,
+            RunEvent {
+                state: "working".into(),
+                ..ev(4, "seat_state", "work")
+            },
+        ];
+        assert_eq!(
+            seat_note(&events, "work").as_deref(),
+            Some(
+                "Output rejected: invalid_output_ref: /w is not a regular file; asked to correct it"
+            )
+        );
+        events.push(ev(5, "seat_result", "work"));
         assert_eq!(seat_note(&events, "work"), None);
     }
 

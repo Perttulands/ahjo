@@ -694,7 +694,7 @@ fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_a_star
     let broken = root.join("relays/broken.relay.toml");
     std::fs::write(&broken, "schema = 1\nid = [").unwrap();
 
-    let stuck = Store::upgrade_in(node).unwrap();
+    let stuck = Store::upgrade_in(node, "build-1").unwrap();
     let stuck: Vec<_> = stuck.iter().map(|s| s.path.clone()).collect();
     assert_eq!(stuck, std::slice::from_ref(&broken));
 
@@ -743,18 +743,92 @@ fn the_node_start_upgrades_every_stored_document_and_drops_the_old_copies_a_star
     }
     earlier.iter().for_each(|path| current(path));
 
-    // Started again, it upgrades them again, and a start after that finds
-    // them current and drops the copies, changing nothing else.
-    assert_eq!(Store::upgrade_in(node).unwrap().len(), 1);
+    // Started again, it upgrades them again. A restart of the same build,
+    // as systemd makes after a crash, keeps the copies for a rollback
+    // (ahjo-pza8); a start of another build has outlived them and drops
+    // them, changing nothing else.
+    assert_eq!(Store::upgrade_in(node, "build-1").unwrap().len(), 1);
     let upgraded: Vec<_> = (upgraded_now.iter())
         .map(|(path, _)| std::fs::read_to_string(path).unwrap())
         .collect();
     assert!(upgraded_now.iter().all(|(path, _)| backup(path).exists()));
-    assert_eq!(Store::upgrade_in(node).unwrap().len(), 1);
+    assert_eq!(Store::upgrade_in(node, "build-1").unwrap().len(), 1);
+    assert!(upgraded_now.iter().all(|(path, _)| backup(path).exists()));
+    assert_eq!(Store::upgrade_in(node, "build-2").unwrap().len(), 1);
     for ((path, _), before) in upgraded_now.iter().zip(&upgraded) {
         assert_eq!(&std::fs::read_to_string(path).unwrap(), before);
         assert!(!backup(path).exists(), "{}", path.display());
     }
     assert!(Store::put_back_upgrades_in(node).unwrap().is_empty());
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+/// A put-back checks the file as well as its copy: a file changed since its
+/// upgrade keeps the change and its copy, and is named, while the others go
+/// back (ahjo-pza8).
+#[test]
+fn a_file_changed_since_its_upgrade_is_not_put_back() {
+    let (root, _store) = fixture();
+    let node = root.parent().unwrap();
+    assert!(Store::upgrade_in(node, "build-1").unwrap().is_empty());
+    let relay = root.join("relays/old.relay.toml");
+    let layout = root.join("layout/old.layout.toml");
+    let changed = format!("{}\n# changed\n", std::fs::read_to_string(&relay).unwrap());
+    std::fs::write(&relay, &changed).unwrap();
+
+    let error = Store::put_back_upgrades_in(node).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("old.relay.toml changed since its upgrade"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error.message.starts_with("2 put back, 1 not"),
+        "{}",
+        error.message
+    );
+    assert_eq!(std::fs::read_to_string(&relay).unwrap(), changed);
+    assert_eq!(std::fs::read_to_string(backup(&relay)).unwrap(), RELAY);
+    assert_eq!(std::fs::read_to_string(&layout).unwrap(), LAYOUT);
+    std::fs::remove_dir_all(node).unwrap();
+}
+
+/// Deleting a relay takes its kept copy with the archived file, so no copy
+/// of it is put over a new relay of the same name (ahjo-pza8).
+#[test]
+fn a_deleted_relay_takes_its_kept_copy_along() {
+    let (root, store) = fixture();
+    let node = root.parent().unwrap();
+    assert!(Store::upgrade_in(node, "build-1").unwrap().is_empty());
+    let relay = root.join("relays/old.relay.toml");
+    let edit = store.relay_edit("old").unwrap();
+    let deleted = store
+        .delete_relay(
+            "old",
+            ahjo_relay_model::Precondition {
+                rev: edit.relay.rev,
+                etag: edit.etag.clone(),
+            },
+        )
+        .unwrap();
+    let archived = root.join(format!(
+        "relays/old.relay.toml.deleted-{}",
+        deleted.archive_id
+    ));
+    assert!(!backup(&relay).exists());
+    assert_eq!(std::fs::read_to_string(backup(&archived)).unwrap(), RELAY);
+    let mut marker = backup(&archived).into_os_string();
+    marker.push(".ahjo-migration");
+    assert!(Path::new(&marker).exists());
+
+    // A new relay of the old name is not touched by a put-back; the
+    // archived one goes back as its build wrote it.
+    std::fs::write(&relay, "new relay").unwrap();
+    let back = Store::put_back_upgrades_in(node).unwrap();
+    assert!(back.contains(&archived), "{back:?}");
+    assert_eq!(std::fs::read_to_string(&relay).unwrap(), "new relay");
+    assert_eq!(std::fs::read_to_string(&archived).unwrap(), RELAY);
     std::fs::remove_dir_all(node).unwrap();
 }
