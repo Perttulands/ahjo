@@ -55,6 +55,31 @@ through the `ahjo` command and can do everything you can.
   joins as a plugin: the configuration names the page it serves, and Swarm
   shows that page in the panel with the session in focus (ADR 0007).
 
+## Relays
+
+A relay holds how one kind of work is done: its steps, the seats that staff
+them, the run evidence each step leaves, the gates that judge that evidence
+and the limits that bound it. A run is one time it is carried out. Each
+attempt in a run keeps its run evidence, a failed attempt too.
+
+A relay is also what we improve. A good relay ends with results that are
+accepted, such as a change that holds on main or a page the user keeps,
+for as little time, tokens and attention as it can. A run that ends `done`
+and a gate that passes are steps towards that, not the same thing.
+
+A gate trusts what the run can show over what a seat says of its own work.
+Code checks what code can check, and a judge reads the rest against a short
+list. Taste and direction are the user's to decide; a relay rarely waits for
+them, and leaves them to what it ends with.
+
+`/srv/AGENTS.md` says where each kind of information belongs. A relay holds
+only how its work is composed. When a run serves an issue, the issue, not the
+run, says whether the work is done. A seat's brief names the skills its work
+needs and adds only what this relay changes about them. What a run teaches
+about the work goes to the brain; what it teaches about the composition goes
+into the relay's next revision. Athena notices work that has stopped moving
+and nudges its owner; it neither owns the work nor routes it.
+
 ## What "finished" means
 
 Swarm is finished when both of these are true:
