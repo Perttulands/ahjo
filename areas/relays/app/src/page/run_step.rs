@@ -201,6 +201,7 @@ impl RelaysPage {
                 text,
                 pane: None,
                 enter: None,
+                issue: None,
             },
             cx,
         );

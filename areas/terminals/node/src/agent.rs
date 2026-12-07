@@ -81,21 +81,35 @@ struct Look {
 
 /// The harness whose screens Ahjo can read, by the program's name.
 fn kind_of(command: &str) -> Option<Harness> {
-    let program = command
-        .trim()
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let program = program.strip_suffix(".exe").unwrap_or(&program);
-    match program {
-        p if p.contains("claude") => Some(Harness::Claude),
-        p if p.contains("codex") => Some(Harness::Codex),
+    match ahjo_node_kit::from::harness(command)? {
+        "claude-code" => Some(Harness::Claude),
+        "openai-codex" => Some(Harness::Codex),
         "pi" => Some(Harness::Pi),
-        "grok" => Some(Harness::Grok),
-        "agy" | "antigravity" => Some(Harness::Antigravity),
+        "grok-build" => Some(Harness::Grok),
+        "antigravity" => Some(Harness::Antigravity),
         _ => None,
     }
+}
+
+/// Whether `pane` runs a coding agent's harness now, which can be told who
+/// a message is from; a shell would run that line as a command.
+pub(crate) async fn runs_agent(ctx: &Ctx, pane: PaneId) -> Result<bool> {
+    Ok(kind_of(&ctx.hub.foreground(pane).await?).is_some())
+}
+
+/// What is sent for `text` from an agent's call: with the line naming the
+/// sender first ([`ahjo_node_kit::from::stamped`]) when it is words for an
+/// agent (`to_agent`, and no keys for its harness), refused when longer
+/// than [`MAX_SEND`].
+pub(crate) fn said(text: String, issue: Option<&str>, to_agent: bool) -> Result<String> {
+    let text = match to_agent && !ahjo_node_kit::from::is_keys(&text) {
+        true => ahjo_node_kit::from::stamped(text, issue),
+        false => text,
+    };
+    if text.len() > MAX_SEND {
+        bail!("text is longer than {MAX_SEND} bytes");
+    }
+    Ok(text)
 }
 
 /// Where the agent in `session`'s `pane` is now. `kind` is its harness when
@@ -362,10 +376,10 @@ pub async fn launch(ctx: Arc<Ctx>, args: SessionLaunch) -> Result<SessionLaunche
         (Some(""), _) => bail!("brief is empty: say what the agent is to do"),
         (Some(brief), None) => Some(brief.to_owned()),
         (Some(brief), Some(issue)) => Some(format!("{brief}\n\nYour issue: {}", issue.trim())),
-    };
-    if brief.as_ref().is_some_and(|brief| brief.len() > MAX_SEND) {
-        bail!("the brief is longer than {MAX_SEND} bytes");
     }
+    .map(|brief| said(brief, args.issue.as_deref(), true))
+    .transpose()
+    .map_err(|_| anyhow::anyhow!("the brief is longer than {MAX_SEND} bytes"))?;
     let size = grid(args.cols, args.rows)?;
     let launcher = ctx.launcher.get();
     let agents: Vec<&crate::launch::Harness> = launcher
@@ -734,6 +748,7 @@ pub async fn reply(ctx: Arc<Ctx>, args: SessionReply) -> Result<SessionReplied> 
             }
         }
         _ => {
+            let text = said(text, args.issue.as_deref(), runs_agent(&ctx, pane).await?)?;
             ctx.hub.deliver(pane, text, true).await?.await?;
             false
         }

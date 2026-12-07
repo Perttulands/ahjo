@@ -310,6 +310,12 @@ ones its listing named. `bin/ahjo/tests/areas.rs` checks the real list.
     its `[files] guards` before an MCP call creates or replaces a path, and
     not before the app's. `node-kit`'s `mcp::transport()` says which way the
     call came in.
+  - A command run by an agent's MCP call also knows which session the agent
+    runs in: the command line puts its tmux session in the call's
+    `_meta["ahjo/from"]`, and `node-kit`'s `from::sender()` gives it to the
+    handler, which `from::stamped` turns into the `[from …]` line the text
+    it delivers starts with. The app's, an area's and a connector's calls
+    have none; a connector's tool set marks its own arrivals.
   - An app calls a command with `Host::call`, given the request type the
     area's contract declares with `ahjo_core::typed_commands!`. The command's name, its
     request and its response come from that one type, so a field changed on

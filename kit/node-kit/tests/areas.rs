@@ -1974,3 +1974,86 @@ async fn post_as(
         body.to_owned(),
     )
 }
+
+/// Text a command puts into a session names the agent session a call's
+/// `_meta` names, through `/mcp` or a tool set. A call through the
+/// connectors' door is the set's to mark ([`ToolSet::mark`]), and gets that
+/// one line even when its `_meta` names a session; the app's call, or one
+/// that names nobody, has no sender (`from`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_names_the_agent_session_it_came_from_and_a_connector_marks_its_own() {
+    use ahjo_node_kit::from::{META, stamped};
+
+    /// Send a note.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct Note {
+        text: String,
+    }
+    struct Notes;
+    impl Area for Notes {
+        fn commands(&self) -> Vec<Command> {
+            vec![Command::named(
+                "note_send",
+                Effect::Writes,
+                |note: Note| async move { Ok(stamped(note.text, Some("b-1"))) },
+            )]
+        }
+    }
+    fn notes(_: &Setup) -> anyhow::Result<Built> {
+        Built::now(Notes)
+    }
+    fn mark_chat(_: &ahjo_node_kit::mcp::Arrival, args: &mut Value) {
+        let text = args["text"].as_str().unwrap_or_default().to_owned();
+        args["text"] = json!(format!("[from Chat · Ahjo connector chat]\n\n{text}"));
+    }
+    const CHAT: ToolSet = ToolSet {
+        name: "chat",
+        output_schemas: false,
+        tools: &["note_send"],
+        instructions: "Chat.",
+        vocabulary: &[],
+        leaves: &[],
+        forward: None,
+        alerts: &[],
+        mark: Some(mark_chat),
+    };
+    let node = start_with(
+        &[listed("notes", &[], &["note_send"], &notes)],
+        &[CHAT],
+        "[node]\nconnectors = { listen = \"127.0.0.1:0\" }\n",
+    )
+    .await
+    .unwrap();
+    let call = |meta: Value| {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "note_send", "arguments": { "text": "hi" }, "_meta": meta } })
+    };
+    let lead = json!({ META: { "name": "lead", "id": "$1", "harness": "claude-code" } });
+    let text = |body: String| -> Value {
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        serde_json::from_str(answer["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let agent = "[from lead ($1) · claude-code · b-1]\nhi";
+    let (_, body) = rpc(&node, "/mcp", call(lead.clone())).await;
+    assert_eq!(text(body), agent, "an agent's session");
+    let (_, body) = rpc(&node, "/mcp", call(json!({}))).await;
+    assert_eq!(text(body), "hi", "no one named");
+    let (_, body) = rpc(&node, "/mcp/chat", call(json!({}))).await;
+    assert_eq!(
+        text(body),
+        "hi",
+        "a tool set on the node's own door names no one"
+    );
+    let (_, body) = rpc(&node, "/mcp/chat", call(lead.clone())).await;
+    assert_eq!(text(body), agent, "an agent using a tool set");
+    let door = node.connectors.expect("the door is open");
+    let (_, body) = post_at(door, "/mcp/chat", call(lead)).await;
+    assert_eq!(
+        text(body),
+        "[from Chat · Ahjo connector chat]\n\nhi",
+        "through the door only the set's mark"
+    );
+    let (status, body) = post(&node, "/api/call/note_send", json!({ "text": "hi" }), "").await;
+    assert_eq!((status, body.as_str()), (200, "\"hi\""), "the app");
+    node.stop().await.unwrap();
+}

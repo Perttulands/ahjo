@@ -5,7 +5,8 @@
 //! own in the node's `sends` folder (a drop, [`ahjo_node_kit::drops`]: named
 //! by the time and a random id, readable by the pane's user alone), and one
 //! line naming that file, its size and its lines is pasted instead, worded
-//! for the agent reading it.
+//! for the agent reading it, after the line saying who sent it when the
+//! text starts with one ([`ahjo_node_kit::from`]).
 //!
 //! Each long send written sweeps away those written more than
 //! `keep_sends_days` ago (7 unless `[terminals]` says otherwise), so the
@@ -56,6 +57,8 @@ impl LongSends {
             return Ok(text);
         }
         let (bytes, lines) = (text.len(), text.lines().count());
+        // The line saying who sent it stays the first thing the pane shows.
+        let from = ahjo_node_kit::from::split(&text).map(|(line, _)| format!("{line}\n"));
         let (drops, user) = (self.drops.clone(), user.to_owned());
         let keep = self.keep;
         let path = tokio::task::spawn_blocking(move || {
@@ -69,7 +72,11 @@ impl LongSends {
         .await
         .context("writing a long send")?
         .context("writing a long send to a file")?;
-        Ok(pointer(&path, bytes, lines))
+        Ok(format!(
+            "{}{}",
+            from.unwrap_or_default(),
+            pointer(&path, bytes, lines)
+        ))
     }
 }
 
@@ -130,6 +137,14 @@ mod tests {
             .find(|p| line.contains(&*p.to_string_lossy()))
             .expect("the line names the file just written");
         assert_eq!(std::fs::read_to_string(written).unwrap(), "x".repeat(2048));
+        let stamped = format!("[from lead ($1) · claude-code]\n{}", "y".repeat(2048));
+        let line = sends.pasted(stamped, "", None).await.unwrap();
+        let (from, pointer) = line.split_once('\n').unwrap();
+        assert_eq!(
+            from, "[from lead ($1) · claude-code]",
+            "the sender comes first"
+        );
+        assert!(pointer.starts_with("This message is too long"), "{line}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -129,7 +129,13 @@ pub async fn run_with_files(
     if let Some(on) = &on {
         arguments["node"] = Value::String(on.clone());
     }
-    let answer = call(&client, &tool_name, arguments).await?;
+    // A command that changes something says which agent session it runs
+    // in, if any, so text it puts into a session names its sender.
+    let sender = match tool["annotations"]["readOnlyHint"] == true {
+        true => None,
+        false => crate::from::Session::here().await,
+    };
+    let answer = call(&client, &tool_name, arguments, sender.as_ref()).await?;
     let failed = answer["isError"].as_bool().unwrap_or(false);
     let text = answer["content"][0]["text"].as_str().unwrap_or("");
     if failed {
@@ -578,13 +584,17 @@ async fn list(client: &NodeClient) -> Result<Vec<Value>> {
     Ok(result["tools"].as_array().cloned().unwrap_or_default())
 }
 
-async fn call(client: &NodeClient, tool: &str, arguments: Value) -> Result<Value> {
-    rpc(
-        client,
-        "tools/call",
-        json!({"name": tool, "arguments": arguments}),
-    )
-    .await
+async fn call(
+    client: &NodeClient,
+    tool: &str,
+    arguments: Value,
+    sender: Option<&crate::from::Session>,
+) -> Result<Value> {
+    let mut params = json!({"name": tool, "arguments": arguments});
+    if let Some(sender) = sender {
+        params["_meta"][crate::from::META] = serde_json::to_value(sender)?;
+    }
+    rpc(client, "tools/call", params).await
 }
 
 fn name(tool: &Value) -> &str {

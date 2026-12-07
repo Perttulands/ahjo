@@ -49,6 +49,9 @@ pub struct ScheduledCreate {
     pub paused: Option<bool>,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// The issue (a Bead) the prompt is about, named last in the line Ahjo puts first in a prompt an agent schedules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 /// Change the given fields of a scheduled prompt.

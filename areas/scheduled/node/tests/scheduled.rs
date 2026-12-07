@@ -404,3 +404,62 @@ async fn a_node_with_scheduled_turned_off_has_no_commands() {
     assert!(cli::run("scheduled", &args, &mut Vec::new()).await.is_err());
     node.stop().await;
 }
+
+/// A prompt an agent schedules keeps the line naming it, so each send
+/// shows who scheduled it; one the user schedules from the app or a shell
+/// is stored as written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_an_agent_schedules_names_the_agent() {
+    let Some((node, _tmux)) = start("scheduled-from", "").await else {
+        return;
+    };
+    use ahjo_node_kit::from::META;
+    let lead_again = || json!({ META: { "name": "lead", "id": "$4", "harness": "openai-codex" } });
+    let lead = lead_again();
+    let create = |name: &str| {
+        json!({ "name": name, "prompt": "Check the build.", "sessions": ["alpha"],
+                "every": 60, "issue": "ahjo-c6l9" })
+    };
+    let made = node
+        .call_with_meta("scheduled_create", create("by-agent"), lead.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        made["scheduled_prompt"]["prompt"],
+        "[from lead ($4) · openai-codex · ahjo-c6l9]\nCheck the build.",
+        "{made}"
+    );
+    let id = made["scheduled_prompt"]["id"].as_str().unwrap().to_owned();
+    let edited = node
+        .call_with_meta(
+            "scheduled_edit",
+            json!({ "id": id, "prompt": "Check it again." }),
+            lead,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        edited["scheduled_prompt"]["prompt"],
+        "[from lead ($4) · openai-codex · ahjo-c6l9]\nCheck it again.",
+        "an edit keeps the issue: {edited}"
+    );
+    let mut empty = create("empty");
+    empty["prompt"] = json!("  ");
+    let refused = node
+        .call_with_meta("scheduled_create", empty, lead_again())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("prompt is required"),
+        "{refused:?}"
+    );
+    let own = node
+        .call("scheduled_create", create("by-user"))
+        .await
+        .unwrap();
+    assert_eq!(
+        own["scheduled_prompt"]["prompt"], "Check the build.",
+        "{own}"
+    );
+    node.stop().await;
+}

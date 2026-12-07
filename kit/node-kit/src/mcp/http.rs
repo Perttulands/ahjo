@@ -150,7 +150,7 @@ async fn call(
             ),
         )
     })?;
-    mcp.invoke(&caller, command, args)
+    mcp.invoke(&caller, None, command, args)
         .await
         .map(Json)
         .map_err(|error| {

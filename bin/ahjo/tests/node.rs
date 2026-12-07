@@ -8,7 +8,7 @@ use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use ahjo_testkit::process::Node;
-use ahjo_testkit::tmux::{Server, capture, eventually};
+use ahjo_testkit::tmux::{Server, capture, compile_program, eventually};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -31,10 +31,14 @@ fn serve(tmux: &Server) -> Node {
     Node::start(&mut command, "127.0.0.1:0".parse().unwrap())
 }
 
+/// `ahjo <args>` against `node`, as the user runs it from a shell outside
+/// any agent's session, even when the tests run in one.
 async fn ahjo(node: SocketAddr, args: &[&str]) -> Output {
     tokio::process::Command::new(AHJO)
         .args(args)
         .args(["--node", &format!("http://{node}")])
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
         .output()
         .await
         .unwrap()
@@ -273,5 +277,128 @@ async fn ahjo_mcp_answers_requests_when_the_node_is_down() {
             .as_str()
             .unwrap()
             .contains("ahjo node at")
+    );
+}
+
+/// A stand-in harness tmux knows by its own name (`claude`): it runs
+/// `AGENT_RUN` as an agent runs a command, then idles.
+const RUNNING_CLAUDE: &str = r#"
+fn main() {
+    if let Ok(run) = std::env::var("AGENT_RUN") {
+        let _ = std::process::Command::new("sh").arg("-c").arg(run).status();
+    }
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+"#;
+
+/// A stand-in harness that says back each line it is sent, as `got: <line>`.
+const ECHO_CLAUDE: &str = r#"
+use std::io::{self, BufRead, Write};
+
+fn main() {
+    // Only what it got shows, each line once.
+    let _ = std::process::Command::new("stty").arg("-echo").status();
+    print!("\x1b[?2004h");
+    io::stdout().flush().unwrap();
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        println!("got: {}", line.replace("\x1b[200~", "").replace("\x1b[201~", ""));
+    }
+}
+"#;
+
+/// `ahjo session send` run by an agent in a session puts the line naming
+/// that session first in what reaches another agent; the same command
+/// from a shell outside any session sends the text alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_from_an_agents_session_names_it_and_one_from_a_shell_does_not() {
+    let Some(tmux) = Server::start_in("ahjo-from") else {
+        return;
+    };
+    let dir = tmux.dir().canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("echo")).unwrap();
+    compile_program(&dir.join("echo/claude"), ECHO_CLAUDE);
+    compile_program(&dir.join("claude"), RUNNING_CLAUDE);
+    tmux.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "target",
+        "-x",
+        "120",
+        "-y",
+        "30",
+        &dir.join("echo/claude").display().to_string(),
+    ]);
+    let node = serve(&tmux);
+    listed(node.address, "target").await;
+    // Claude Code's transcript of the lead's session says its model.
+    let transcripts = dir.join("claude-config/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(
+        transcripts.join("lead-1.jsonl"),
+        "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\"}}\n",
+    )
+    .unwrap();
+    let done = dir.join("done");
+    let run = format!(
+        "{AHJO} session send target 'from-agent' --issue ahjo-c6l9 --node http://{} \
+         > {out} 2>&1; echo $? > {done}",
+        node.address,
+        out = dir.join("out").display(),
+        done = done.display()
+    );
+    tmux.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "lead",
+        "-e",
+        &format!("AGENT_RUN={run}"),
+        "-e",
+        "CLAUDE_EFFORT=low",
+        "-e",
+        &format!("CLAUDE_CONFIG_DIR={}", dir.join("claude-config").display()),
+        "-e",
+        "CLAUDE_CODE_SESSION_ID=lead-1",
+        &dir.join("claude").display().to_string(),
+    ]);
+    let code = eventually("the agent's send ran", || {
+        std::fs::read_to_string(&done)
+            .ok()
+            .filter(|c| c.ends_with('\n'))
+    })
+    .await;
+    let out = std::fs::read_to_string(dir.join("out")).unwrap_or_default();
+    assert_eq!(code.trim(), "0", "{out}");
+    let id = tmux.display("=lead:", "#{session_id}");
+    let from = format!("got: [from lead ({id}) · claude-code · Opus 5.5 · low · ahjo-c6l9]");
+    eventually("the line and the text arrived", || {
+        let screen = capture(&tmux, "target");
+        (screen.contains(&from) && screen.lines().any(|l| l.trim() == "got: from-agent"))
+            .then_some(())
+    })
+    .await;
+
+    let sent = ahjo(node.address, &["session", "send", "target", "plain words"]).await;
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    eventually("the shell's send arrived", || {
+        let screen = capture(&tmux, "target");
+        screen
+            .lines()
+            .any(|l| l.trim() == "got: plain words")
+            .then_some(screen)
+    })
+    .await;
+    assert_eq!(
+        capture(&tmux, "target").matches("[from ").count(),
+        1,
+        "the shell's send names no sender"
     );
 }

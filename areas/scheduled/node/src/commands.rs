@@ -200,7 +200,7 @@ async fn create(ctx: Arc<Ctx>, args: ScheduledCreate) -> Result<ScheduledPromptR
     let by = actor(args.by)?;
     let create = Create {
         name: args.name,
-        prompt: args.prompt,
+        prompt: from(args.prompt, args.issue.as_deref()),
         targets: targets(args.sessions),
         schedule: schedule(args.every, args.cron, args.at, args.timezone)?
             .ok_or_else(|| Error::new(BAD_REQUEST, "every, cron or at is required"))?,
@@ -218,9 +218,20 @@ async fn create(ctx: Arc<Ctx>, args: ScheduledCreate) -> Result<ScheduledPromptR
 
 async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResult, Error> {
     let id = prompt_id(&ctx, &args.id)?;
+    let prompt = match args.prompt {
+        // A new prompt keeps the issue the line on the one it replaces named.
+        Some(prompt) if ahjo_node_kit::from::sender().is_some() => {
+            let stored = ctx.scheduled.get(&id)?.prompt;
+            let issue = ahjo_node_kit::from::split(&stored)
+                .and_then(|(line, _)| ahjo_node_kit::from::issue_of(line))
+                .map(str::to_owned);
+            Some(from(prompt, issue.as_deref()))
+        }
+        prompt => prompt,
+    };
     let patch = Patch {
         name: args.name,
-        prompt: args.prompt,
+        prompt,
         targets: args.sessions.map(targets),
         schedule: schedule(args.every, args.cron, args.at, args.timezone)?,
         updated_by: actor(args.by)?,
@@ -251,6 +262,16 @@ async fn copy(ctx: Arc<Ctx>, args: ScheduledCopy) -> Result<ScheduledPromptResul
         node: ctx.node.clone(),
         scheduled_prompt: prompt,
     })
+}
+
+/// A prompt as an agent's call schedules it: with the line naming the agent
+/// first, so each send shows who scheduled it ([`ahjo_node_kit::from`]). An
+/// empty prompt is left for the store to refuse as one.
+fn from(prompt: String, issue: Option<&str>) -> String {
+    match prompt.trim().is_empty() {
+        true => prompt,
+        false => ahjo_node_kit::from::stamped(prompt, issue),
+    }
 }
 
 fn targets(sessions: Vec<String>) -> Vec<Target> {

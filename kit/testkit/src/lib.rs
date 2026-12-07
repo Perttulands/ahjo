@@ -81,7 +81,9 @@ pub fn git() -> std::process::Command {
 /// process or a child, reads and writes there and never in the user's
 /// home. The toolchain's own folders stay where they were found, so a test
 /// may still compile. Each node a test starts calls it with its own home;
-/// the latest one started is the process's.
+/// the latest one started is the process's. The process is in no tmux
+/// pane either, so a command line it runs names no agent session as its
+/// sender (`ahjo_node_kit::from`), even when the tests run in one.
 pub fn home(home: &Path) {
     let xdg = XDG;
     for (_, dir) in xdg {
@@ -104,6 +106,8 @@ pub fn home(home: &Path) {
                 std::env::set_var(name, value);
             }
         }
+        std::env::remove_var("TMUX");
+        std::env::remove_var("TMUX_PANE");
         std::env::set_var("HOME", home);
         std::env::set_var("USERPROFILE", home);
         // Git reads its global config from the home; not the machine's.

@@ -334,13 +334,11 @@ async fn read(ctx: Arc<Ctx>, args: SessionRead) -> Result<SessionReadout> {
 
 async fn send_text(ctx: Arc<Ctx>, args: SessionSend) -> Result<SessionSent> {
     let (session, pane) = target(&ctx, &args.session, args.pane).await?;
-    if args.text.len() > MAX_SEND {
-        bail!("text is longer than {MAX_SEND} bytes");
-    }
-    ctx.hub
-        .deliver(pane, args.text, args.enter.unwrap_or(true))
-        .await?
-        .await?;
+    let enter = args.enter.unwrap_or(true);
+    // Text left unsubmitted is a draft for whoever finishes it, unnamed.
+    let to_agent = enter && agent::runs_agent(&ctx, pane).await?;
+    let text = agent::said(args.text, args.issue.as_deref(), to_agent)?;
+    ctx.hub.deliver(pane, text, enter).await?.await?;
     Ok(SessionSent {
         node: ctx.node.clone(),
         session: session.id,

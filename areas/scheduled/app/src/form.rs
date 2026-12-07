@@ -797,6 +797,7 @@ impl PromptForm {
                 timezone,
                 paused: None,
                 by,
+                issue: None,
             }),
         }
     }

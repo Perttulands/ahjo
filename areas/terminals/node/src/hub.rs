@@ -234,6 +234,26 @@ impl Hub {
         }
     }
 
+    /// The program in the pane's foreground now, as tmux names it
+    /// (`#{pane_current_command}`), asked at the time rather than read
+    /// from the last listing, which lags a program just started.
+    pub async fn foreground(&self, pane: PaneId) -> Result<String> {
+        let (server, local) = self.pane(pane).context("unknown pane")?;
+        let target = format!("%{local}");
+        let command = server
+            .backend()
+            .command(&[
+                "display-message",
+                "-p",
+                "-t",
+                &target,
+                "#{pane_current_command}",
+            ])
+            .await
+            .with_context(|| format!("the program in %{local}"))?;
+        Ok(command.trim().to_owned())
+    }
+
     /// The pane an unattended send or read goes to (CHROTE's rule): the
     /// session's one pane, or else the active pane of its active window.
     /// Refused when none is clearly active, rather than guessing a pane

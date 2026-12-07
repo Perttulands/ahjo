@@ -54,6 +54,7 @@ pub(crate) fn carry<F: std::future::Future>(
     work: F,
 ) -> impl std::future::Future<Output = F::Output> {
     let transport = transport();
+    let work = crate::from::carry(work);
     async move {
         match transport {
             Some(transport) => TRANSPORT.scope(transport, work).await,
@@ -376,9 +377,23 @@ impl Mcp {
             .find(|c| c.name == name)
     }
 
+    /// The agent session a `tools/call` with `params` names in its
+    /// `_meta` ([`crate::from`]). A call through the connectors' door names
+    /// none: the set's mark says where it came from ([`ToolSet::mark`]).
+    fn sender(&self, caller: &rpc::Caller, params: &Value) -> Option<crate::from::Session> {
+        if caller.connector {
+            return None;
+        }
+        params["_meta"]
+            .get(crate::from::META)
+            .and_then(|said| serde_json::from_value(said.clone()).ok())
+    }
+
+    /// Runs `command` for `caller`, with `sender` as who sent its text.
     async fn invoke(
         &self,
         caller: &rpc::Caller,
+        sender: Option<crate::from::Session>,
         command: &Command,
         mut args: Value,
     ) -> Result<Value, Error> {
@@ -396,16 +411,14 @@ impl Mcp {
                     "area" => transport().unwrap_or(Transport::App),
                     _ => Transport::Mcp,
                 };
+                // Marked once the guard has kept the arguments as sent, so a
+                // retry with the same key is the same call.
+                let run = self.once.run(command, args, |mut args| {
+                    self.mark(caller, command.name, &id, &mut args);
+                    (command.call)(args)
+                });
                 TRANSPORT
-                    .scope(
-                        transport,
-                        // Marked once the guard has kept the arguments as
-                        // sent, so a retry with the same key is the same call.
-                        self.once.run(command, args, |mut args| {
-                            self.mark(caller, command.name, &id, &mut args);
-                            (command.call)(args)
-                        }),
-                    )
+                    .scope(transport, crate::from::scope(sender, run))
                     .await
             }
             Err(error) => Err(error),

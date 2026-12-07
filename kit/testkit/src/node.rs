@@ -132,10 +132,21 @@ impl Node {
     /// Calls the command `name` as an MCP tool, and answers with what it
     /// answered, or its error.
     pub async fn call(&self, name: &str, arguments: Value) -> Result<Value, Error> {
+        self.call_with_meta(name, arguments, json!({})).await
+    }
+
+    /// [`Node::call`] with `meta` as the request's `_meta`, as a command
+    /// line in an agent's session names it (`ahjo_node_kit::from::META`).
+    pub async fn call_with_meta(
+        &self,
+        name: &str,
+        arguments: Value,
+        meta: Value,
+    ) -> Result<Value, Error> {
         let client = NodeClient::new(Some(&format!("{}/", self.url()))).expect("the node's URL");
         let message = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": name, "arguments": arguments },
+            "params": { "name": name, "arguments": arguments, "_meta": meta },
         });
         let (answer, _) = client
             .request(Method::POST, "/mcp", Some(message), None)

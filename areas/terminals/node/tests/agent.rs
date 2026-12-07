@@ -1013,3 +1013,230 @@ async fn a_session_in_a_folder_inside_a_project_starts_with_the_projects_name() 
     assert_eq!(launch(h.project("games/kauri")).await, "kauri");
     h.node.stop().await;
 }
+
+/// A stand-in harness that tmux knows by its own name and that does
+/// nothing: the agent whose session a command line is run from.
+const IDLE_CLAUDE: &str = r#"
+fn main() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+"#;
+
+/// Text an agent sends from its session starts with the line naming that
+/// session, its harness and what of its model and effort it knows; the
+/// command line finds the session from its tmux pane. A shell's pane, or
+/// a process in no pane, has no sender.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_brief_from_an_agents_session_names_that_session() {
+    use ahjo_node_kit::from::{META, Session};
+    let Some(h) = Agents::start("agent-from").await else {
+        return;
+    };
+    let dir = h.tmux.dir().canonicalize().unwrap();
+    compile_program(&dir.join("claude"), IDLE_CLAUDE);
+    h.tmux.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "lead",
+        &dir.join("claude").display().to_string(),
+    ]);
+    h.tmux.new_session("perttu", 100, 30);
+    eventually("the lead's harness runs", || {
+        (h.tmux.display("=lead:", "#{pane_current_command}") == "claude").then_some(())
+    })
+    .await;
+    let socket = format!("{},1,0", h.tmux.socket_path().display());
+    let in_pane = |session: &str| {
+        let pane = h.tmux.display(&format!("={session}:"), "#{pane_id}");
+        let socket = socket.clone();
+        move |name: &str| match name {
+            "TMUX" => Some(socket.clone()),
+            "TMUX_PANE" => Some(pane.clone()),
+            "CLAUDE_EFFORT" => Some("high".to_owned()),
+            name => std::env::var(name).ok().filter(|_| name == "AHJO_TMUX"),
+        }
+    };
+    let lead = Session::of(&in_pane("lead"))
+        .await
+        .expect("the lead's session");
+    let id = h.tmux.display("=lead:", "#{session_id}");
+    assert_eq!(
+        lead,
+        Session {
+            name: "lead".into(),
+            id: id.clone(),
+            harness: Some("claude-code".into()),
+            model: None,
+            effort: Some("high".into()),
+        }
+    );
+    assert_eq!(
+        Session::of(&in_pane("perttu")).await,
+        None,
+        "a shell is no agent"
+    );
+    let outside = |name: &str| in_pane("lead")(name).filter(|_| name != "TMUX_PANE");
+    assert_eq!(Session::of(&outside).await, None, "in no pane, no sender");
+
+    let meta = json!({ META: lead });
+    let started = h
+        .node
+        .call_with_meta(
+            "session_launch",
+            json!({ "folder": "korpi", "brief": "Fix the build.", "issue": "korpi-7" }),
+            meta,
+        )
+        .await
+        .unwrap();
+    let from = format!("[from lead ({id}) · claude-code · high · korpi-7]");
+    assert!(
+        screen(&started).contains(&format!("got: {from}")),
+        "the line comes first: {started}"
+    );
+    h.node.stop().await;
+}
+
+/// A stand-in Claude Code that tmux knows by its name: at its prompt it has
+/// bracketed paste on, and it echoes each line it is given.
+const ECHO_CLAUDE: &str = r#"
+use std::io::{self, BufRead, Write};
+
+fn main() {
+    // Only what it got shows, each line once.
+    let _ = std::process::Command::new("stty").arg("-echo").status();
+    print!("\x1b[?2004h");
+    io::stdout().flush().unwrap();
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        println!("got: {}", line.replace("\x1b[200~", "").replace("\x1b[201~", ""));
+    }
+}
+"#;
+
+/// The text an agent's call sends names that agent only when it goes to an
+/// agent as words: not to a shell, which would run the line, not as a
+/// menu's answer or a slash command, not as an unsubmitted draft. A text
+/// passed on keeps its sender's line under the forwarder's; one that
+/// starts with the forwarder's own line gets no second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_names_its_agent_only_to_an_agent_and_only_in_words() {
+    use ahjo_node_kit::from::META;
+    let Some(h) = Agents::start("agent-send-from").await else {
+        return;
+    };
+    compile_program(
+        &h.tmux.dir().canonicalize().unwrap().join("claude"),
+        ECHO_CLAUDE,
+    );
+    h.call(
+        "session_launch",
+        json!({ "folder": "kauri", "harness": "claude", "name": "echo" }),
+    )
+    .await
+    .unwrap();
+    eventually("the echoing claude runs", || {
+        (h.tmux.display("=echo:", "#{pane_current_command}") == "claude").then_some(())
+    })
+    .await;
+    h.tmux.new_session("perttu", 100, 30);
+    let meta = json!({ META: { "name": "lead", "id": "$1", "harness": "claude-code" } });
+    let send = |session: &'static str, text: &'static str, more: Value| {
+        let mut args = json!({ "session": session, "text": text });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let meta = meta.clone();
+        let node = &h.node;
+        async move {
+            node.call_with_meta("session_send", args, meta)
+                .await
+                .unwrap()
+        }
+    };
+    // The echo's screen once it shows `wanted`.
+    let agents = &h;
+    let shows = |wanted: &'static str| async move {
+        let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+        loop {
+            let read = agents
+                .call("session_read", json!({ "session": "echo" }))
+                .await
+                .unwrap();
+            let text = read["text"].as_str().unwrap_or_default().to_owned();
+            if text.contains(wanted) {
+                return text;
+            }
+            assert!(Instant::now() < deadline, "never showed {wanted:?}: {text}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let lead = "got: [from lead ($1) · claude-code]";
+
+    send("echo", "Look at this.", json!({ "issue": "korpi-7" })).await;
+    let screen = shows("got: Look at this.").await;
+    assert!(
+        screen.contains("got: [from lead ($1) · claude-code · korpi-7]\ngot: Look at this."),
+        "{screen}"
+    );
+    send("echo", "1", json!({})).await;
+    send("echo", "/compact", json!({})).await;
+    send("echo", "a draft", json!({ "enter": false })).await;
+    h.call(
+        "session_send_keys",
+        json!({ "session": "echo", "keys": ["Enter"] }),
+    )
+    .await
+    .unwrap();
+    let screen = shows("got: a draft").await;
+    assert!(
+        screen.contains("got: 1\ngot: /compact\n"),
+        "keys go as they are: {screen}"
+    );
+    assert!(
+        !screen.contains(lead),
+        "keys and a draft name no one: {screen}"
+    );
+
+    send("echo", "[from ops ($9)]\nPassed on.", json!({})).await;
+    let screen = shows("got: Passed on.").await;
+    assert!(
+        screen.contains(&format!("{lead}\ngot: [from ops ($9)]\ngot: Passed on.")),
+        "the forwarder above the sender: {screen}"
+    );
+    send(
+        "echo",
+        "[from lead ($1) · claude-code · korpi-7]\nMine.",
+        json!({}),
+    )
+    .await;
+    let screen = shows("got: Mine.").await;
+    assert!(
+        screen
+            .contains("got: Passed on.\ngot: [from lead ($1) · claude-code · korpi-7]\ngot: Mine."),
+        "the sender's own line once: {screen}"
+    );
+
+    let shell = h
+        .node
+        .call_with_meta(
+            "session_send",
+            json!({ "session": "perttu", "text": "echo shell-$((6*7))" }),
+            meta.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shell["sent"], true);
+    let screen = eventually("the shell ran it", || {
+        let screen = h.tmux.run(&["capture-pane", "-p", "-t", "=perttu:"]);
+        screen
+            .lines()
+            .any(|l| l.trim() == "shell-42")
+            .then_some(screen)
+    })
+    .await;
+    assert!(!screen.contains("[from"), "a shell is no agent: {screen}");
+    h.node.stop().await;
+}

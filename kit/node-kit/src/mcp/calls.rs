@@ -1,6 +1,8 @@
 //! An area running another area's command (ARCHITECTURE.md, One API): the
 //! same handler `/api/call` and `tools/call` run, with the same `node`
-//! check and a call-log line naming the area as the caller.
+//! check and a call-log line naming the area as the caller. Such a call
+//! has no sender ([`crate::from`]): what it puts into a session is the
+//! area's own.
 
 use std::sync::{Arc, OnceLock};
 
@@ -71,7 +73,7 @@ impl Commands {
             connector: false,
             context: None,
         };
-        let answer = table.mcp.invoke(&caller, command, args).await?;
+        let answer = table.mcp.invoke(&caller, None, command, args).await?;
         serde_json::from_value(answer).map_err(|error| {
             Error::new(
                 "internal",

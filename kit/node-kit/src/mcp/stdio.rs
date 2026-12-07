@@ -1,7 +1,8 @@
 //! `ahjo mcp`: MCP over stdio for agents that start their servers as
 //! processes. It relays each line to the local node's `/mcp`, or with areas
 //! named to `/mcp/<area>,...`, and prints the answer, so the node serves and
-//! logs every call either way.
+//! logs every call either way. Run by an agent in one of the node's
+//! sessions, each tool call names that session ([`crate::from`]).
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ pub async fn stdio(node: &str, areas: &[String]) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
+        let line = from_here(line).await;
         let answer = match post(node, &path, &line).await {
             Ok(answer) => answer,
             Err(error) => failed(&line, &format!("ahjo node at {node}: {error:#}")),
@@ -59,6 +61,27 @@ async fn post(node: &str, path: &str, message: &str) -> Result<Option<String>> {
         "400" | "404" if jsonrpc(body) => Ok(Some(body.to_owned())),
         _ => bail!("answered {status}: {}", body.trim()),
     }
+}
+
+/// A `tools/call` that names the agent session this relay runs in, if it
+/// runs in one ([`crate::from`]); any other message as it is.
+async fn from_here(line: String) -> String {
+    let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+        return line;
+    };
+    let meta = &message["params"]["_meta"];
+    if message["method"] != "tools/call"
+        || !message["params"].is_object()
+        || !(meta.is_null() || meta.is_object())
+    {
+        return line;
+    }
+    let Some(sender) = crate::from::Session::here().await else {
+        return line;
+    };
+    message["params"]["_meta"][crate::from::META] =
+        serde_json::to_value(sender).expect("a session is JSON");
+    message.to_string()
 }
 
 /// Whether `body` is a JSON-RPC answer.

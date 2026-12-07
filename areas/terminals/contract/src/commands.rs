@@ -37,6 +37,9 @@ pub struct SessionSend {
     pub pane: Option<u32>,
     /// Press Enter after the paste. Defaults to true.
     pub enter: Option<bool>,
+    /// The issue (a Bead) the text is about, named last in the line Ahjo puts first in what an agent sends an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 /// How long a launch with a brief waits in all for its agent to take it.
@@ -56,7 +59,7 @@ pub struct SessionLaunch {
     /// The agent's first message. Include the goal, decisions, constraints, what counts as done and links.
     #[schemars(extend("x-ahjo-cli-positional" = true))]
     pub brief: Option<String>,
-    /// An issue the agent should own, added at the end of the brief.
+    /// An issue the agent should own, added at the end of the brief and named in the line Ahjo puts first in a brief an agent sends.
     pub issue: Option<String>,
     /// A harness from the node's launcher, by its id or its program's name, such as shell, claude, codex or grok. Defaults to the first agent in the launcher.
     pub harness: Option<String>,
@@ -196,6 +199,9 @@ pub struct SessionReply {
     pub session: String,
     /// The option key or the text to paste and submit.
     pub text: String,
+    /// The issue (a Bead) the text is about, named last in the line Ahjo puts first in what an agent sends an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
