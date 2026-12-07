@@ -915,15 +915,11 @@ impl Terminals {
                         );
                         self.save(cx);
                         if let Some(w) = window_index {
-                            let node = node.to_string();
-                            let user = self
-                                .launchers
-                                .get(w)
-                                .map(|l| l.read(cx).user.clone())
-                                .unwrap_or_default();
+                            // The user it launched as: the launcher's may
+                            // have changed while it waited.
                             let key = Key {
-                                node,
-                                user,
+                                node: node.to_string(),
+                                user: launch.user.clone(),
                                 name: name.clone(),
                             };
                             self.settings.workspace.bind_in(tab, w, key, None);

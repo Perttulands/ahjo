@@ -25,6 +25,21 @@ use gpui::{
 /// pasted into rather than put in a window.
 pub const SEND: usize = crate::store::workspace::MAX_WINDOWS;
 
+/// The launch the launcher shows and would send now: one value, read by
+/// the button, the fields and [`Launcher::launch`] alike.
+struct Plan {
+    node: String,
+    harness: String,
+    /// The harness's command; empty for a shell.
+    command: String,
+    folder: String,
+    flags: String,
+    /// What the Name field shows: its text, else the suggestion.
+    name: String,
+    /// The name the folder gives, free on the node for the chosen user.
+    suggested: String,
+}
+
 pub struct Launcher {
     index: usize,
     shell: WeakEntity<Terminals>,
@@ -67,13 +82,19 @@ impl Launcher {
         let draft = cx.new(|cx| TextField::new(cx, "Value"));
         let name = cx.new(|cx| TextField::new(cx, "session-name"));
         cx.subscribe_in(&folder, window, |l: &mut Self, _, ev, window, cx| {
+            // Reaching the field leaves a refusal to be read; acting in it
+            // answers it.
+            if let FolderEvent::Focused(bounds) = ev {
+                l.reveal(*bounds, cx);
+                return;
+            }
             l.problem = None;
             match ev {
                 FolderEvent::Submit => l.launch(window, cx),
                 FolderEvent::Next => {
                     ahjo_app_kit::widgets::field::focus(&l.flags, window, cx);
                 }
-                FolderEvent::Changed => {}
+                FolderEvent::Focused(_) | FolderEvent::Changed => {}
             }
             cx.notify();
         })
@@ -91,7 +112,7 @@ impl Launcher {
                         l.focus_first(window, cx);
                     }
                 }
-                FieldEvent::Focused => l.reveal(f, cx),
+                FieldEvent::Focused => l.reveal(f.read(cx).bounds(), cx),
                 FieldEvent::Changed => {
                     if *f == l.name {
                         l.named = !l.name.read(cx).text.is_empty();
@@ -106,13 +127,6 @@ impl Launcher {
             })
             .detach();
         }
-        let folder_field = folder.read(cx).field.clone();
-        cx.subscribe(&folder_field, |l: &mut Self, f, ev, cx| {
-            if matches!(ev, FieldEvent::Focused) {
-                l.reveal(&f, cx);
-            }
-        })
-        .detach();
         for field in [&search, &draft] {
             cx.subscribe_in(field, window, |l: &mut Self, field, ev, _, cx| {
                 if matches!(ev, FieldEvent::Changed) {
@@ -152,17 +166,15 @@ impl Launcher {
     /// Whether one of its fields, or the launcher itself, has the keyboard,
     /// drawn or not: a launcher whose window closed can still hold it.
     pub fn holds_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
-        let folder = self.folder.read(cx).field.clone();
         self.focus.is_focused(window)
-            || [&folder, &self.flags, &self.name, &self.search, &self.draft]
+            || self.folder.read(cx).holds_keyboard(window, cx)
+            || [&self.flags, &self.name, &self.search, &self.draft]
                 .iter()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.folder.read(cx).field.clone();
-        field.update(cx, |f, cx| f.set(&f.text.clone(), true, cx));
-        ahjo_app_kit::widgets::field::focus(&field, window, cx);
+        self.folder.update(cx, |f, cx| f.focus(window, cx));
         cx.notify();
     }
 
@@ -209,6 +221,7 @@ impl Launcher {
 
     pub fn done(&mut self, cx: &mut Context<Self>) {
         self.pending = false;
+        self.problem = None;
         self.named = false;
         self.folder.update(cx, |f, _| f.reset_recent());
         self.name.update(cx, |f, cx| f.set("", false, cx));
@@ -217,8 +230,8 @@ impl Launcher {
 
     /// A field the keyboard reached comes into view when the window is too
     /// short for every field.
-    fn reveal(&self, field: &Entity<TextField>, cx: &mut Context<Self>) {
-        if let Some(b) = field.read(cx).bounds() {
+    fn reveal(&self, bounds: Option<gpui::Bounds<gpui::Pixels>>, cx: &mut Context<Self>) {
+        if let Some(b) = bounds {
             ahjo_app_kit::widgets::pane::reveal(&self.fields_scroll, b, cx);
             cx.notify();
         }
@@ -317,14 +330,37 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The harness, folder, flags and name the launch would use now.
-    fn values(
-        &self,
-        shell: &Terminals,
-        cx: &gpui::App,
-    ) -> Option<(String, String, String, String, String)> {
-        let node = self.client(shell)?;
-        let l = node.launcher.as_ref()?;
+    /// Tells the Folder field the node, user and folders it serves, as
+    /// they are now. Every plan is made after it.
+    fn serve(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.shell.upgrade() else {
+            return;
+        };
+        let shell = page.read(cx);
+        let at = self.node(shell).unwrap_or_default();
+        let client = shell.fleet.get(&at);
+        let conf = client.and_then(|c| c.launcher.as_ref());
+        let offered = match (client, conf) {
+            (Some(c), Some(l)) => launch::folders(
+                self.launched(shell, &c.node),
+                &l.folders,
+                &c.sessions,
+                &self.user,
+                self.home(l),
+            ),
+            _ => vec![],
+        };
+        let home = conf.and_then(|l| self.home(l)).map(str::to_string);
+        self.folder
+            .update(cx, |f, cx| f.serve(&at, &self.user, offered, home, cx));
+    }
+
+    /// The launch as it stands: what the fields show, each filled from the
+    /// node and the settings where nothing was chosen.
+    fn plan(&self, shell: &Terminals, window: &Window, cx: &gpui::App) -> Option<Plan> {
+        let node = self.node(shell)?;
+        let client = shell.fleet.get(&node)?;
+        let l = client.launcher.as_ref()?;
         let harness = self
             .harness
             .clone()
@@ -345,31 +381,58 @@ impl Launcher {
                 .unwrap_or_else(|| h.flags.clone())
         };
         // Names are per tmux server and user: another user may have mine.
-        let taken: Vec<&str> = node
+        let taken: Vec<&str> = client
             .sessions
             .iter()
             .filter(|s| s.user.as_deref().unwrap_or("") == self.user)
             .map(|s| s.name.as_str())
             .collect();
-        let name = if !self.named {
-            let field = self.folder.read(cx);
-            ahjo_terminals_contract::session_name::from_folder(
-                &folder,
-                &field.projects(),
-                self.home(l),
-                &taken,
-            )
+        let suggested = ahjo_terminals_contract::session_name::from_folder(
+            &folder,
+            &self.folder.read(cx).projects(),
+            self.home(l),
+            &taken,
+        );
+        // What the field shows, or will on the next frame: what it holds
+        // while it has the keyboard or a name was typed, else the
+        // suggestion it is filled with.
+        let field = self.name.read(cx);
+        let typed = field.text.trim();
+        let name = if typed.is_empty() || !(self.named || field.is_focused(window)) {
+            suggested.clone()
         } else {
-            self.name.read(cx).text.trim().to_string()
+            typed.to_string()
         };
-        Some((harness, folder, flags, name, h.command.clone()))
+        Some(Plan {
+            node,
+            harness,
+            command: h.command.clone(),
+            folder,
+            flags,
+            name,
+            suggested,
+        })
     }
 
-    fn launch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One launch at a time: a second Enter or click waits for its answer.
+        if self.pending {
+            return;
+        }
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let Some((harness, folder, flags, name, command)) = self.values(shell.read(cx), cx) else {
+        self.serve(cx);
+        let Some(Plan {
+            node,
+            harness,
+            command,
+            folder,
+            flags,
+            name,
+            ..
+        }) = self.plan(shell.read(cx), window, cx)
+        else {
             return;
         };
         if let Some(p) = launch::name_problem(&name).or_else(|| launch::folder_problem(&folder)) {
@@ -377,10 +440,7 @@ impl Launcher {
             cx.notify();
             return;
         }
-        let Some(node) = self.node(shell.read(cx)) else {
-            return;
-        };
-        if self.client(shell.read(cx)).is_some_and(|c| {
+        if shell.read(cx).fleet.get(&node).is_some_and(|c| {
             c.sessions
                 .iter()
                 .any(|s| s.name == name && s.user.as_deref().unwrap_or("") == self.user)
@@ -542,23 +602,9 @@ impl Render for Launcher {
                 (false, None) => "Not connected to the node.".to_string(),
             }
         });
-        let sessions = client.map(|c| &c.sessions[..]).unwrap_or_default();
-        let offered = conf
-            .as_ref()
-            .map(|c| {
-                let launched = client.map_or(&[][..], |n| self.launched(shell, &n.node));
-                launch::folders(launched, &c.folders, sessions, &self.user, self.home(c))
-            })
-            .unwrap_or_default();
         let notify_on = shell.settings.install_completion_hooks;
-        // The Folder field knows the node and its offered folders before
-        // anything asks it which folder a launch takes.
-        let at = target.clone().unwrap_or_default();
-        let home = conf.as_ref().and_then(|c| self.home(c)).map(str::to_string);
-        self.folder
-            .update(cx, |f, cx| f.serve(&at, &self.user, offered, home, cx));
-        let shell = page.read(cx);
-        let values = self.values(shell, cx);
+        self.serve(cx);
+        let plan = self.plan(page.read(cx), window, cx);
         let nodes = self.nodes(&rows, target.as_deref(), cx);
         let alone = |nodes: Option<gpui::AnyElement>, note: String| {
             kit::panel(&t)
@@ -574,7 +620,15 @@ impl Render for Launcher {
         let Some(conf) = conf else {
             return alone(nodes, waiting.unwrap_or_default());
         };
-        let Some((harness, folder, flags, name, command)) = values else {
+        let Some(Plan {
+            harness,
+            command,
+            folder,
+            flags,
+            suggested,
+            ..
+        }) = plan
+        else {
             return alone(nodes, "The node offers no harness.".into());
         };
         // Keep the fields showing what a launch would use.
@@ -582,12 +636,15 @@ impl Render for Launcher {
             self.flags.update(cx, |f, cx| f.set(&flags, false, cx));
             self.flags_touched = false;
         }
-        // The name the folder gives, until one is typed; not while the
-        // field has the keyboard, where an emptied name is about to be
-        // typed again.
-        if !self.named && self.name.read(cx).text != name && !self.name.read(cx).is_focused(window)
+        // The name the folder gives, until one is typed: shown dim in an
+        // empty field, and written in while the field does not have the
+        // keyboard, so it never changes under the user's hands.
+        self.name.update(cx, |f, _| f.set_placeholder(&suggested));
+        if !self.named
+            && self.name.read(cx).text != suggested
+            && !self.name.read(cx).is_focused(window)
         {
-            self.name.update(cx, |f, cx| f.set(&name, false, cx));
+            self.name.update(cx, |f, cx| f.set(&suggested, false, cx));
         }
         let i = self.index;
         let mut harnesses = div().flex().flex_col().gap(px(8.));
@@ -918,7 +975,19 @@ impl Render for Launcher {
                     .when(!preview.is_empty(), |d| d.child(format!("Runs: {preview}"))),
             )
             .child(div().mt(px(6.)).child(kit::label(&t, "Name")))
-            .child(self.name.clone())
+            .child(
+                div()
+                    .debug_selector({
+                        let text = self.name.read(cx).text.clone();
+                        let shown = if text.is_empty() {
+                            suggested.clone()
+                        } else {
+                            text
+                        };
+                        move || format!("launch-name-{i}-{shown}")
+                    })
+                    .child(self.name.clone()),
+            )
             // The notify line keeps its room when a shell has none, so the
             // launch button stays where it was across harnesses.
             .child(div().min_h(px(NOTIFY_ROW)).children(notify));

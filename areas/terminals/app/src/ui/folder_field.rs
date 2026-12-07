@@ -21,6 +21,8 @@ use gpui::{Context, Entity, EventEmitter, Focusable, Window, div, prelude::*, px
 const ROW_H: f32 = 20.;
 
 pub enum FolderEvent {
+    /// The field took the keyboard, where it is now on screen.
+    Focused(Option<gpui::Bounds<gpui::Pixels>>),
     /// The folder a launch takes changed: typed, taken or gone into.
     Changed,
     /// Enter on the folder chosen: launch there.
@@ -31,7 +33,7 @@ pub enum FolderEvent {
 
 pub struct FolderField {
     id: usize,
-    pub field: Entity<TextField>,
+    field: Entity<TextField>,
     host: Host,
     folder: Folder,
 }
@@ -56,7 +58,7 @@ impl FolderField {
             id,
             field,
             host,
-            folder: Folder::new(),
+            folder: Folder::default(),
         }
     }
 
@@ -68,8 +70,6 @@ impl FolderField {
     }
 
     /// Where paths are listed and what is offered: the launcher's node now.
-    /// An empty field launches in the first folder offered, which its
-    /// placeholder shows.
     pub fn serve(
         &mut self,
         node: &str,
@@ -79,9 +79,20 @@ impl FolderField {
         cx: &mut Context<Self>,
     ) {
         self.folder.serve(node, user, offered, home);
-        let default = self.folder.default_folder();
-        self.field.update(cx, |f, _| f.set_placeholder(&default));
         self.ask(cx);
+    }
+
+    /// Whether the field has the keyboard.
+    pub fn holds_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.field.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// Gives the field the keyboard with its text selected, so typing
+    /// replaces it.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.field
+            .update(cx, |f, cx| f.set(&f.text.clone(), true, cx));
+        ahjo_app_kit::widgets::field::focus(&self.field, window, cx);
     }
 
     pub fn reset_recent(&mut self) {
@@ -134,6 +145,7 @@ impl FolderField {
                 if self.act(cx, Folder::focused) {
                     self.field.update(cx, |f, cx| f.select_everything(cx));
                 }
+                cx.emit(FolderEvent::Focused(self.field.read(cx).bounds()));
             }
             FieldEvent::Up | FieldEvent::Down => {
                 let down = matches!(ev, FieldEvent::Down);
@@ -217,6 +229,9 @@ impl Render for FolderField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         let shown = self.folder.shown();
+        // An empty field launches in the folder it shows dim.
+        self.field
+            .update(cx, |f, _| f.set_placeholder(&shown.placeholder));
         let lit_key = shown.lit.map(|i| shown.rows[i].path.clone());
         let picks = self
             .folder

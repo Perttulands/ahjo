@@ -3711,6 +3711,170 @@ fn a_folder_the_pointer_passes_over_is_not_where_the_launch_goes(cx: &mut TestAp
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
+/// Opens the app on `running` with the fake harness chosen and `folder`
+/// typed into the first launcher's Folder field, the keyboard there.
+fn launcher_in<'a>(
+    cx: &'a mut TestAppContext,
+    running: &Running,
+    settings: &std::path::Path,
+    folder: &std::path::Path,
+) -> &'a mut VisualTestContext {
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (url, path) = (running.url.clone(), settings.to_path_buf());
+    let (_shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[terminals], Some(url), Some(path), window, cx)
+    });
+    until(cx, "fake harness offered", |cx| {
+        cx.debug_bounds("harness-0-fake").is_some()
+    });
+    click(cx, "harness-0-fake".into());
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    cx.update(|window, cx| {
+        page.update(cx, |p, cx| {
+            p.launchers[0].update(cx, |l, cx| l.focus_first(window, cx))
+        })
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&folder.display().to_string());
+    let name = folder.file_name().unwrap().to_string_lossy().to_string();
+    let label: &'static str =
+        Box::leak(format!("launch-label-0-Launch fake in {name}").into_boxed_str());
+    until(cx, "the button names the folder typed", |cx| {
+        cx.debug_bounds(label).is_some()
+    });
+    cx
+}
+
+fn sessions_named(running: &Running, family: &str) -> Vec<String> {
+    tmux(running, &["list-sessions", "-F", "#{session_name}"])
+        .lines()
+        .filter(|s| *s == family || s.starts_with(&format!("{family}-")))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Enter pressed again before the node answers launches nothing more, and
+/// the window's next launcher carries no refusal of a second try
+/// (ahjo-4k78.1). Twice over: the first "New session here" points the
+/// launcher at its node, which clears its problem line anyway.
+#[gpui::test]
+fn enter_pressed_twice_launches_once(cx: &mut TestAppContext) {
+    let Some(running) = start_with_restart_harness("terminals-launch-once", true, true) else {
+        return;
+    };
+    for name in ["once", "again"] {
+        std::fs::create_dir(running.fixture.join(name)).unwrap();
+    }
+    let settings = ahjo_testkit::fresh_dir("launch-once-settings").join("app.json");
+    let cx = launcher_in(cx, &running, &settings, &running.fixture.join("once"));
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let new_session_here = |cx: &mut VisualTestContext, shown: &str| {
+        let key = Key {
+            node: running.node.clone(),
+            user: String::new(),
+            name: shown.into(),
+        };
+        let here = page.read_with(cx, |p, _| {
+            p.session_menu(0, &key)
+                .into_iter()
+                .find(|r| r.label == "New session here")
+                .expect("the window's menu offers it")
+                .act
+                .unwrap()
+        });
+        cx.update(|window, cx| page.update(cx, |p, cx| p.act(here, window, cx)));
+        until(cx, "the window's launcher again", |cx| {
+            cx.debug_bounds("launch-0").is_some()
+        });
+    };
+    for (round, name) in ["once", "again"].into_iter().enumerate() {
+        if round > 0 {
+            cx.simulate_keystrokes("ctrl-a");
+            cx.simulate_input(&running.fixture.join(name).display().to_string());
+            let label: &'static str =
+                Box::leak(format!("launch-label-0-Launch fake in {name}").into_boxed_str());
+            until(cx, "the button names the folder typed", |cx| {
+                cx.debug_bounds(label).is_some()
+            });
+        }
+        cx.simulate_keystrokes("enter enter");
+        // Both Enters are handled before the node can answer the first.
+        let sent = page.read_with(cx, |p, _| p.launches.len());
+        assert!(sent <= 1, "{sent} launches sent for one launcher");
+        until(cx, "the session launched", |_| {
+            !sessions_named(&running, name).is_empty()
+        });
+        // A second launch, had one gone out, answers well within this.
+        std::thread::sleep(Duration::from_millis(1500));
+        for _ in 0..5 {
+            until(cx, "a frame", |_| true);
+        }
+        assert_eq!(sessions_named(&running, name), [name]);
+        new_session_here(cx, name);
+        assert!(
+            cx.debug_bounds("launch-problem-0").is_none(),
+            "a second launch left its refusal on the launcher"
+        );
+    }
+    let runs = std::fs::read_to_string(running.fixture.join("runs")).unwrap();
+    assert_eq!(runs.lines().count(), 2, "one launch each: {runs}");
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
+/// The launch takes the name the Name field shows: what it holds, never
+/// changed under the keyboard, else the suggestion it shows dim when
+/// emptied (ahjo-4k78.1).
+#[gpui::test]
+fn the_name_field_shows_the_name_the_launch_takes(cx: &mut TestAppContext) {
+    let Some(running) = start_with_restart_harness("terminals-launch-name", true, true) else {
+        return;
+    };
+    let folder = running.fixture.join("named");
+    std::fs::create_dir(&folder).unwrap();
+    let settings = ahjo_testkit::fresh_dir("launch-name-settings").join("app.json");
+    let cx = launcher_in(cx, &running, &settings, &folder);
+    until(cx, "the name suggested", |cx| {
+        cx.debug_bounds("launch-name-0-named").is_some()
+    });
+    // Folder, Flags, then Name.
+    cx.simulate_keystrokes("tab tab");
+    // Another hand takes the shown name while the keyboard is in Name: the
+    // field stays as the user sees it, and Enter is refused as taken.
+    tmux(&running, &["new-session", "-d", "-s", "named"]);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    until(cx, "the app sees the session", |cx| {
+        page.read_with(cx, |p, _| {
+            p.fleet
+                .session(&Key {
+                    node: running.node.clone(),
+                    user: String::new(),
+                    name: "named".into(),
+                })
+                .is_some()
+        })
+    });
+    assert!(
+        cx.debug_bounds("launch-name-0-named").is_some(),
+        "the Name field changed under the keyboard"
+    );
+    cx.simulate_keystrokes("enter");
+    until(cx, "refused as taken", |cx| {
+        cx.debug_bounds("launch-problem-0").is_some()
+    });
+    assert_eq!(sessions_named(&running, "named"), ["named"]);
+    // Emptied, it shows the name it launches, dim.
+    cx.simulate_keystrokes("backspace");
+    until(cx, "the next free name shown", |cx| {
+        cx.debug_bounds("launch-name-0-named-2").is_some()
+    });
+    cx.simulate_keystrokes("enter");
+    until(cx, "launched under the name shown", |_| {
+        sessions_named(&running, "named").contains(&"named-2".to_string())
+    });
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
 #[gpui::test]
 fn launcher_completes_recent_folder_before_starting_agent(cx: &mut TestAppContext) {
     let Some(running) = start_with_restart_harness("terminals-folder-journey", true, true) else {

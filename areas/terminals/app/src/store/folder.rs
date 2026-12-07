@@ -64,6 +64,8 @@ pub struct Shown {
     pub failed: Option<String>,
     /// Rows of room the list takes.
     pub room: usize,
+    /// What an empty field shows, dim: the folder it launches in.
+    pub placeholder: String,
 }
 
 /// Rows the list shows at once, at most.
@@ -110,10 +112,6 @@ pub struct Folder {
 }
 
 impl Folder {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The field's text.
     pub fn value(&self) -> &str {
         &self.value
@@ -185,14 +183,12 @@ impl Folder {
     /// The folder a launch takes, and the session is named after: a typed
     /// path, a fragment's best match, or the first folder offered.
     pub fn chosen(&self) -> String {
-        let value = self.value.trim();
-        if value.is_empty() {
-            return self.default_folder();
+        // Only a fragment needs the rows it ranks.
+        if launch::folder_problem(self.value.trim()).is_some() {
+            self.chosen_in(&self.suggestions(&FolderList::Matching))
+        } else {
+            self.chosen_in(&[])
         }
-        if launch::folder_problem(value).is_none() {
-            return value.to_string();
-        }
-        self.chosen_in(&self.suggestions(&FolderList::Matching))
     }
 
     /// [`Folder::chosen`], given the rows a fragment ranks.
@@ -212,7 +208,7 @@ impl Folder {
 
     /// Where an empty field launches: the folder this device launched in
     /// last, else the node's first, else home.
-    pub fn default_folder(&self) -> String {
+    fn default_folder(&self) -> String {
         self.first.clone().unwrap_or_else(|| "~".into())
     }
 
@@ -255,6 +251,7 @@ impl Folder {
             lit,
             chosen,
             failed,
+            placeholder: self.default_folder(),
         }
     }
 
@@ -489,7 +486,7 @@ mod tests {
     use super::*;
 
     fn folder() -> Folder {
-        let mut f = Folder::new();
+        let mut f = Folder::default();
         f.serve(
             "rig",
             "",
@@ -521,7 +518,7 @@ mod tests {
 
     #[test]
     fn offered_folders_keep_their_place_while_the_launcher_is_open() {
-        let mut f = Folder::new();
+        let mut f = Folder::default();
         f.serve("rig", "", vec!["/first".into(), "/second".into()], None);
         f.serve(
             "rig",
@@ -546,7 +543,7 @@ mod tests {
         );
         assert_eq!(f.chosen(), "/srv/games/korpi");
         assert_eq!(f.shown().rows[0].path, "/srv/ahjo");
-        assert_eq!(Folder::new().chosen(), "~");
+        assert_eq!(Folder::default().chosen(), "~");
     }
 
     #[test]
@@ -704,5 +701,18 @@ mod tests {
         f.projects_of("win", Ok(vec![summary("C:/work/api")]));
         f.projects_of("rig", Ok(vec![summary("/srv/ahjo")]));
         assert_eq!(f.projects(), ["C:/work/api"]);
+        // Back to the first node before the second answers: it is asked
+        // again, the second's late answer stands for nothing, and only the
+        // first's names its projects.
+        f.serve("rig", "", vec![], None);
+        assert_eq!(f.projects(), Vec::<&str>::new());
+        f.serve("win", "", vec![], None);
+        f.wants();
+        f.serve("rig", "", vec![], None);
+        assert_eq!(f.wants(), [Want::Projects { node: "rig".into() }]);
+        f.projects_of("win", Ok(vec![summary("C:/late")]));
+        assert_eq!(f.projects(), Vec::<&str>::new());
+        f.projects_of("rig", Ok(vec![summary("/srv/ahjo")]));
+        assert_eq!(f.projects(), ["/srv/ahjo"]);
     }
 }
