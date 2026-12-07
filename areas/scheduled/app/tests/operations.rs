@@ -139,8 +139,29 @@ struct Fixture {
     sessions: Arc<FakeSessions>,
 }
 
-/// A node with a paused prompt every minute and the user's fake systemd.
+/// The whole-hour zone in which now is 12:xx, so the timer's run and next
+/// start the tests list around now fall well inside one day on the week,
+/// whenever they run. Near midnight its run, drawn at the day's end, is
+/// cut to a sliver a click misses (ahjo-fsaz). An `Etc/GMT` name, as the
+/// page draws in the system zone's IANA name; its sign is the reverse of
+/// the offset.
+fn midday_zone() -> String {
+    let hour = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .hour();
+    match 12 - hour {
+        0 => "Etc/GMT".into(),
+        east if east > 0 => format!("Etc/GMT-{east}"),
+        west => format!("Etc/GMT+{}", -west),
+    }
+}
+
+/// A node with a paused prompt every minute and the user's fake systemd,
+/// with now at midday.
 fn start() -> Served<Fixture> {
+    // SAFETY: set before anything reads the zone; this test process runs
+    // this test alone.
+    unsafe { std::env::set_var("TZ", midday_zone()) };
     serve(move || async move {
         let prompts = ahjo_testkit::fresh_dir("operations-prompts");
         // Paused, so it sends nowhere; it still shows when it would. Its
