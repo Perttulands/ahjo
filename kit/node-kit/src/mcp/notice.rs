@@ -10,8 +10,8 @@
 //! - a tool the set names in [`super::sets::ToolSet::alerts`], such as
 //!   launching or steering an agent;
 //! - a client never seen through the door before (its set, the product its
-//!   User-Agent names, and the Cloudflare Access user and country when the
-//!   tunnel says them), on its first message of any kind: a stolen
+//!   User-Agent names, and the Cloudflare Access user when the tunnel says
+//!   it), on its first message of any kind: a stolen
 //!   connector credential used from another client is told at once, even if
 //!   it only reads; the clients seen are kept in `connector-clients`;
 //! - a write that could not be recorded.
@@ -155,8 +155,9 @@ impl Door {
 
 /// A client as the door tells clients apart: the set, the product its
 /// User-Agent names without its version (an app's update is no new
-/// client), and the Cloudflare Access user and country when the tunnel
-/// says them.
+/// client), and the Cloudflare Access user when the tunnel says it. Not
+/// the country: ChatGPT calls from servers in many (2026-12-07: BE, NZ,
+/// PL in a day), and each would be told as new.
 fn client(set: &str, headers: &HeaderMap) -> String {
     let header = |name: &str| {
         headers
@@ -174,9 +175,8 @@ fn client(set: &str, headers: &HeaderMap) -> String {
         .filter(|p| !p.is_empty())
         .unwrap_or("-");
     format!(
-        "set={set} agent={product} user={} country={}",
+        "set={set} agent={product} user={}",
         header("cf-access-authenticated-user-email"),
-        header("cf-ipcountry"),
     )
 }
 

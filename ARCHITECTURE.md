@@ -1079,10 +1079,11 @@ forwarded brain tool not marked read-only) is recorded with its arguments in
 `connector-writes.jsonl` in the node's dir. A change the user asks for in a
 chat is routine and is not mailed (Perttu, 2026-12-06: "Only mail me if I
 need to do something or really know something"). `notify_command` gets a
-`connector_write` notice only for a tool the set lists in `alerts` (launching
-or steering an agent), for a write that could not be recorded, and for a
-client the door has not seen before: its set, its User-Agent's product and
-the Cloudflare Access user and country, kept in `connector-clients`. That last
+`connector_write` notice only for a tool the set lists in `alerts` (none of
+the connectors' sets lists one: launching an agent from a chat is daily use,
+2026-12-07), for a write that could not be recorded, and for a client the
+door has not seen before: its set, its User-Agent's product and the
+Cloudflare Access user, kept in `connector-clients`. That last
 one is what tells the user of a stolen connector credential used from
 another client, on its first message, even a read. A notice runs alongside
 the call, and a failure to send it is logged, not the call's.

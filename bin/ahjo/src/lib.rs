@@ -60,11 +60,12 @@ const CONNECTOR_TOOLS: &[&str] = &[
     "swarm_read",
 ];
 
-/// The connector tools whose every call the user is mailed at once: they
-/// start or steer an agent, which then works on its own. Every other change
-/// a connector makes is only recorded (ahjo-qbmf; Perttu, 2026-12-06: "Only
-/// mail me if I need to do something or really know something").
-const CONNECTOR_ALERTS: &[&str] = &["session_launch", "session_reply"];
+/// The connector tools whose every call the user is mailed at once: none.
+/// Launching and steering agents from a chat is his daily use, so it is
+/// only recorded like every other change (Perttu, 2026-12-07: "I do not
+/// want to receive emails from every chatgpt mcp action. That is just
+/// noise"; ahjo-qbmf).
+const CONNECTOR_ALERTS: &[&str] = &[];
 
 /// What every connector is told after its first lines.
 macro_rules! connector_rules {
