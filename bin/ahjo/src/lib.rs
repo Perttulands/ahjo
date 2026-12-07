@@ -67,12 +67,58 @@ const CONNECTOR_TOOLS: &[&str] = &[
 /// noise"; ahjo-qbmf).
 const CONNECTOR_ALERTS: &[&str] = &[];
 
+/// Starts what a chat sends an agent through a connector with a line saying
+/// so, so the agent, and its session's history, can tell it from what the
+/// user typed (Perttu, 2026-12-07, ahjo-8zt8): a launch's brief and a
+/// reply's text. The line has the shape `/srv/AGENTS.md` gives every message
+/// between agents (Messages between agents), and names the call's id in the
+/// connectors' record. A
+/// reply that answers the agent's menu (`1`, `12`, `y`), and a slash
+/// command, stay as they are.
+pub fn mark_arrival(arrival: &ahjo_node_kit::mcp::Arrival, args: &mut serde_json::Value) {
+    let field = match arrival.tool {
+        "session_launch" => "brief",
+        "session_reply" => "text",
+        _ => return,
+    };
+    let Some(text) = args.get_mut(field) else {
+        return;
+    };
+    let Some(said) = text.as_str() else { return };
+    let said_now = said.trim();
+    // What session_reply takes as a menu answer (a number, or one
+    // character), and a slash command, which must stay first for the
+    // harness to run it.
+    let is_menu_answer = said_now.parse::<usize>().is_ok()
+        || (said_now.len() == 1 && said_now.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let is_command = said_now
+        .split_whitespace()
+        .next()
+        .and_then(|word| word.strip_prefix('/'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'));
+    if said_now.is_empty() || (arrival.tool == "session_reply" && (is_menu_answer || is_command)) {
+        return;
+    }
+    let from = match arrival.product {
+        "openai-mcp" => "ChatGPT".to_owned(),
+        "Claude-User" => "Claude".to_owned(),
+        "grok-connectors-manager" => "Grok".to_owned(),
+        _ => format!("a client of the {} connector", arrival.set),
+    };
+    *text = serde_json::Value::String(format!(
+        "[from {from} · Ahjo connector {} · call {} · {}]\n\n{said}",
+        arrival.set,
+        arrival.id,
+        arrival.at.strftime("%-d %b %Y %H:%M"),
+    ));
+}
+
 /// What every connector is told after its first lines.
 macro_rules! connector_rules {
     () => {
         "Every tool runs as the user, with the user's access; the user sees the same \
-        sessions in the Swarm app and can type into them, and every change made here is \
-        recorded for them. Run what swarm_search finds with swarm_read if it only \
+        sessions in the Swarm app and can type into them, and every call here is \
+        recorded. Start a brief with this chat's title and why. Run what swarm_search finds with swarm_read if it only \
         reads; a change runs only through this connector's own tools, as swarm_search \
         names them. A change that takes idempotency_key is safe to retry with the same key. An error says its \
         code and what to do next: base_required means file_read first and pass its \
@@ -93,6 +139,7 @@ pub const CHATGPT: ToolSet = ToolSet {
     forward: None,
     tools: CONNECTOR_TOOLS,
     alerts: CONNECTOR_ALERTS,
+    mark: Some(mark_arrival),
     instructions: concat!(
         "Ahjo Swarm is the user's agent workspace: coding \
         agents (Codex, Claude Code) in terminal sessions, Beads and GitHub issues, relays, \
@@ -121,6 +168,7 @@ macro_rules! assistant {
             forward: Some("brain"),
             tools: CONNECTOR_TOOLS,
             alerts: CONNECTOR_ALERTS,
+            mark: Some(mark_arrival),
             instructions: concat!(
                 "Ahjo Swarm is the user's agent workspace: coding \
                 agents (Claude Code, Grok Build, Codex) in terminal sessions, Beads and GitHub \
@@ -332,3 +380,61 @@ pub const VERBS: &[&str] = &[
     "uninstall",
     "version",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahjo_node_kit::mcp::Arrival;
+    use serde_json::json;
+
+    fn arrival(tool: &str) -> Arrival<'_> {
+        Arrival {
+            tool,
+            set: "assistant",
+            product: "openai-mcp",
+            at: "2026-12-07T16:57:00+02:00[Europe/Helsinki]"
+                .parse()
+                .unwrap(),
+            id: "3f9a1c2e",
+        }
+    }
+
+    #[test]
+    fn a_chat_brief_says_where_it_came_from_and_a_menu_key_or_command_does_not() {
+        let mut launch = json!({"brief": "Fix the build", "folder": "/srv/ahjo"});
+        mark_arrival(&arrival("session_launch"), &mut launch);
+        assert_eq!(
+            launch["brief"],
+            "[from ChatGPT · Ahjo connector assistant · call 3f9a1c2e · 7 Dec 2026 16:57]\n\n\
+             Fix the build"
+        );
+        assert_eq!(launch["folder"], "/srv/ahjo");
+
+        let mut reply = json!({"session": "s", "text": "Go on with the tests"});
+        mark_arrival(&arrival("session_reply"), &mut reply);
+        assert!(
+            reply["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("[from ChatGPT ·")
+        );
+
+        for key in ["1", "y", " 2 ", "12", "/compact", "/model opus"] {
+            let mut menu = json!({"session": "s", "text": key});
+            mark_arrival(&arrival("session_reply"), &mut menu);
+            assert_eq!(menu["text"], key);
+        }
+        // A brief that starts with a path is no command.
+        let mut path = json!({"brief": "/srv/ahjo fails to build, fix it"});
+        mark_arrival(&arrival("session_launch"), &mut path);
+        assert!(
+            path["brief"]
+                .as_str()
+                .unwrap()
+                .starts_with("[from ChatGPT ·")
+        );
+        let mut write = json!({"path": "/srv/a.md", "content": "hello"});
+        mark_arrival(&arrival("file_write"), &mut write);
+        assert_eq!(write["content"], "hello");
+    }
+}

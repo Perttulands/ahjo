@@ -37,6 +37,7 @@ mod tests {
             transport: "mcp",
             set: None,
             connector: false,
+            context: None,
         };
         assert_eq!(
             line(&caller, "session_send", "node-a", "failed"),

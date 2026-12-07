@@ -998,6 +998,9 @@ struct Clock;
 /// How often `clock_wind` has run.
 static WOUND: AtomicU32 = AtomicU32::new(0);
 
+/// The note the last `clock_wind` was given.
+static NOTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 impl Area for Clock {
     fn commands(&self) -> Vec<Command> {
         /// Read the clock's time.
@@ -1010,14 +1013,18 @@ impl Area for Clock {
 
         /// Wind the clock once more.
         #[derive(serde::Deserialize, schemars::JsonSchema)]
-        struct Wind {}
+        struct Wind {
+            /// A note to wind it with.
+            note: Option<String>,
+        }
 
         vec![
             Command::named("clock_read", Effect::Reads, |_: Read| async { Ok("noon") }),
             Command::named("clock_reset", Effect::Destroys, |_: Reset| async {
                 Ok("reset")
             }),
-            Command::named("clock_wind", Effect::Writes, |_: Wind| async {
+            Command::named("clock_wind", Effect::Writes, |wind: Wind| async move {
+                *NOTE.lock().unwrap() = wind.note;
                 Ok(WOUND.fetch_add(1, Ordering::SeqCst) + 1)
             }),
         ]
@@ -1045,6 +1052,7 @@ const HOME: ToolSet = ToolSet {
     leaves: &[],
     forward: None,
     alerts: &[],
+    mark: None,
 };
 
 /// One `tools/call` on `path`: the tool's answer, or its error's code.
@@ -1631,6 +1639,7 @@ const HOME_CAMERA: ToolSet = ToolSet {
     leaves: &[],
     forward: None,
     alerts: &[],
+    mark: None,
 };
 
 /// A command knows which door its call came in by, on a blocking thread
@@ -1674,6 +1683,7 @@ async fn a_command_knows_its_calls_transport() {
         leaves: &[],
         forward: None,
         alerts: &[],
+        mark: None,
     };
     let node = start_with(&[listed("door", &[], &["door_mark"], &door)], &[SET], "")
         .await
@@ -1716,13 +1726,28 @@ const DOOR: ToolSet = ToolSet {
     leaves: &[],
     forward: None,
     alerts: &["clock_wind"],
+    mark: Some(mark_note),
 };
 
-/// The connectors' door serves the tool sets alone. Each change made
-/// through it is recorded in the node's dir; the notify command is run only
+/// Starts a `clock_wind` note with where it came from.
+fn mark_note(arrival: &ahjo_node_kit::mcp::Arrival, args: &mut Value) {
+    if arrival.tool == "clock_wind"
+        && let Some(note) = args.get_mut("note")
+    {
+        *note = json!(format!(
+            "[via {} from {}] {}",
+            arrival.set,
+            arrival.product,
+            note.as_str().unwrap_or_default()
+        ));
+    }
+}
+
+/// The connectors' door serves the tool sets alone. Each call through it,
+/// reads too, is recorded in the node's dir; the notify command is run only
 /// for a tool the set alerts on and for a client the door has not seen
-/// before, even after a restart. A read, or a change through the node's own
-/// door, is neither recorded nor told.
+/// before, even after a restart. A call through the node's own door is
+/// neither recorded nor told.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_clients() {
     use std::os::unix::fs::PermissionsExt;
@@ -1820,17 +1845,32 @@ async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_c
             "Ahjo: a new client is using the door connector",
         ]
     );
-    let writes: Vec<Value> = std::fs::read_to_string(dir.join("connector-writes.jsonl"))
+    // Every call through the door is recorded, reads too, each saying
+    // whether it changes something.
+    let calls: Vec<Value> = std::fs::read_to_string(dir.join("connector-calls.jsonl"))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let recorded: Vec<_> = writes
+    let recorded: Vec<_> = calls
         .iter()
-        .map(|w| (w["set"].as_str().unwrap(), w["tool"].as_str().unwrap()))
+        .map(|c| (c["tool"].as_str().unwrap(), c["changes"].as_bool().unwrap()))
         .collect();
-    assert_eq!(recorded, [("door", "clock_reset"), ("door", "clock_wind")]);
-    assert_eq!(writes[0]["outcome"], "done");
+    assert_eq!(
+        recorded,
+        [
+            ("clock_read", false),
+            ("clock_reset", true),
+            ("clock_wind", true),
+            ("clock_read", false),
+            ("clock_read", false),
+        ]
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|c| c["set"] == "door" && c["outcome"] == "done")
+    );
 
     // Search finds the change with the tool that runs it here.
     let (_, body) = post_at(
@@ -1849,6 +1889,56 @@ async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_c
     post_at(door, "/mcp/door", call("clock_read")).await;
     post_as(door, "/mcp/door", Some("curl/8.5.0"), call("clock_read")).await;
     assert_eq!(told(3).await.len(), 3);
+
+    // The set marks a note through the door with where it came from;
+    // through the node's own door it stays as sent.
+    let wind = |note: &str| {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "clock_wind", "arguments": { "note": note },
+                            "_meta": { "chat": "c1" } } })
+    };
+    post_as(door, "/mcp/door", Some("curl/8.5.0"), wind("go")).await;
+    assert_eq!(
+        NOTE.lock().unwrap().as_deref(),
+        Some("[via door from curl] go")
+    );
+    rpc(&node, "/mcp/door", wind("go")).await;
+    assert_eq!(NOTE.lock().unwrap().as_deref(), Some("go"));
+    // The record keeps what the chat sent, before the mark.
+    let last = std::fs::read_to_string(dir.join("connector-calls.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(last.lines().last().unwrap()).unwrap();
+    assert_eq!(last["arguments"]["note"], "go", "{last}");
+    // and what the client said of where it came from.
+    assert_eq!(last["from"]["meta"]["chat"], "c1", "{last}");
+    assert_eq!(last["from"]["agent"], "curl/8.5.0", "{last}");
+    // In record version 1, with the change's result and where it ran.
+    assert_eq!(
+        (last["v"].as_u64(), last["truncated"].as_bool()),
+        (Some(1), Some(false))
+    );
+    assert!(
+        last["result"].is_number() && last["node"].is_string(),
+        "{last}"
+    );
+
+    // A retry with the same key is the same call, though each is marked
+    // anew: the guard compares what the chat sent.
+    let keyed = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "clock_wind",
+                    "arguments": { "note": "again", "idempotency_key": "k1" } } });
+    let first = post_as(door, "/mcp/door", Some("curl/8.5.0"), keyed.clone()).await;
+    let retry = post_as(door, "/mcp/door", Some("curl/8.5.0"), keyed).await;
+    assert!(!retry.1.contains("idempotency_conflict"), "{}", retry.1);
+    assert_eq!(first, retry);
+    // A tool the set has not is the chat's fumble, and is kept too.
+    post_as(door, "/mcp/door", Some("curl/8.5.0"), call("clock_melt")).await;
+    let last = std::fs::read_to_string(dir.join("connector-calls.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(last.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (last["tool"].as_str(), last["error"].as_str()),
+        (Some("clock_melt"), Some("unknown tool")),
+        "{last}"
+    );
     node.stop().await.unwrap();
     let _ = std::fs::remove_dir_all(&scratch);
 }

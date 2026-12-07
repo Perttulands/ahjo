@@ -231,9 +231,11 @@ pub async fn start_with_config_commit(
     );
     let mcp = Arc::new(Mcp::new(node.id.clone(), groups, off.clone(), sets).door(
         match &connectors {
-            Some((_, notify)) => Some(crate::mcp::Door::open(&dir, notify.clone()).with_context(
-                || format!("opening the connectors' door's record in {}", dir.display()),
-            )?),
+            Some((_, notify)) => Some(
+                crate::mcp::Door::open(&dir, node.id.as_str(), notify.clone()).with_context(
+                    || format!("opening the connectors' door's record in {}", dir.display()),
+                )?,
+            ),
             None => None,
         },
     ));

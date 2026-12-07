@@ -1074,9 +1074,13 @@ signals only the node, and a tmux server the node started keeps running.
 The tunnels reach the node at its connectors' door (`[node] connectors`, a
 second loopback listener) and not at its own port. The door serves the tool
 sets and nothing else. Every call through it is logged with `door=connectors
-set=<set>`, and every change through it (a set's own write tool, or a
-forwarded brain tool not marked read-only) is recorded with its arguments in
-`connector-writes.jsonl` in the node's dir. A change the user asks for in a
+set=<set>`, and every call through it, reads too, is recorded with its
+arguments in `connector-calls.jsonl` in the node's dir (its line's fields,
+version 1, are listed at `RECORD_VERSION` in `kit/node-kit/src/mcp/notice.rs`;
+it is raw data, kept whole and append-only, per `/srv/AGENTS.md` Data
+models), each saying whether it changes something (a set's own write tool, or a forwarded brain tool not
+marked read-only): what the chats ask for is the material for tuning the
+connectors (ahjo-8zt8, AH77). A change the user asks for in a
 chat is routine and is not mailed (Perttu, 2026-12-06: "Only mail me if I
 need to do something or really know something"). `notify_command` gets a
 `connector_write` notice only for a tool the set lists in `alerts` (none of
@@ -1085,7 +1089,13 @@ the connectors' sets lists one: launching an agent from a chat is daily use,
 door has not seen before: its set, its User-Agent's product and the
 Cloudflare Access user, kept in `connector-clients`. That last
 one is what tells the user of a stolen connector credential used from
-another client, on its first message, even a read. A notice runs alongside
+another client, on its first message, even a read. A set may also mark a call's
+arguments before it runs (`mark`): Swarm's connector sets start a launch's
+brief and a reply's text with a `[from ChatGPT · Ahjo connector <set> · call
+<id> · <time>]` line, the shape `/srv/AGENTS.md` gives every message between
+agents, so the
+agent and its session's history can tell what came from a chat from what the
+user typed (ahjo-8zt8); the record keeps the arguments as the chat sent them. A notice runs alongside
 the call, and a failure to send it is logged, not the call's.
 
 The node refuses on every route a request Tailscale Funnel brought from the

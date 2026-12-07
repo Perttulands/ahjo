@@ -69,6 +69,7 @@ impl Commands {
             transport: "area",
             set: None,
             connector: false,
+            context: None,
         };
         let answer = table.mcp.invoke(&caller, command, args).await?;
         serde_json::from_value(answer).map_err(|error| {

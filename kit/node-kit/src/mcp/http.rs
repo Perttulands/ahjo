@@ -89,6 +89,7 @@ async fn message(mcp: &Mcp, reach: &Reach, connector: bool, request: Request) ->
     let caller = Caller {
         set: mcp.set_name(reach),
         connector,
+        context: connector.then(|| context(&parts, &body)),
         ..caller(&parts, "mcp")
     };
     if connector {
@@ -184,7 +185,34 @@ fn caller(parts: &Parts, transport: &'static str) -> Caller {
         transport,
         set: None,
         connector: false,
+        context: None,
     }
+}
+
+/// What a connector's message says of where it comes from: the address it
+/// came from, its User-Agent, the Cloudflare Access user, its MCP session
+/// and the message's `_meta`, each `null` when it is not there.
+fn context(parts: &Parts, body: &[u8]) -> serde_json::Value {
+    let header = |name| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    };
+    let meta = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|message| message.pointer("/params/_meta").cloned());
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.to_string());
+    serde_json::json!({
+        "peer": peer,
+        "agent": header("user-agent"),
+        "access_user": header("cf-access-authenticated-user-email"),
+        "session": header("mcp-session-id"),
+        "meta": meta,
+    })
 }
 
 /// A header's plain text. A value in the `=?base64?...?=` form MCP uses

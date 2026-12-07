@@ -24,7 +24,7 @@ use crate::{Command, Effect};
 pub use calls::Commands;
 pub use http::PATH;
 pub(crate) use notice::Door;
-pub use sets::{SET_TOOLS, ToolSet, Vocabulary, check};
+pub use sets::{Arrival, SET_TOOLS, ToolSet, Vocabulary, check};
 pub use stdio::stdio;
 pub use upstream::Upstream;
 
@@ -100,6 +100,8 @@ struct Set {
     /// The tools whose calls through the connectors' door are mailed
     /// ([`ToolSet::alerts`]).
     alerts: &'static [&'static str],
+    /// What marks a call through the connectors' door ([`ToolSet::mark`]).
+    mark: Option<fn(&Arrival, &mut Value)>,
 }
 
 /// The tools: every built area's commands, by area, and the tool sets.
@@ -181,6 +183,7 @@ impl Mcp {
                         .collect(),
                     forward,
                     alerts: set.alerts,
+                    mark: set.mark,
                 }
             })
             .collect();
@@ -218,9 +221,9 @@ impl Mcp {
         }
     }
 
-    /// Records a change `caller` made through the connectors' door, and
-    /// tells the user if its set alerts on `tool` ([`notice`]).
-    fn notice(&self, caller: &rpc::Caller, tool: &str, args: Option<String>, ok: bool) {
+    /// Records a call `caller` made through the connectors' door, and tells
+    /// the user if its set alerts on `tool` ([`notice`]).
+    fn notice(&self, caller: &rpc::Caller, tool: &str, args: Option<Value>, call: notice::Call) {
         let (Some(door), Some(args)) = (&self.door, args) else {
             return;
         };
@@ -229,7 +232,28 @@ impl Mcp {
             .iter()
             .find(|set| Some(set.name) == caller.set)
             .is_some_and(|set| set.alerts.contains(&tool));
-        door.wrote(caller, tool, &args, ok, alert);
+        door.called(caller, tool, &args, call, alert);
+    }
+
+    /// Marks `args` of a call of `tool` through the connectors' door, as the
+    /// set the call came by says ([`ToolSet::mark`]).
+    fn mark(&self, caller: &rpc::Caller, tool: &str, id: &str, args: &mut Value) {
+        if !caller.connector {
+            return;
+        }
+        let Some(set) = self.sets.iter().find(|set| Some(set.name) == caller.set) else {
+            return;
+        };
+        if let Some(mark) = set.mark {
+            let arrival = Arrival {
+                tool,
+                set: set.name,
+                product: notice::product(&caller.who),
+                id,
+                at: jiff::Zoned::now(),
+            };
+            mark(&arrival, args);
+        }
     }
 
     /// A message came through the connectors' door to the set `reach`.
@@ -358,8 +382,11 @@ impl Mcp {
         command: &Command,
         mut args: Value,
     ) -> Result<Value, Error> {
-        // What a notice shows is taken before the call has the arguments.
-        let shown = (caller.connector && !command.effect.reads()).then(|| notice::shown(&args));
+        // The record keeps the arguments as the chat sent them, before any
+        // mark and before the call has them.
+        let sent = caller.connector.then(|| args.clone());
+        let started = notice::Started::now();
+        let id = notice::call_id();
         let outcome = match target(&self.node, &mut args) {
             Ok(()) => {
                 let transport = match caller.transport {
@@ -372,7 +399,12 @@ impl Mcp {
                 TRANSPORT
                     .scope(
                         transport,
-                        self.once.run(command, args, |args| (command.call)(args)),
+                        // Marked once the guard has kept the arguments as
+                        // sent, so a retry with the same key is the same call.
+                        self.once.run(command, args, |mut args| {
+                            self.mark(caller, command.name, &id, &mut args);
+                            (command.call)(args)
+                        }),
                     )
                     .await
             }
@@ -384,7 +416,17 @@ impl Mcp {
             self.node.as_str(),
             if outcome.is_ok() { "ok" } else { "failed" },
         );
-        self.notice(caller, command.name, shown, outcome.is_ok());
+        self.notice(
+            caller,
+            command.name,
+            sent,
+            notice::Call::ended(
+                id,
+                started,
+                !command.effect.reads(),
+                outcome.as_ref().map(Some).map_err(ToString::to_string),
+            ),
+        );
         outcome
     }
 

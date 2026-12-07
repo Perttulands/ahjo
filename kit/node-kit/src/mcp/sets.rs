@@ -56,8 +56,26 @@ pub struct ToolSet {
     pub forward: Option<&'static str>,
     /// The tools whose every call through the connectors' door the user is
     /// told of at once, such as launching or steering an agent. Any other
-    /// change there is only recorded (`connector-writes.jsonl`).
+    /// change there is only recorded (`connector-calls.jsonl`).
     pub alerts: &'static [&'static str],
+    /// Marks the arguments of a call through the connectors' door before it
+    /// runs, so what a chat sends an agent says where it came from: the
+    /// binary decides which tool and which argument ([`Arrival`]).
+    pub mark: Option<fn(&Arrival, &mut Value)>,
+}
+
+/// A call through the connectors' door, as [`ToolSet::mark`] is told of it.
+pub struct Arrival<'a> {
+    /// The tool called.
+    pub tool: &'a str,
+    /// The set it was called through.
+    pub set: &'a str,
+    /// The product the client's User-Agent names (`openai-mcp`), or `-`.
+    pub product: &'a str,
+    /// When, in the node's local time.
+    pub at: jiff::Zoned,
+    /// The call's id in the record (`connector-calls.jsonl`).
+    pub id: &'a str,
 }
 
 impl ToolSet {

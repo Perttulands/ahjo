@@ -42,6 +42,10 @@ pub(super) struct Caller {
     pub set: Option<&'static str>,
     /// Whether it came through the connectors' door (`[node] connectors`).
     pub connector: bool,
+    /// Through the connectors' door, what the client said of where the call
+    /// comes from: its MCP session and the message's `_meta`, kept in the
+    /// record so a call can be traced back to its chat (ahjo-8zt8).
+    pub context: Option<serde_json::Value>,
 }
 
 /// What the HTTP request's headers said of the message, for a modern
@@ -271,8 +275,22 @@ async fn call(mcp: &Mcp, reach: &Reach, caller: &Caller, params: &Value) -> Answ
         if let Some(answer) = forward(mcp, reach, caller, name, params).await {
             return answer;
         }
-        // An unknown name could be anything, so the log doesn't echo it.
+        // An unknown name could be anything, so the log doesn't echo it; the
+        // connectors' private record keeps it, as a chat's fumble.
         call_log::record(caller, "<unknown>", mcp.node.as_str(), "unknown");
+        if caller.connector {
+            mcp.notice(
+                caller,
+                name,
+                Some(params.get("arguments").cloned().unwrap_or(json!({}))),
+                super::notice::Call::ended(
+                    super::notice::call_id(),
+                    super::notice::Started::now(),
+                    false,
+                    Err("unknown tool".to_owned()),
+                ),
+            );
+        }
         let elsewhere = mcp.elsewhere(reach, name);
         return Err(Failed::new(
             INVALID_PARAMS,
@@ -301,25 +319,46 @@ async fn forward(
 ) -> Option<Answer> {
     let upstream = mcp.forward(reach)?;
     // Only a name the server listed is logged; any other could be anything.
-    let mut shown = None;
+    let mut sent = None;
+    let mut changes = true;
+    let started = super::notice::Started::now();
     let (logged, outcome) = match upstream.tools().await {
         Ok(tools) => {
             let tool = tools.iter().find(|t| t["name"] == name)?;
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
             // The forwarded server says what only reads; anything else changes.
-            if caller.connector && tool["annotations"]["readOnlyHint"] != true {
-                shown = Some(super::notice::shown(&arguments));
+            changes = tool["annotations"]["readOnlyHint"] != true;
+            if caller.connector {
+                sent = Some(arguments.clone());
             }
             (name, upstream.call(name, arguments).await)
         }
-        Err(error) => ("<unknown>", Err(error)),
+        Err(error) => {
+            if caller.connector {
+                sent = Some(params.get("arguments").cloned().unwrap_or(json!({})));
+            }
+            ("<unknown>", Err(error))
+        }
     };
     let answered = match &outcome {
         Ok(upstream::Answer::Result(result)) if result["isError"] != true => "ok",
         _ => "failed",
     };
     call_log::record(caller, logged, mcp.node.as_str(), answered);
-    mcp.notice(caller, logged, shown, answered == "ok");
+    let ended = match &outcome {
+        Ok(upstream::Answer::Result(result)) if result["isError"] == true => {
+            Err("the tool answered an error".to_owned())
+        }
+        Ok(upstream::Answer::Result(result)) => Ok(Some(result)),
+        Ok(upstream::Answer::Refused { code, message, .. }) => Err(format!("{message} ({code})")),
+        Err(error) => Err(error.to_string()),
+    };
+    mcp.notice(
+        caller,
+        name,
+        sent,
+        super::notice::Call::ended(super::notice::call_id(), started, changes, ended),
+    );
     Some(match outcome {
         Ok(upstream::Answer::Result(result)) => Ok(result),
         Ok(upstream::Answer::Refused {
