@@ -9,6 +9,7 @@
 //! grades (`sheet`).
 
 use crate::app::{DeskApp, Drawing, Item, Pic, View, fit_scale};
+use crate::desk::Pictures;
 use crate::icons::Icon;
 use crate::marks::{self, Tool};
 use crate::menus::Target;
@@ -124,7 +125,14 @@ impl DeskApp {
                 .get(self.draft().at.unwrap_or(0))
                 .and_then(|q| crate::model::recommended(&q.options, &q.recommend))
         };
-        let (body, zoom, slots) = if shown_item.doc {
+        let grid = self.grid_showing();
+        let (body, zoom, slots) = if grid {
+            (
+                self.all_surface(&t, &ask, key.0, &items, at, rec, window, cx),
+                None,
+                vec![at],
+            )
+        } else if shown_item.doc {
             (self.doc_surface(&t, cx), None, vec![at])
         } else if shown_item.kind() == Some(MediaKind::Page) {
             (self.page_surface(&t, &shown_item, cx), None, vec![at])
@@ -181,7 +189,181 @@ impl DeskApp {
                     .child(card)
             }))
             .when(video, |d| d.child(self.transport(&t, &shown_item, cx)))
-            .children(self.film(&t, &ask, key.0, &items, &slots, rec, cx))
+            .children(
+                (!grid)
+                    .then(|| self.film(&t, &ask, key.0, &items, &slots, rec, cx))
+                    .flatten(),
+            )
+            .into_any_element()
+    }
+
+    /// Every picture of the ask in one view (AH88), each as large as the
+    /// room lets all of them be, with its caption under it; the lit one is
+    /// the one in front, the arrows move it, and a click or Enter opens
+    /// one. Many scroll by rows, and the lit row stays in view.
+    #[allow(clippy::too_many_arguments)]
+    fn all_surface(
+        &mut self,
+        t: &Theme,
+        ask: &Ask,
+        desk: usize,
+        items: &[Item],
+        at: usize,
+        rec: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let room = match self.grid_at.get() {
+            Some(b) if b.size.width > px(0.) => (f32::from(b.size.width), f32::from(b.size.height)),
+            _ => {
+                let (w, h) = self.stage_room(window);
+                (w, h + tokens::STRIP_H)
+            }
+        };
+        let inner = (room.0 - 2. * GAP, room.1 - 2. * GAP);
+        let shape = self.last_shape.get();
+        let (cols, width) =
+            tokens::all_in_view(items.len(), inner, shape, GAP, tokens::ALL_CAPTION);
+        self.grid_cols.set(cols);
+        let rows_n = items.len().div_ceil(cols);
+        let fits = (width / shape.max(0.1) + tokens::ALL_CAPTION) * rows_n as f32
+            + GAP * (rows_n.saturating_sub(1)) as f32
+            <= inner.1;
+        let tall = width / shape.max(0.1);
+        let marked: Vec<String> = self.marks().into_iter().filter_map(|m| m.media).collect();
+        let mut tiles = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let pic = match item.kind() {
+                Some(MediaKind::Image) => match self.picture(desk, ask, &item.media, cx) {
+                    Some(Pic::Ready { image, .. }) => Some(image.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let word = match item.kind() {
+                None => "Document",
+                Some(MediaKind::Video | MediaKind::OtherVideo) => "Clip",
+                Some(MediaKind::Page) => "Page",
+                _ => "",
+            };
+            let on = i == at;
+            let is_rec = item.option.is_some() && item.option == rec;
+            let has_marks = marked.contains(&item.media.id);
+            let caption: SharedString = match item.media.caption.as_str() {
+                "" => item.media.file_name().to_string().into(),
+                c => c.to_string().into(),
+            };
+            tiles.push(
+                div()
+                    .id(SharedString::from(format!("all-{}", item.media.id)))
+                    .debug_selector(move || format!("all-{i}"))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(tokens::RADIUS))
+                    .border_2()
+                    .border_color(if on { t.accent } else { t.divider })
+                    .bg(t.surface)
+                    .hover(|d| d.bg(t.raised))
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(tall))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(t.text2)
+                            .children(
+                                pic.map(|image| {
+                                    img(image).size_full().object_fit(ObjectFit::Contain)
+                                }),
+                            )
+                            .when(!word.is_empty(), |d| d.child(word))
+                            .when(has_marks, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(GAP_SMALL))
+                                        .top(px(GAP_SMALL))
+                                        .size(px(tokens::PIN))
+                                        .rounded_full()
+                                        .bg(rgb(tokens::MARK_INK)),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .h(px(tokens::ALL_CAPTION))
+                            .flex_none()
+                            .px(px(GAP_SMALL))
+                            .flex()
+                            .items_center()
+                            .gap(px(GAP_SMALL))
+                            .text_size(px(CAP_TEXT))
+                            .when(!item.tag.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(4.))
+                                        .rounded(px(ahjo_app_kit::theme::size::RADIUS_TAG))
+                                        .bg(if is_rec { t.accent } else { t.raised })
+                                        .text_color(if is_rec { t.on_accent() } else { t.text })
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(item.tag.clone()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(if on { t.text } else { t.text2 })
+                                    .child(caption.clone()),
+                            ),
+                    )
+                    .tooltip(kit::tip(caption))
+                    .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
+                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.open_item(i, cx))),
+            );
+        }
+        let mut rows = Vec::new();
+        let mut tiles = tiles.into_iter().peekable();
+        while tiles.peek().is_some() {
+            let row: Vec<gpui::Stateful<gpui::Div>> = tiles.by_ref().take(cols).collect();
+            let empty = cols - row.len();
+            rows.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(GAP))
+                    .children(row)
+                    .children((0..empty).map(|_| div().flex_1().min_w_0())),
+            );
+        }
+        let grid_at = self.grid_at.clone();
+        div()
+            .id("all")
+            .debug_selector(|| "all".into())
+            .relative()
+            .size_full()
+            .bg(t.term_bg)
+            .child(
+                canvas(move |b, _, _| grid_at.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                pane::scroll("all-rows")
+                    .track_scroll(&self.grid_scroll)
+                    .size_full()
+                    .p(px(GAP))
+                    .gap(px(GAP))
+                    .when(fits, |d| d.justify_center())
+                    .children(rows),
+            )
             .into_any_element()
     }
 
@@ -240,7 +422,37 @@ impl DeskApp {
                 .text_color(t.text2)
                 .child(words)
         });
-        let tail = |bar: gpui::Div| row.child(bar.children(name)).child(full);
+        // One picture with the strip, or all of them in one view: switched
+        // here, where the pictures are, and kept (AH88).
+        let now = self.config.pictures;
+        let switch = (self.items().len() > 1).then(|| {
+            let choice = |key: &'static str, word: &'static str, tip: &'static str, to: Pictures| {
+                kit::option(t, SharedString::from(key), word, now == to)
+                    .debug_selector(move || key.into())
+                    .text_size(px(META))
+                    .tooltip(kit::tip(tip))
+                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_pictures(to, cx)))
+            };
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .mr(px(GAP_SMALL))
+                .child(choice(
+                    "pictures-one",
+                    "One",
+                    "One picture at a time, the rest on the strip under it",
+                    Pictures::One,
+                ))
+                .child(choice(
+                    "pictures-all",
+                    "All",
+                    "Every picture in one view · the arrows move · Enter or a click opens one · Esc goes back",
+                    Pictures::All,
+                ))
+        });
+        let tail = |bar: gpui::Div| row.child(bar.children(name)).children(switch).child(full);
         if item.doc {
             return tail(
                 bar.child(
@@ -1612,6 +1824,7 @@ impl DeskApp {
             // its place at the right.
             .child(
                 pane::scroll_x("film")
+                    .track_scroll(&self.film_scroll)
                     .flex_1()
                     .h_full()
                     .gap(px(GAP_SMALL))

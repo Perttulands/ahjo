@@ -389,9 +389,58 @@ pub fn grid(n: usize, room: (f32, f32), shape: f32, gap: f32) -> (usize, f32) {
     (best.0, best.1)
 }
 
+/// All of an ask's pictures in one view (AH88): a picture is drawn at
+/// least this wide, with its caption's line under it; past that the rows
+/// scroll.
+pub const ALL_LEAST: f32 = 220.;
+pub const ALL_CAPTION: f32 = 26.;
+
+/// The columns that draw `n` pictures of `shape` (width over height), each
+/// with a caption `cap` high under it, widest in `room` with `gap` between,
+/// and the width each picture then has. Narrower than [`ALL_LEAST`], as
+/// many columns as keep that width, and the rows scroll.
+pub fn all_in_view(n: usize, room: (f32, f32), shape: f32, gap: f32, cap: f32) -> (usize, f32) {
+    let n = n.max(1);
+    let shape = shape.max(0.1);
+    let mut best = (1, f32::MIN, f32::MIN);
+    for cols in 1..=n {
+        let rows = n.div_ceil(cols);
+        let w = (room.0 - gap * (cols - 1) as f32) / cols as f32;
+        let h = (room.1 - gap * (rows - 1) as f32) / rows as f32 - cap;
+        let width = w.min(h * shape);
+        let score = width * (1. - GRID_EMPTY * (rows * cols - n) as f32);
+        if score > best.2 {
+            best = (cols, width, score);
+        }
+    }
+    if best.1 >= ALL_LEAST {
+        return (best.0, best.1);
+    }
+    let cols = (((room.0 + gap) / (ALL_LEAST + gap)).floor() as usize).clamp(1, n);
+    (cols, (room.0 - gap * (cols - 1) as f32) / cols as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_in_view_fills_the_room_and_scrolls_past_the_least() {
+        let room = (1100., 900.);
+        // Two take the room between them, each far larger than the least.
+        let (_, w) = all_in_view(2, room, 1.6, 12., ALL_CAPTION);
+        assert!(w > 500., "{w}");
+        // In a wide room, side by side.
+        assert_eq!(all_in_view(2, (1800., 700.), 1.6, 12., ALL_CAPTION).0, 2);
+        // Ten fit without scrolling.
+        let (cols, w) = all_in_view(10, room, 1.6, 12., ALL_CAPTION);
+        assert!((3..=4).contains(&cols), "{cols}");
+        assert!(w >= ALL_LEAST, "{w}");
+        // Fifty keep the least width and scroll by rows.
+        let (cols, w) = all_in_view(50, room, 1.6, 12., ALL_CAPTION);
+        assert_eq!(cols, 4);
+        assert!(w >= ALL_LEAST, "{w}");
+    }
 
     #[test]
     fn the_surface_keeps_room_however_the_columns_were_dragged() {

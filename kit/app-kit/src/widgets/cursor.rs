@@ -4,7 +4,9 @@
 //! every other move the first.
 //!
 //! A page keeps what is chosen (an id, a path) and its rows in their shown
-//! order; [`step`] says which row a key chooses next.
+//! order; [`step`] says which row a key chooses next. A grid of things
+//! (Desk's pictures, all in one view) moves the same way in two directions:
+//! [`grid`].
 
 /// One move of the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,9 +85,48 @@ pub fn step<T: Clone + PartialEq>(order: &[T], at: Option<&T>, step: Step) -> Op
     Some(order[to].clone())
 }
 
+/// The cell of a grid of `len` things in rows of `cols` that an unmodified
+/// `key` chooses from `at`, if it is a grid's key: Left and Right one cell,
+/// stopping at the ends; Up and Down a row, staying in the column, onto
+/// the last thing when the row below is shorter; Home and End the ends.
+/// `None` for another key or an empty grid.
+pub fn grid(len: usize, cols: usize, at: usize, key: &str) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let cols = cols.max(1);
+    let at = at.min(last);
+    Some(match key {
+        "left" => at.saturating_sub(1),
+        "right" => (at + 1).min(last),
+        "up" => at.checked_sub(cols).unwrap_or(at),
+        "down" if at / cols < last / cols => (at + cols).min(last),
+        "down" => at,
+        "home" => 0,
+        "end" => last,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grid_moves_by_cells_and_rows_and_stops_at_its_edges() {
+        // Ten in rows of four: 0 1 2 3 / 4 5 6 7 / 8 9.
+        assert_eq!(grid(10, 4, 2, "right"), Some(3));
+        assert_eq!(grid(10, 4, 3, "right"), Some(4));
+        assert_eq!(grid(10, 4, 9, "right"), Some(9));
+        assert_eq!(grid(10, 4, 0, "left"), Some(0));
+        assert_eq!(grid(10, 4, 2, "down"), Some(6));
+        assert_eq!(grid(10, 4, 6, "down"), Some(9));
+        assert_eq!(grid(10, 4, 9, "down"), Some(9));
+        assert_eq!(grid(10, 4, 2, "up"), Some(2));
+        assert_eq!(grid(10, 4, 9, "up"), Some(5));
+        assert_eq!(grid(10, 4, 5, "home"), Some(0));
+        assert_eq!(grid(10, 4, 5, "end"), Some(9));
+        assert_eq!(grid(10, 4, 5, "enter"), None);
+        assert_eq!(grid(0, 4, 0, "right"), None);
+    }
 
     #[test]
     fn moves_stop_at_the_ends_and_start_from_the_first() {

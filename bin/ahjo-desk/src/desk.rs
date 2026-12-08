@@ -61,6 +61,9 @@ pub struct Config {
     pub tell_session: bool,
     /// The list of asks put away, for the answer's and the picture's room.
     pub fold_list: bool,
+    /// How an ask's pictures are shown: one with the strip, or all in one
+    /// view (AH88).
+    pub pictures: Pictures,
     /// The list's and the answer's widths as he dragged their edges; none,
     /// a share of the window.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,12 +87,24 @@ impl Default for Config {
             enter_sends: false,
             tell_session: true,
             fold_list: false,
+            pictures: Pictures::default(),
             list_w: None,
             talk_w: None,
             node: String::new(),
             rest: Default::default(),
         }
     }
+}
+
+/// How an ask's pictures are shown, switched on the surface (AH88).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pictures {
+    /// One at a time, the rest on the strip under it.
+    #[default]
+    One,
+    /// Every picture in one view, each opened by a click or Enter.
+    All,
 }
 
 /// How the waiting list is ordered.

@@ -166,6 +166,8 @@ pub struct View {
     pub fit: bool,
     pub scale: f32,
     pub pan: (f32, f32),
+    /// With all pictures in one view, the one in front opened from it.
+    pub opened: bool,
 }
 
 impl Default for View {
@@ -179,6 +181,7 @@ impl Default for View {
             fit: true,
             scale: 1.,
             pan: (0., 0.),
+            opened: false,
         }
     }
 }
@@ -259,6 +262,12 @@ pub struct DeskApp {
     pub prose: Rc<RefCell<ahjo_app_kit::widgets::select::Selectable>>,
     /// Where the list is scrolled, read the same way.
     pub rail: gpui::ScrollHandle,
+    /// The strip under one picture, kept on the one in front; and all the
+    /// pictures in one view, its rows of `grid_cols`.
+    pub film_scroll: gpui::ScrollHandle,
+    pub grid_scroll: gpui::ScrollHandle,
+    pub grid_cols: Rc<Cell<usize>>,
+    pub grid_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the document is scrolled.
     pub doc_scroll: gpui::ScrollHandle,
     pub drafts: HashMap<DraftKey, Draft>,
@@ -487,6 +496,10 @@ impl DeskApp {
                 ahjo_app_kit::widgets::select::Selectable::on_text_only(),
             )),
             rail: gpui::ScrollHandle::new(),
+            film_scroll: gpui::ScrollHandle::new(),
+            grid_scroll: gpui::ScrollHandle::new(),
+            grid_cols: Rc::new(Cell::new(1)),
+            grid_at: Rc::new(Cell::new(None)),
             doc_scroll: gpui::ScrollHandle::new(),
             drafts,
             drafts_at,
@@ -1424,8 +1437,35 @@ impl DeskApp {
             return;
         }
         self.view.item = i.min(n - 1);
+        self.film_scroll.scroll_to_item(self.view.item);
+        let cols = self.grid_cols.get().max(1);
+        self.grid_scroll.scroll_to_item(self.view.item / cols);
         self.sync_player(cx);
         cx.notify();
+    }
+
+    /// Every picture in one view is showing, rather than one in front:
+    /// he chose all, has not opened one from it, and there are several.
+    pub fn grid_showing(&self) -> bool {
+        self.config.pictures == desk::Pictures::All
+            && !self.view.opened
+            && !self.view.side
+            && self.items().len() > 1
+    }
+
+    /// One picture with the strip, or all of them in one view; kept.
+    pub fn set_pictures(&mut self, pictures: desk::Pictures, cx: &mut Context<Self>) {
+        self.config.pictures = pictures;
+        self.view.opened = false;
+        self.keep_config(cx);
+        cx.notify();
+    }
+
+    /// From all in one view, the picture `i` in front, as large as the
+    /// room allows; Escape goes back to all of them.
+    pub fn open_item(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.view.opened = true;
+        self.show_item(i, cx);
     }
 
     pub fn step_item(&mut self, by: i64, cx: &mut Context<Self>) {
@@ -2785,6 +2825,21 @@ impl DeskApp {
         if m.control || m.alt || m.platform {
             return;
         }
+        // All the pictures in one view: the arrows move through them and
+        // Enter opens the one lit, answered or not.
+        if self.grid_showing() {
+            if matches!(key, "left" | "right" | "up" | "down") {
+                let n = self.items().len();
+                if let Some(to) = cursor::grid(n, self.grid_cols.get(), self.view.item, key) {
+                    self.show_item(to, cx);
+                }
+                return;
+            }
+            if key == "enter" {
+                let i = self.view.item;
+                return self.open_item(i, cx);
+            }
+        }
         let video = self.player.is_some();
         // An answered ask is looked at, not answered again: its keys move
         // and look, nothing marks or writes.
@@ -2868,6 +2923,8 @@ impl DeskApp {
                     self.view.side = false;
                 } else if self.selected.is_some() {
                     self.select_mark(None, false, cx);
+                } else if self.view.opened && self.config.pictures == desk::Pictures::All {
+                    self.view.opened = false;
                 } else if self.full {
                     self.full = false;
                 }

@@ -245,6 +245,11 @@ before it is sent.
   painting first, and the user can resize the columns.
 - The list scans in one face, JetBrains Mono, whatever the rows' worlds; the
   answer column wears its world's faces.
+- An ask's pictures show one at a time with the rest on a strip under it,
+  or all in one view, each as large as the room lets all of them be, with
+  its caption; a click or Enter opens one and Escape goes back. The user
+  switches between the two where the pictures are, not in Settings, and
+  the choice is kept (AH88).
 - Options are real made things to compare. Each option shows the asking
   agent's reason, when the agent gave one. The agent says how two options
   are best compared: side by side, swiped across one frame, or faded over
