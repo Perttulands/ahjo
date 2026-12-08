@@ -223,8 +223,10 @@ before it is sent.
 - **Operations**: everything the machine does on its own, on one calendar: the
   prompts it sends and the host's timers, past and coming, each kind told by
   its shape and each state by its colour. Relay runs are not here: a relay is
-  started on purpose, so its runs show on its board in Relays. A prompt is made by
-  pressing the time it should go.
+  started on purpose, so its runs show on its board in Relays. It works like a
+  calendar app: a prompt is made by pressing the time it should go, and
+  anything shown opens in a popup beside it. What Operations is for
+  and what good looks like: `areas/scheduled/README.md`.
 - **Host**: what this machine is doing now and what it did before, by
   project, session and job, and which work is waiting for room. What Host is
   for and what good looks like: `areas/host/README.md`.
