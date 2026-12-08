@@ -52,6 +52,8 @@ pub struct Shown {
     pub bounds: Bounds<Pixels>,
     /// Its title, as its program gave it.
     pub title: SharedString,
+    /// The program it belongs to, by its file's name; empty when unknown.
+    pub program: SharedString,
     /// The project a report on it would go to, when one is known.
     pub project: Option<SharedString>,
 }

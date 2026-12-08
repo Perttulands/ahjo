@@ -5,10 +5,28 @@
 //! image from the X server. Wayland gives a program no way to read its own
 //! window back, and says so as the error. Here, not in the kit, because
 //! the binary is what links the platform.
+//!
+//! A report stands on the whole monitor under the pointer (ADR 0008),
+//! which only Windows is read for so far: the screen's own pixels and the
+//! windows on it, front first, each with its title and program.
 
-use ahjo_app_kit::capture::Picture;
+use ahjo_app_kit::capture::{Picture, Screen};
 use ahjo_core::Error;
-use gpui::Window;
+use gpui::{App, Window};
+
+/// The monitor under the pointer as it shows now, with its windows.
+pub fn screen(cx: &App) -> Result<Screen, Error> {
+    #[cfg(windows)]
+    return win32::screen(cx);
+    #[cfg(not(windows))]
+    {
+        let _ = cx;
+        Err(Error::new(
+            "capture_unsupported",
+            "the screen is not read on this platform",
+        ))
+    }
+}
 
 /// What `window` shows now, read from the platform's window.
 pub fn window(window: &Window) -> Result<Picture, Error> {
@@ -91,38 +109,58 @@ mod x11 {
 
 #[cfg(windows)]
 mod win32 {
-    use ahjo_app_kit::capture::Picture;
+    use ahjo_app_kit::capture::{Picture, Screen};
+    use ahjo_app_kit::pin_layer::Shown;
     use ahjo_core::Error;
-    use windows::Win32::Foundation::{HWND, RECT};
+    use gpui::{App, Bounds, point, px, size};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HGDIOBJ, ReleaseDC, SelectObject,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits,
+        GetMonitorInfoW, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+        ReleaseDC, SRCCOPY, SelectObject,
     };
     use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetCursorPos, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+    use windows::core::{BOOL, PWSTR};
 
     /// PW_CLIENTONLY and PW_RENDERFULLCONTENT: the client area as
     /// DirectComposition shows it, covered or off screen as well.
     const CLIENT_FULL_CONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(1 | 2);
 
-    /// Window `hwnd`'s client area, printed into a bitmap of our own.
-    pub fn capture(hwnd: isize) -> Result<Picture, Error> {
-        let failed = |what: &str| Error::new("capture_failed", what.to_string());
-        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
-        let mut rect = RECT::default();
-        // SAFETY: plain Win32 calls on the app's own window; every handle
-        // made here is released before returning.
+    fn failed(what: &str) -> Error {
+        Error::new("capture_failed", what.to_string())
+    }
+
+    /// A picture `width` by `height` that `draw` paints, given a bitmap's
+    /// context to paint on and the context of `of` (the screen's when
+    /// `None`) to paint from; `refused` is said when it answers false.
+    fn painted(
+        of: Option<HWND>,
+        width: i32,
+        height: i32,
+        refused: &str,
+        draw: impl FnOnce(HDC, HDC) -> bool,
+    ) -> Result<Picture, Error> {
+        if width <= 0 || height <= 0 {
+            return Err(failed("there is no area to capture"));
+        }
+        // SAFETY: plain GDI calls; every handle made here is released
+        // before returning.
         unsafe {
-            GetClientRect(hwnd, &mut rect).map_err(|e| failed(&e.to_string()))?;
-            let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-            if width <= 0 || height <= 0 {
-                return Err(failed("the window has no area"));
-            }
-            let screen = GetDC(Some(hwnd));
-            let dc = CreateCompatibleDC(Some(screen));
-            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let source = GetDC(of);
+            let dc = CreateCompatibleDC(Some(source));
+            let bitmap = CreateCompatibleBitmap(source, width, height);
             let old = SelectObject(dc, HGDIOBJ(bitmap.0));
-            let printed = PrintWindow(hwnd, dc, CLIENT_FULL_CONTENT).as_bool();
+            let drawn = draw(dc, source);
             SelectObject(dc, old);
             let mut info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -149,12 +187,12 @@ mod win32 {
             );
             let _ = DeleteObject(HGDIOBJ(bitmap.0));
             let _ = DeleteDC(dc);
-            ReleaseDC(Some(hwnd), screen);
-            if !printed {
-                return Err(failed("PrintWindow refused the window"));
+            ReleaseDC(of, source);
+            if !drawn {
+                return Err(failed(refused));
             }
             if rows != height {
-                return Err(failed("the printed window did not read back"));
+                return Err(failed("the captured pixels did not read back"));
             }
             let rgba = bgra
                 .as_chunks::<4>()
@@ -168,5 +206,174 @@ mod win32 {
                 height: height as u32,
             })
         }
+    }
+
+    /// Window `hwnd`'s client area, printed into a bitmap of our own.
+    pub fn capture(hwnd: isize) -> Result<Picture, Error> {
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        let mut rect = RECT::default();
+        // SAFETY: a plain Win32 call on the app's own window.
+        unsafe { GetClientRect(hwnd, &mut rect) }.map_err(|e| failed(&e.to_string()))?;
+        painted(
+            Some(hwnd),
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            "PrintWindow refused the window",
+            // SAFETY: both are live for the call, as `painted` holds them.
+            |dc, _| unsafe { PrintWindow(hwnd, dc, CLIENT_FULL_CONTENT).as_bool() },
+        )
+    }
+
+    /// The monitor under the pointer: its pixels copied from the screen,
+    /// and the windows that show on it.
+    pub fn screen(cx: &App) -> Result<Screen, Error> {
+        let mut at = POINT::default();
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain Win32 calls that fill the structs given.
+        unsafe {
+            GetCursorPos(&mut at).map_err(|e| failed(&e.to_string()))?;
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return Err(failed("the monitor under the pointer did not answer"));
+            }
+        }
+        let on = info.rcMonitor;
+        let (width, height) = (on.right - on.left, on.bottom - on.top);
+        // The same monitor as gpui places windows on it: its corner and
+        // size in gpui's pixels, which are the screen's divided by its scale.
+        let bounds = cx
+            .displays()
+            .into_iter()
+            .map(|d| d.bounds())
+            .find(|b| {
+                let scale = width as f32 / f32::from(b.size.width).max(1.);
+                (f32::from(b.origin.x) * scale - on.left as f32).abs() < 2.
+                    && (f32::from(b.origin.y) * scale - on.top as f32).abs() < 2.
+            })
+            .ok_or_else(|| failed("the monitor under the pointer is not one the app knows"))?;
+        let scale = width as f32 / f32::from(bounds.size.width).max(1.);
+        let picture = painted(
+            None,
+            width,
+            height,
+            "the screen refused to be copied",
+            // SAFETY: both are live for the call, as `painted` holds them.
+            |dc, screen| unsafe {
+                BitBlt(
+                    dc,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(screen),
+                    on.left,
+                    on.top,
+                    SRCCOPY | CAPTUREBLT,
+                )
+                .is_ok()
+            },
+        )?;
+        let windows = shown()
+            .into_iter()
+            .filter(|(r, _, _)| {
+                r.left < on.right && r.right > on.left && r.top < on.bottom && r.bottom > on.top
+            })
+            .map(|(r, title, program)| Shown {
+                bounds: Bounds {
+                    origin: point(
+                        px((r.left - on.left) as f32 / scale),
+                        px((r.top - on.top) as f32 / scale),
+                    ),
+                    size: size(
+                        px((r.right - r.left) as f32 / scale),
+                        px((r.bottom - r.top) as f32 / scale),
+                    ),
+                },
+                title: title.into(),
+                program: program.into(),
+                project: None,
+            })
+            .collect();
+        Ok(Screen {
+            picture,
+            bounds,
+            windows,
+        })
+    }
+
+    /// Every window that shows, the front one first: where it is on the
+    /// screen, its title and its program's file name.
+    fn shown() -> Vec<(RECT, String, String)> {
+        unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
+            // SAFETY: `out` is the vector `shown` passes for the length of
+            // the enumeration, on this thread.
+            let out = unsafe { &mut *(out.0 as *mut Vec<HWND>) };
+            out.push(hwnd);
+            true.into()
+        }
+        let mut all: Vec<HWND> = Vec::new();
+        // SAFETY: the callback only pushes into `all`, which outlives the
+        // call; the calls after it read windows by handle and fill buffers
+        // of the sizes given.
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<HWND> as isize));
+            all.into_iter()
+                .filter_map(|hwnd| {
+                    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                        return None;
+                    }
+                    // A window of another virtual desktop, or a suspended
+                    // app's, is visible by name only.
+                    let mut cloaked = 0u32;
+                    let _ = DwmGetWindowAttribute(
+                        hwnd,
+                        DWMWA_CLOAKED,
+                        (&mut cloaked as *mut u32).cast(),
+                        size_of::<u32>() as u32,
+                    );
+                    if cloaked != 0 {
+                        return None;
+                    }
+                    let mut title = [0u16; 512];
+                    let n = GetWindowTextW(hwnd, &mut title);
+                    if n <= 0 {
+                        return None;
+                    }
+                    let mut rect = RECT::default();
+                    GetWindowRect(hwnd, &mut rect).ok()?;
+                    Some((
+                        rect,
+                        String::from_utf16_lossy(&title[..n as usize]),
+                        program(hwnd).unwrap_or_default(),
+                    ))
+                })
+                .collect()
+        }
+    }
+
+    /// The file name of the program `hwnd` belongs to ("chrome.exe").
+    fn program(hwnd: HWND) -> Option<String> {
+        let mut pid = 0u32;
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        // SAFETY: the process is opened to read its name only and closed
+        // again; `path` is as long as `len` says.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let named = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut len,
+            );
+            let _ = CloseHandle(process);
+            named.ok()?;
+        }
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        path.rsplit(['\\', '/']).next().map(str::to_string)
     }
 }

@@ -580,6 +580,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// Runs the live chord called `label` as its keys would: for a key the
+    /// app hears while another program has the keyboard. False when no
+    /// live chord is called that.
+    pub fn run_chord(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(chord) = self.chords(cx).into_iter().find(|c| c.label == label) else {
+            return false;
+        };
+        self.run(chord.run, Vec::new(), window, cx);
+        true
+    }
+
     /// Runs a chord once this update is over, so it may use anything,
     /// the shell included, and shows the keys it was typed with.
     pub(crate) fn run(

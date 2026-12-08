@@ -232,7 +232,10 @@ impl Report {
             .map(|(i, mark)| {
                 let on = layer
                     .window_at(mark.centre())
-                    .map(|w| format!(", on {}", w.title))
+                    .map(|w| match w.program.is_empty() {
+                        true => format!(", on {}", w.title),
+                        false => format!(", on {} ({})", w.title, w.program),
+                    })
                     .unwrap_or_default();
                 match (mark, mark.in_picture(layer.scale())) {
                     (Mark::Spot(_), (x, y, _, _)) => {
@@ -625,15 +628,28 @@ impl Issue {
             .report
             .get_or_insert_with(|| cx.new(|cx| Report::new(self.host.clone(), window, cx)))
             .clone();
-        // Before the report draws: the window as he saw it.
-        let picture = self.host.capture(window, cx).map_err(|e| e.message);
+        // Before the report draws: the monitor as he saw it where the app
+        // can read the screen, else its own window.
+        let (picture, bounds, windows) = match self.host.capture_screen(cx) {
+            Ok(screen) => (Ok(screen.picture), screen.bounds, screen.windows),
+            Err(e) => {
+                if e.code != "capture_unsupported" {
+                    log::warn!("the report stands on the window: {}", e.message);
+                }
+                (
+                    self.host.capture(window, cx).map_err(|e| e.message),
+                    window.bounds(),
+                    Vec::new(),
+                )
+            }
+        };
         let state = self.host.window_state(window, cx);
         report.update(cx, |report, cx| report.open(picture, state, cx));
         let focus = report.read(cx).field.read(cx).focus_handle(cx);
         // On the frozen window, where the user points at what it is about
         // (ADR 0008); without a picture, over the page as before.
         if let Some(Ok(picture)) = report.read(cx).evidence.as_ref().map(|e| e.picture.clone()) {
-            match pin_layer::open(window.bounds(), &picture, Vec::new(), cx) {
+            match pin_layer::open(bounds, &picture, windows, cx) {
                 Ok(layer) => {
                     let view = report.clone().into();
                     layer.update(cx, |l, cx| l.set_report(view, focus.clone(), cx));

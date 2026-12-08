@@ -3,8 +3,9 @@
 //! from its platform's window (Swarm's `capture`) and hands the hub how
 //! ([`Capture`]); an app or test that names none captures nothing.
 
+use crate::pin_layer::Shown;
 use ahjo_core::Error;
-use gpui::Window;
+use gpui::{App, Bounds, Pixels, Window};
 /// A window's pixels, top row first, four bytes (RGBA) each.
 #[derive(Clone)]
 pub struct Picture {
@@ -33,6 +34,28 @@ impl Picture {
 /// own picture under gpui's test platform, which has no pixels, or
 /// [`none`].
 pub type Capture = fn(&Window) -> Result<Picture, Error>;
+
+/// One monitor as it shows now, with the windows on it: what a report
+/// stands on when the app can read the screen (ADR 0008).
+pub struct Screen {
+    pub picture: Picture,
+    /// The monitor, where a window of the app's would cover it.
+    pub bounds: Bounds<Pixels>,
+    /// The windows on it, the front one first, placed from its corner.
+    pub windows: Vec<Shown>,
+}
+
+/// How the monitor under the pointer is captured: the app binary's
+/// platform capture, or [`no_screen`].
+pub type CaptureScreen = fn(&App) -> Result<Screen, Error>;
+
+/// What an app that cannot read the screen answers.
+pub fn no_screen(_: &App) -> Result<Screen, Error> {
+    Err(Error::new(
+        "capture_unsupported",
+        "this app does not capture the screen",
+    ))
+}
 
 /// What an app that names no way to capture answers.
 pub fn none(_: &Window) -> Result<Picture, Error> {

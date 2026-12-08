@@ -314,4 +314,41 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     pin(&mut frozen);
     frozen.simulate_keystrokes("escape");
     until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+
+    // Where the app can read the screen, the report stands on the monitor
+    // and names the window under the pin.
+    shell.update(cx, |s, cx| {
+        s.hub().update(cx, |hub, _| hub.capture_screen = screen)
+    });
+    cx.simulate_keystrokes("ctrl-shift-f12");
+    let mut frozen = layer(cx);
+    pin(&mut frozen);
+    file_report(cx, &mut frozen, &shell, "The label is cut off");
+    let text = filed(&running.store, 3);
+    assert!(
+        text.contains("Pin 1: the spot at 120,200, on Korpi - Google Chrome (chrome.exe)"),
+        "the report names the window under the pin:\n{text}"
+    );
+}
+
+/// A monitor with one window on it, as a platform's capture would give.
+fn screen(_: &gpui::App) -> Result<ahjo_app_kit::capture::Screen, ahjo_core::Error> {
+    let bounds = gpui::Bounds {
+        origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+        size: gpui::size(gpui::px(800.), gpui::px(600.)),
+    };
+    Ok(ahjo_app_kit::capture::Screen {
+        picture: ahjo_app_kit::capture::Picture {
+            rgba: vec![40; 800 * 600 * 4],
+            width: 800,
+            height: 600,
+        },
+        bounds,
+        windows: vec![ahjo_app_kit::pin_layer::Shown {
+            bounds,
+            title: "Korpi - Google Chrome".into(),
+            program: "chrome.exe".into(),
+            project: None,
+        }],
+    })
 }

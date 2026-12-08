@@ -35,6 +35,9 @@ use store::issue::timeline::{self, Clock, Dated, Day, Movement, Range, Timeline}
 use store::issue::{Board, RowKey, Status, prose};
 
 pub const NAME: &str = "issue";
+/// The chord that opens a report, by its label: what an app's global key
+/// runs ([`ahjo_app_shell::Shell::run_chord`]).
+pub const REPORT: &str = "Report an issue";
 pub fn build(host: Host, window: &mut Window, cx: &mut App) -> Mounted {
     mount(host, window, cx, Issue::new)
 }
@@ -287,7 +290,7 @@ impl Page for Issue {
         let (layout, search, pick) = (self.me.clone(), self.me.clone(), self.me.clone());
         let fold = self.me.clone();
         vec![
-            ahjo_app_kit::chords::Chord::new("Report an issue", move |window, cx| {
+            ahjo_app_kit::chords::Chord::new(REPORT, move |window, cx| {
                 let _ = report.update(cx, |work, cx| work.open_report(window, cx));
             })
             .ctrl_shift("f12")

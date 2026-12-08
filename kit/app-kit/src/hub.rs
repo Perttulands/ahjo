@@ -133,6 +133,9 @@ pub struct Hub {
     pub build: &'static str,
     /// How the window is captured: the platform's window, or a test's.
     pub capture: crate::capture::Capture,
+    /// How the monitor under the pointer is captured, where the platform
+    /// lets the app read it.
+    pub capture_screen: crate::capture::CaptureScreen,
 }
 
 /// What a guarded view holds unsaved now: `None` when all is saved or the
@@ -199,6 +202,7 @@ impl Hub {
             guards: vec![],
             build: "",
             capture: crate::capture::none,
+            capture_screen: crate::capture::no_screen,
         }
     }
 

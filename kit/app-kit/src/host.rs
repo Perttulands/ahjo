@@ -692,6 +692,14 @@ impl Host {
         capture(window)
     }
 
+    /// The monitor under the pointer as it shows now, with its windows.
+    pub fn capture_screen(&self, cx: &App) -> Result<crate::capture::Screen, Error> {
+        let capture = self
+            .read(cx, |h| h.capture_screen)
+            .unwrap_or(crate::capture::no_screen);
+        capture(cx)
+    }
+
     /// The page the window shows.
     pub fn shown_page(&self, cx: &App) -> Option<&'static str> {
         self.read(cx, |h| h.shown()).flatten()

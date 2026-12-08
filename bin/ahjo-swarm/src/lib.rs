@@ -2,6 +2,8 @@
 //! the pages listed here. Each area's page is listed here, and nowhere else.
 
 mod capture;
+#[cfg(windows)]
+mod global_key;
 
 use ahjo_app_kit::Build;
 use ahjo_app_shell::start;
@@ -115,16 +117,20 @@ pub fn run() {
                     shell.hub().update(cx, |hub, _| {
                         hub.build = env!("AHJO_VERSION");
                         hub.capture = capture::window;
+                        hub.capture_screen = capture::screen;
                     });
                     shell.offer_updates(env!("AHJO_VERSION"), window, cx);
                     shell
                 })
             },
         );
-        let main = match opened {
-            Ok(window) => window.window_id(),
+        let shell = match opened {
+            Ok(window) => window,
             Err(e) => panic!("the window did not open: {e}"),
         };
+        #[cfg(windows)]
+        global_key::listen(shell, cx);
+        let main = shell.window_id();
         // Swarm ends with its own window, not with one it opened over it
         // (the frozen screen of a report).
         cx.on_window_closed(move |cx, closed| {

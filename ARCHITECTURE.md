@@ -519,7 +519,10 @@ the real list.
   function key or `,`. It never takes Alt, which is the shell's word keys and
   programs' own (Alt+B, Alt+F, Claude Code's Alt+P), and never plain Ctrl and
   a letter (Ctrl+B is tmux's, Ctrl+C, Ctrl+R and Ctrl+J the shell's); the kit
-  refuses a chord on Ctrl and a letter. A key with Alt is never a chord, so
+  refuses a chord on Ctrl and a letter. One key is taken outside Ahjo's own
+  windows: Swarm on Windows registers Ctrl+Shift+F12 with the system while it
+  runs, and it runs the report's chord whichever program has the keyboard
+  (ADR 0008; `bin/ahjo-swarm/src/global_key.rs`). A key with Alt is never a chord, so
   AltGr, which Windows reports as Ctrl+Alt and a Finnish layout needs for `@`,
   `$`, `{` and `}`, reaches the terminal. The letters are the ones games use:
   Ctrl+Shift+M the map (Overview), J the journal (Issues), I the inventory
@@ -856,7 +859,7 @@ means `widgets::pane`.
 | Selectable text | prose that can be selected and copied across a column | `widgets::select::Selectable` |
 | Tokens | every colour, size, corner, type size and motion | `theme` (`size`, `ty`, `board`, `fade`, `motion`), and a page's own tokens beside the page |
 | Web view | a web page inside the window, on Windows: WebView2 (`wry`) as a child window laid over a surface's bounds. A child window draws over everything the app draws there, so the kit decides once a frame, after the stack is drawn, whether it shows: where its surface was painted this frame and no popup, menu or layer overlaps it (`frame::stack` calls `web_view::settle`). The owner gives it an optional script that runs before the page's own, hears what the page posts, may serve it from a scheme of the app's own (`Scheme`, `scheme_url`), and names the focus that stands for the page's keyboard: an Escape the page leaves unhandled is pressed there, once (ADR 0006). On Linux it cannot show (a system web view would need GTK's event loop, which a GPUI window does not run): `SHOWS_INSIDE` is false and opening fails with `web_view_unsupported` | `web_view::WebSurface`, `WebViewSetup`, `Scheme` |
-| Window evidence | what a report attaches: the window's own pixels, the pins the user put on them in the pin layer (each in the picture's pixels), and its page, panel, open surfaces, builds and size. Windows captures with `PrintWindow`, X11 with the X window's image. On Wayland it reports that it cannot | `Host::capture` (`capture::Picture`; the binary names the capture method, as Swarm's `capture` does), `Host::window_state` |
+| Window evidence | what a report attaches: the window's own pixels, the pins the user put on them in the pin layer (each in the picture's pixels), and its page, panel, open surfaces, builds and size. Windows captures with `PrintWindow`, X11 with the X window's image. On Wayland it reports that it cannot. Where the app can read the screen (Swarm on Windows), a report stands on the monitor under the pointer and has the windows on it, each with its title and program | `Host::capture` (`capture::Picture`; the binary names the capture method, as Swarm's `capture` does), `Host::capture_screen` (`capture::Screen`), `Host::window_state` |
 | Pin layer | pointing at what a report is about: the frozen picture of a window or the screen in a borderless window of its own laid over it, with pins on spots, areas, and the owner's box beside the first pin on the side that covers no pin, which keeps the keyboard; Escape or its close control leaves (ADR 0008) | `pin_layer::open`, `PinLayer::set_report`, `PinLayerEvent`, `pin_layer::close` |
 | AppFrame and Hub | `AppFrame` is a window's stack, status line and toast, with no node. Swarm's `Hub` holds one, beside the fleet and settings. Brain and Desk hold an `AppFrame` alone (see App pages, Host, Hub and AppFrame) | `frame::AppFrame`, `hub::Hub` |
 
