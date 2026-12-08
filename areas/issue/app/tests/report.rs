@@ -163,7 +163,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
         });
         cx.notify();
     });
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     until(cx, "what goes with it", |cx| {
         cx.debug_bounds("report-evidence").is_some()
     });
@@ -202,7 +202,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
     assert!(description.contains("\nFocused session: alpha on node node, user user\n"));
     assert!(description.contains("\nIts screen was not read: "));
     assert_eq!(std::fs::read_to_string(filed.join("type")).unwrap(), "bug");
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     until(cx, "GitHub project", |cx| {
         cx.debug_bounds("report-project-1").is_some()
     });
@@ -233,7 +233,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
         "{args}"
     );
     assert_eq!(shell.read_with(cx, |s, _| s.shown_page()), Some("toy"));
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     until(cx, "report reopened", |cx| {
         cx.debug_bounds("report-box").is_some()
     });
@@ -246,7 +246,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
     // opened over stays, and the next key reaches that page.
     let (page, keys) = TOY.with(|t| t.borrow().clone()).expect("Toy was made");
     cx.update(|window, cx| window.focus(&page, cx));
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     until(cx, "report reopened for its close", |cx| {
         cx.debug_bounds("report-box").is_some()
     });

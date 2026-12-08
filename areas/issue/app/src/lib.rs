@@ -290,7 +290,7 @@ impl Page for Issue {
             ahjo_app_kit::chords::Chord::new("Report an issue", move |window, cx| {
                 let _ = report.update(cx, |work, cx| work.open_report(window, cx));
             })
-            .ctrl_shift("r")
+            .ctrl_shift("f12")
             .everywhere(),
             // J for the journal, as games keep it: Issues beside, or the
             // item beside put away.

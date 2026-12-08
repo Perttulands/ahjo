@@ -1,5 +1,5 @@
 //! A report carries what the window showed: the user opens a page
-//! and a panel with a session focused, presses Ctrl+Shift+R, and the window
+//! and a panel with a session focused, presses Ctrl+Shift+F12, and the window
 //! freezes in the pin layer (ADR 0008). He drops a pin, types a title and
 //! files; the issue names the pin, the page, the panel and the session
 //! with its last lines, and points to the window's picture on the node,
@@ -235,7 +235,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
         cx.debug_bounds("panel-close").is_some()
     });
 
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
     file_report(cx, &mut frozen, &shell, "This panel will not close");
@@ -277,7 +277,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     );
 
     // Removed, nothing goes with the next one.
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
     click(&mut frozen, "report-evidence-remove");
@@ -293,7 +293,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
 
     // Escape gives the window back and files nothing.
-    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
     frozen.simulate_input("Never mind");
@@ -303,4 +303,15 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
         !running.store.join(".beads/evidence-3").exists(),
         "Escape filed nothing"
     );
+
+    // Escape before any pin does the same, and the report opens again after.
+    cx.simulate_keystrokes("ctrl-shift-f12");
+    let mut frozen = layer(cx);
+    frozen.simulate_keystrokes("escape");
+    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    cx.simulate_keystrokes("ctrl-shift-f12");
+    let mut frozen = layer(cx);
+    pin(&mut frozen);
+    frozen.simulate_keystrokes("escape");
+    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
 }

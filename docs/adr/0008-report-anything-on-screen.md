@@ -15,7 +15,10 @@ Ahjo's own windows, and it cannot point at a spot.
 This decision makes reporting work over anything on screen, and lets the user
 point. Settled with the user in ahjo-59sb on 2026-12-04, after he
 tried the prototype (desk AH66,
-`/srv/data/ahjo-desk/evidence/ahjo-59sb/prototype/index.html`).
+`/srv/data/ahjo-desk/evidence/ahjo-59sb/prototype/index.html`), and revised
+with him on 2026-12-08 after he used the in-app half: a report is logged in
+seconds and needs no project, one key opens it everywhere, and the raven is
+a character.
 
 ## Decision
 
@@ -34,8 +37,11 @@ tried the prototype (desk AH66,
   cost: no key while Swarm is closed or hung, which is when a report about
   Swarm itself is most wanted. If that bites, the capture moves out into a
   small program that hands the picture to Swarm; nothing here prevents it.
-  Brain and Desk register no global key; their own Ctrl+Shift+R opens the
-  same report mode over their own window.
+  Brain and Desk register no global key; Swarm's reaches their windows as
+  it reaches any other.
+- **One key.** Ctrl+Shift+F12 is the only key that opens a report, inside
+  Swarm's own window too. It is pressed seldom, so it may be out of the
+  way; Ctrl+Shift+R is no longer a chord.
 - **The key freezes the screen first.** Before anything draws, Swarm
   captures the monitor under the pointer and notes the window in front and
   the window under the pointer (its title and program). Then it opens report
@@ -45,25 +51,41 @@ tried the prototype (desk AH66,
   Escape at any point gives the screen back untouched.
 - **The user points.** A click drops a pin on a spot, a drag marks an area.
   Huginn lands beside the first pin: the forge's raven flies out and takes
-  what was seen back to the agents (`DESIGN.md`, Look and feel). A later
+  what was seen back to the agents (`DESIGN.md`, Look and feel). He is a
+  character, not a mark: drawn artwork in a few poses (flying in, perched,
+  leaving with the report), with a short motion when he lands and when he
+  leaves, and he reads clearly at about 80 px over any screenshot. The
+  pins and the box stay plain, so the picture stays readable. A later
   click adds another pin, numbered; a pin drags to move and a right click
   removes it. A pin never covers what it marks: a ring around the spot, its
   number and the raven outside it. Before the first pin, the window under
   the pointer shows its outline and the project it would go to.
 - **The report box opens where the user is.** Beside the first pin, never in the
   screen's centre (`interface-taste`, popups appear where the user already
-  is). It holds the project, the text field (first line the title, the rest
-  the description, as today), the line saying what goes with the report with
-  Remove, and File. Ctrl+Enter files, Escape leaves. It is the existing
-  report box (`areas/issue/app/src/report.rs`) on a new ground, not a second
-  form.
-- **The project is guessed from the window, and shown.** Each project's name
-  and folder are matched against the pinned window's title and program, as
-  `ahjo project search` matches a fragment. One match is taken; none or
-  several fall back to the last project used. The guess is always in the
-  report box, with where it came from ("from Korpi — Google Chrome"), and one
-  click changes it. A report never falls back to a parent project's store
-  on its own (`/srv/AGENTS.md`, Work state).
+  is). It holds one text field and one quiet line under it, nothing else.
+  Enter files, Shift+Enter starts a new line, Escape leaves. The text is
+  optional: a pin alone can be filed. The picture always goes along; the
+  only readers are the user's own agents on his own node.
+- **A report needs no project.** The user is doing something else when he
+  meets a bug or an annoyance; he logs it and moves on without deciding
+  whose it is. The line under the text says where the report goes: a
+  guessed project with where the guess came from ("to Korpi, from Korpi —
+  Google Chrome"), or "unsorted". A click on it opens the project list.
+- **The guess.** Each project's name and folder are matched against the
+  pinned window's title and program, as `ahjo project search` matches a
+  fragment. One match is taken; none or several leave the report unsorted.
+  A report never falls back to a parent project's store
+  (`/srv/AGENTS.md`, Work state).
+- **Every report is kept whole on the node.** A store of its own holds one
+  folder per report: the picture, the crops and a file of facts (pins,
+  windows, text, time, the project if one was named). Nothing in it is
+  edited afterwards. A report with a project gets its Bead at once, and the
+  Bead names the folder; an unsorted one has no Bead until someone knows
+  whose it is.
+- **Unsorted reports are sorted by an agent.** Athena takes them at her
+  gate, files each in the project it belongs to and brings the user only
+  those she cannot place. Attention shows how many are unsorted, so none
+  hides. No new timer.
 - **What an agent gets.** The Bead, in the chosen project's store, carries:
   the monitor's picture with every pin drawn on it; a crop around each pin,
   clean, since a model reads a close crop better than a spot on a whole
@@ -82,20 +104,21 @@ tried the prototype (desk AH66,
   `RegisterHotKey` for the key, the desktop duplication or `BitBlt` of the
   monitor for the picture. On X11 the same with `XGrabKey` and the root
   window's image. Wayland lets no program take a global key or read the
-  screen; there Settings says the key is not available, and Ctrl+Shift+R
-  inside the apps still works.
+  screen; there Settings says the key is not available, and the same key
+  inside Swarm's window still opens a report over that window.
 
 ## What this changes
 
 - The kit gains one element: **a pin layer**, a frozen picture filling a
   window of its own over one monitor, with pins and areas on it and a report box
-  placed beside the first. Swarm's global report and every app's in-app
-  report use it. It is a new interaction shape, which is why it is an ADR.
+  placed beside the first. Swarm's report uses it. It is a new interaction shape, which is why it is an ADR.
 - `ARCHITECTURE.md`, Keys, names the global key as the one key Ahjo takes
   outside its own windows. Window evidence grows from "the app's window" to
   "the monitor, its windows and the pins".
 - The report Bead's text gains the pins and the windows; its existing
   evidence stays as it is.
+- The node gains a store of reports, the first data a report writes before
+  any Bead exists.
 
 ## Not chosen
 

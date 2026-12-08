@@ -121,9 +121,17 @@ pub fn run() {
                 })
             },
         );
-        if let Err(e) = opened {
-            panic!("the window did not open: {e}");
-        }
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let main = match opened {
+            Ok(window) => window.window_id(),
+            Err(e) => panic!("the window did not open: {e}"),
+        };
+        // Swarm ends with its own window, not with one it opened over it
+        // (the frozen screen of a report).
+        cx.on_window_closed(move |cx, closed| {
+            if closed == main {
+                cx.quit();
+            }
+        })
+        .detach();
     });
 }

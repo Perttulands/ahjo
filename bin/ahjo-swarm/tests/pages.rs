@@ -145,7 +145,7 @@ fn every_alt_key_and_plain_ctrl_letter_is_the_programs(cx: &mut TestAppContext) 
         ("p", true, "Find a session by name; Enter peeks the match"),
         ("f", true, "Find text in every session's output"),
         ("o", true, "Find a file and open it"),
-        ("r", true, "Report an issue"),
+        ("f12", true, "Report an issue"),
         ("u", true, "Plugin panel"),
         ("k", true, "Every shortcut"),
         ("+", true, "Add a window"),
