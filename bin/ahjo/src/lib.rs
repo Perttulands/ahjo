@@ -118,7 +118,8 @@ macro_rules! connector_rules {
     () => {
         "Every tool runs as the user, with the user's access; the user sees the same \
         sessions in the Swarm app and can type into them, and every call here is \
-        recorded. Start a brief with this chat's title and why. Run what swarm_search finds with swarm_read if it only \
+        recorded. Before session_launch or session_reply, file_read \
+        /home/perttu/skills/swarm-brief/SKILL.md and write the brief as it says. Run what swarm_search finds with swarm_read if it only \
         reads; a change runs only through this connector's own tools, as swarm_search \
         names them. A change that takes idempotency_key is safe to retry with the same key. An error says its \
         code and what to do next: base_required means file_read first and pass its \
