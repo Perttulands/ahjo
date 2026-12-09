@@ -46,7 +46,7 @@ pub fn listen(shell: WindowHandle<Shell>, cx: &mut App) {
             }
         });
     if let Err(e) = thread {
-        log::error!("no thread for the global key: {e}");
+        log::error!("the global key did not start: {e}");
         return;
     }
     cx.spawn(async move |cx| {
