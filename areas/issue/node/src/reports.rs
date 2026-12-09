@@ -1,8 +1,9 @@
 //! Reports: what the user saw and said, kept whole (ADR 0008). Each report
 //! has a folder of its own under the node's `reports` folder, named by the
 //! time and a random id so they sort by time. It holds `report.json` (the
-//! words, the pins, what the app knew) and `screen.png` when a picture came,
-//! and neither is written again. A report that has become an issue gains
+//! words, the pins, what the app knew), `screen.png` when a picture came
+//! and `pin-1.png` onwards, a close picture of each pin; none is written
+//! again. A report that has become an issue gains
 //! `filed.json`, naming the project and the issue; one without it is
 //! unsorted.
 
@@ -53,6 +54,11 @@ impl Reports {
 
     /// Keeps `report` in a new folder, with a copy of its picture.
     pub fn keep(&self, report: &FileReport) -> Result<Report, Error> {
+        let crops = report
+            .crops
+            .iter()
+            .map(|path| picture(Path::new(path)))
+            .collect::<Result<Vec<_>, _>>()?;
         let picture = match report.picture.as_deref() {
             Some(path) => Some(picture(Path::new(path))?),
             None => None,
@@ -71,10 +77,16 @@ impl Reports {
             pins: report.pins.clone(),
             evidence: report.evidence.trim().to_owned(),
         };
-        let written =
-            write_new(&folder.join(FACTS), &to_json(&facts)?).and_then(|()| match &picture {
+        let written = write_new(&folder.join(FACTS), &to_json(&facts)?)
+            .and_then(|()| match &picture {
                 Some(bytes) => write_new(&folder.join(PICTURE), bytes),
                 None => Ok(()),
+            })
+            .and_then(|()| {
+                crops
+                    .iter()
+                    .enumerate()
+                    .try_for_each(|(i, bytes)| write_new(&folder.join(crop_name(i)), bytes))
             });
         if let Err(e) = written {
             let _ = std::fs::remove_dir_all(&folder);
@@ -108,6 +120,11 @@ impl Reports {
             pins: facts.pins,
             evidence: facts.evidence,
             picture: picture.is_file().then(|| picture.display().to_string()),
+            crops: (0..)
+                .map(|i| folder.join(crop_name(i)))
+                .take_while(|path| path.is_file())
+                .map(|path| path.display().to_string())
+                .collect(),
             folder: folder.display().to_string(),
             project: filed.as_ref().map(|f| f.project.clone()),
             reference: filed.map(|f| f.reference),
@@ -165,11 +182,23 @@ pub fn issue(report: &Report) -> (String, String) {
         kept.push(format!("Screenshot: {picture}"));
     }
     kept.extend(report.pins.iter().cloned());
+    kept.extend(
+        report
+            .crops
+            .iter()
+            .enumerate()
+            .map(|(i, path)| format!("Pin {} close up: {path}", i + 1)),
+    );
     parts.push(kept.join("\n"));
     if !report.evidence.is_empty() {
         parts.push(report.evidence.clone());
     }
     (title, parts.join("\n\n"))
+}
+
+/// The file of pin `index`'s close picture, counted from 0.
+fn crop_name(index: usize) -> String {
+    format!("pin-{}.png", index + 1)
 }
 
 /// The PNG at `path`, which the caller names: only a PNG of a picture's
@@ -234,6 +263,7 @@ mod tests {
                 text: "The label is cut off\nIn the inventory".into(),
                 pins: vec!["Pin 1: the spot at 120,200".into()],
                 picture: Some(png.display().to_string()),
+                crops: vec![png.display().to_string()],
                 ..Default::default()
             })
             .unwrap();
@@ -241,7 +271,14 @@ mod tests {
         assert_eq!(reports.list(false).unwrap().len(), 2);
         let (title, description) = issue(&kept);
         assert_eq!(title, "The label is cut off");
-        for named in ["In the inventory", &kept.folder, "screen.png", "Pin 1"] {
+        for named in [
+            "In the inventory",
+            &kept.folder,
+            "screen.png",
+            "Pin 1: the spot",
+            "Pin 1 close up: ",
+            "pin-1.png",
+        ] {
             assert!(description.contains(named), "{named:?} in:\n{description}");
         }
         assert!(

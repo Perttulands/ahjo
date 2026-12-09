@@ -29,6 +29,8 @@ const LAYER: &str = "report";
 const SESSION_LINES: usize = 40;
 /// How long the picture may take to be written on the node.
 const DROP_WITHIN: Duration = Duration::from_secs(60);
+/// The least a pin's close picture shows, in the screenshot's pixels.
+const CLOSE: (u32, u32) = (640, 480);
 
 /// What a report attaches, gathered silently as it opened.
 #[derive(Clone)]
@@ -56,6 +58,10 @@ pub(crate) struct Report {
     selected: Option<Project>,
     /// The projects are listed, for one to be picked.
     choosing: bool,
+    /// The user picked where it goes: no guess replaces that.
+    picked: bool,
+    /// The title of the window the project was guessed from.
+    guessed_from: Option<String>,
     pending_projects: usize,
     /// What goes with the report; `None` once the user removed it.
     evidence: Option<Evidence>,
@@ -86,6 +92,8 @@ impl Report {
             projects: Vec::new(),
             selected: None,
             choosing: false,
+            picked: false,
+            guessed_from: None,
             pending_projects: 0,
             evidence: None,
             layer: None,
@@ -117,6 +125,8 @@ impl Report {
         self.projects.clear();
         self.selected = None;
         self.choosing = false;
+        self.picked = false;
+        self.guessed_from = None;
         let nodes = self.host.nodes(cx);
         self.pending_projects = nodes.len();
         for node in nodes {
@@ -136,6 +146,7 @@ impl Report {
                         report.error = Some("Could not read projects from the node.".into());
                     }
                     report.pending_projects = report.pending_projects.saturating_sub(1);
+                    report.guess(cx);
                     cx.notify();
                 });
             })
@@ -235,6 +246,24 @@ impl Report {
             .collect()
     }
 
+    /// Names the project of the first pinned window, when the user has
+    /// picked none and exactly one project is named in that window's title
+    /// or program (ADR 0008).
+    fn guess(&mut self, cx: &App) {
+        if self.picked {
+            return;
+        }
+        let window = self
+            .layer
+            .as_ref()
+            .and_then(|l| l.read(cx).windows_marked().into_iter().next());
+        let guess = window.as_ref().and_then(|w| {
+            guessed(&self.projects, &format!("{} {}", w.title, w.program))
+                .map(|p| (p, w.title.to_string()))
+        });
+        (self.selected, self.guessed_from) = guess.unzip();
+    }
+
     /// Puts the report away: the frozen screen it stands on, or its layer.
     fn close(&mut self, cx: &mut Context<Self>) {
         match self.layer.take() {
@@ -261,11 +290,16 @@ impl Report {
         let text = self.field.read(cx).text.trim().to_owned();
         let evidence = self.evidence.clone();
         let pins = self.pins(cx);
+        let marked: Vec<(u32, u32, u32, u32)> = self.layer.as_ref().map_or(Vec::new(), |l| {
+            let layer = l.read(cx);
+            let scale = layer.scale();
+            layer.marks().iter().map(|m| m.in_picture(scale)).collect()
+        });
         self.filing = true;
         self.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (mut picture, mut attached) = (None, String::new());
+            let (mut picture, mut attached, mut crops) = (None, String::new(), Vec::new());
             if let Some(mut evidence) = evidence {
                 // Filed before the screen was read: it is read now.
                 if let Some(focused) = evidence
@@ -284,6 +318,21 @@ impl Report {
                 };
                 attached = evidence_text(&evidence, kept.as_ref().err());
                 picture = kept.ok();
+                // A close picture of each pin: a model reads it better
+                // than a spot on a whole screen. One that is not kept is
+                // left out, and those after it, so they stay in order.
+                if let (Some(_), Ok(whole)) = (&picture, &evidence.picture) {
+                    for mark in marked {
+                        let close = Arc::new(close_up(whole, mark));
+                        match keep_picture(&this, &node, &close, cx).await {
+                            Ok(path) => crops.push(path),
+                            Err(why) => {
+                                log::warn!("a pin's close picture was {why}");
+                                break;
+                            }
+                        }
+                    }
+                }
             }
             let Ok(task) = this.update(cx, |report, cx| {
                 report.host.call(
@@ -293,6 +342,7 @@ impl Report {
                         pins,
                         evidence: attached,
                         picture,
+                        crops,
                         project: project.as_ref().map(|p| p.name.clone()),
                     },
                     cx,
@@ -340,6 +390,55 @@ impl Report {
             });
         })
         .detach();
+    }
+}
+
+/// The project named in `shown` (a window's title and program): the one
+/// whose name, by its last part, stands there as words of its own. None
+/// when no project or several do.
+fn guessed(projects: &[Project], shown: &str) -> Option<Project> {
+    let words = |text: &str| {
+        let spaced: String = text
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect();
+        format!(
+            " {} ",
+            spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+        )
+    };
+    let shown = words(shown);
+    let mut named = projects.iter().filter(|p| {
+        let name = words(p.name.rsplit(['/', '\\']).next().unwrap_or(&p.name));
+        !name.trim().is_empty() && shown.contains(&name)
+    });
+    match (named.next(), named.next()) {
+        (Some(project), None) => Some(project.clone()),
+        _ => None,
+    }
+}
+
+/// The part of `whole` around a pin at `(x, y)` of size `(w, h)` in its
+/// pixels (a spot has none): the pin in the middle with room around it,
+/// at least [`CLOSE`] wide and high, kept inside the picture.
+fn close_up(whole: &Picture, (x, y, w, h): (u32, u32, u32, u32)) -> Picture {
+    let span = |at: u32, size: u32, least: u32, most: u32| {
+        let long = (size + least / 4).max(least).min(most);
+        let from = (at + size / 2).saturating_sub(long / 2).min(most - long);
+        (from, long)
+    };
+    let (left, width) = span(x, w, CLOSE.0, whole.width);
+    let (top, height) = span(y, h, CLOSE.1, whole.height);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for row in top..top + height {
+        let from = ((row * whole.width + left) * 4) as usize;
+        rgba.extend_from_slice(&whole.rgba[from..from + (width * 4) as usize]);
+    }
+    Picture {
+        rgba,
+        width,
+        height,
     }
 }
 
@@ -458,7 +557,13 @@ impl Render for Report {
         // Where it goes, in one quiet line: a click lists the projects.
         let goes = match (&self.selected, self.filing) {
             (_, true) => "Filing…".to_string(),
-            (Some(project), _) => format!("To {}", project.name),
+            (Some(project), _) => match &self.guessed_from {
+                Some(title) => {
+                    let title: String = title.chars().take(40).collect();
+                    format!("To {}, from {title}", project.name)
+                }
+                None => format!("To {}", project.name),
+            },
             (None, _) => "Unsorted: no project yet".to_string(),
         };
         let mut projects = div().flex().flex_wrap().gap(px(SPACE_XS));
@@ -485,6 +590,8 @@ impl Render for Report {
                         .debug_selector(move || format!("report-project-{i}"))
                         .on_click(cx.listener(move |r, _, _, cx| {
                             r.selected = project.clone();
+                            r.picked = true;
+                            r.guessed_from = None;
                             r.choosing = false;
                             cx.notify();
                         })),
@@ -572,8 +679,9 @@ impl Issue {
                     let watcher = report.clone();
                     cx.subscribe(&layer, move |_, _, event: &PinLayerEvent, cx| {
                         watcher.update(cx, |report, cx| {
-                            if *event == PinLayerEvent::Left {
-                                report.layer = None;
+                            match event {
+                                PinLayerEvent::Left => report.layer = None,
+                                PinLayerEvent::Marked => report.guess(cx),
                             }
                             cx.notify();
                         });
@@ -598,5 +706,64 @@ impl Issue {
             cx,
         );
         window.focus(&focus, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str) -> Project {
+        Project {
+            node: NodeId("n".into()),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn a_project_is_guessed_only_when_one_is_named_in_the_window() {
+        let projects = [
+            project("/srv/games/korpi"),
+            project("/srv/ahjo"),
+            project("/srv/keepsake-book-studio"),
+        ];
+        let named = |shown: &str| guessed(&projects, shown).map(|p| p.name);
+        assert_eq!(
+            named("Korpi - Google Chrome chrome.exe").as_deref(),
+            Some("/srv/games/korpi")
+        );
+        assert_eq!(
+            named("Keepsake Book Studio – proof").as_deref(),
+            Some("/srv/keepsake-book-studio")
+        );
+        // Part of a word names nothing, and two projects named leave it open.
+        assert_eq!(named("Korpimaa.txt - Notepad"), None);
+        assert_eq!(named("korpi and ahjo side by side"), None);
+    }
+
+    #[test]
+    fn a_close_up_keeps_the_pin_in_sight_and_stays_inside_the_picture() {
+        let whole = Picture {
+            rgba: (0..800u32 * 600)
+                .flat_map(|i| [(i % 800 / 4) as u8, (i / 800 / 4) as u8, 0, 255])
+                .collect(),
+            width: 800,
+            height: 600,
+        };
+        // A spot in the corner: the least size, pushed inside.
+        let corner = close_up(&whole, (790, 590, 0, 0));
+        assert_eq!((corner.width, corner.height), (640, 480));
+        assert_eq!(corner.rgba.len(), 640 * 480 * 4);
+        assert_eq!(corner.rgba[..2], [(160 / 4) as u8, (120 / 4) as u8]);
+        // An area larger than the least size comes whole, with room.
+        let area = close_up(&whole, (40, 40, 700, 500));
+        assert_eq!((area.width, area.height), (800, 600));
+        // A picture smaller than the least size comes as it is.
+        let small = Picture {
+            rgba: vec![7; 4 * 3 * 4],
+            width: 4,
+            height: 3,
+        };
+        assert_eq!(close_up(&small, (1, 1, 0, 0)).rgba.len(), 4 * 3 * 4);
     }
 }

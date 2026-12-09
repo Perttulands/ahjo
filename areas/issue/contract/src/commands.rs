@@ -171,6 +171,10 @@ pub struct FileReport {
     /// The screenshot, a PNG file on this node (as a drop answers its path).
     #[serde(default)]
     pub picture: Option<String>,
+    /// A close picture of what each pin marks, in the pins' order: PNG
+    /// files on this node.
+    #[serde(default)]
+    pub crops: Vec<String>,
     /// The project to file it in now, as issue_create takes it.
     #[serde(default)]
     pub project: Option<String>,
@@ -192,6 +196,9 @@ pub struct Report {
     /// The screenshot's path on the node, when one came with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The close picture of each pin, in the pins' order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crops: Vec<String>,
     /// The project it was filed in, once it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
