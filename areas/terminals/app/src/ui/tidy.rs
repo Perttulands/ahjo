@@ -4,11 +4,12 @@
 //! picked in the rail, or kills them on a second click. Waved away, it
 //! stays quiet until something new joins (`store::tidy`).
 
-use super::page::{Act, MenuItem, Terminals, now_ms};
+use super::page::{Act, Terminals, now_ms};
 use crate::store::sessions::{Key, ago};
 use crate::store::tidy::{self, Tidy};
 use crate::store::workspace::{Binding, TileState};
 use crate::theme::{size, theme};
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
@@ -29,11 +30,12 @@ impl Terminals {
 
     /// The offer's menu: each thing it can do, a live session's only on a
     /// second click.
-    pub fn tidy_menu(&self, t: &Tidy) -> Vec<MenuItem> {
+    pub fn tidy_menu(&self, t: &Tidy) -> Vec<MenuRow> {
+        let acts = self.acts();
         let mut items = vec![];
         if !t.ended.is_empty() {
             items.push(
-                MenuItem::new(
+                acts.row(
                     match t.ended.len() {
                         1 => "Clear the ended session from its window".to_string(),
                         n => format!("Clear {n} ended sessions from their windows"),
@@ -45,29 +47,29 @@ impl Terminals {
         }
         if !t.idle.is_empty() {
             if !items.is_empty() {
-                items.push(MenuItem::rule());
+                items.push(MenuRow::rule());
             }
             for (k, quiet) in &t.idle {
                 items.push(
-                    MenuItem::new(format!("Peek {}", k.name), Act::Peek(k.clone()))
+                    acts.row(format!("Peek {}", k.name), Act::Peek(k.clone()))
                         .chord(&format!("idle {}", ago(*quiet))),
                 );
             }
             let keys: Vec<Key> = t.idle.iter().map(|(k, _)| k.clone()).collect();
-            items.push(MenuItem::new(
-                "Pick them in the list",
-                Act::PickKeys(keys.clone()),
-            ));
+            items.push(acts.row("Pick them in the list", Act::PickKeys(keys.clone())));
             items.push(
-                MenuItem::new(
+                acts.row(
                     format!("Kill {}", count(keys.len(), "idle session")),
                     Act::KillKeys(keys),
                 )
                 .danger(),
             );
         }
-        items.push(MenuItem::rule());
-        items.push(MenuItem::new("Not now", Act::TidyLater).hint("Asks again when there is more"));
+        items.push(MenuRow::rule());
+        items.push(
+            acts.row("Not now", Act::TidyLater)
+                .hint("Asks again when there is more"),
+        );
         items
     }
 

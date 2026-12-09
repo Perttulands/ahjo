@@ -1303,11 +1303,11 @@ fn a_page_starts_a_session_in_a_folder_through_launch(cx: &mut TestAppContext) {
             .into_iter()
             .find(|r| r.label == "What an agent here sees")
             .expect("the row menu offers it")
-            .act
+            .run
             .unwrap()
     });
     ITEM_ASK.with(|slot| *slot.borrow_mut() = None);
-    cx.update(|window, cx| page.update(cx, |p, cx| p.act(sees, window, cx)));
+    cx.update(|window, cx| sees(window, cx));
     cx.run_until_parked();
     match ITEM_ASK.with(|slot| slot.borrow().clone()) {
         Some(Ask::Reveal { what, id, node, .. }) => {
@@ -3294,10 +3294,10 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
                 .into_iter()
                 .find(|r| r.label == label)
                 .unwrap()
-                .act
+                .run
                 .unwrap()
         });
-        cx.update(|window, cx| page.update(cx, |p, cx| p.act(action, window, cx)));
+        cx.update(|window, cx| action(window, cx));
     };
     let two = page.read_with(cx, |p, _| {
         p.tab_menu(0)
@@ -3308,10 +3308,10 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
             .into_iter()
             .find(|r| r.label == "2")
             .unwrap()
-            .act
+            .run
             .unwrap()
     });
-    cx.update(|window, cx| page.update(cx, |p, cx| p.act(two, window, cx)));
+    cx.update(|window, cx| two(window, cx));
     // The new window is empty and not focused: it says what it is for.
     until(cx, "second window", |cx| {
         cx.debug_bounds("empty-window-1").is_some()
@@ -3346,9 +3346,9 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
             .find(|r| r.label == "Keep this tab as view")
             .unwrap()
             .sub;
-        keep[0].act.clone().unwrap()
+        keep[0].run.clone().unwrap()
     });
-    cx.update(|window, cx| page.update(cx, |p, cx| p.act(keep, window, cx)));
+    cx.update(|window, cx| keep(window, cx));
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("Morning");
     cx.simulate_keystrokes("enter");
@@ -3390,10 +3390,10 @@ fn arrange_tabs_view_drag_and_sizing_on_a_live_node(cx: &mut TestAppContext) {
                 .into_iter()
                 .find(|r| r.label == label)
                 .unwrap()
-                .act
+                .run
                 .unwrap()
         });
-        cx.update(|window, cx| page.update(cx, |p, cx| p.act(action, window, cx)));
+        cx.update(|window, cx| action(window, cx));
     };
     sub_act(cx, "Windows", "1");
     until(cx, "one window", |cx| {
@@ -3780,10 +3780,10 @@ fn enter_pressed_twice_launches_once(cx: &mut TestAppContext) {
                 .into_iter()
                 .find(|r| r.label == "New session here")
                 .expect("the window's menu offers it")
-                .act
+                .run
                 .unwrap()
         });
-        cx.update(|window, cx| page.update(cx, |p, cx| p.act(here, window, cx)));
+        cx.update(|window, cx| here(window, cx));
         until(cx, "the window's launcher again", |cx| {
             cx.debug_bounds("launch-0").is_some()
         });
@@ -4852,10 +4852,10 @@ fn a_tab_rename_over_peek_is_kept_when_peek_attaches(cx: &mut TestAppContext) {
                 .into_iter()
                 .find(|r| r.label == "Rename tab")
                 .unwrap()
-                .act
+                .run
                 .unwrap()
         });
-        cx.update(|window, cx| page.update(cx, |p, cx| p.act(act, window, cx)));
+        cx.update(|window, cx| act(window, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input(typed);
@@ -5549,10 +5549,10 @@ fn a_session_is_renamed_where_its_name_is_shown(cx: &mut TestAppContext) {
                 .into_iter()
                 .find(|r| r.label.starts_with("Rename"))
                 .expect("the menu renames")
-                .act
+                .run
                 .unwrap()
         });
-        cx.update(|window, cx| page.update(cx, |p, cx| p.act(act, window, cx)));
+        cx.update(|window, cx| act(window, cx));
         until(cx, "the name's field", |cx| {
             cx.debug_bounds("session-name-field").is_some()
         });
@@ -5613,10 +5613,10 @@ fn a_session_is_renamed_where_its_name_is_shown(cx: &mut TestAppContext) {
         p.row_menu(&kept)
             .into_iter()
             .find(|r| r.label.starts_with("Rename"))
-            .and_then(|r| r.act)
+            .and_then(|r| r.run)
             .expect("the menu renames")
     });
-    cx.update(|window, cx| page.update(cx, |p, cx| p.act(act, window, cx)));
+    cx.update(|window, cx| act(window, cx));
     until(cx, "the name's field", |cx| {
         cx.debug_bounds("session-name-field").is_some()
     });

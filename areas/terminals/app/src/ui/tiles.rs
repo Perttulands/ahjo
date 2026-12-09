@@ -3,7 +3,7 @@
 //! launcher. The terminal takes every key and the mouse.
 
 use super::node_mark;
-use super::page::{Act, Geo, MenuItem, PEEK_SLOT, Terminals};
+use super::page::{Act, Geo, PEEK_SLOT, Terminals};
 use super::surface::NameAt;
 use crate::remote::SharedScreen;
 use crate::remotes::PaneAt;
@@ -18,6 +18,7 @@ use crate::term::{keys, mouse};
 use crate::theme::{Theme, alpha, size, theme};
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::drag::NodeFile;
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::zoom::{self, Zoom};
 use ahjo_core::NodeId;
@@ -999,7 +1000,7 @@ impl Terminals {
                 cx.listener(move |s, e: &MouseDownEvent, window, cx| {
                     let items = match &key {
                         Some(key) => s.session_menu(i, key),
-                        None => super::views::layout_rows(&s.settings.workspace, i),
+                        None => super::views::layout_rows(&s.acts(), &s.settings.workspace, i),
                     };
                     s.menu(items, e.position, window, cx);
                 }),
@@ -1229,7 +1230,8 @@ impl Terminals {
 
     /// The menu of a session bound in window `i`: the full set while it is on
     /// screen and live, else what acts on the session itself.
-    pub fn session_menu(&self, i: usize, key: &Key) -> Vec<MenuItem> {
+    pub fn session_menu(&self, i: usize, key: &Key) -> Vec<MenuRow> {
+        let acts = self.acts();
         let shown = self
             .settings
             .workspace
@@ -1241,15 +1243,15 @@ impl Terminals {
         }
         let mut items = vec![];
         if !shown {
-            items.push(MenuItem::new(
-                "Show in this window",
-                Act::ShowTag(i, key.clone()),
-            ));
+            items.push(acts.row("Show in this window", Act::ShowTag(i, key.clone())));
         }
         let live = self.fleet.session(key).is_some();
         if live {
-            items.push(MenuItem::new("Send…", Act::Send(key.clone())).chord("Ctrl+Shift+Enter"));
-            items.push(MenuItem::new("Peek", Act::Peek(key.clone())));
+            items.push(
+                acts.row("Send…", Act::Send(key.clone()))
+                    .chord("Ctrl+Shift+Enter"),
+            );
+            items.push(acts.row("Peek", Act::Peek(key.clone())));
         } else if matches!(
             self.fleet.tile(Some(&Binding {
                 key: key.clone(),
@@ -1257,53 +1259,50 @@ impl Terminals {
             })),
             TileState::Ended(_)
         ) {
-            items.push(MenuItem::new("Restart", Act::Restart(key.clone())));
+            items.push(acts.row("Restart", Act::Restart(key.clone())));
         }
-        items.push(MenuItem::rule());
+        items.push(MenuRow::rule());
         if live {
-            items.push(MenuItem::new(
+            items.push(acts.row(
                 "Rename session…",
                 Act::Rename(key.clone(), NameAt::Window(i)),
             ));
             items.push(self.copy_row(key));
-            items.push(MenuItem::new(
-                "Copy folder path",
-                Act::CopyPath(key.clone()),
-            ));
-            items.push(MenuItem::rule());
+            items.push(acts.row("Copy folder path", Act::CopyPath(key.clone())));
+            items.push(MenuRow::rule());
         }
-        items.extend(super::views::layout_rows(&self.settings.workspace, i));
-        items.push(MenuItem::new(
-            "Remove from window",
-            Act::Remove(i, key.clone()),
+        items.extend(super::views::layout_rows(
+            &acts,
+            &self.settings.workspace,
+            i,
         ));
+        items.push(acts.row("Remove from window", Act::Remove(i, key.clone())));
         if live {
-            items.push(MenuItem::rule());
-            items.push(MenuItem::new("Kill session", Act::Kill(key.clone())).danger());
+            items.push(MenuRow::rule());
+            items.push(acts.row("Kill session", Act::Kill(key.clone())).danger());
         }
         items
     }
 
-    pub fn tile_menu(&self, i: usize, key: &Key, pane: u32) -> Vec<MenuItem> {
+    pub fn tile_menu(&self, i: usize, key: &Key, pane: u32) -> Vec<MenuRow> {
+        let acts = self.acts();
         let mut items = vec![
-            MenuItem::new("Send…", Act::Send(key.clone())).chord("Ctrl+Shift+Enter"),
-            MenuItem::new("Peek", Act::Peek(key.clone())),
-            MenuItem::new("Scroll back", Act::History(i)),
+            acts.row("Send…", Act::Send(key.clone()))
+                .chord("Ctrl+Shift+Enter"),
+            acts.row("Peek", Act::Peek(key.clone())),
+            acts.row("Scroll back", Act::History(i)),
         ];
         let session = self.fleet.session(key);
         if session.is_some_and(|s| s.windows.unwrap_or(0) > 1) {
-            items.push(MenuItem::new(
-                "tmux windows…",
-                Act::WindowList(i, key.clone()),
-            ));
+            items.push(acts.row("tmux windows…", Act::WindowList(i, key.clone())));
         }
         if let Some(s) = session
             && s.panes.len() > 1
         {
-            items.push(MenuItem::rule());
+            items.push(MenuRow::rule());
             for (n, p) in s.panes.iter().enumerate() {
                 items.push(
-                    MenuItem::new(
+                    acts.row(
                         format!("Pane {} ({}×{})", n + 1, p.cols, p.rows),
                         Act::Pane(i, p.id),
                     )
@@ -1312,51 +1311,47 @@ impl Terminals {
             }
         }
         items.extend(self.zoom_row(i));
-        items.push(MenuItem::rule());
-        items.push(MenuItem::new(
+        items.push(MenuRow::rule());
+        items.push(acts.row(
             "Rename session…",
             Act::Rename(key.clone(), NameAt::Window(i)),
         ));
         items.push(self.copy_row(key));
-        items.push(MenuItem::new(
-            "Copy folder path",
-            Act::CopyPath(key.clone()),
+        items.push(acts.row("Copy folder path", Act::CopyPath(key.clone())));
+        items.push(MenuRow::rule());
+        items.extend(super::views::layout_rows(
+            &acts,
+            &self.settings.workspace,
+            i,
         ));
-        items.push(MenuItem::rule());
-        items.extend(super::views::layout_rows(&self.settings.workspace, i));
-        items.push(MenuItem::new(
-            "Remove from window",
-            Act::Remove(i, key.clone()),
-        ));
-        items.push(MenuItem::rule());
-        items.push(MenuItem::new("Kill session", Act::Kill(key.clone())).danger());
+        items.push(acts.row("Remove from window", Act::Remove(i, key.clone())));
+        items.push(MenuRow::rule());
+        items.push(acts.row("Kill session", Act::Kill(key.clone())).danger());
         items
     }
 
     /// Where a terminal's menu says its text size: a zoomed one offers
     /// the reset, at the size it is.
-    pub(super) fn zoom_row(&self, i: usize) -> Option<MenuItem> {
+    pub(super) fn zoom_row(&self, i: usize) -> Option<MenuRow> {
+        let acts = self.acts();
         self.own_font(i)?;
         let size = self.font_of(i);
         Some(
-            MenuItem::new(format!("Reset text size ({size} px)"), Act::ResetZoom(i))
+            acts.row(format!("Reset text size ({size} px)"), Act::ResetZoom(i))
                 .chord("Ctrl+0"),
         )
     }
 
     /// Peek's menu: what the rail's row offers, without Peek itself, and
     /// reading back.
-    pub(super) fn peek_menu(&self) -> Vec<MenuItem> {
+    pub(super) fn peek_menu(&self) -> Vec<MenuRow> {
+        let acts = self.acts();
         let Some(key) = self.peek.as_ref().map(|p| p.key.clone()) else {
             return vec![];
         };
-        let mut items = vec![MenuItem::new("Scroll back", Act::History(PEEK_SLOT))];
+        let mut items = vec![acts.row("Scroll back", Act::History(PEEK_SLOT))];
         items.extend(self.zoom_row(PEEK_SLOT));
-        items.extend(
-            self.row_menu(&key)
-                .into_iter()
-                .filter(|m| m.act != Some(Act::Peek(key.clone()))),
-        );
+        items.extend(self.session_rows(&key, false));
         items
     }
     /// The session's tmux windows, as a menu where the last one stood,
@@ -1379,27 +1374,27 @@ impl Terminals {
             },
             cx,
         );
+        let acts = self.acts();
         cx.spawn(async move |this, cx| {
             let items = match task.await.map(|a| a.windows) {
                 Ok(windows) if !windows.is_empty() => windows
                     .into_iter()
                     .map(|w| {
-                        MenuItem::new(
+                        acts.row(
                             format!("{}: {}", w.index, w.name),
                             Act::WindowPane(i, key.clone(), w.pane),
                         )
                         .checked(Some(w.pane) == selected)
                     })
                     .collect(),
-                Ok(_) => vec![MenuItem::note("No tmux windows found")],
-                Err(e) => vec![MenuItem::note(format!(
+                Ok(_) => vec![MenuRow::note("No tmux windows found")],
+                Err(e) => vec![MenuRow::note(format!(
                     "Could not load windows: {}",
                     e.message
                 ))],
             };
             let _ = this.update(cx, |s, cx| {
-                let rows = items.into_iter().map(|i| i.row(&s.me)).collect();
-                s.host.menu(rows, s.menu_at, cx);
+                s.host.menu(items, s.menu_at, cx);
             });
         })
         .detach();
@@ -2227,7 +2222,7 @@ impl Terminals {
                 let ws = &self.settings.workspace;
                 let items = match ws.shown(i).map(|b| b.key.clone()) {
                     Some(key) => self.session_menu(i, &key),
-                    None => super::views::layout_rows(ws, i),
+                    None => super::views::layout_rows(&self.acts(), ws, i),
                 };
                 self.menu(items, e.position, window, cx);
                 cx.stop_propagation();

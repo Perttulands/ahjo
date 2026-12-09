@@ -3,11 +3,12 @@
 //! groups), the views on the tab bar, and what a window's menu offers for
 //! the window: a new session, split, maximize, close.
 
-use super::page::{Act, MenuItem, Terminals};
+use super::page::{Act, Acts, Terminals};
 use crate::store::layout::Side;
 use crate::store::views::VIEW_KEYS;
 use crate::store::workspace::{Arrange, MAX_WINDOWS, Workspace};
 use crate::theme::{size, theme};
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::kit;
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, point, prelude::*, px};
@@ -19,11 +20,11 @@ pub fn view_chord(key: u8) -> String {
 
 /// The rows of a window's menu that act on the window: a new session in
 /// it, a split beside it, filling the tab with it, closing it.
-pub fn layout_rows(ws: &Workspace, i: usize) -> Vec<MenuItem> {
+pub fn layout_rows(acts: &Acts, ws: &Workspace, i: usize) -> Vec<MenuRow> {
     let n = ws.windows().len();
-    let mut rows = vec![MenuItem::new("New session here", Act::NewSession(i))];
+    let mut rows = vec![acts.row("New session here", Act::NewSession(i))];
     rows.push(if n >= MAX_WINDOWS {
-        MenuItem::note("Split").refused("Eight windows is the most a tab holds.")
+        MenuRow::note("Split").refused("Eight windows is the most a tab holds.")
     } else {
         let sides = [
             ("Right", Side::Right),
@@ -32,21 +33,21 @@ pub fn layout_rows(ws: &Workspace, i: usize) -> Vec<MenuItem> {
             ("Above", Side::Top),
         ]
         .into_iter()
-        .map(|(label, side)| MenuItem::new(label, Act::Split(i, side)))
+        .map(|(label, side)| acts.row(label, Act::Split(i, side)))
         .collect();
-        MenuItem::sub("Split", None, sides)
+        MenuRow::sub("Split", None, sides)
     });
     if n > 1 {
         let filling = ws.maximized() == Some(i);
         rows.push(
-            MenuItem::new(
+            acts.row(
                 if filling { "Restore" } else { "Maximize" },
                 Act::Maximize(i),
             )
             .hint("Double-click its head"),
         );
     }
-    let close = MenuItem::new("Close window", Act::CloseWindow(i));
+    let close = acts.row("Close window", Act::CloseWindow(i));
     let held = ws.windows().get(i).is_some_and(|w| !w.is_empty());
     rows.push(match (n > 1, held) {
         (false, _) => close.refused("A tab keeps one window."),
@@ -57,63 +58,67 @@ pub fn layout_rows(ws: &Workspace, i: usize) -> Vec<MenuItem> {
 }
 
 /// The tab menu's rows for its layout: how its windows are arranged.
-pub fn arrange_rows() -> Vec<MenuItem> {
+pub fn arrange_rows(acts: &Acts) -> Vec<MenuRow> {
     vec![
-        MenuItem::new("Side by side", Act::Arrange(Arrange::Row)),
-        MenuItem::new("Stacked", Act::Arrange(Arrange::Column)),
-        MenuItem::new("Grid", Act::Arrange(Arrange::Grid)),
-        MenuItem::rule(),
-        MenuItem::new("Even sizes", Act::EvenOut),
+        acts.row("Side by side", Act::Arrange(Arrange::Row)),
+        acts.row("Stacked", Act::Arrange(Arrange::Column)),
+        acts.row("Grid", Act::Arrange(Arrange::Grid)),
+        MenuRow::rule(),
+        acts.row("Even sizes", Act::EvenOut),
     ]
 }
 
 /// The views menu: each kept view to recall, then the numbers to keep the
 /// arrangement on screen on, then renaming and deleting.
-pub fn views_menu(ws: &Workspace) -> Vec<MenuItem> {
-    let mut rows: Vec<MenuItem> = ws
+pub fn views_menu(acts: &Acts, ws: &Workspace) -> Vec<MenuRow> {
+    let mut rows: Vec<MenuRow> = ws
         .views
         .iter()
         .map(|v| {
-            MenuItem::new(format!("{}  {}", v.key, v.name), Act::RecallView(v.key))
+            acts.row(format!("{}  {}", v.key, v.name), Act::RecallView(v.key))
                 .chord(&view_chord(v.key))
         })
         .collect();
     if rows.is_empty() {
-        rows.push(MenuItem::note(
+        rows.push(MenuRow::note(
             "No views yet. A view keeps this tab's windows and sessions on Ctrl+Shift+1 to 9.",
         ));
     }
     let keep = (1..=VIEW_KEYS)
         .map(|k| match ws.view(k) {
-            Some(v) => MenuItem::new(format!("{k}  replace {}", v.name), Act::SaveView(k)),
-            None => MenuItem::new(format!("{k}  free"), Act::SaveView(k)).chord(&view_chord(k)),
+            Some(v) => acts.row(format!("{k}  replace {}", v.name), Act::SaveView(k)),
+            None => acts
+                .row(format!("{k}  free"), Act::SaveView(k))
+                .chord(&view_chord(k)),
         })
         .collect();
-    rows.push(MenuItem::rule());
-    rows.push(MenuItem::sub("Keep this tab as view", None, keep));
+    rows.push(MenuRow::rule());
+    rows.push(MenuRow::sub("Keep this tab as view", None, keep));
     if !ws.views.is_empty() {
         let rename = (ws.views.iter())
-            .map(|v| MenuItem::new(format!("{}  {}", v.key, v.name), Act::RenameView(v.key)))
+            .map(|v| acts.row(format!("{}  {}", v.key, v.name), Act::RenameView(v.key)))
             .collect();
         let delete = (ws.views.iter())
             .map(|v| {
-                MenuItem::new(format!("{}  {}", v.key, v.name), Act::DeleteView(v.key)).danger()
+                acts.row(format!("{}  {}", v.key, v.name), Act::DeleteView(v.key))
+                    .danger()
             })
             .collect();
-        rows.push(MenuItem::sub("Rename view", None, rename));
-        rows.push(MenuItem::sub("Delete view", None, delete));
+        rows.push(MenuRow::sub("Rename view", None, rename));
+        rows.push(MenuRow::sub("Delete view", None, delete));
     }
     rows
 }
 
 /// One view's own menu, from its chip on the tab bar.
-fn view_menu(key: u8) -> Vec<MenuItem> {
+fn view_menu(acts: &Acts, key: u8) -> Vec<MenuRow> {
     vec![
-        MenuItem::new("Show", Act::RecallView(key)).chord(&view_chord(key)),
-        MenuItem::new("Replace with this tab", Act::SaveView(key)),
-        MenuItem::new("Rename…", Act::RenameView(key)),
-        MenuItem::rule(),
-        MenuItem::new("Delete view", Act::DeleteView(key)).danger(),
+        acts.row("Show", Act::RecallView(key))
+            .chord(&view_chord(key)),
+        acts.row("Replace with this tab", Act::SaveView(key)),
+        acts.row("Rename…", Act::RenameView(key)),
+        MenuRow::rule(),
+        acts.row("Delete view", Act::DeleteView(key)).danger(),
     ]
 }
 
@@ -222,7 +227,7 @@ impl Terminals {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                            s.menu(view_menu(key), e.position, window, cx);
+                            s.menu(view_menu(&s.acts(), key), e.position, window, cx);
                         }),
                     ),
             );
@@ -250,7 +255,7 @@ impl Terminals {
                     // click opens, and the menu names the keys itself.
                     .child("…")
                     .on_click(cx.listener(|s, e: &gpui::ClickEvent, window, cx| {
-                        let rows = views_menu(&s.settings.workspace);
+                        let rows = views_menu(&s.acts(), &s.settings.workspace);
                         s.menu(rows, e.position(), window, cx);
                     })),
             )
@@ -295,14 +300,13 @@ impl Terminals {
         let i = ws.focus;
         let items = match ws.shown(i).map(|b| b.key.clone()) {
             Some(key) => self.session_menu(i, &key),
-            None => layout_rows(ws, i),
+            None => layout_rows(&self.acts(), ws, i),
         };
         let at = self.tile_bounds.borrow()[i]
             .map(|b| b.origin + point(px(24.), px(24.)))
             .unwrap_or_else(|| window.mouse_position());
         // The keyboard is in the menu from its first row.
         self.menu_at = at;
-        let rows = items.into_iter().map(|i| i.row(&self.me)).collect();
-        self.host.menu_keyed(rows, at, cx);
+        self.host.menu_keyed(items, at, cx);
     }
 }

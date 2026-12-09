@@ -4,10 +4,11 @@
 //! `SessionPanel` and `tmux_mouse.go` are the spec.
 
 use super::launcher::notify_offered;
-use super::page::{Act, MenuItem, Terminals};
+use super::page::{Act, Terminals};
 use crate::store::selection::{Receipt, Sent};
 use crate::store::sessions::Key;
 use crate::store::{launch, session_copy};
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_core::NodeId;
 use gpui::{Context, KeyDownEvent, Pixels, Point, Window};
 
@@ -46,8 +47,9 @@ impl Terminals {
     }
 
     /// Copy session as a menu row: refused, saying why, when it cannot.
-    pub fn copy_row(&self, k: &Key) -> MenuItem {
-        let row = MenuItem::new("Copy session", Act::Copy(k.clone()));
+    pub fn copy_row(&self, k: &Key) -> MenuRow {
+        let acts = self.acts();
+        let row = acts.row("Copy session", Act::Copy(k.clone()));
         match self.copy_refused(k) {
             Some(why) => row.refused(why),
             None => row,
@@ -230,14 +232,15 @@ impl Terminals {
     }
 
     /// The pick's menu: Kill N sessions, armed in place by the first click.
-    pub fn pick_menu(&self) -> Vec<MenuItem> {
+    pub fn pick_menu(&self) -> Vec<MenuRow> {
+        let acts = self.acts();
         let n = self.pick_targets().len();
         let what = if n == 1 {
             "1 session".to_string()
         } else {
             format!("{n} sessions")
         };
-        vec![MenuItem::new(format!("Kill {what}"), Act::KillPicked).danger()]
+        vec![acts.row(format!("Kill {what}"), Act::KillPicked).danger()]
     }
 
     /// A click on a rail row: the pick changes, and a plain click peeks,
@@ -303,11 +306,7 @@ impl Terminals {
                 // Where the pointer last was: by the rows just clicked.
                 let at = window.mouse_position();
                 self.menu_at = at;
-                let rows = self
-                    .pick_menu()
-                    .into_iter()
-                    .map(|i| i.row(&self.me))
-                    .collect();
+                let rows = self.pick_menu();
                 self.host.menu_armed(rows, at, 0, cx);
             }
             _ => return,

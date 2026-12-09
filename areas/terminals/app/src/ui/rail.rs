@@ -7,7 +7,7 @@
 //! terminal over the page, used as in a window, without sizing it.
 
 use super::node_mark;
-use super::page::{Act, MenuItem, PEEK_SLOT, Terminals};
+use super::page::{Act, PEEK_SLOT, Terminals};
 use super::session_acts::Gesture;
 use super::surface::NameAt;
 use super::tiles::{DragPreview, Dragged};
@@ -16,6 +16,7 @@ use crate::store::sessions::{self, Key};
 use crate::store::workspace::LinkState;
 use crate::theme::{Theme, size, theme};
 use ahjo_app_kit::drag::NodeFile;
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::{field, fit, pane, pick};
 use ahjo_terminals_contract::{AgentEvent, EventKind, Session};
@@ -620,7 +621,7 @@ impl Terminals {
 
     /// A picked row's menu is the pick's, as in CHROTE; any other row's
     /// is its own.
-    fn menu_for(&self, key: &Key) -> Vec<MenuItem> {
+    fn menu_for(&self, key: &Key) -> Vec<MenuRow> {
         if self.pick.has(&key.text()) && !self.pick_targets().is_empty() {
             self.pick_menu()
         } else {
@@ -628,7 +629,13 @@ impl Terminals {
         }
     }
 
-    pub fn row_menu(&self, key: &Key) -> Vec<MenuItem> {
+    pub fn row_menu(&self, key: &Key) -> Vec<MenuRow> {
+        self.session_rows(key, true)
+    }
+
+    /// A session's rows, with Peek or, in the peek itself, without.
+    pub(super) fn session_rows(&self, key: &Key, peek: bool) -> Vec<MenuRow> {
+        let acts = self.acts();
         // What shapes an agent in its folder: this one's, or, for a shell
         // or a program, one started there.
         let sees = if self.fleet.session(key).is_some_and(sessions::is_agent) {
@@ -636,32 +643,32 @@ impl Terminals {
         } else {
             "What an agent here sees"
         };
-        let mut items = vec![
-            MenuItem::new("Peek", Act::Peek(key.clone())),
-            MenuItem::new(sees, Act::Sees(key.clone())),
-            MenuItem::new("Send…", Act::Send(key.clone())),
-            MenuItem::new("Rename…", Act::Rename(key.clone(), NameAt::Rail)),
+        let mut items = vec![];
+        if peek {
+            items.push(acts.row("Peek", Act::Peek(key.clone())));
+        }
+        items.extend([
+            acts.row(sees, Act::Sees(key.clone())),
+            acts.row("Send…", Act::Send(key.clone())),
+            acts.row("Rename…", Act::Rename(key.clone(), NameAt::Rail)),
             self.copy_row(key),
-            MenuItem::new("Copy folder path", Act::CopyPath(key.clone())),
-        ];
+            acts.row("Copy folder path", Act::CopyPath(key.clone())),
+        ]);
         // Up to eight windows: one row, or a row per window behind one.
         let n = self.settings.workspace.windows().len();
         if n == 1 {
-            items.push(MenuItem::new(
-                "Attach to window",
-                Act::Attach(key.clone(), 0),
-            ));
+            items.push(acts.row("Attach to window", Act::Attach(key.clone(), 0)));
         } else {
             let to = (0..n)
-                .map(|w| MenuItem::new(format!("Window {}", w + 1), Act::Attach(key.clone(), w)))
+                .map(|w| acts.row(format!("Window {}", w + 1), Act::Attach(key.clone(), w)))
                 .collect();
-            items.push(MenuItem::sub("Attach to window", None, to));
+            items.push(MenuRow::sub("Attach to window", None, to));
         }
         if self.settings.workspace.bound(key).is_some() {
-            items.push(MenuItem::new("Unassign", Act::Unassign(key.clone())));
+            items.push(acts.row("Unassign", Act::Unassign(key.clone())));
         }
-        items.push(MenuItem::rule());
-        items.push(MenuItem::new("Kill session", Act::Kill(key.clone())).danger());
+        items.push(MenuRow::rule());
+        items.push(acts.row("Kill session", Act::Kill(key.clone())).danger());
         items
     }
 

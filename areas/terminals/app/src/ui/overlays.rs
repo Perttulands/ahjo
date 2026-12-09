@@ -3,12 +3,13 @@
 //! session's name is edited where it is shown.
 
 use super::chords::Action;
-use super::page::{Act, MenuItem, Terminals};
+use super::page::{Act, Acts, Terminals};
 use super::surface::{self, NameAt, Naming};
 use crate::store::sessions::{self, Key};
 use crate::store::workspace::{MAX_WINDOWS, Workspace, tab_label};
 use crate::term::paint::{self, Look};
 use crate::theme::{Theme, size, theme};
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::pane;
 use ahjo_app_kit::widgets::pick::{Pick, Rows};
@@ -169,32 +170,40 @@ impl Terminals {
 
     /// Every Sessions tab's menu, CHROTE's: the tab, its layout and
     /// views, then what acts on its windows.
-    pub fn tab_menu(&self, i: usize) -> Vec<MenuItem> {
-        tab_menu(&self.settings.workspace, i)
+    pub fn tab_menu(&self, i: usize) -> Vec<MenuRow> {
+        tab_menu(&self.acts(), &self.settings.workspace, i)
     }
 }
 
 /// Tab `i`'s menu, as CHROTE's tab menu reads.
-pub(super) fn tab_menu(ws: &Workspace, i: usize) -> Vec<MenuItem> {
+pub(super) fn tab_menu(acts: &Acts, ws: &Workspace, i: usize) -> Vec<MenuRow> {
     let tab = &ws.tabs[i];
     let n = tab.count;
     let windows = (1..=MAX_WINDOWS)
-        .map(|w| MenuItem::new(w.to_string(), Act::Windows(i, w)).checked(n == w))
+        .map(|w| acts.row(w.to_string(), Act::Windows(i, w)).checked(n == w))
         .collect();
     let mut items = vec![
-        MenuItem::new("Rename tab", Act::RenameTab(i)),
-        MenuItem::rule(),
-        MenuItem::sub("Windows", Some(n.to_string()), windows),
+        acts.row("Rename tab", Act::RenameTab(i)),
+        MenuRow::rule(),
+        MenuRow::sub("Windows", Some(n.to_string()), windows),
     ];
     // Arranging and views act on the tab on screen.
     if i == ws.active {
-        items.push(MenuItem::sub("Arrange", None, super::views::arrange_rows()));
-        items.push(MenuItem::sub("Views", None, super::views::views_menu(ws)));
+        items.push(MenuRow::sub(
+            "Arrange",
+            None,
+            super::views::arrange_rows(acts),
+        ));
+        items.push(MenuRow::sub(
+            "Views",
+            None,
+            super::views::views_menu(acts, ws),
+        ));
     }
     let bound = tab.shown().iter().any(|w| !w.is_empty());
-    let clear = MenuItem::new("Clear tab assignments", Act::ClearTab(i)).danger();
+    let clear = acts.row("Clear tab assignments", Act::ClearTab(i)).danger();
     items.extend([
-        MenuItem::rule(),
+        MenuRow::rule(),
         if bound {
             clear
         } else {
@@ -202,8 +211,8 @@ pub(super) fn tab_menu(ws: &Workspace, i: usize) -> Vec<MenuItem> {
         },
     ]);
     if ws.shown_tabs().len() > 1 {
-        items.push(MenuItem::rule());
-        items.push(MenuItem::new("Close tab", Act::CloseTab(i)));
+        items.push(MenuRow::rule());
+        items.push(acts.row("Close tab", Act::CloseTab(i)));
     }
     items
 }
@@ -745,48 +754,95 @@ mod tests {
         }
     }
 
-    fn row<'a>(items: &'a [MenuItem], label: &str) -> &'a MenuItem {
-        items.iter().find(|m| m.label == label).expect(label)
+    use super::super::page::Acts;
+    use ahjo_app_kit::chords::Run;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The tab's menu, and which act each of its rows does.
+    struct Menu {
+        rows: Vec<MenuRow>,
+        acts: Rc<RefCell<Vec<(Run, Act)>>>,
+    }
+
+    impl Menu {
+        fn of(ws: &Workspace, i: usize) -> Self {
+            let acts: Rc<RefCell<Vec<(Run, Act)>>> = Rc::default();
+            let log = acts.clone();
+            let bind = Acts::with(move |act| {
+                let run: Run = Rc::new(|_, _| {});
+                log.borrow_mut().push((run.clone(), act));
+                run
+            });
+            Self {
+                rows: tab_menu(&bind, ws, i),
+                acts,
+            }
+        }
+
+        /// The row reached through `labels`, each a row of the one before.
+        fn row(&self, labels: &[&str]) -> Option<&MenuRow> {
+            let mut rows = &self.rows;
+            let mut found = None;
+            for label in labels {
+                let row = rows.iter().find(|r| r.label == *label)?;
+                rows = &row.sub;
+                found = Some(row);
+            }
+            found
+        }
+
+        /// What the row reached through `labels` does when picked.
+        fn act(&self, labels: &[&str]) -> Option<Act> {
+            let run = self.row(labels)?.run.clone()?;
+            self.acts
+                .borrow()
+                .iter()
+                .find(|(r, _)| Rc::ptr_eq(r, &run))
+                .map(|(_, a)| a.clone())
+        }
     }
 
     #[test]
-    fn the_tab_menu_reads_the_window_count_and_sets_one_from_its_submenu() {
+    fn the_tab_menu_sets_the_window_count_and_marks_the_one_it_has() {
         let mut ws = Workspace::default();
         ws.set_windows(0, 3);
-        let menu = tab_menu(&ws, 0);
-        let windows = row(&menu, "Windows");
-        assert_eq!(windows.chord.as_deref(), Some("3 ›"));
-        let checked: Vec<_> = windows.sub.iter().filter(|m| m.checked).collect();
-        assert_eq!(checked.len(), 1);
-        assert_eq!(checked[0].act, Some(Act::Windows(0, 3)));
-        assert_eq!(windows.sub.len(), MAX_WINDOWS);
+        let menu = Menu::of(&ws, 0);
+        assert_eq!(menu.act(&["Windows", "2"]), Some(Act::Windows(0, 2)));
+        let marked: Vec<_> = menu
+            .row(&["Windows"])
+            .unwrap()
+            .sub
+            .iter()
+            .filter(|r| r.checked)
+            .map(|r| r.label.clone())
+            .collect();
+        assert_eq!(marked, ["3"]);
     }
 
     #[test]
-    fn views_are_kept_and_shown_from_the_tab_menu() {
+    fn views_are_kept_shown_and_deleted_from_the_tab_menu() {
         let mut ws = Workspace::default();
-        let menu = tab_menu(&ws, 0);
-        let views = &row(&menu, "Views").sub;
-        assert!(views[0].act.is_none(), "says there are none yet");
-        let keep = &row(views, "Keep this tab as view").sub;
-        assert_eq!(keep.len(), 9);
-        assert_eq!(keep[2].act, Some(Act::SaveView(3)));
-        assert_eq!(keep[2].chord.as_deref(), Some("Ctrl+Shift+3"));
-        assert!(views.iter().all(|m| m.label != "Delete view"));
-        ws.save_view(3, Some("Morning"));
-        let menu = tab_menu(&ws, 0);
-        let views = &row(&menu, "Views").sub;
-        assert_eq!(views[0].label, "3  Morning");
-        assert_eq!(views[0].act, Some(Act::RecallView(3)));
-        assert!(row(views, "Delete view").sub[0].danger);
-        let arrange = &row(&menu, "Arrange").sub;
+        let menu = Menu::of(&ws, 0);
         assert_eq!(
-            arrange[0].act,
+            menu.act(&["Views", "Keep this tab as view", "3  free"]),
+            Some(Act::SaveView(3))
+        );
+        assert!(
+            menu.row(&["Views", "Delete view"]).is_none(),
+            "nothing to delete yet"
+        );
+        ws.save_view(3, Some("Morning"));
+        let menu = Menu::of(&ws, 0);
+        assert_eq!(menu.act(&["Views", "3  Morning"]), Some(Act::RecallView(3)));
+        let delete = menu.row(&["Views", "Delete view", "3  Morning"]).unwrap();
+        assert!(delete.danger, "deleting asks twice");
+        assert_eq!(
+            menu.act(&["Arrange", "Side by side"]),
             Some(Act::Arrange(crate::store::workspace::Arrange::Row))
         );
         // A tab not on screen is not arranged from its menu.
         ws.add_tab();
-        assert!(tab_menu(&ws, 0).iter().all(|m| m.label != "Arrange"));
+        assert!(Menu::of(&ws, 0).row(&["Arrange"]).is_none());
     }
 
     #[test]
@@ -794,23 +850,26 @@ mod tests {
         let mut ws = Workspace::default();
         ws.add_tab();
         ws.show_tab(0);
-        let menu = tab_menu(&ws, 0);
-        assert!(row(&menu, "Clear tab assignments").refused);
+        let clear = |ws: &Workspace| {
+            Menu::of(ws, 0)
+                .row(&["Clear tab assignments"])
+                .unwrap()
+                .refused
+        };
+        assert!(clear(&ws));
         ws.bind(0, key("a"), None);
-        let menu = tab_menu(&ws, 0);
-        assert!(!row(&menu, "Clear tab assignments").refused);
-        let other = tab_menu(&ws, 1);
-        assert_eq!(row(&other, "Rename tab").act, Some(Act::RenameTab(1)));
+        assert!(!clear(&ws));
+        assert_eq!(
+            Menu::of(&ws, 1).act(&["Rename tab"]),
+            Some(Act::RenameTab(1))
+        );
     }
 
     #[test]
     fn the_last_tab_offers_no_close() {
         let mut ws = Workspace::default();
-        assert!(tab_menu(&ws, 0).iter().all(|m| m.label != "Close tab"));
+        assert!(Menu::of(&ws, 0).row(&["Close tab"]).is_none());
         ws.add_tab();
-        assert_eq!(
-            row(&tab_menu(&ws, 1), "Close tab").act,
-            Some(Act::CloseTab(1))
-        );
+        assert_eq!(Menu::of(&ws, 1).act(&["Close tab"]), Some(Act::CloseTab(1)));
     }
 }

@@ -16,10 +16,11 @@
 //! it found is offered with a line saying the list is incomplete. An
 //! answer that comes after another link was clicked is dropped.
 
-use super::super::page::{Act, MenuItem, Terminals};
+use super::super::page::{Act, Terminals};
 use crate::remotes::PaneAt;
 use crate::term::links::{self, Link, Target};
 use ahjo_app_kit::Ask;
+use ahjo_app_kit::menu::MenuRow;
 use ahjo_core::NodeId;
 use ahjo_files_contract::commands::{FileSearchPaths, FileStat};
 use ahjo_terminals_contract::commands::SessionListWindows;
@@ -272,20 +273,20 @@ impl Terminals {
                     s.ask_link(opening(path).ask(), cx)
                 }
                 Found::Places { places, incomplete } => {
-                    let mut items: Vec<MenuItem> = places
+                    let acts = s.acts();
+                    let mut items: Vec<MenuRow> = places
                         .iter()
                         .take(OFFERED)
-                        .map(|p| MenuItem::new(p.clone(), Act::OpenPrinted(opening(p.clone()))))
+                        .map(|p| acts.row(p.clone(), Act::OpenPrinted(opening(p.clone()))))
                         .collect();
                     if places.len() > OFFERED {
                         let more = places.len() - OFFERED;
-                        items.push(MenuItem::note(format!("and {more} more")));
+                        items.push(MenuRow::note(format!("and {more} more")));
                     }
                     if incomplete {
-                        items.push(MenuItem::note(INCOMPLETE.to_string()));
+                        items.push(MenuRow::note(INCOMPLETE.to_string()));
                     }
-                    let rows = items.into_iter().map(|i| i.row(&s.me)).collect();
-                    s.host.menu(rows, at, cx);
+                    s.host.menu(items, at, cx);
                 }
             });
         })

@@ -105,105 +105,33 @@ pub enum Act {
     OpenPrinted(super::tiles::printed_path::Opening),
 }
 
-/// A row of one of the page's menus, as its tests read it: what it says
-/// and the [`Act`] it does. The app's menu gets it as a [`MenuRow`].
-#[derive(Clone, Debug)]
-pub struct MenuItem {
-    pub label: String,
-    pub chord: Option<String>,
-    pub act: Option<Act>,
-    /// Destroys something: the first click arms it, the second runs it.
-    pub danger: bool,
-    pub checked: bool,
-    /// Offered and refused; its hint says why.
-    pub refused: bool,
-    /// A line under the label: what the row does, or why it is refused.
-    pub hint: Option<String>,
-    /// The rows it opens beside itself.
-    pub sub: Vec<MenuItem>,
-}
+/// Makes the page's menu rows: a kit [`MenuRow`] whose click does an
+/// [`Act`] on the page it was made for. The rows themselves (label, chord,
+/// danger, refusal, sub-rows) are the kit's; this only binds the act.
+#[derive(Clone)]
+pub struct Acts(Rc<dyn Fn(Act) -> ahjo_app_kit::chords::Run>);
 
-impl MenuItem {
-    pub fn new(label: impl Into<String>, act: Act) -> Self {
-        Self {
-            label: label.into(),
-            chord: None,
-            act: Some(act),
-            danger: false,
-            checked: false,
-            refused: false,
-            hint: None,
-            sub: vec![],
-        }
-    }
-    /// A row that opens `rows` in the menu's place; `state` reads beside it.
-    pub fn sub(label: impl Into<String>, state: Option<String>, rows: Vec<MenuItem>) -> Self {
-        let mut item = Self::note(label);
-        item.chord = Some(match state {
-            Some(s) => format!("{s} ›"),
-            None => "›".into(),
-        });
-        item.sub = rows;
-        item
-    }
-    /// A row that does nothing now, saying why.
-    pub fn refused(mut self, why: impl Into<String>) -> Self {
-        self.refused = true;
-        self.hint = Some(why.into());
-        self
-    }
-    pub fn hint(mut self, text: impl Into<String>) -> Self {
-        self.hint = Some(text.into());
-        self
-    }
-    /// A row that only says something.
-    pub fn note(label: impl Into<String>) -> Self {
-        let mut item = Self::rule();
-        item.label = label.into();
-        item
-    }
-    pub fn chord(mut self, c: &str) -> Self {
-        self.chord = Some(c.into());
-        self
-    }
-    pub fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-    pub fn checked(mut self, on: bool) -> Self {
-        self.checked = on;
-        self
-    }
-    pub fn rule() -> Self {
-        Self {
-            label: String::new(),
-            chord: None,
-            act: None,
-            danger: false,
-            checked: false,
-            refused: false,
-            hint: None,
-            sub: vec![],
-        }
+impl Acts {
+    /// Acts done on `page`.
+    pub fn on(page: WeakEntity<Terminals>) -> Self {
+        Self(Rc::new(move |act| {
+            let page = page.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = page.update(cx, |p, cx| p.act(act.clone(), window, cx));
+            })
+        }))
     }
 
-    /// The row for the app's menu: a click does its act on `page`.
-    pub(super) fn row(self, page: &WeakEntity<Terminals>) -> MenuRow {
-        let mut row = match self.act {
-            Some(act) => {
-                let page = page.clone();
-                MenuRow::new(self.label, move |window, cx| {
-                    let _ = page.update(cx, |p, cx| p.act(act.clone(), window, cx));
-                })
-            }
-            None => MenuRow::note(self.label),
-        };
-        row.chord = self.chord;
-        row.danger = self.danger;
-        row.checked = self.checked;
-        row.refused = self.refused;
-        row.hint = self.hint;
-        row.sub = self.sub.into_iter().map(|i| i.row(page)).collect();
+    /// Acts bound by `bind`, as a test reads which act a row does.
+    #[cfg(test)]
+    pub fn with(bind: impl Fn(Act) -> ahjo_app_kit::chords::Run + 'static) -> Self {
+        Self(Rc::new(bind))
+    }
+
+    /// A row that does `act` when picked.
+    pub fn row(&self, label: impl Into<String>, act: Act) -> MenuRow {
+        let mut row = MenuRow::note(label);
+        row.run = Some((self.0)(act));
         row
     }
 }
@@ -1309,14 +1237,18 @@ impl Terminals {
     /// Opens the app's menu at `at` with these rows.
     pub fn menu(
         &mut self,
-        items: Vec<MenuItem>,
+        rows: Vec<MenuRow>,
         at: Point<Pixels>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.menu_at = at;
-        let rows = items.into_iter().map(|i| i.row(&self.me)).collect();
         self.host.menu(rows, at, cx);
+    }
+
+    /// Rows whose acts run on this page.
+    pub fn acts(&self) -> Acts {
+        Acts::on(self.me.clone())
     }
 
     // ---- actions ----
