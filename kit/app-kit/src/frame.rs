@@ -9,7 +9,7 @@
 
 use crate::chords::{KeyLike, Run};
 use crate::layers::{self, Stack};
-use crate::menu::{Menu, MenuRow, Pick};
+use crate::menu::{self, Menu, MenuRow, Outcome};
 use crate::popup::{self, Content, Open, Popup, PopupId, Spot, draw::CLOSE_INSET};
 use crate::theme::{Theme, alpha, motion, size, theme};
 use crate::widgets::kit;
@@ -621,57 +621,20 @@ fn top_menu(f: &mut AppFrame) -> Option<&mut Menu> {
 
 /// The keys of a menu on top, in the menu the keyboard is in: Up and Down
 /// move its keyboard row, Enter, Space or Right picks it, and Left or
-/// Escape closes a sub-menu the keyboard went into. True if the key was
-/// the menu's.
+/// Escape closes a sub-menu the keyboard went into ([`Menu::input`]).
+/// True if the key was the menu's.
 pub fn menu_key(frame: &Entity<AppFrame>, k: &KeyLike, window: &mut Window, cx: &mut App) -> bool {
     if k.alt || k.ctrl || k.shift || k.platform {
         return false;
     }
-    let key = k.key.as_str();
-    let what = frame.update(cx, |f, cx| {
-        let Some(m) = top_menu(f) else {
-            return MenuKey::Not;
-        };
-        let what = match key {
-            "down" | "up" => {
-                m.keyboard_menu().step(if key == "down" { 1 } else { -1 });
-                MenuKey::Done
-            }
-            "left" | "escape" if m.back() => MenuKey::Done,
-            "enter" | "space" | "right" => {
-                let path = m.keyboard_path();
-                match m.at(&path).and_then(|k| k.cursor) {
-                    Some(row) => MenuKey::Pick(path, row),
-                    None => MenuKey::Not,
-                }
-            }
-            _ => MenuKey::Not,
-        };
-        if matches!(what, MenuKey::Done) {
-            cx.notify();
-        }
-        what
-    });
-    match what {
-        MenuKey::Not => false,
-        MenuKey::Done => true,
-        MenuKey::Pick(path, row) => {
-            menu_pick(frame, &path, row, window, cx);
-            true
-        }
-    }
-}
-
-/// What a key comes to in an open menu.
-enum MenuKey {
-    Not,
-    Done,
-    /// Row `.1` of the menu at path `.0` is picked.
-    Pick(Vec<usize>, usize),
+    let Some(key) = menu::Key::named(&k.key) else {
+        return false;
+    };
+    menu_input(frame, menu::Input::Key(key), window, cx)
 }
 
 /// A click on row `i` of the menu at `path` in the menu on top (the
-/// top menu itself for none), or Enter on its keyboard row.
+/// top menu itself for none).
 pub fn menu_pick(
     frame: &Entity<AppFrame>,
     path: &[usize],
@@ -679,19 +642,37 @@ pub fn menu_pick(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let pick = frame.update(cx, |f, cx| {
-        let pick = match top_menu(f).and_then(|m| m.at(path)) {
-            Some(m) => m.pick(i),
-            None => Pick::Nothing,
+    menu_input(frame, menu::Input::Pick(path, i), window, cx);
+}
+
+/// `input` to the menu on top, and what it comes to: a row that runs
+/// closes the menu first and runs after, so what it opens stands on a
+/// stack without it. True if the input was the menu's.
+fn menu_input(
+    frame: &Entity<AppFrame>,
+    input: menu::Input,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let outcome = frame.update(cx, |f, cx| {
+        let outcome = match top_menu(f) {
+            Some(m) => m.input(input),
+            None => Outcome::Ignored,
         };
-        match pick {
-            Pick::Run(_) => f.close_menu(cx),
-            _ => cx.notify(),
+        match &outcome {
+            Outcome::Run(_) => f.close_menu(cx),
+            Outcome::Changed => cx.notify(),
+            Outcome::Ignored => {}
         }
-        pick
+        outcome
     });
-    if let Pick::Run(run) = pick {
-        window.defer(cx, move |window, cx| run(window, cx));
+    match outcome {
+        Outcome::Ignored => false,
+        Outcome::Changed => true,
+        Outcome::Run(run) => {
+            window.defer(cx, move |window, cx| run(window, cx));
+            true
+        }
     }
 }
 
@@ -1048,7 +1029,7 @@ fn render_menu(
     let at: String = path.iter().map(|p| format!("{p}-")).collect();
     // One lit row, moved by the pointer's motion and the keys alike; the
     // row whose sub-menu stands open stays lit beside it.
-    let lit = menu.cursor.or(menu.open.as_ref().map(|(at, _)| *at));
+    let lit = menu.lit();
     let rows = {
         let (frame, path) = (frame.clone(), path.to_vec());
         crate::widgets::pick::Rows::new(
@@ -1057,13 +1038,7 @@ fn render_menu(
             cx,
             move |pick, window, cx| match pick {
                 crate::widgets::pick::Pick::Point(i) => {
-                    let i = *i;
-                    frame.update(cx, |f, cx| {
-                        if let Some(m) = top_menu(f).and_then(|m| m.at(&path)) {
-                            m.point(i);
-                            cx.notify();
-                        }
-                    })
+                    menu_input(&frame, menu::Input::Point(&path, *i), window, cx);
                 }
                 // A danger row's second click runs it, however soon it
                 // follows the first.
@@ -1073,15 +1048,14 @@ fn render_menu(
             },
         )
     };
-    for (i, row) in menu.rows.iter().enumerate() {
+    for (i, row) in menu.rows().iter().enumerate() {
         if row.is_rule() {
             list = list.child(div().my(px(4.)).child(kit::rule(&t)));
             continue;
         }
-        let armed = menu.armed == Some(i);
+        let armed = menu.is_armed(i);
         let beside = menu
-            .open
-            .as_ref()
+            .open_child()
             .filter(|(at, _)| *at == i)
             .map(|(_, child)| {
                 let mut at = path.to_vec();

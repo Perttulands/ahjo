@@ -1,5 +1,8 @@
-//! A menu's rows. Each row carries what it does, so the shell that draws
-//! the menu knows nothing of what its rows are about.
+//! A menu's rows, and what a person's pointer and keys do to an open menu
+//! ([`Menu::input`]). Each row carries what it does, so the shell that
+//! draws the menu knows nothing of what its rows are about, and nothing of
+//! how picking, sub-menus or arming work: it passes each press, pointer
+//! move and key here and does what comes back ([`Outcome`]).
 
 use crate::chords::Run;
 use gpui::{App, Window};
@@ -91,23 +94,68 @@ impl MenuRow {
 /// ([`crate::popup::Popup::menu`]) says where it stands.
 #[derive(Clone)]
 pub struct Menu {
-    pub rows: Vec<MenuRow>,
-    pub armed: Option<usize>,
+    rows: Vec<MenuRow>,
+    armed: Option<usize>,
     /// The lit row (AH63, one highlight): the pointer's motion or Up and
     /// Down move it, Enter or Right picks it. None until the pointer or a
     /// key moves it, or from a key that opened it.
-    pub cursor: Option<usize>,
+    cursor: Option<usize>,
     /// The row whose sub-rows stand beside it, as a menu of their own.
-    pub open: Option<(usize, Box<Menu>)>,
+    open: Option<(usize, Box<Menu>)>,
 }
 
-/// What a click on row `index` of a menu comes to.
-pub enum Pick {
-    /// Nothing: a note, a rule or a refused row.
+/// What a person does to an open menu. A row is named by `path`, the rows
+/// whose sub-menus stand open from the top menu down to the one it is in
+/// (empty for the top menu), and its index there.
+pub enum Input<'a> {
+    /// The pointer moved onto a row.
+    Point(&'a [usize], usize),
+    /// A click on a row.
+    Pick(&'a [usize], usize),
+    /// A key, in the menu the keyboard is in.
+    Key(Key),
+}
+
+/// The keys an open menu takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Down,
+    Up,
+    /// Left or Escape: out of a sub-menu the keyboard went into.
+    Back,
+    /// Enter, Space or Right: picks the keyboard's row.
+    Choose,
+}
+
+impl Key {
+    /// The key a key name is, for a menu.
+    pub fn named(key: &str) -> Option<Key> {
+        Some(match key {
+            "down" => Key::Down,
+            "up" => Key::Up,
+            "left" | "escape" => Key::Back,
+            "enter" | "space" | "right" => Key::Choose,
+            _ => return None,
+        })
+    }
+}
+
+/// What an input to an open menu comes to.
+pub enum Outcome {
+    /// Not the menu's: a note, a rule, a refused row, Escape in the top
+    /// menu. The input goes on as if there were no menu.
+    Ignored,
+    /// The menu changed and stays open: a row lit, a sub-menu opened or
+    /// closed, a danger row armed.
+    Changed,
+    /// The menu closes, and then the row runs.
+    Run(Run),
+}
+
+/// What a click on row `index` of one menu comes to.
+enum Pick {
     Nothing,
-    /// The row's sub-menu now stands beside it, or its danger row is armed.
     Stays,
-    /// The menu closes and the row runs.
     Run(Run),
 }
 
@@ -121,16 +169,79 @@ impl Menu {
         }
     }
 
+    /// What `input` does to the menu.
+    pub fn input(&mut self, input: Input) -> Outcome {
+        match input {
+            Input::Point(path, row) => match self.at(path) {
+                Some(m) => {
+                    m.point(row);
+                    Outcome::Changed
+                }
+                None => Outcome::Ignored,
+            },
+            Input::Pick(path, row) => self.pick_at(path, row),
+            Input::Key(Key::Down | Key::Up) => {
+                let by = if matches!(input, Input::Key(Key::Down)) {
+                    1
+                } else {
+                    -1
+                };
+                self.keyboard_menu().step(by);
+                Outcome::Changed
+            }
+            Input::Key(Key::Back) => match self.back() {
+                true => Outcome::Changed,
+                false => Outcome::Ignored,
+            },
+            Input::Key(Key::Choose) => {
+                let path = self.keyboard_path();
+                match self.at(&path).and_then(|m| m.cursor) {
+                    Some(row) => self.pick_at(&path, row),
+                    None => Outcome::Ignored,
+                }
+            }
+        }
+    }
+
+    fn pick_at(&mut self, path: &[usize], row: usize) -> Outcome {
+        match self.at(path).map(|m| m.pick(row)) {
+            Some(Pick::Run(run)) => Outcome::Run(run),
+            Some(Pick::Stays) => Outcome::Changed,
+            Some(Pick::Nothing) | None => Outcome::Ignored,
+        }
+    }
+
+    /// Its rows, for drawing.
+    pub fn rows(&self) -> &[MenuRow] {
+        &self.rows
+    }
+
+    /// The one lit row: the keyboard's, else the row whose sub-menu
+    /// stands open beside it.
+    pub fn lit(&self) -> Option<usize> {
+        self.cursor.or(self.open.as_ref().map(|(at, _)| *at))
+    }
+
+    /// Row `index` is a danger row armed: the next pick runs it.
+    pub fn is_armed(&self, index: usize) -> bool {
+        self.armed == Some(index)
+    }
+
+    /// The sub-menu standing beside one of its rows, and that row.
+    pub fn open_child(&self) -> Option<(usize, &Menu)> {
+        self.open.as_ref().map(|(at, child)| (*at, &**child))
+    }
+
     /// The menu the keyboard is in: this one, or the sub-menu a key went
     /// into (one with a keyboard row), as deep as it goes.
-    pub fn keyboard_menu(&mut self) -> &mut Menu {
+    fn keyboard_menu(&mut self) -> &mut Menu {
         let path = self.keyboard_path();
         self.at(&path)
             .expect("the keyboard's path runs through open sub-menus")
     }
 
     /// The path to the menu the keyboard is in ([`Menu::keyboard_menu`]).
-    pub fn keyboard_path(&self) -> Vec<usize> {
+    fn keyboard_path(&self) -> Vec<usize> {
         match &self.open {
             Some((at, child)) if child.cursor.is_some() => {
                 let mut path = vec![*at];
@@ -142,7 +253,7 @@ impl Menu {
     }
 
     /// The menu at `path`: each step a row whose sub-menu stands open.
-    pub fn at(&mut self, path: &[usize]) -> Option<&mut Menu> {
+    fn at(&mut self, path: &[usize]) -> Option<&mut Menu> {
         match path.split_first() {
             None => Some(self),
             Some((row, rest)) => match &mut self.open {
@@ -156,7 +267,7 @@ impl Menu {
     /// from it and Enter picks it, and its sub-menu opens beside it while
     /// any other row's closes. Back on the row whose sub-menu stands open,
     /// the keys are this menu's again. A note or a rule lights nothing.
-    pub fn point(&mut self, index: usize) {
+    fn point(&mut self, index: usize) {
         let Some(row) = self.rows.get(index) else {
             return;
         };
@@ -180,7 +291,7 @@ impl Menu {
     /// Left, or Escape, in a sub-menu the keyboard went into: it closes and
     /// the keyboard is back on its row. False when the keyboard is in the
     /// top menu.
-    pub fn back(&mut self) -> bool {
+    fn back(&mut self) -> bool {
         let Some((_, child)) = &mut self.open else {
             return false;
         };
@@ -211,7 +322,7 @@ impl Menu {
 
     /// Moves the keyboard's row `by` rows over the rows it can pick,
     /// round the ends; from none, Down takes the first and Up the last.
-    pub fn step(&mut self, by: isize) {
+    fn step(&mut self, by: isize) {
         let live: Vec<usize> = (0..self.rows.len())
             .filter(|i| !self.rows[*i].inert())
             .collect();
@@ -228,7 +339,7 @@ impl Menu {
         self.cursor = Some(live[at as usize]);
     }
 
-    pub fn pick(&mut self, index: usize) -> Pick {
+    fn pick(&mut self, index: usize) -> Pick {
         let Some(row) = self.rows.get(index).cloned() else {
             return Pick::Nothing;
         };
@@ -261,109 +372,145 @@ impl Menu {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_danger_row_runs_on_the_second_click_and_a_sub_row_opens_beside_it() {
-        let mut m = Menu::new(vec![
-            MenuRow::note("Says"),
-            MenuRow::new("Kill", |_, _| {}).danger(),
-            MenuRow::sub(
-                "Windows",
-                Some("2".into()),
-                vec![MenuRow::new("1", |_, _| {})],
-            ),
-            MenuRow::new("Claim", |_, _| {}).refused("Nothing to claim."),
-        ]);
-        assert!(matches!(m.pick(0), Pick::Nothing));
-        assert!(matches!(m.pick(3), Pick::Nothing), "refused");
-        assert!(matches!(m.pick(1), Pick::Stays));
-        assert_eq!(m.armed, Some(1));
-        assert!(matches!(m.pick(1), Pick::Run(_)));
-        assert!(matches!(m.pick(2), Pick::Stays));
-        assert_eq!(m.rows.len(), 4, "the menu stays as it was");
-        assert!(matches!(m.at(&[2]).unwrap().pick(0), Pick::Run(_)));
-        assert!(
-            m.at(&[1]).is_none(),
-            "only the row picked has its menu open"
-        );
-        assert!(MenuRow::rule().is_rule() && !MenuRow::note("x").is_rule());
+    /// A row whose act is known by `name`, to tell which one ran.
+    fn act(name: &'static str) -> MenuRow {
+        MenuRow::new(name, |_, _| {})
     }
 
-    #[test]
-    fn the_keyboard_steps_over_rows_it_cannot_pick_and_goes_on_into_a_sub_menu() {
-        let mut m = Menu::new(vec![
+    /// The label of the row whose act `outcome` runs, searched through
+    /// `rows` and their sub-rows; None when nothing runs.
+    fn ran(outcome: Outcome, rows: &[MenuRow]) -> Option<String> {
+        let Outcome::Run(run) = outcome else {
+            return None;
+        };
+        fn find(run: &Run, rows: &[MenuRow]) -> Option<String> {
+            rows.iter().find_map(|r| match &r.run {
+                Some(x) if Rc::ptr_eq(x, run) => Some(r.label.clone()),
+                _ => find(run, &r.sub),
+            })
+        }
+        Some(find(&run, rows).expect("a row's own act"))
+    }
+
+    fn rows() -> Vec<MenuRow> {
+        vec![
             MenuRow::note("Says"),
-            MenuRow::new("Split", |_, _| {}),
+            act("Split"),
             MenuRow::rule(),
-            MenuRow::new("Claim", |_, _| {}).refused("Nothing to claim."),
-            MenuRow::sub(
-                "Windows",
-                None,
-                vec![MenuRow::note("Pick one"), MenuRow::new("1", |_, _| {})],
-            ),
-        ]);
-        m.step(1);
-        assert_eq!(m.cursor, Some(1));
-        m.step(1);
-        assert_eq!(m.cursor, Some(4), "past the rule and the refused row");
-        m.step(1);
-        assert_eq!(m.cursor, Some(1), "round the end");
-        m.step(-1);
-        assert_eq!(m.cursor, Some(4));
-        assert!(matches!(m.pick(4), Pick::Stays));
-        assert_eq!(m.cursor, Some(4), "the row stays the keyboard's");
-        assert_eq!(
-            m.keyboard_menu().cursor,
-            Some(1),
-            "on the sub-menu's first row"
-        );
-        assert!(m.back(), "Left closes the sub-menu");
-        assert!(m.open.is_none() && m.cursor == Some(4));
-        assert!(!m.back(), "the top menu has nothing to go back from");
-        m.cursor = None;
-        m.step(-1);
-        assert_eq!(m.cursor, Some(4), "Up from none takes the last");
+            act("Claim").refused("Nothing to claim."),
+            MenuRow::sub("Windows", Some("2".into()), vec![act("1"), act("2")]),
+            act("Kill").danger(),
+        ]
     }
 
     #[test]
-    fn the_pointer_lights_the_row_the_keys_go_on_from_and_opens_its_sub_menu() {
-        let mut m = Menu::new(vec![
-            MenuRow::new("Close", |_, _| {}),
-            MenuRow::sub(
-                "Split",
-                None,
-                vec![
-                    MenuRow::new("Right", |_, _| {}),
-                    MenuRow::new("Down", |_, _| {}),
-                ],
-            ),
-            MenuRow::sub("Off", None, vec![]),
-            MenuRow::note("Says"),
-        ]);
-        m.point(1);
-        assert_eq!(m.open.as_ref().map(|(at, _)| *at), Some(1));
-        assert_eq!(m.cursor, Some(1), "the row pointed at is lit");
-        assert!(
-            m.keyboard_path().is_empty(),
-            "the keys are not in the sub-menu yet"
-        );
-        m.at(&[1]).unwrap().point(1);
+    fn a_note_a_rule_or_a_refused_row_never_runs() {
+        let rows = rows();
+        let mut m = Menu::new(rows.clone());
+        for i in [0, 2, 3] {
+            assert!(matches!(m.input(Input::Pick(&[], i)), Outcome::Ignored));
+        }
         assert_eq!(
-            m.keyboard_menu().cursor,
-            Some(1),
-            "pointed into, the sub-menu has the keys"
+            ran(m.input(Input::Pick(&[], 1)), &rows).as_deref(),
+            Some("Split")
         );
-        m.point(1);
+    }
+
+    #[test]
+    fn a_danger_row_runs_on_the_second_pick_only() {
+        let rows = rows();
+        let mut m = Menu::new(rows.clone());
         assert!(
-            m.keyboard_menu().cursor == Some(1) && m.keyboard_path().is_empty(),
-            "back on its row, the keys are the menu's"
+            matches!(m.input(Input::Pick(&[], 5)), Outcome::Changed),
+            "armed"
         );
-        m.point(0);
-        assert!(m.open.is_none(), "another row closes it");
-        m.step(1);
-        assert_eq!(m.cursor, Some(1), "Down goes on from the row pointed at");
-        m.point(3);
-        assert_eq!(m.cursor, Some(1), "a note lights nothing");
-        m.point(2);
-        assert!(m.open.is_none(), "a row with no sub-rows opens nothing");
+        assert_eq!(
+            ran(m.input(Input::Pick(&[], 5)), &rows).as_deref(),
+            Some("Kill")
+        );
+
+        // Armed already, as a confirm opens: one pick runs it.
+        let mut m = Menu::new(rows.clone()).armed(5);
+        assert_eq!(
+            ran(m.input(Input::Key(Key::Choose)), &rows).as_deref(),
+            Some("Kill")
+        );
+    }
+
+    #[test]
+    fn the_keys_step_over_what_cannot_run_and_go_on_into_a_sub_menu() {
+        let rows = rows();
+        let mut m = Menu::new(rows.clone()).keyed();
+        // Down from Split passes the rule and the refused row.
+        m.input(Input::Key(Key::Down));
+        assert!(
+            matches!(m.input(Input::Key(Key::Choose)), Outcome::Changed),
+            "Windows opens"
+        );
+        m.input(Input::Key(Key::Down));
+        assert_eq!(
+            ran(m.input(Input::Key(Key::Choose)), &rows).as_deref(),
+            Some("2")
+        );
+
+        // Left backs out of the sub-menu; Escape in the top menu is not the
+        // menu's, so the stack closes it.
+        let mut m = Menu::new(rows.clone()).keyed();
+        m.input(Input::Key(Key::Down));
+        m.input(Input::Key(Key::Choose));
+        assert!(matches!(m.input(Input::Key(Key::Back)), Outcome::Changed));
+        assert!(matches!(m.input(Input::Key(Key::Back)), Outcome::Ignored));
+        m.input(Input::Key(Key::Down));
+        assert!(
+            matches!(m.input(Input::Key(Key::Choose)), Outcome::Changed),
+            "the keys went on from Windows to the danger row, which arms"
+        );
+        assert_eq!(
+            ran(m.input(Input::Key(Key::Choose)), &rows).as_deref(),
+            Some("Kill")
+        );
+    }
+
+    #[test]
+    fn up_from_nothing_takes_the_last_row_and_down_goes_round() {
+        let rows = rows();
+        let mut m = Menu::new(rows.clone());
+        m.input(Input::Key(Key::Up));
+        assert!(
+            matches!(m.input(Input::Key(Key::Choose)), Outcome::Changed),
+            "Kill arms"
+        );
+        m.input(Input::Key(Key::Down));
+        assert_eq!(
+            ran(m.input(Input::Key(Key::Choose)), &rows).as_deref(),
+            Some("Split")
+        );
+    }
+
+    #[test]
+    fn the_pointer_and_the_keys_share_one_lit_row() {
+        let rows = rows();
+        let mut m = Menu::new(rows.clone());
+        // Pointing at Windows opens its rows; pointing into them gives the
+        // keys to the sub-menu, and Enter runs the row pointed at.
+        m.input(Input::Point(&[], 4));
+        m.input(Input::Point(&[4], 1));
+        assert_eq!(
+            ran(m.input(Input::Key(Key::Choose)), &rows).as_deref(),
+            Some("2")
+        );
+
+        // Back on Windows the keys are the top menu's, and Down goes on
+        // from the row pointed at.
+        let mut m = Menu::new(rows.clone());
+        m.input(Input::Point(&[], 4));
+        m.input(Input::Point(&[4], 0));
+        m.input(Input::Point(&[], 4));
+        m.input(Input::Point(&[], 1));
+        assert!(m.open_child().is_none(), "another row closes the sub-menu");
+        m.input(Input::Key(Key::Down));
+        assert_eq!(m.lit(), Some(4));
+        m.input(Input::Point(&[], 0));
+        assert_eq!(m.lit(), Some(4), "a note lights nothing");
     }
 }

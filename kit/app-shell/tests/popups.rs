@@ -650,3 +650,44 @@ fn a_file_dropped_beside_the_pickers_card_is_picked(cx: &mut TestAppContext) {
         assert!(drawn(cx, "path-picker").is_none(), "and the picker closes");
     }
 }
+
+/// A menu row's act runs after the menu has closed, so a form it opens
+/// stands on its own and has the keys: the pick from the keyboard, as
+/// from the pointer.
+#[gpui::test]
+fn a_picked_menu_row_can_open_a_form_and_type_there(cx: &mut TestAppContext) {
+    let (_, cx, pad) = start(cx);
+    for by_key in [false, true] {
+        let row = {
+            let pad = pad.downgrade();
+            ahjo_app_kit::menu::MenuRow::new("New", move |window, cx| {
+                let _ = pad.update(cx, |p, cx| p.open("form", Outside::Keep, window, cx));
+            })
+        };
+        cx.update(|_, cx| {
+            let host = pad.read(cx).host.clone();
+            if by_key {
+                host.menu_keyed(vec![row], point(px(600.), px(300.)), cx)
+            } else {
+                host.menu(vec![row], point(px(600.), px(300.)), cx)
+            }
+        });
+        if by_key {
+            cx.simulate_keystrokes("enter");
+        } else {
+            click(cx, "menu-row-0");
+        }
+        assert!(drawn(cx, "menu-label-New").is_none(), "the menu closed");
+        assert!(drawn(cx, "form").is_some(), "the form opened");
+        let before = pad.read_with(cx, |p, cx| p.keys_of("form", cx));
+        cx.simulate_keystrokes("a");
+        assert_eq!(
+            pad.read_with(cx, |p, cx| p.keys_of("form", cx)),
+            before + 1,
+            "the keys are the form's"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "form").is_none());
+        pad.update(cx, |p, _| p.forms.clear());
+    }
+}
