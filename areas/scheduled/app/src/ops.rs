@@ -159,19 +159,8 @@ pub struct Ops {
     pub bands: Vec<Band>,
 }
 
-thread_local! {
-    static GATHERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// How many times [`Ops::gather`] has run on this thread: the page gathers
-/// when what it read or now changes, never as it paints, and a test counts.
-pub fn gather_count() -> u64 {
-    GATHERED.with(|g| g.get())
-}
-
 impl Ops {
     pub fn gather(read: &Read, window: Window) -> Ops {
-        GATHERED.with(|g| g.set(g.get() + 1));
         let mut ops = Ops::default();
         for (node, prompt) in &read.prompts {
             ops.prompt(node, prompt, &window);

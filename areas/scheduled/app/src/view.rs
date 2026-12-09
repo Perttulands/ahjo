@@ -61,7 +61,7 @@ impl Render for ScheduledPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         self.keys_to_list(window, cx);
-        let ops = self.ops.clone();
+        let ops = self.readings.ops();
         let query = self.fields.search.read(cx).text.clone();
         let shown: BTreeSet<OperationKey> = ops
             .shown(&query, &self.kinds)
@@ -69,11 +69,11 @@ impl Render for ScheduledPage {
             .map(|o| o.key.clone())
             .collect();
         let head = self.head(&t, &ops, cx);
-        let body = if ops.operations.is_empty() && self.reading() {
+        let body = if ops.operations.is_empty() && self.readings.first_reading() {
             pane::empty(&t, "Reading what runs on its own…", None).into_any_element()
         } else if self.host.nodes(cx).is_empty() {
             pane::vacant(&t, "Not connected to the node.", None).into_any_element()
-        } else if ops.operations.is_empty() && self.errors().is_empty() {
+        } else if ops.operations.is_empty() && self.readings.problems().is_empty() {
             let new = kit::button(&t, "scheduled-empty-new", "New prompt", Button::Primary)
                 .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)));
             pane::vacant(
@@ -89,7 +89,7 @@ impl Render for ScheduledPage {
                 Look::Agenda => self.agenda(&t, &ops, &shown, cx),
             }
         };
-        let problems = self.errors();
+        let problems = self.readings.problems();
         div()
             .id("scheduled")
             .size_full()
@@ -123,45 +123,6 @@ impl Render for ScheduledPage {
 }
 
 impl ScheduledPage {
-    /// The first read of a node has not answered yet.
-    fn reading(&self) -> bool {
-        self.state
-            .nodes
-            .values()
-            .any(|n| n.reading && n.list.is_none())
-            || self.timers.values().any(|r| r.reading && r.value.is_none())
-    }
-
-    /// What could not be read, a line each: the page shows the rest.
-    fn errors(&self) -> Vec<String> {
-        let several = self.state.nodes.len() > 1;
-        let on = |node: &str| {
-            if several {
-                format!(" on {node}")
-            } else {
-                String::new()
-            }
-        };
-        let mut out = vec![];
-        for (node, n) in &self.state.nodes {
-            if let Some(e) = &n.error {
-                out.push(format!(
-                    "Scheduled prompts could not be read{}: {e}",
-                    on(node)
-                ));
-            }
-        }
-        for (node, r) in &self.timers {
-            if let Some(e) = &r.error {
-                out.push(format!("Timers could not be read{}: {e}", on(node)));
-            }
-            for note in &r.notes {
-                out.push(format!("Some timers could not be read{}: {note}", on(node)));
-            }
-        }
-        out
-    }
-
     /// What the last action came to, or why it failed.
     pub(crate) fn notices(&self, t: &Theme) -> Vec<Div> {
         let line = |text: &String, colour| {
@@ -201,7 +162,7 @@ impl ScheduledPage {
         } else {
             format!("{} – {}", a.strftime("%-d %b %Y"), b.strftime("%-d %b %Y"))
         };
-        let this_week = self.first == crate::page::this_week().first;
+        let this_week = self.days().first == crate::page::this_week().first;
         // The kinds and the looks give way to a narrow head (the panel
         // open beside the page), into its "…" menu, before the week's
         // dates, search and New do.

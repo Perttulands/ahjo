@@ -1,0 +1,828 @@
+//! What the page has read from each node for the week it shows, and what
+//! it is to read next. The page tells it what happened (shown or hidden,
+//! the window coming forward or going back, a node's link, a node's
+//! change event, the week moving, now moving, a write's answer) and
+//! delivers each read's answer with the stamp its read was asked with; it
+//! answers with the reads to ask for and keeps the week's operations
+//! gathered for drawing.
+//!
+//! Prompts and timers keep different rules. A node tells the page when
+//! its prompts change: they are read when the page is shown and on each
+//! change event, and events that come while a read is on its way make one
+//! read after it, whose answer is the one taken. Timers send no event:
+//! they are read as the page is shown, as the week moves and on Refresh,
+//! and once more when a start they listed as coming has passed by
+//! [`GRACE`], so the journal has recorded it. Now moves only while the
+//! page is shown in the active window; coming forward moves it at once.
+//!
+//! Only the answer to a source's latest read is taken: one for a week no
+//! longer shown, overtaken by a newer read, or asked before the node went
+//! out of reach is dropped, whenever it lands. A node out of reach shows
+//! nothing as current.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use ahjo_app_kit::widgets::calendar::Days;
+use ahjo_host_contract::HostTimer;
+use ahjo_host_contract::commands::{TimerList, TimersListed};
+use ahjo_scheduled_contract::ScheduledPrompt;
+use ahjo_scheduled_contract::commands::{ListedPrompt, ScheduledListed};
+use jiff::Timestamp;
+
+use crate::ops::{self, Ops, Read};
+
+/// How long after a timer's next start it is read again: systemd's next
+/// already holds its randomized delay, so this is only the moment the
+/// journal takes to record the start.
+pub const GRACE: Duration = Duration::from_secs(10);
+
+/// Which of a node's sources a read is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Prompts,
+    Timers,
+}
+
+/// Which read an answer is to; only a read asked for makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    node: String,
+    source: Source,
+    n: u64,
+}
+
+impl Stamp {
+    /// The node the read is asked of.
+    pub fn node(&self) -> &str {
+        &self.node
+    }
+}
+
+/// A read to ask a node for; its answer comes back to
+/// [`Readings::finish`] with its stamp.
+#[derive(Debug)]
+pub enum Ask {
+    /// The node's prompts, in full: `scheduled_list`.
+    Prompts(Stamp),
+    /// The node's timers in the week shown, by the calendar's days: the
+    /// node is told the calendar's zone. A node that does not serve
+    /// timers answers with none.
+    Timers(Stamp, TimerList),
+}
+
+/// A node's answer to a read, or why there was none.
+pub enum Answer {
+    Prompts(Result<ScheduledListed, String>),
+    /// `None`: the node does not serve timers (its area is off or
+    /// absent), which is no error.
+    Timers(Result<Option<TimersListed>, String>),
+}
+
+/// One node's prompts as last read.
+#[derive(Default)]
+struct Prompts {
+    list: Option<Vec<ScheduledPrompt>>,
+    error: Option<String>,
+    reading: bool,
+    /// A change event came while the current read was on its way.
+    reread: bool,
+    asked: u64,
+}
+
+/// One node's timers in the week shown, as last read.
+#[derive(Default)]
+struct Timers {
+    list: Option<Vec<HostTimer>>,
+    error: Option<String>,
+    /// What the node could read only in part, as it said.
+    notes: Vec<String>,
+    reading: bool,
+    asked: u64,
+    /// The latest start that had passed and was read again for, Unix ms:
+    /// a start still listed as passed is not read for twice.
+    reread_for: u64,
+}
+
+pub struct Readings {
+    days: Days,
+    now: Timestamp,
+    shown: bool,
+    active: bool,
+    prompts: BTreeMap<String, Prompts>,
+    timers: BTreeMap<String, Timers>,
+    ops: Rc<Ops>,
+}
+
+impl Readings {
+    /// Nothing read yet, for `days`; hidden, in a window that is back.
+    pub fn new(days: Days, now: Timestamp) -> Readings {
+        Readings {
+            days,
+            now,
+            shown: false,
+            active: false,
+            prompts: BTreeMap::new(),
+            timers: BTreeMap::new(),
+            ops: Rc::default(),
+        }
+    }
+
+    /// The page shown or hidden, in a window that is `active` or back;
+    /// shown, every live node is read.
+    pub fn show(
+        &mut self,
+        shown: bool,
+        active: bool,
+        nodes: &[String],
+        now: Timestamp,
+    ) -> Vec<Ask> {
+        let ticking = self.ticking();
+        self.shown = shown;
+        self.active = active;
+        let mut asks = if shown { self.refresh(nodes) } else { vec![] };
+        asks.extend(self.clock(ticking, now));
+        asks
+    }
+
+    /// The window came forward or went back.
+    pub fn activate(&mut self, active: bool, now: Timestamp) -> Vec<Ask> {
+        let ticking = self.ticking();
+        self.active = active;
+        self.clock(ticking, now)
+    }
+
+    /// Whether now moves: the page is shown in the active window. The
+    /// page's clock calls [`Self::tick`] while it does, and nothing runs
+    /// otherwise.
+    pub fn ticking(&self) -> bool {
+        self.shown && self.active
+    }
+
+    /// Now has moved by the page's clock. Nothing happens unless it moves.
+    pub fn tick(&mut self, now: Timestamp) -> Vec<Ask> {
+        if !self.ticking() {
+            return vec![];
+        }
+        self.now_moved(now)
+    }
+
+    /// A node's link opened or left Open. Out of reach (lost, refused,
+    /// connecting, no longer followed), the node shows nothing as current
+    /// and answers already on their way are dropped; in reach while the
+    /// page shows, it is read at once (one that came while the page was
+    /// hidden is read when it is shown).
+    pub fn link(&mut self, node: &str, open: bool, now: Timestamp) -> Vec<Ask> {
+        if !open {
+            if let Some(p) = self.prompts.get_mut(node) {
+                *p = Prompts {
+                    asked: p.asked + 1,
+                    ..Prompts::default()
+                };
+            }
+            if let Some(t) = self.timers.get_mut(node) {
+                *t = Timers {
+                    asked: t.asked + 1,
+                    ..Timers::default()
+                };
+            }
+            self.now = now;
+            self.gather();
+            return vec![];
+        }
+        if !self.shown {
+            return vec![];
+        }
+        let mut asks = self.read_prompts(node);
+        asks.push(self.read_timers(node));
+        asks
+    }
+
+    /// The node said its prompts changed: read while the page shows.
+    pub fn changed(&mut self, node: &str) -> Vec<Ask> {
+        if self.shown {
+            self.read_prompts(node)
+        } else {
+            vec![]
+        }
+    }
+
+    /// The week shown is now `days`: every live node is read for it.
+    pub fn week(&mut self, days: Days, nodes: &[String], now: Timestamp) -> Vec<Ask> {
+        self.days = days;
+        self.now = now;
+        self.gather();
+        self.refresh(nodes)
+    }
+
+    /// Reads every live node's prompts and timers (Refresh).
+    pub fn refresh(&mut self, nodes: &[String]) -> Vec<Ask> {
+        let mut asks = vec![];
+        for node in nodes {
+            asks.extend(self.read_prompts(node));
+            asks.push(self.read_timers(node));
+        }
+        asks
+    }
+
+    /// Reads a node's prompts, once: asked while a read is on its way, it
+    /// is read once more after that read answers.
+    pub fn read_prompts(&mut self, node: &str) -> Vec<Ask> {
+        let p = self.prompts.entry(node.to_string()).or_default();
+        if p.reading {
+            p.reread = true;
+            return vec![];
+        }
+        p.reading = true;
+        p.asked += 1;
+        vec![Ask::Prompts(Stamp {
+            node: node.to_string(),
+            source: Source::Prompts,
+            n: p.asked,
+        })]
+    }
+
+    /// A prompt the node answered a write with replaces its row, or joins
+    /// the list, and the node's prompts are read again.
+    pub fn put(&mut self, node: &str, prompt: ScheduledPrompt, now: Timestamp) -> Vec<Ask> {
+        let list = self
+            .prompts
+            .entry(node.to_string())
+            .or_default()
+            .list
+            .get_or_insert_default();
+        match list.iter_mut().find(|p| p.id == prompt.id) {
+            Some(row) => *row = prompt,
+            None => list.push(prompt),
+        }
+        self.now = now;
+        self.gather();
+        self.read_prompts(node)
+    }
+
+    /// A prompt the node deleted leaves the list, and the node's prompts
+    /// are read again.
+    pub fn remove(&mut self, node: &str, id: &str, now: Timestamp) -> Vec<Ask> {
+        if let Some(list) = self.prompts.get_mut(node).and_then(|p| p.list.as_mut()) {
+            list.retain(|p| p.id != id);
+        }
+        self.now = now;
+        self.gather();
+        self.read_prompts(node)
+    }
+
+    /// A node's answer to the read `stamp` was asked with. Taken only when
+    /// it is that source's latest read; a failed read keeps what was read
+    /// before, with why it is not newer.
+    pub fn finish(&mut self, stamp: &Stamp, answer: Answer, now: Timestamp) -> Vec<Ask> {
+        match (stamp.source, answer) {
+            (Source::Prompts, Answer::Prompts(answer)) => {
+                let Some(p) = self
+                    .prompts
+                    .get_mut(&stamp.node)
+                    .filter(|p| p.asked == stamp.n)
+                else {
+                    return vec![];
+                };
+                p.reading = false;
+                if std::mem::take(&mut p.reread) {
+                    return self.read_prompts(&stamp.node);
+                }
+                match answer.and_then(full) {
+                    Ok(list) => {
+                        p.list = Some(list);
+                        p.error = None;
+                    }
+                    Err(e) => p.error = Some(e),
+                }
+            }
+            (Source::Timers, Answer::Timers(answer)) => {
+                let Some(t) = self
+                    .timers
+                    .get_mut(&stamp.node)
+                    .filter(|t| t.asked == stamp.n)
+                else {
+                    return vec![];
+                };
+                t.reading = false;
+                match answer {
+                    Ok(Some(listed)) => {
+                        t.list = Some(listed.timers);
+                        t.notes = listed.errors;
+                        t.error = None;
+                    }
+                    Ok(None) => {
+                        t.list = Some(vec![]);
+                        t.notes = vec![];
+                        t.error = None;
+                    }
+                    Err(e) => t.error = Some(e),
+                }
+            }
+            (source, _) => unreachable!("an answer of another source than its {source:?} read"),
+        }
+        self.now = now;
+        self.gather();
+        vec![]
+    }
+
+    /// Every operation in the week shown, as last gathered: when an answer
+    /// lands, a node is forgotten, the week moves or now does.
+    pub fn ops(&self) -> Rc<Ops> {
+        self.ops.clone()
+    }
+
+    pub fn days(&self) -> &Days {
+        &self.days
+    }
+
+    pub fn prompt(&self, node: &str, id: &str) -> Option<&ScheduledPrompt> {
+        self.prompts
+            .get(node)?
+            .list
+            .as_ref()?
+            .iter()
+            .find(|p| p.id == id)
+    }
+
+    pub fn timer(&self, node: &str, unit: &str) -> Option<&HostTimer> {
+        self.timers
+            .get(node)?
+            .list
+            .as_ref()?
+            .iter()
+            .find(|t| t.unit == unit)
+    }
+
+    /// A node's first read has not answered yet.
+    pub fn first_reading(&self) -> bool {
+        self.prompts.values().any(|p| p.reading && p.list.is_none())
+            || self.timers.values().any(|t| t.reading && t.list.is_none())
+    }
+
+    /// What could not be read, a line each: the rest is shown.
+    pub fn problems(&self) -> Vec<String> {
+        let several = self.prompts.len() > 1;
+        let on = |node: &str| {
+            if several {
+                format!(" on {node}")
+            } else {
+                String::new()
+            }
+        };
+        let mut out = vec![];
+        for (node, p) in &self.prompts {
+            if let Some(e) = &p.error {
+                out.push(format!(
+                    "Scheduled prompts could not be read{}: {e}",
+                    on(node)
+                ));
+            }
+        }
+        for (node, t) in &self.timers {
+            if let Some(e) = &t.error {
+                out.push(format!("Timers could not be read{}: {e}", on(node)));
+            }
+            for note in &t.notes {
+                out.push(format!("Some timers could not be read{}: {note}", on(node)));
+            }
+        }
+        out
+    }
+
+    /// Coming forward, now moves at once.
+    fn clock(&mut self, was_ticking: bool, now: Timestamp) -> Vec<Ask> {
+        if self.ticking() && !was_ticking {
+            self.now_moved(now)
+        } else {
+            vec![]
+        }
+    }
+
+    /// Now has moved: the operations are gathered again, and a node whose
+    /// timer has started since it was read is read again.
+    fn now_moved(&mut self, now: Timestamp) -> Vec<Ask> {
+        self.now = now;
+        self.gather();
+        self.reread_passed()
+    }
+
+    /// While the week shown holds now, reads a node's timers again, once,
+    /// when a start they listed as coming has passed by [`GRACE`]: the start
+    /// is then in the journal and the next one is systemd's to say. A start
+    /// still listed as passed after that read is not read for again.
+    fn reread_passed(&mut self) -> Vec<Ask> {
+        let (from, until) = self.days.span();
+        if self.now < from || self.now >= until {
+            return vec![];
+        }
+        let due = self.now.as_millisecond().max(0) as u64;
+        let grace = GRACE.as_millis() as u64;
+        let mut passed = vec![];
+        for (node, t) in &mut self.timers {
+            if t.reading {
+                continue;
+            }
+            let latest = t
+                .list
+                .iter()
+                .flatten()
+                .filter_map(|timer| timer.next)
+                .filter(|next| next + grace <= due)
+                .max();
+            if let Some(latest) = latest.filter(|latest| *latest > t.reread_for) {
+                t.reread_for = latest;
+                passed.push(node.clone());
+            }
+        }
+        passed.iter().map(|node| self.read_timers(node)).collect()
+    }
+
+    /// Reads a node's timers in the week shown; an answer to an earlier
+    /// read is dropped from now on.
+    fn read_timers(&mut self, node: &str) -> Ask {
+        let (from, until) = self.days.span();
+        let ms = |t: Timestamp| t.as_millisecond().max(0) as u64;
+        let t = self.timers.entry(node.to_string()).or_default();
+        t.reading = true;
+        t.asked += 1;
+        Ask::Timers(
+            Stamp {
+                node: node.to_string(),
+                source: Source::Timers,
+                n: t.asked,
+            },
+            TimerList {
+                from: Some(ms(from)),
+                until: Some(ms(until)),
+                // A zone without a name (none in practice: the calendar's
+                // is looked up by its name) leaves the node's own.
+                zone: self.days.zone.iana_name().map(str::to_string),
+            },
+        )
+    }
+
+    fn gather(&mut self) {
+        let mut read = Read::default();
+        for (node, p) in &self.prompts {
+            for prompt in p.list.iter().flatten() {
+                read.prompts.push((node.as_str(), prompt));
+            }
+        }
+        for (node, t) in &self.timers {
+            for timer in t.list.iter().flatten() {
+                read.timers.push((node.as_str(), timer));
+            }
+        }
+        let window = ops::Window::new(self.days.clone(), self.now);
+        self.ops = Rc::new(Ops::gather(&read, window));
+    }
+}
+
+/// The prompts a node listed in full; listed without their text, they
+/// cannot be shown.
+fn full(listed: ScheduledListed) -> Result<Vec<ScheduledPrompt>, String> {
+    listed
+        .scheduled_prompts
+        .into_iter()
+        .map(|listed| match listed {
+            ListedPrompt::Full(prompt) => Ok(*prompt),
+            ListedPrompt::Summary(_) => {
+                Err("The node listed its prompts without their text.".to_string())
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahjo_core::NodeId;
+    use ahjo_host_contract::HostTimerScope;
+
+    const NODE: &str = "n";
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    /// The week of 2026-11-30, in UTC.
+    fn this_week() -> Days {
+        Days::new(jiff::civil::date(2026, 11, 30), 7, jiff::tz::TimeZone::UTC)
+    }
+
+    /// Thursday noon in that week.
+    fn noon() -> Timestamp {
+        at("2026-12-03T12:00:00Z")
+    }
+
+    fn nodes() -> Vec<String> {
+        vec![NODE.to_string()]
+    }
+
+    fn ms(t: Timestamp) -> u64 {
+        t.as_millisecond() as u64
+    }
+
+    /// The node's answer listing a daily prompt for each id.
+    fn prompts(ids: &[&str]) -> Answer {
+        let scheduled_prompts = ids
+            .iter()
+            .map(|id| {
+                let prompt: ScheduledPrompt = serde_json::from_str(&format!(
+                    r#"{{"id":"{id}","name":"{id}","prompt":"Say what you did","targets":[{{"session_name":"ops"}}],
+                    "schedule":{{"type":"cron","expression":"0 9 * * *","timezone":"UTC"}},
+                    "enabled":true,"paused":false,"next_send":"2026-12-04T09:00:00Z",
+                    "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z"}}"#
+                ))
+                .unwrap();
+                ListedPrompt::Full(Box::new(prompt))
+            })
+            .collect();
+        Answer::Prompts(Ok(ScheduledListed {
+            node: NodeId(NODE.into()),
+            scheduled_prompts,
+        }))
+    }
+
+    fn timer(unit: &str, next: Option<Timestamp>) -> HostTimer {
+        HostTimer {
+            unit: unit.into(),
+            scope: HostTimerScope::User,
+            service: unit.replace(".timer", ".service"),
+            description: unit.into(),
+            triggers: vec!["OnCalendar=hourly".into()],
+            next: next.map(ms),
+            last: None,
+            days: vec![],
+            commands: vec![],
+            journal_error: None,
+        }
+    }
+
+    /// The node's answer listing `timers`, and what it could not read.
+    fn listed(timers: Vec<HostTimer>, errors: &[&str]) -> Answer {
+        Answer::Timers(Ok(Some(TimersListed {
+            node: NODE.into(),
+            from: 0,
+            until: 0,
+            timers,
+            errors: errors.iter().map(|e| e.to_string()).collect(),
+        })))
+    }
+
+    /// The node's timers: each unit with its next start.
+    fn timers(units: &[(&str, Option<Timestamp>)]) -> Answer {
+        listed(
+            units
+                .iter()
+                .map(|(unit, next)| timer(unit, *next))
+                .collect(),
+            &[],
+        )
+    }
+
+    /// The reads asked for, prompts' and timers' stamps.
+    fn split(asks: Vec<Ask>) -> (Vec<Stamp>, Vec<Stamp>) {
+        let (mut prompts, mut timers) = (vec![], vec![]);
+        for ask in asks {
+            match ask {
+                Ask::Prompts(stamp) => prompts.push(stamp),
+                Ask::Timers(stamp, _) => timers.push(stamp),
+            }
+        }
+        (prompts, timers)
+    }
+
+    /// The one read of each source asked for.
+    fn both(asks: Vec<Ask>) -> (Stamp, Stamp) {
+        let (mut p, mut t) = split(asks);
+        assert_eq!((p.len(), t.len()), (1, 1), "one read of each");
+        (p.remove(0), t.remove(0))
+    }
+
+    /// The one read of the timers asked for, and nothing else.
+    fn timers_only(asks: Vec<Ask>) -> Stamp {
+        let (p, mut t) = split(asks);
+        assert!(p.is_empty() && t.len() == 1, "one read of the timers");
+        t.remove(0)
+    }
+
+    /// The operations on the week as gathered, by id.
+    fn week_of(r: &Readings) -> Vec<String> {
+        let mut ids: Vec<String> = r
+            .ops()
+            .operations
+            .iter()
+            .map(|o| o.key.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Shown in the active window at `now`, the node's first reads
+    /// answered with `next` as the timer's start.
+    fn shown_with(next: Timestamp, now: Timestamp) -> Readings {
+        let mut r = Readings::new(this_week(), now);
+        let (p, t) = both(r.show(true, true, &nodes(), now));
+        r.finish(&p, prompts(&["standup"]), now);
+        r.finish(&t, timers(&[("backup.timer", Some(next))]), now);
+        r
+    }
+
+    #[test]
+    fn an_answer_for_a_week_no_longer_shown_does_not_fill_the_week_shown() {
+        let mut r = Readings::new(this_week(), noon());
+        let (_, first) = both(r.show(true, false, &nodes(), noon()));
+        let last_week = this_week().shifted(-1);
+        let asked = r.week(last_week.clone(), &nodes(), noon());
+        let Some(Ask::Timers(for_last, list)) = asked.into_iter().last() else {
+            panic!("last week's timers read");
+        };
+        assert_eq!(
+            list.from,
+            Some(ms(last_week.span().0)),
+            "asked for last week"
+        );
+        let for_this = timers_only(r.week(this_week(), &nodes(), noon()));
+
+        // This week's answer comes first, then last week's, then the
+        // first read's, which an older week's would look like.
+        r.finish(&for_this, timers(&[("this.timer", Some(noon()))]), noon());
+        r.finish(&for_last, timers(&[("last.timer", Some(noon()))]), noon());
+        r.finish(&first, timers(&[("first.timer", Some(noon()))]), noon());
+        assert_eq!(week_of(&r), ["this.timer"]);
+        assert!(r.timer(NODE, "last.timer").is_none());
+    }
+
+    #[test]
+    fn a_node_out_of_reach_keeps_nothing_and_its_late_answers_are_dropped() {
+        let mut r = shown_with(at("2026-12-03T13:00:00Z"), noon());
+        assert_eq!(week_of(&r), ["backup.timer", "standup"]);
+
+        // Refresh, then the link leaves Open with both reads on their way.
+        let (p, t) = both(r.refresh(&nodes()));
+        assert!(r.link(NODE, false, noon()).is_empty());
+        assert!(week_of(&r).is_empty(), "nothing shown as current");
+        r.finish(&p, prompts(&["late"]), noon());
+        r.finish(&t, timers(&[("late.timer", Some(noon()))]), noon());
+        assert!(week_of(&r).is_empty(), "the late answers are dropped");
+        assert!(r.problems().is_empty() && !r.first_reading());
+
+        // Back in reach: read again; the old answers, landing after the
+        // new ones, leave them.
+        let (p2, t2) = both(r.link(NODE, true, noon()));
+        r.finish(&p2, prompts(&["again"]), noon());
+        r.finish(&t2, timers(&[("again.timer", Some(noon()))]), noon());
+        r.finish(&p, prompts(&["late"]), noon());
+        r.finish(&t, timers(&[("late.timer", Some(noon()))]), noon());
+        assert_eq!(week_of(&r), ["again", "again.timer"]);
+    }
+
+    #[test]
+    fn change_events_while_a_read_is_on_its_way_make_one_read_after_it() {
+        let mut r = Readings::new(this_week(), noon());
+        let (p, _) = both(r.show(true, false, &nodes(), noon()));
+        for _ in 0..3 {
+            assert!(r.changed(NODE).is_empty(), "coalesced");
+        }
+        // The answer on its way may predate the changes: it is not taken,
+        // and one read after it is.
+        let (mut again, t) = split(r.finish(&p, prompts(&["before"]), noon()));
+        assert!(t.is_empty(), "a change event reads no timers");
+        assert_eq!(again.len(), 1);
+        assert!(r.prompt(NODE, "before").is_none());
+        assert!(
+            r.finish(&again.remove(0), prompts(&["after"]), noon())
+                .is_empty()
+        );
+        assert_eq!(week_of(&r), ["after"]);
+
+        // Hidden, a change event reads nothing; shown again, all is read.
+        r.show(false, false, &nodes(), noon());
+        assert!(r.changed(NODE).is_empty());
+        both(r.show(true, false, &nodes(), noon()));
+    }
+
+    #[test]
+    fn a_passed_start_is_read_for_once_after_the_grace() {
+        let start = at("2026-12-03T12:01:00Z");
+        let grace = jiff::SignedDuration::try_from(GRACE).unwrap();
+        let mut r = shown_with(start, noon());
+
+        assert!(r.tick(start).is_empty(), "not passed by the grace");
+        let inside = start + grace - jiff::SignedDuration::from_millis(1);
+        assert!(r.tick(inside).is_empty(), "still within the grace");
+        let t = timers_only(r.tick(start + grace));
+        assert!(
+            r.tick(start + grace * 2).is_empty(),
+            "not again while its read is on its way"
+        );
+
+        // systemd still lists the same start as passed: not read for again.
+        r.finish(&t, timers(&[("backup.timer", Some(start))]), start + grace);
+        for minutes in 1..5 {
+            let later = start + jiff::SignedDuration::from_mins(minutes);
+            assert!(r.tick(later).is_empty(), "read for once");
+        }
+
+        // A later start that passes is read for, once.
+        let (_, mut refreshed) = split(r.refresh(&nodes()));
+        let refreshed = refreshed.remove(0);
+        let next = at("2026-12-03T12:10:00Z");
+        r.finish(&refreshed, timers(&[("backup.timer", Some(next))]), next);
+        timers_only(r.tick(next + grace));
+        assert!(r.tick(next + grace * 3).is_empty());
+    }
+
+    #[test]
+    fn a_passed_start_in_a_week_not_holding_now_is_not_read_for() {
+        let start = at("2026-11-26T12:00:00Z");
+        let mut r = Readings::new(this_week(), noon());
+        r.show(true, true, &nodes(), noon());
+        // The prompts' read is on its way: only the timers are asked.
+        let t = timers_only(r.week(this_week().shifted(-1), &nodes(), noon()));
+        r.finish(&t, timers(&[("backup.timer", Some(start))]), noon());
+        assert!(
+            r.tick(noon() + jiff::SignedDuration::from_mins(1))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn nothing_is_read_while_the_window_is_back_and_coming_forward_reads_at_once() {
+        // Always overdue: each read lists a start that has long passed.
+        let overdue = |now: Timestamp| now - jiff::SignedDuration::from_mins(2);
+        let mut r = Readings::new(this_week(), noon());
+        let (p, t) = both(r.show(true, true, &nodes(), noon()));
+        r.finish(&p, prompts(&[]), noon());
+        r.finish(
+            &t,
+            timers(&[("backup.timer", Some(overdue(noon())))]),
+            noon(),
+        );
+        let mut now = noon() + jiff::SignedDuration::from_secs(30);
+        let t = timers_only(r.tick(now));
+        r.finish(&t, timers(&[("backup.timer", Some(overdue(now)))]), now);
+
+        // The window goes back: ticks, were any to come, read nothing.
+        assert!(r.activate(false, now).is_empty());
+        assert!(!r.ticking());
+        for _ in 0..4 {
+            now += jiff::SignedDuration::from_secs(30);
+            assert!(r.tick(now).is_empty(), "no read while the window is back");
+        }
+        // Coming forward, now moves at once.
+        now += jiff::SignedDuration::from_secs(30);
+        let t = timers_only(r.activate(true, now));
+        assert!(r.ticking());
+        assert!(r.activate(true, now).is_empty(), "already forward");
+        r.finish(&t, timers(&[("backup.timer", Some(overdue(now)))]), now);
+
+        // Hidden in the active window: nothing moves either.
+        r.show(false, true, &nodes(), now);
+        assert!(!r.ticking());
+        assert!(r.tick(now + jiff::SignedDuration::from_mins(5)).is_empty());
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_said_and_the_rest_is_kept() {
+        let mut r = Readings::new(this_week(), noon());
+        let (p, t) = both(r.show(true, false, &nodes(), noon()));
+        r.finish(&p, prompts(&["standup"]), noon());
+        r.finish(
+            &t,
+            listed(
+                vec![timer("backup.timer", Some(noon()))],
+                &["system: no bus"],
+            ),
+            noon(),
+        );
+        assert_eq!(week_of(&r), ["backup.timer", "standup"]);
+        assert_eq!(
+            r.problems(),
+            ["Some timers could not be read: system: no bus"]
+        );
+
+        // A failed read keeps what was read before, with why.
+        let (p, t) = both(r.refresh(&nodes()));
+        r.finish(&p, Answer::Prompts(Err("gone".into())), noon());
+        r.finish(&t, Answer::Timers(Err("down".into())), noon());
+        assert_eq!(week_of(&r), ["backup.timer", "standup"]);
+        assert_eq!(
+            r.problems(),
+            [
+                "Scheduled prompts could not be read: gone",
+                "Timers could not be read: down",
+                "Some timers could not be read: system: no bus",
+            ]
+        );
+
+        // A node without timers has none, and no problem.
+        let (_, t) = both(r.refresh(&nodes()));
+        r.finish(&t, Answer::Timers(Ok(None)), noon());
+        assert_eq!(week_of(&r), ["standup"]);
+        assert_eq!(r.problems(), ["Scheduled prompts could not be read: gone"]);
+    }
+}

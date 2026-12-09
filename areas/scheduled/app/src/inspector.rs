@@ -89,7 +89,7 @@ impl ScheduledPage {
     /// The chosen operation, as the week shown has it.
     fn inspected(&self) -> Option<(OperationKey, std::rc::Rc<Ops>)> {
         let key = self.chosen.clone()?;
-        let ops = self.ops.clone();
+        let ops = self.readings.ops();
         ops.operation(&key)?;
         Some((key, ops))
     }
@@ -110,7 +110,7 @@ impl ScheduledPage {
             .child(kind_mark(&t, key.kind, state_colour(&t, op.state), true))
             .child(pane::title(&t, op.name.clone()));
         let Some(prompt) = (key.kind == Kind::Prompt)
-            .then(|| self.state.prompt(&key.node, &key.id).cloned())
+            .then(|| self.readings.prompt(&key.node, &key.id).cloned())
             .flatten()
         else {
             return head.into_any_element();
@@ -221,18 +221,13 @@ impl ScheduledPage {
         ));
         let body = match key.kind {
             Kind::Prompt => {
-                let Some(prompt) = self.state.prompt(&key.node, &key.id).cloned() else {
+                let Some(prompt) = self.readings.prompt(&key.node, &key.id).cloned() else {
                     return div().into_any_element();
                 };
                 self.prompt_body(&t, &key.node, &prompt, lines, cx)
             }
             Kind::Timer => {
-                let timer = self
-                    .timers
-                    .get(&key.node)
-                    .and_then(|r| r.value.as_ref())
-                    .and_then(|ts| ts.iter().find(|t| t.unit == key.id))
-                    .cloned();
+                let timer = self.readings.timer(&key.node, &key.id).cloned();
                 match timer {
                     Some(timer) => self.timer_body(&t, &key.node, &timer, &ops, &key, lines),
                     None => div(),
