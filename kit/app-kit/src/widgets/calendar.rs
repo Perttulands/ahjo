@@ -6,7 +6,9 @@
 //! where they overlap ([`layout::place`]), and what a press on an empty
 //! slot means (its time, and where it is on screen for a popup). A thing
 //! the page lets move is dragged to another time: while it moves, the slot
-//! it would land on is outlined, and the drop answers that slot.
+//! it would land on is outlined, and the drop answers that slot. Ctrl+wheel
+//! over the calendar zooms its hours, every hour by the same, keeping the
+//! time under the pointer where it is; the time scale never bends.
 //!
 //! The page keeps one [`Calendar`] between frames and draws with
 //! [`Calendar::days`] each frame.
@@ -28,6 +30,7 @@ pub use layout::{Days, Placed, place};
 
 use crate::theme::{Theme, alpha, calendar as m, size};
 use crate::widgets::pane;
+use crate::zoom::{self, Wheel};
 
 /// What a press on an empty slot answers: the slot's time, and the slot's
 /// bounds in the window (`popup::Spot` beside it).
@@ -102,6 +105,12 @@ pub struct Calendar {
     reveal: Rc<RefCell<Option<f32>>>,
     /// Where a thing being moved would land, and its length in minutes.
     landing: Rc<RefCell<Option<(Zoned, u32)>>>,
+    /// The notches the hours are zoomed in by; none fits the day to the room.
+    zoom: Rc<Cell<i32>>,
+    /// A time of day (a fraction) to keep at a height in the hours' view
+    /// once they are drawn at a new zoom: where the pointer was.
+    anchor: Rc<Cell<Option<(f32, f32)>>>,
+    wheel: Rc<Cell<Wheel>>,
 }
 
 impl Calendar {
@@ -110,9 +119,37 @@ impl Calendar {
     }
 
     /// An hour's height: the day fills the room, but never smaller than
-    /// [`m::HOUR_LEAST`].
+    /// [`m::HOUR_LEAST`]; zoomed in, taller by [`m::ZOOM_STEP`] a notch,
+    /// up to [`m::HOUR_MOST`]. Every hour has it.
     pub fn hour(&self) -> f32 {
+        let fit = self.fit();
+        (fit * m::ZOOM_STEP.powi(self.zoom.get())).min(m::HOUR_MOST.max(fit))
+    }
+
+    /// An hour's height with the day fitted to the room.
+    fn fit(&self) -> f32 {
         (self.room.get() / 24.).max(m::HOUR_LEAST)
+    }
+
+    /// Zooms the hours `notches` in (out when negative), between the day
+    /// fitted to the room and [`m::HOUR_MOST`] an hour. The time of day at
+    /// the window point `at` stays where it is in view (at the view's edge
+    /// when `at` is above or below the hours). False when nothing changed.
+    pub fn zoom(&self, notches: i32, at: Point<Pixels>) -> bool {
+        let most = (m::HOUR_MOST / self.fit()).max(1.).ln() / m::ZOOM_STEP.ln();
+        let to = (self.zoom.get().saturating_add(notches)).clamp(0, most.floor() as i32);
+        if to == self.zoom.get() {
+            return false;
+        }
+        if let Some(hours) = self.hours.get() {
+            let view = self.scroll.bounds();
+            let y = (at.y - view.origin.y).clamp(px(0.), view.size.height.max(px(0.)));
+            let fraction = (view.origin.y + y - hours.origin.y) / hours.size.height;
+            self.anchor
+                .set(Some((fraction.clamp(0., 1.), f32::from(y))));
+        }
+        self.zoom.set(to);
+        true
     }
 
     /// Brings a time of day into view, a third of the way down, the next
@@ -158,6 +195,11 @@ impl Calendar {
         {
             let y = (fraction * day_h - self.room.get() / 3.).max(0.);
             self.scroll.set_offset(point(px(0.), px(-y)));
+        }
+        if let Some((fraction, y)) = self.anchor.take() {
+            let most = (day_h - self.room.get()).max(0.);
+            let top = (fraction * day_h - y).clamp(0., most);
+            self.scroll.set_offset(point(px(0.), px(-top)));
         }
         let today = frame.now.to_zoned(frame.days.zone.clone()).date();
         let heads = div()
@@ -340,8 +382,16 @@ impl Calendar {
         )
         .absolute()
         .size_full();
+        // Ctrl+wheel anywhere over the calendar zooms its hours, not the app.
+        let zooming = self.clone();
+        let zoom = zoom::catch(self.wheel.clone(), move |notches, window, _| {
+            if zooming.zoom(notches, window.mouse_position()) {
+                window.refresh();
+            }
+        });
         div()
             .id(frame.id)
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -361,6 +411,7 @@ impl Calendar {
                             .child(div().flex().child(gutter).child(grid)),
                     ),
             )
+            .child(zoom)
             .into_any_element()
     }
 }

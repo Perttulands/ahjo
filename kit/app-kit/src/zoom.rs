@@ -20,7 +20,7 @@ pub enum Zoom {
 }
 
 /// How zooming reads in the Keys panel.
-pub const HINT: &str = "Zoom: Ctrl+wheel over a terminal, code, a picture or a page you read zooms it; anywhere else, the whole app. Ctrl+= and Ctrl+- from the keyboard; Ctrl+0 resets.";
+pub const HINT: &str = "Zoom: Ctrl+wheel over a terminal, code, a picture, a page you read or a calendar's hours zooms it; anywhere else, the whole app. Ctrl+= and Ctrl+- from the keyboard; Ctrl+0 resets.";
 
 /// The whole app's size, in percent of its own measures: the `size`
 /// setting. Terminals keep their text size through it; code, pictures and

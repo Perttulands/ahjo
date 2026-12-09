@@ -443,7 +443,8 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
             .any(|t| t["name"] == "echo journey-42 edited (copy)")
     );
 
-    // A daily send dragged from 09:00 to 10:30 moves the schedule.
+    // A daily send dragged from 09:00 to 10:30 on the zoomed week moves
+    // the schedule.
     let zone = jiff::tz::TimeZone::system();
     let zone = zone.iana_name().unwrap_or("UTC").to_string();
     let daily = cli_call(
@@ -468,6 +469,51 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     until(cx, "next week's sends of the daily prompt", |cx| {
         cx.debug_bounds(send).is_some() && cx.debug_bounds("calendar-rule-10").is_some()
     });
+    // Ctrl+wheel over the send zooms the week's hours, not the app: every
+    // hour as tall as the others and taller than before, and the
+    // schedule as it was.
+    // An hour's height, each rule where an even scale puts it within the
+    // half pixel layout rounds to.
+    let hour = |cx: &mut gpui::VisualTestContext| -> f32 {
+        let at: Vec<f32> = (1..24)
+            .map(|h| {
+                let rule = leak(format!("calendar-rule-{h}"));
+                f32::from(cx.debug_bounds(rule).unwrap().origin.y)
+            })
+            .collect();
+        let hour = (at[22] - at[0]) / 22.;
+        for (i, y) in at.iter().enumerate() {
+            assert!(
+                (y - (at[0] + i as f32 * hour)).abs() <= 0.5,
+                "every hour the same height: {at:?}"
+            );
+        }
+        hour
+    };
+    let before = hour(cx);
+    let over = cx.debug_bounds(send).unwrap().center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., 3.)),
+        modifiers: Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let zoomed = hour(cx);
+    assert!(zoomed > before, "{before} to {zoomed}");
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.hub().read(cx).settings.size),
+        100,
+        "the app keeps its zoom"
+    );
+    assert_eq!(
+        named(&listed(), "drag-daily")["schedule"]["expression"],
+        "0 9 * * *"
+    );
+    // Dragged at the new scale, it lands at the time shown under it.
     let from = cx.debug_bounds(send).unwrap().center();
     let (ten, eleven) = (
         cx.debug_bounds("calendar-rule-10").unwrap().origin.y,
@@ -511,5 +557,22 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     until(cx, "Esc again leaves the editor", |cx| {
         cx.debug_bounds("scheduled-prompt").is_none()
     });
+
+    // Off the week, over the page's head, Ctrl+wheel is the app's zoom.
+    let head = cx.debug_bounds("operations-today").unwrap().center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: head,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., 3.)),
+        modifiers: Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.hub().read(cx).settings.size),
+        105
+    );
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }

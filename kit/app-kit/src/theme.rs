@@ -154,6 +154,11 @@ pub mod calendar {
     /// An hour's least height: below it the day scrolls. Half an hour
     /// holds a line of text, and every hour its label.
     pub const HOUR_LEAST: f32 = 36.;
+    /// An hour's most height, zoomed in as far as it goes: five minutes
+    /// still a line of text.
+    pub const HOUR_MOST: f32 = 240.;
+    /// How much taller every hour is for each notch of Ctrl+wheel.
+    pub const ZOOM_STEP: f32 = 1.25;
     /// The hours' column at the left, and the days' heads above.
     pub const GUTTER: f32 = 56.;
     pub const HEAD: f32 = 54.;
