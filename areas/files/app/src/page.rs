@@ -2870,7 +2870,6 @@ impl FilesPage {
             );
         }
         if writable {
-            rows.push(MenuRow::rule());
             let here = if folder {
                 path.clone()
             } else {

@@ -1092,7 +1092,7 @@ fn render_menu(
                 sub_menu(frame, depth, child, &at, cx)
             });
         let label = if armed {
-            format!("{}? Click again", row.label)
+            "You sure?".to_string()
         } else {
             row.label.clone()
         };
