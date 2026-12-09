@@ -54,7 +54,9 @@ a character.
   what was seen back to the agents (`DESIGN.md`, Look and feel). He is a
   character, not a mark: drawn artwork in a few poses (flying in, perched,
   leaving with the report), with a short motion when he lands and when he
-  leaves, and he reads clearly at about 80 px over any screenshot. The
+  leaves, and he reads clearly at about 80 px over any screenshot. He is
+  of forged iron, his beak and wing tips still hot when he lands; they cool
+  while the user writes and the heat is back when he flies off (desk AH95). The
   pins and the box stay plain, so the picture stays readable. A later
   click adds another pin, numbered; a pin drags to move and a right click
   removes it. A pin never covers what it marks: a ring around the spot, its

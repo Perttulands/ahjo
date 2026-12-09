@@ -46,17 +46,6 @@ pub(super) fn mark_svg(p: &Palette) -> String {
     )
 }
 
-/// Beside a pin on a frozen screen ([`crate::pin_layer`]): the raven dark,
-/// lit at its edge and its eye by `light` so it reads on any picture.
-pub(super) fn perched_svg(dark: u32, light: u32) -> String {
-    let (ex, ey, er) = EYE;
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="168" height="168" viewBox="0 0 64 64"><path fill="{dark}" stroke="{light}" stroke-opacity="0.6" stroke-width="0.7" d="{PERCHED}"/><circle cx="{ex}" cy="{ey}" r="{er}" fill="{light}"/></svg>"#,
-        dark = hex(dark),
-        light = hex(light),
-    )
-}
-
 /// Over an empty place: the raven in a quiet tone of the ground, only its
 /// eye in the accent.
 pub(super) fn empty_svg(p: &Palette) -> String {

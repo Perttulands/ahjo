@@ -18,6 +18,7 @@ use gpui::{
 };
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 static BD: OnceLock<String> = OnceLock::new();
 fn build_work(setup: &Setup) -> anyhow::Result<Built> {
@@ -251,7 +252,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     pin(&mut frozen);
     to_project(&mut frozen);
     file_report(cx, &mut frozen, &shell, "This panel will not close");
-    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    gone(cx);
 
     let text = filed(&running.store, 1);
     for named in [
@@ -303,7 +304,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
                 .is_some_and(|s| s.text == "Report kept, unsorted")
         })
     });
-    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    gone(cx);
     let kept: Vec<_> = std::fs::read_dir(folder.parent().unwrap())
         .unwrap()
         .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("report.json")).ok())
@@ -321,7 +322,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     pin(&mut frozen);
     frozen.simulate_input("Never mind");
     frozen.simulate_keystrokes("escape");
-    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    gone(cx);
     assert!(
         !running.store.join(".beads/evidence-2").exists(),
         "Escape filed nothing"
@@ -331,12 +332,12 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     frozen.simulate_keystrokes("escape");
-    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    gone(cx);
     cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
     frozen.simulate_keystrokes("escape");
-    until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    gone(cx);
 
     // Where the app can read the screen, the report stands on the monitor
     // and names the window under the pin.
@@ -375,4 +376,13 @@ fn screen(_: &gpui::App) -> Result<ahjo_app_kit::capture::Screen, ahjo_core::Err
             project: None,
         }],
     })
+}
+
+/// Waits for the frozen window to go. With a pin on it the raven flies off
+/// first, on the app's clock, which a test moves on by hand.
+fn gone(cx: &mut gpui::VisualTestContext) {
+    until(cx, "the frozen window gone", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.windows().len() == 1
+    });
 }

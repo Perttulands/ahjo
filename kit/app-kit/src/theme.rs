@@ -641,21 +641,6 @@ fn picture(format: ImageFormat, bytes: &[u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(format, bytes.to_vec()))
 }
 
-/// The raven that lands beside the first pin on a frozen screen
-/// ([`crate::pin_layer`]): the theme's darker ink, lit in its accent.
-pub fn perched(t: &Theme) -> Arc<Image> {
-    let hex = |c: Hsla| {
-        let c = Rgba::from(c);
-        let ch = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
-        (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
-    };
-    let dark = if t.light { t.text } else { t.bg };
-    Arc::new(Image::from_bytes(
-        ImageFormat::Svg,
-        drawn::perched_svg(hex(dark), hex(t.accent)).into_bytes(),
-    ))
-}
-
 /// The theme chosen in Ahjo Swarm's settings, for an app of the kit that runs
 /// on its own (Brain, Desk) and draws as the user chose. No settings,
 /// or settings that do not read, give the default; so does a theme no
