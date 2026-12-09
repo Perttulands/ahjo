@@ -3,6 +3,7 @@
 //! and delete. Drawing is in [`crate::view`], the inspector in
 //! [`crate::inspector`], the editor in [`crate::editor`].
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use ahjo_app_kit::hub::now_ms;
@@ -21,8 +22,8 @@ use ahjo_scheduled_contract::commands::{
 use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Task,
-    Window,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
+    Subscription, Task, Window,
 };
 use jiff::{Timestamp, Zoned};
 
@@ -112,6 +113,11 @@ pub struct ScheduledPage {
     /// The operation the inspector shows.
     pub(crate) chosen: Option<OperationKey>,
     pub(crate) calendar: Calendar,
+    /// The agenda's scroll, and whether it is to bring today's day (or
+    /// the week's first, when today is not in it) to its top when next
+    /// drawn: as the page opens, the week moves or the agenda is chosen.
+    pub(crate) agenda: ScrollHandle,
+    pub(crate) agenda_to_today: Cell<bool>,
     /// What the head had no room for, as last drawn.
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
     /// Counts the moves asked, so only the latest one's answer is shown.
@@ -166,10 +172,17 @@ impl Page for ScheduledPage {
         cx.notify();
     }
 
+    /// Opened, the page is at today: the week that holds it, now in view
+    /// on the hours and today at the agenda's top.
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let nodes = self.live_nodes(cx);
         let active = window.is_window_active();
+        if shown && !self.readings.shown() {
+            self.bring_today();
+        }
+        let before = self.days();
         let asks = self.readings.show(shown, active, &nodes, Timestamp::now());
+        self.followed(&before);
         self.ask(asks, cx);
         self.clock(cx);
         cx.notify();
@@ -274,9 +287,12 @@ impl ScheduledPage {
         let calendar = Calendar::new();
         calendar.reveal(now_fraction());
         let activation = cx.observe_window_activation(window, |page, window, cx| {
+            let nodes = page.live_nodes(cx);
+            let before = page.days();
             let asks = page
                 .readings
-                .activate(window.is_window_active(), Timestamp::now());
+                .activate(window.is_window_active(), &nodes, Timestamp::now());
+            page.followed(&before);
             page.ask(asks, cx);
             page.clock(cx);
             cx.notify();
@@ -294,6 +310,8 @@ impl ScheduledPage {
             kinds: Kind::ALL.to_vec(),
             chosen: None,
             calendar,
+            agenda: ScrollHandle::new(),
+            agenda_to_today: Cell::new(true),
             head_fold: Default::default(),
             moves_asked: 0,
             editor: None,
@@ -310,8 +328,22 @@ impl ScheduledPage {
 
     /// Back to this week, now in view.
     pub(crate) fn today(&mut self, cx: &mut Context<Self>) {
-        self.calendar.reveal(now_fraction());
+        self.bring_today();
         self.show_week(this_week(), cx);
+    }
+
+    /// Brings now into view on the hours and today to the agenda's top.
+    fn bring_today(&mut self) {
+        self.calendar.reveal(now_fraction());
+        self.agenda_to_today.set(true);
+    }
+
+    /// The week followed now into the next while the page showed it:
+    /// today is brought into view there too.
+    fn followed(&mut self, before: &Days) {
+        if self.days() != *before {
+            self.bring_today();
+        }
     }
 
     pub(crate) fn step_week(&mut self, by: i64, cx: &mut Context<Self>) {
@@ -321,6 +353,7 @@ impl ScheduledPage {
     fn show_week(&mut self, days: Days, cx: &mut Context<Self>) {
         let nodes = self.live_nodes(cx);
         let asks = self.readings.week(days, &nodes, Timestamp::now());
+        self.agenda_to_today.set(true);
         self.ask(asks, cx);
         cx.notify();
     }
@@ -330,6 +363,7 @@ impl ScheduledPage {
             Look::Week => Look::Agenda,
             Look::Agenda => Look::Week,
         };
+        self.agenda_to_today.set(self.look == Look::Agenda);
         cx.notify();
     }
 
@@ -509,7 +543,10 @@ impl ScheduledPage {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let ticked = this.update(cx, |page, cx| {
-                    let asks = page.readings.tick(Timestamp::now());
+                    let nodes = page.live_nodes(cx);
+                    let before = page.days();
+                    let asks = page.readings.tick(&nodes, Timestamp::now());
+                    page.followed(&before);
                     page.ask(asks, cx);
                     cx.notify();
                 });

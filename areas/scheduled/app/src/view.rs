@@ -511,12 +511,27 @@ impl ScheduledPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let days = self.days();
-        let today = Timestamp::now().to_zoned(local()).date();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .p(px(size::PAD))
-            .gap(px(size::SECTION_GAP));
+        let now = Timestamp::now();
+        let today = now.to_zoned(local()).date();
+        // Today's day at the top as the agenda opens; another week from
+        // its first day. It is held there while the week's reads land, as
+        // the days above it fill, until the user turns the wheel. The
+        // scroll places a day by where it stands itself, which it knows
+        // once it has been drawn: drawn the first time, it is asked on the
+        // frame after.
+        if self.agenda_to_today.get() {
+            if self.agenda.bounds().size.height > px(0.) {
+                self.agenda_to_today.set(self.readings.reading());
+                self.agenda
+                    .scroll_to_top_of_item(days.day_of(now).unwrap_or(0));
+            } else {
+                let me = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }
+        let mut list: Vec<AnyElement> = vec![];
         for day in 0..days.count {
             let date = days.date(day);
             let (from, until) = (days.start_of(day), days.start_of(day + 1));
@@ -598,12 +613,27 @@ impl ScheduledPage {
             } else {
                 div().flex().flex_col().children(rows)
             };
-            list = list.child(div().flex().flex_col().child(head).child(body));
+            list.push(
+                div()
+                    .debug_selector(move || format!("agenda-day-{date}"))
+                    .max_w(px(size::MEASURE))
+                    .flex()
+                    .flex_col()
+                    .child(head)
+                    .child(body)
+                    .into_any_element(),
+            );
         }
+        // The days are the scroll's own children, so one is brought to
+        // its top by its place.
         pane::scroll("operations-agenda-list")
             .debug_selector(|| "operations-agenda-list".into())
+            .track_scroll(&self.agenda)
+            .on_scroll(cx.listener(|page, _, _, _| page.agenda_to_today.set(false)))
             .size_full()
-            .child(div().max_w(px(size::MEASURE)).child(list))
+            .p(px(size::PAD))
+            .gap(px(size::SECTION_GAP))
+            .children(list)
             .into_any_element()
     }
 }

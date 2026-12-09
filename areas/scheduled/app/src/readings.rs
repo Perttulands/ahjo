@@ -130,7 +130,8 @@ impl Readings {
     }
 
     /// The page shown or hidden, in a window that is `active` or back;
-    /// shown, every live node is read.
+    /// shown, every live node is read. Opened, it shows the week that
+    /// holds now in the calendar's zone, wherever it was left.
     pub fn show(
         &mut self,
         shown: bool,
@@ -139,18 +140,28 @@ impl Readings {
         now: Timestamp,
     ) -> Vec<Ask> {
         let ticking = self.ticking();
+        if shown && !self.shown {
+            self.days = Days::week_of(now, self.days.zone.clone());
+            self.now = now;
+            self.gather();
+        }
         self.shown = shown;
         self.active = active;
         let mut asks = if shown { self.refresh(nodes) } else { vec![] };
-        asks.extend(self.clock(ticking, now));
+        asks.extend(self.clock(ticking, nodes, now));
         asks
     }
 
     /// The window came forward or went back.
-    pub fn activate(&mut self, active: bool, now: Timestamp) -> Vec<Ask> {
+    pub fn activate(&mut self, active: bool, nodes: &[String], now: Timestamp) -> Vec<Ask> {
         let ticking = self.ticking();
         self.active = active;
-        self.clock(ticking, now)
+        self.clock(ticking, nodes, now)
+    }
+
+    /// Whether the page is shown.
+    pub fn shown(&self) -> bool {
+        self.shown
     }
 
     /// Whether now moves: the page is shown in the active window. The
@@ -161,11 +172,11 @@ impl Readings {
     }
 
     /// Now has moved by the page's clock. Nothing happens unless it moves.
-    pub fn tick(&mut self, now: Timestamp) -> Vec<Ask> {
+    pub fn tick(&mut self, nodes: &[String], now: Timestamp) -> Vec<Ask> {
         if !self.ticking() {
             return vec![];
         }
-        self.now_moved(now)
+        self.now_moved(nodes, now)
     }
 
     /// A node's link opened or left Open. Out of reach (lost, refused,
@@ -355,6 +366,11 @@ impl Readings {
             .find(|t| t.unit == unit)
     }
 
+    /// A read is on its way: what is shown may still grow.
+    pub fn reading(&self) -> bool {
+        self.prompts.values().any(|p| p.reading) || self.timers.values().any(|t| t.reading)
+    }
+
     /// A node's first read has not answered yet.
     pub fn first_reading(&self) -> bool {
         self.prompts.values().any(|p| p.reading && p.list.is_none())
@@ -392,17 +408,25 @@ impl Readings {
     }
 
     /// Coming forward, now moves at once.
-    fn clock(&mut self, was_ticking: bool, now: Timestamp) -> Vec<Ask> {
+    fn clock(&mut self, was_ticking: bool, nodes: &[String], now: Timestamp) -> Vec<Ask> {
         if self.ticking() && !was_ticking {
-            self.now_moved(now)
+            self.now_moved(nodes, now)
         } else {
             vec![]
         }
     }
 
     /// Now has moved: the operations are gathered again, and a node whose
-    /// timer has started since it was read is read again.
-    fn now_moved(&mut self, now: Timestamp) -> Vec<Ask> {
+    /// timer has started since it was read is read again. Moved out of
+    /// the week shown while that week held it (Sunday night into Monday),
+    /// the week shown follows it, so today stays in view.
+    fn now_moved(&mut self, nodes: &[String], now: Timestamp) -> Vec<Ask> {
+        let (from, until) = self.days.span();
+        let held = |t: Timestamp| from <= t && t < until;
+        if held(self.now) && !held(now) {
+            let days = Days::week_of(now, self.days.zone.clone());
+            return self.week(days, nodes, now);
+        }
         self.now = now;
         self.gather();
         self.reread_passed()
@@ -711,12 +735,18 @@ mod tests {
         let grace = jiff::SignedDuration::try_from(GRACE).unwrap();
         let mut r = shown_with(start, noon());
 
-        assert!(r.tick(start).is_empty(), "not passed by the grace");
-        let inside = start + grace - jiff::SignedDuration::from_millis(1);
-        assert!(r.tick(inside).is_empty(), "still within the grace");
-        let t = timers_only(r.tick(start + grace));
         assert!(
-            r.tick(start + grace * 2).is_empty(),
+            r.tick(&nodes(), start).is_empty(),
+            "not passed by the grace"
+        );
+        let inside = start + grace - jiff::SignedDuration::from_millis(1);
+        assert!(
+            r.tick(&nodes(), inside).is_empty(),
+            "still within the grace"
+        );
+        let t = timers_only(r.tick(&nodes(), start + grace));
+        assert!(
+            r.tick(&nodes(), start + grace * 2).is_empty(),
             "not again while its read is on its way"
         );
 
@@ -724,7 +754,7 @@ mod tests {
         r.finish(&t, timers(&[("backup.timer", Some(start))]), start + grace);
         for minutes in 1..5 {
             let later = start + jiff::SignedDuration::from_mins(minutes);
-            assert!(r.tick(later).is_empty(), "read for once");
+            assert!(r.tick(&nodes(), later).is_empty(), "read for once");
         }
 
         // A later start that passes is read for, once.
@@ -732,8 +762,8 @@ mod tests {
         let refreshed = refreshed.remove(0);
         let next = at("2026-12-03T12:10:00Z");
         r.finish(&refreshed, timers(&[("backup.timer", Some(next))]), next);
-        timers_only(r.tick(next + grace));
-        assert!(r.tick(next + grace * 3).is_empty());
+        timers_only(r.tick(&nodes(), next + grace));
+        assert!(r.tick(&nodes(), next + grace * 3).is_empty());
     }
 
     #[test]
@@ -745,7 +775,7 @@ mod tests {
         let t = timers_only(r.week(this_week().shifted(-1), &nodes(), noon()));
         r.finish(&t, timers(&[("backup.timer", Some(start))]), noon());
         assert!(
-            r.tick(noon() + jiff::SignedDuration::from_mins(1))
+            r.tick(&nodes(), noon() + jiff::SignedDuration::from_mins(1))
                 .is_empty()
         );
     }
@@ -763,27 +793,128 @@ mod tests {
             noon(),
         );
         let mut now = noon() + jiff::SignedDuration::from_secs(30);
-        let t = timers_only(r.tick(now));
+        let t = timers_only(r.tick(&nodes(), now));
         r.finish(&t, timers(&[("backup.timer", Some(overdue(now)))]), now);
 
         // The window goes back: ticks, were any to come, read nothing.
-        assert!(r.activate(false, now).is_empty());
+        assert!(r.activate(false, &nodes(), now).is_empty());
         assert!(!r.ticking());
         for _ in 0..4 {
             now += jiff::SignedDuration::from_secs(30);
-            assert!(r.tick(now).is_empty(), "no read while the window is back");
+            assert!(
+                r.tick(&nodes(), now).is_empty(),
+                "no read while the window is back"
+            );
         }
         // Coming forward, now moves at once.
         now += jiff::SignedDuration::from_secs(30);
-        let t = timers_only(r.activate(true, now));
+        let t = timers_only(r.activate(true, &nodes(), now));
         assert!(r.ticking());
-        assert!(r.activate(true, now).is_empty(), "already forward");
+        assert!(
+            r.activate(true, &nodes(), now).is_empty(),
+            "already forward"
+        );
         r.finish(&t, timers(&[("backup.timer", Some(overdue(now)))]), now);
 
         // Hidden in the active window: nothing moves either.
         r.show(false, true, &nodes(), now);
         assert!(!r.ticking());
-        assert!(r.tick(now + jiff::SignedDuration::from_mins(5)).is_empty());
+        assert!(
+            r.tick(&nodes(), now + jiff::SignedDuration::from_mins(5))
+                .is_empty()
+        );
+    }
+
+    /// Auckland, where Monday's first minutes are still Sunday in UTC: a
+    /// week taken in UTC would be the one before.
+    fn auckland(first: jiff::civil::Date) -> Days {
+        Days::new(
+            first,
+            7,
+            jiff::tz::TimeZone::get("Pacific/Auckland").unwrap(),
+        )
+    }
+
+    /// The first day of the week shown, and of the week a timers' read
+    /// in `asks` asks for.
+    fn first_read(r: &Readings, asks: &[Ask]) -> (jiff::civil::Date, Option<u64>) {
+        let from = asks.iter().find_map(|a| match a {
+            Ask::Timers(_, list) => list.from,
+            Ask::Prompts(_) => None,
+        });
+        (r.days().first, from)
+    }
+
+    #[test]
+    fn opened_it_shows_the_week_holding_now_in_its_zone() {
+        use jiff::civil::date;
+        let sunday_night = at("2026-12-06T10:59:00Z"); // 23:59 in Auckland
+        let monday = at("2026-12-06T11:01:00Z"); // 00:01 on Monday there
+        let this_week = auckland(date(2026, 11, 30));
+        let next_week = auckland(date(2026, 12, 7));
+
+        // Made long ago, opened on Sunday night: that week.
+        let mut r = Readings::new(auckland(date(2026, 11, 2)), sunday_night);
+        let asks = r.show(true, true, &nodes(), sunday_night);
+        assert_eq!(
+            first_read(&r, &asks),
+            (this_week.first, Some(ms(this_week.span().0)))
+        );
+
+        // Left on a week two back and hidden; opened again after midnight,
+        // it is the new week, though in UTC it is still Sunday.
+        r.week(this_week.shifted(-2), &nodes(), sunday_night);
+        r.show(false, true, &nodes(), sunday_night);
+        let asks = r.show(true, true, &nodes(), monday);
+        assert_eq!(
+            first_read(&r, &asks),
+            (next_week.first, Some(ms(next_week.span().0)))
+        );
+        assert_eq!(r.days().day_of(monday), Some(0), "today is Monday");
+
+        // Shown already, it stays where the user took it.
+        r.week(next_week.shifted(1), &nodes(), monday);
+        r.show(true, false, &nodes(), monday);
+        assert_eq!(r.days().first, date(2026, 12, 14));
+    }
+
+    #[test]
+    fn shown_across_midnight_into_monday_the_week_follows_now() {
+        use jiff::civil::date;
+        let sunday_night = at("2026-12-06T10:59:30Z");
+        let midnight = at("2026-12-06T11:00:00Z");
+        let this_week = auckland(date(2026, 11, 30));
+        let next_week = auckland(date(2026, 12, 7));
+
+        let mut r = Readings::new(this_week.clone(), sunday_night);
+        both(r.show(true, true, &nodes(), sunday_night));
+        assert!(r.tick(&nodes(), sunday_night).is_empty());
+        assert_eq!(r.days().first, this_week.first);
+        // The tick at midnight moves the week and reads its timers.
+        let asks = r.tick(&nodes(), midnight);
+        assert_eq!(
+            first_read(&r, &asks),
+            (next_week.first, Some(ms(next_week.span().0)))
+        );
+
+        // The window back over the night: coming forward on Monday, the
+        // week is Monday's.
+        let mut r = Readings::new(this_week.clone(), sunday_night);
+        both(r.show(true, true, &nodes(), sunday_night));
+        r.activate(false, &nodes(), sunday_night);
+        let monday = at("2026-12-06T19:00:00Z");
+        let asks = r.activate(true, &nodes(), monday);
+        assert_eq!(
+            first_read(&r, &asks),
+            (next_week.first, Some(ms(next_week.span().0)))
+        );
+
+        // A week the user went to is left alone as now passes midnight.
+        let mut r = Readings::new(this_week.clone(), sunday_night);
+        both(r.show(true, true, &nodes(), sunday_night));
+        r.week(this_week.shifted(-1), &nodes(), sunday_night);
+        r.tick(&nodes(), midnight);
+        assert_eq!(r.days().first, date(2026, 11, 23));
     }
 
     #[test]
