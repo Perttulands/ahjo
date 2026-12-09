@@ -10,9 +10,9 @@
 use crate::chords::{KeyLike, Run};
 use crate::layers::{self, Stack};
 use crate::menu::{Menu, MenuRow, Pick};
-use crate::popup::{self, Content, Outside, Popup, PopupId, Spot};
+use crate::popup::{self, Content, Open, Popup, PopupId, Spot, draw::CLOSE_INSET};
 use crate::theme::{Theme, alpha, motion, size, theme};
-use crate::widgets::{kit, pane};
+use crate::widgets::kit;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Entity,
     EventEmitter, ExternalPaths, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
@@ -213,7 +213,7 @@ impl Layer {
 /// layer over the page or the window.
 #[derive(Clone)]
 pub enum Surface {
-    Popup(Popup),
+    Popup(Open),
     Layer(Layer),
 }
 
@@ -246,14 +246,14 @@ impl Surface {
     /// What has the keyboard while it is on top.
     pub fn focus(&self) -> Option<&FocusHandle> {
         match self {
-            Surface::Popup(p) => p.focus.as_ref(),
+            Surface::Popup(p) => p.popup.focus.as_ref(),
             Surface::Layer(l) => l.focus.as_ref(),
         }
     }
 
     pub fn dismiss(&self) -> Option<&Run> {
         match self {
-            Surface::Popup(p) => p.dismiss.as_ref(),
+            Surface::Popup(p) => p.popup.dismiss.as_ref(),
             Surface::Layer(l) => l.dismiss.as_ref(),
         }
     }
@@ -262,7 +262,7 @@ impl Surface {
 impl layers::Layer for Surface {
     fn kind(&self) -> &str {
         match self {
-            Surface::Popup(p) => &p.name,
+            Surface::Popup(p) => p.name(),
             Surface::Layer(l) => &l.name,
         }
     }
@@ -391,26 +391,24 @@ impl AppFrame {
     }
 
     /// Opens `popup` over the others, named `<owner>/popup/<n>`.
-    pub fn open_popup(&mut self, owner: &str, mut popup: Popup, cx: &mut Context<Self>) -> PopupId {
+    pub fn open_popup(&mut self, owner: &str, popup: Popup, cx: &mut Context<Self>) -> PopupId {
         let id = PopupId(self.next_popup);
         self.next_popup += 1;
-        popup.id = id;
-        popup.name = format!("{owner}/popup/{}", id.0);
-        self.open(Surface::Popup(popup), cx);
+        self.open(Surface::Popup(Open::new(popup, id, owner)), cx);
         id
     }
 
     /// Closes popup `id` and whatever opened above it, if it is open.
     pub fn close_popup(&mut self, id: PopupId, cx: &mut Context<Self>) {
-        if let Some(name) = self.popup(id).map(|p| p.name.clone()) {
+        if let Some(name) = self.popup(id).map(|p| p.name().to_string()) {
             self.close(&name, cx);
         }
     }
 
     /// Popup `id`, while it is open.
-    pub fn popup(&self, id: PopupId) -> Option<&Popup> {
+    pub fn popup(&self, id: PopupId) -> Option<&Open> {
         self.stack.iter().find_map(|s| match s {
-            Surface::Popup(p) if p.id == id => Some(p),
+            Surface::Popup(p) if p.id() == id => Some(p),
             _ => None,
         })
     }
@@ -452,7 +450,7 @@ impl AppFrame {
     /// Closes the open menu, if one is.
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         let menu = self.stack.iter().find_map(|s| match s {
-            Surface::Popup(p) if p.is_menu() => Some(p.name.clone()),
+            Surface::Popup(p) if p.is_menu() => Some(p.name().to_string()),
             _ => None,
         });
         if let Some(name) = menu {
@@ -609,8 +607,12 @@ pub fn ask_close(frame: &Entity<AppFrame>, id: PopupId, window: &mut Window, cx:
 /// The menu on top of the stack, if a menu is.
 fn top_menu(f: &mut AppFrame) -> Option<&mut Menu> {
     match f.stack.top_mut() {
-        Some(Surface::Popup(Popup {
-            content: Content::Menu(m),
+        Some(Surface::Popup(Open {
+            popup:
+                Popup {
+                    content: Content::Menu(m),
+                    ..
+                },
             ..
         })) => Some(m),
         _ => None,
@@ -1004,85 +1006,28 @@ pub fn card_tallest(cover: Cover, room: Pixels) -> Pixels {
     room - px(2. * card_top(cover))
 }
 
-/// A popup beside what it was opened from ([`popup::beside`]), over a
-/// cover that takes every press outside it: one that closes it, or one
-/// that only keeps the press from what is under it.
+/// A popup, drawn by [`popup::draw`]: a menu's rows drawn here, a press
+/// outside or on its close control asking the stack.
 fn render_popup(
     frame: &Entity<AppFrame>,
     depth: usize,
-    popup: Popup,
+    open: Open,
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = popup.id();
-    let content = match &popup.content {
+    let id = open.id();
+    let content = match &open.popup.content {
         Content::Menu(menu) => render_menu(frame, depth, menu, &[], cx),
         Content::View(view) => view.clone().into_any_element(),
     };
-    let viewport = window.viewport_size();
-    let t = theme(cx).clone();
-    let close = {
+    let ask: popup::draw::AskClose = {
         let frame = frame.clone();
-        kit::close(&t, "popup-close", None)
-            .m(px(CLOSE_INSET))
-            .on_click(move |_, window, cx| ask_close(&frame, id, window, cx))
+        Rc::new(move |window, cx| ask_close(&frame, id, window, cx))
     };
-    let mut cover = div().absolute().inset_0().occlude();
-    if popup.outside == Outside::Close {
-        for button in [MouseButton::Left, MouseButton::Right] {
-            let frame = frame.clone();
-            cover = cover.on_mouse_down(button, move |_, window, cx| {
-                ask_close(&frame, id, window, cx)
-            });
-        }
-    }
-    deferred(
-        cover.child(
-            popup::beside(popup.spot, viewport).child(
-                // The shell's frame, its content and its close control
-                // at the top right, where it stays as the content scrolls.
-                kit::panel(&t)
-                    .relative()
-                    .child(record(frame, popup.name.clone(), cx))
-                    .id(id.element("popup-frame"))
-                    .debug_selector(|| "popup".into())
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .flex()
-                    .items_start()
-                    .child(
-                        pane::scroll(id.element("popup"))
-                            // Never larger than the window it is kept
-                            // inside: a drawn popup gives way to it
-                            // ([`popup::form`] keeps its actions in
-                            // view), and anything else taller scrolls
-                            // there.
-                            .max_w(
-                                viewport.width
-                                    - px(2. * size::POPUP_EDGE + size::CLOSE + 2. * CLOSE_INSET),
-                            )
-                            .max_h(viewport.height - px(2. * size::POPUP_EDGE))
-                            .child(content),
-                    )
-                    .child(close)
-                    .with_animation(
-                        id.element("popup-in"),
-                        Animation::new(Duration::from_millis(motion::PANEL_IN))
-                            .with_easing(ease_out_quint()),
-                        // A fade only: it stands where it will stay from
-                        // its first frame.
-                        |d, x| d.opacity(x),
-                    ),
-            ),
-        ),
-    )
-    .with_priority(STACK + depth)
-    .into_any_element()
+    let record = record(frame, open.name().to_string(), cx);
+    popup::draw::draw(&open, content, record, ask, STACK + depth, window, cx)
 }
 
-/// The room between a popup's close control and its frame's corner.
-const CLOSE_INSET: f32 = 2.;
 /// A covering layer's close control, centred in a bar as tall as a tab bar
 /// along the room's top, where its head is.
 const COVER_CLOSE_INSET: f32 = (size::TAB_BAR - size::CLOSE) / 2.;

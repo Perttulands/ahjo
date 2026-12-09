@@ -6,6 +6,19 @@
 //! in it, the keyboard goes back to where it was when it opened. A page
 //! opens one with [`crate::Host::popup`] and is told it closed through
 //! [`Popup::on_dismiss`].
+//!
+//! Where each part lives:
+//! - here: what a page asks for ([`Popup`]), what the stack holds once it
+//!   is open ([`Open`]: its id, name and where the keyboard goes back to),
+//!   and where it stands ([`beside`]);
+//! - [`draw`]: how an open popup is drawn: its cover, frame, fit to the
+//!   window and close control;
+//! - [`crate::menu`]: a menu's rows and what a pick means;
+//! - [`crate::frame::AppFrame`]: the one stack of popups and layers, its
+//!   order, closing with what opened above, and the keyboard settling
+//!   after (`settle`).
+
+pub(crate) mod draw;
 
 use crate::chords::Run;
 use crate::menu::Menu;
@@ -76,8 +89,9 @@ pub enum Content {
     Menu(Menu),
 }
 
-/// A popup on the stack: where it stands, what it shows, what has the
-/// keyboard while it is open and what closing it does.
+/// What a page asks for when it opens a popup: where it stands, what it
+/// shows, what has the keyboard while it is open and what closing it
+/// does. Once open, the stack holds it as an [`Open`].
 #[derive(Clone)]
 pub struct Popup {
     pub spot: Spot,
@@ -86,11 +100,6 @@ pub struct Popup {
     pub outside: Outside,
     pub dismiss: Option<Run>,
     may_close: Option<MayClose>,
-    /// Its name on the stack, `<page>/popup/<n>`; set as it opens.
-    pub(crate) name: String,
-    pub(crate) id: PopupId,
-    /// What had the keyboard as it opened; set by the shell.
-    pub back: Option<WeakFocusHandle>,
 }
 
 impl Popup {
@@ -113,9 +122,6 @@ impl Popup {
             outside: Outside::Close,
             dismiss: None,
             may_close: None,
-            name: String::new(),
-            id: PopupId(0),
-            back: None,
         }
     }
 
@@ -151,14 +157,6 @@ impl Popup {
         self.may_close.as_ref().is_none_or(|ask| ask(window, cx))
     }
 
-    pub fn id(&self) -> PopupId {
-        self.id
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     pub fn is_menu(&self) -> bool {
         matches!(self.content, Content::Menu(_))
     }
@@ -168,6 +166,50 @@ impl Popup {
         self.focus
             .as_ref()
             .is_some_and(|f| f.contains_focused(window, cx))
+    }
+}
+
+/// A popup on the stack: what was asked for, and what the shell gave it
+/// as it opened.
+#[derive(Clone)]
+pub struct Open {
+    pub popup: Popup,
+    id: PopupId,
+    /// Its name on the stack, `<page>/popup/<n>`.
+    name: String,
+    /// What had the keyboard as it opened; set by the shell as the stack
+    /// settles.
+    pub(crate) back: Option<WeakFocusHandle>,
+}
+
+impl Open {
+    pub(crate) fn new(popup: Popup, id: PopupId, owner: &str) -> Self {
+        Self {
+            popup,
+            id,
+            name: format!("{owner}/popup/{}", id.0),
+            back: None,
+        }
+    }
+
+    pub fn id(&self) -> PopupId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn is_menu(&self) -> bool {
+        self.popup.is_menu()
+    }
+
+    pub fn lets_close(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.popup.lets_close(window, cx)
+    }
+
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.popup.has_keyboard(window, cx)
     }
 }
 

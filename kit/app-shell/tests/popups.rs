@@ -255,12 +255,6 @@ fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pi
     cx.debug_bounds(selector)
 }
 
-fn open_popups(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
-    shell.read_with(cx, |s, cx| {
-        s.hub().read(cx).frame.read(cx).stack.iter().count()
-    })
-}
-
 fn start(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Entity<Pad>) {
     let node = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -323,7 +317,7 @@ fn a_popup_stands_beside_its_button_and_on_screen_at_1366(cx: &mut TestAppContex
 
 #[gpui::test]
 fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext) {
-    let (shell, cx, pad) = start(cx);
+    let (_, cx, pad) = start(cx);
     let term = pad.read_with(cx, |p, _| p.term.clone());
 
     click(cx, "open-near");
@@ -343,7 +337,7 @@ fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext
     // A second popup from inside the first.
     click(cx, "inner-open");
     assert!(drawn(cx, "inner").is_some());
-    assert_eq!(open_popups(&shell, cx), 2);
+    assert!(drawn(cx, "form").is_some(), "over the first");
     cx.simulate_keystrokes("escape");
     assert!(drawn(cx, "inner").is_none(), "the top one closed");
     assert!(drawn(cx, "form").is_some(), "the one under it stays");
@@ -356,7 +350,6 @@ fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext
 
     cx.simulate_keystrokes("escape");
     assert!(drawn(cx, "form").is_none());
-    assert_eq!(open_popups(&shell, cx), 0);
     assert!(
         cx.update(|window, _| term.is_focused(window)),
         "the keys went back to the terminal"
@@ -377,7 +370,7 @@ fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext
 /// no element and Escape could not close it.
 #[gpui::test]
 fn escape_closes_a_popup_whose_focus_is_no_longer_drawn(cx: &mut TestAppContext) {
-    let (shell, cx, pad) = start(cx);
+    let (_, cx, pad) = start(cx);
     cx.update(|window, cx| pad.update(cx, |p, cx| p.open_held(window, cx)));
     assert!(drawn(cx, "held").is_some());
     let held = pad.read_with(cx, |p, _| p.held.clone());
@@ -391,9 +384,9 @@ fn escape_closes_a_popup_whose_focus_is_no_longer_drawn(cx: &mut TestAppContext)
         cx.notify();
     });
     assert!(drawn(cx, "held").is_none());
-    assert_eq!(open_popups(&shell, cx), 1, "it stays on the stack");
+    assert!(drawn(cx, "popup").is_some(), "its frame stays open");
     cx.simulate_keystrokes("escape");
-    assert_eq!(open_popups(&shell, cx), 0, "Escape closed it");
+    assert!(drawn(cx, "popup").is_none(), "Escape closed it");
 }
 
 #[gpui::test]
@@ -429,6 +422,18 @@ fn a_press_outside_closes_or_keeps_as_declared_and_reaches_nothing(cx: &mut Test
     cx.simulate_keystrokes("escape");
     assert!(drawn(cx, "form").is_none());
     assert!(cx.update(|window, _| term.is_focused(window)));
+
+    // One that closes on a press outside but may not close now stays,
+    // and the press still reaches nothing under it.
+    click(cx, "open-near");
+    pad.read_with(cx, |p, _| p.may_close.set(false));
+    let before = presses(cx);
+    press(cx, outside);
+    assert!(drawn(cx, "form").is_some(), "it said not now");
+    assert_eq!(presses(cx), before, "the press was swallowed");
+    pad.read_with(cx, |p, _| p.may_close.set(true));
+    cx.simulate_keystrokes("escape");
+    assert!(drawn(cx, "form").is_none());
 
     // Its page closing it is not asked.
     click(cx, "open-near");
@@ -496,12 +501,11 @@ fn a_form_taller_than_the_window_keeps_its_actions_in_view(cx: &mut TestAppConte
 /// Escape does, and the keyboard goes back where it was.
 #[gpui::test]
 fn its_close_control_closes_that_popup_only_and_the_keys_go_back(cx: &mut TestAppContext) {
-    let (shell, cx, pad) = start(cx);
+    let (_, cx, pad) = start(cx);
     let term = pad.read_with(cx, |p, _| p.term.clone());
 
     click(cx, "open-near");
     click(cx, "inner-open");
-    assert_eq!(open_popups(&shell, cx), 2);
     let inner = drawn(cx, "inner").expect("the inner popup");
     let close = drawn(cx, "popup-close").expect("the top popup's ×");
     assert!(
@@ -525,7 +529,6 @@ fn its_close_control_closes_that_popup_only_and_the_keys_go_back(cx: &mut TestAp
     pad.read_with(cx, |p, _| p.may_close.set(true));
     click(cx, "popup-close");
     assert!(drawn(cx, "form").is_none());
-    assert_eq!(open_popups(&shell, cx), 0);
     assert!(
         cx.update(|window, _| term.is_focused(window)),
         "the keys went back to the terminal"
