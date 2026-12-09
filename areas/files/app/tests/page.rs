@@ -4055,3 +4055,53 @@ fn a_files_menu_stands_against_the_file_right_clicked(cx: &mut TestAppContext) {
     drop(running);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A file's menu is worked by its letters (AH84 Q2): C copies this file's
+/// path. Ctrl+C is not the menu's C: it neither copies through the menu
+/// nor closes it.
+#[gpui::test]
+fn a_files_menu_letter_does_that_files_act(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-menu-letters");
+    std::fs::write(root.join("notes.md"), "notes").unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[ahjo_files_app::build], Some(url), None, w, cx)
+    });
+    until(cx, "the file's row", |cx| {
+        cx.debug_bounds("file-row-notes.md").is_some()
+    });
+    menu_on(cx, "file-row-notes.md");
+    assert!(
+        cx.debug_bounds("menu-key-Copy path").is_some(),
+        "C at its head"
+    );
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    cx.simulate_keystrokes("ctrl-c");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("menu-label-Copy path").is_some(),
+        "Ctrl+C left the menu open"
+    );
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("before"),
+        "and copied nothing through it"
+    );
+    cx.simulate_keystrokes("c");
+    until(cx, "the menu closed", |cx| {
+        cx.debug_bounds("menu-label-Copy path").is_none()
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .unwrap_or_default();
+    assert!(
+        copied.ends_with("notes.md"),
+        "{copied:?} is this file's path"
+    );
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -643,7 +643,17 @@ pub fn menu_key(frame: &Entity<AppFrame>, k: &KeyLike, window: &mut Window, cx: 
     let Some(key) = menu::Key::named(&k.key) else {
         return false;
     };
+    // A held key moves the lit row but never picks: holding a row's key
+    // must not arm a destructive row and then run it.
+    if k.repeat && !matches!(key, menu::Key::Up | menu::Key::Down) {
+        return top_menu_open(frame, cx);
+    }
     menu_input(frame, menu::Input::Key(key), window, cx)
+}
+
+/// Whether a menu is on top, so a key held over it is the menu's.
+fn top_menu_open(frame: &Entity<AppFrame>, cx: &mut App) -> bool {
+    frame.update(cx, |f, _| top_menu(f).is_some())
 }
 
 /// A click on row `i` of the menu at `path` in the menu on top (the
@@ -1043,6 +1053,12 @@ fn render_menu(
     // One lit row, moved by the pointer's motion and the keys alike; the
     // row whose sub-menu stands open stays lit beside it.
     let lit = menu.lit();
+    // The head of each row: its key, in a column only a menu with keys
+    // has; a ✓ column only a menu with a checked row has.
+    let keyed = menu.rows().iter().any(|r| r.row_key().is_some());
+    let checks = menu.rows().iter().any(|r| r.checked);
+    // A hint starts under its label.
+    let indent = if checks { 22. } else { 0. } + if keyed { 38. } else { 0. };
     let rows = {
         let (frame, path) = (frame.clone(), path.to_vec());
         crate::widgets::pick::Rows::new(
@@ -1092,12 +1108,33 @@ fn render_menu(
             .h(px(size::ROW))
             .flex()
             .items_center()
-            .gap(px(12.))
-            .child(div().w(px(12.)).text_color(t.accent).child(if row.checked {
-                "✓"
-            } else {
-                ""
-            }))
+            .gap(px(10.))
+            .when(checks, |d| {
+                d.child(div().w(px(12.)).text_color(t.accent).child(if row.checked {
+                    "✓"
+                } else {
+                    ""
+                }))
+            })
+            .when(keyed, |d| {
+                d.child(div().w(px(28.)).flex().children(row.row_key().map(|k| {
+                    let name = format!("menu-key-{}", row.label);
+                    div()
+                        .debug_selector(move || name)
+                        .px(px(4.))
+                        .min_w(px(16.))
+                        .h(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(size::RADIUS_SMALL))
+                        .border_1()
+                        .border_color(t.divider)
+                        .text_size(px(size::SMALL))
+                        .text_color(t.text2)
+                        .child(k.shown())
+                })))
+            })
             .child({
                 let name = format!("menu-label-{}", row.label);
                 div().flex_1().debug_selector(move || name).child(label)
@@ -1106,7 +1143,8 @@ fn render_menu(
                 row.chord
                     .clone()
                     .map(|c| div().text_size(px(size::SMALL)).text_color(t.dim).child(c)),
-            );
+            )
+            .children(row.info.clone().map(|i| div().text_color(t.text2).child(i)));
         let selector = format!("menu-row-{at}{i}");
         list = list.child(
             rows.row(i)
@@ -1116,12 +1154,15 @@ fn render_menu(
                 .flex_col()
                 .text_color(colour)
                 .when(inert, |d| d.cursor_default())
-                .when(armed, |d| d.bg(alpha(t.error, 0.15)))
+                .when(armed, |d| {
+                    d.bg(alpha(t.error, 0.15))
+                        .child(div().debug_selector(|| "menu-armed".into()))
+                })
                 .child(line)
                 .children(row.hint.clone().map(|h| {
                     div()
                         .max_w(px(280.))
-                        .pl(px(24.))
+                        .pl(px(indent))
                         .pb(px(6.))
                         .text_size(px(size::SMALL))
                         .text_color(t.dim)

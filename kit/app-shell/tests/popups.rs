@@ -733,3 +733,36 @@ fn a_picked_menu_row_can_open_a_form_and_type_there(cx: &mut TestAppContext) {
         pad.update(cx, |p, _| p.forms.clear());
     }
 }
+
+/// A row's key picks it in its menu; a held key's repeats never pick, so
+/// holding the key of a destructive row arms it at most, never runs it.
+#[gpui::test]
+fn a_held_key_never_runs_the_destructive_row_it_armed(cx: &mut TestAppContext) {
+    let (_, cx, pad) = start(cx);
+    let ran = Rc::new(Cell::new(false));
+    let row = {
+        let ran = ran.clone();
+        ahjo_app_kit::menu::MenuRow::new("Kill", move |_, _| ran.set(true))
+            .danger()
+            .key("k")
+    };
+    cx.update(|_, cx| {
+        let host = pad.read(cx).host.clone();
+        host.menu(vec![row], point(px(600.), px(300.)), cx)
+    });
+    assert!(drawn(cx, "menu-key-Kill").is_some(), "its key at its head");
+    cx.simulate_keystrokes("k");
+    assert!(drawn(cx, "menu-armed").is_some(), "armed");
+    for _ in 0..3 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("k").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    cx.run_until_parked();
+    assert!(!ran.get(), "the repeats ran nothing");
+    assert!(drawn(cx, "menu-armed").is_some(), "still asking");
+    cx.simulate_keystrokes("k");
+    assert!(ran.get(), "a second press runs it");
+}

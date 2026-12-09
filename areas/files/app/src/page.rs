@@ -2794,7 +2794,8 @@ impl FilesPage {
                 move |_, cx| {
                     let _ = me.update(cx, |p, cx| p.set_wrap(!wraps, cx));
                 },
-            ),
+            )
+            .key("w"),
             MenuRow::rule(),
         ];
         rows.extend(self.menu_rows(path, false));
@@ -2826,11 +2827,13 @@ impl FilesPage {
             MenuRow::new(
                 "Send to session",
                 with(|p, path, _, cx| p.send_path(path, cx)),
-            ),
+            )
+            .key("s"),
             MenuRow::new("Copy path", {
                 let path = path.clone();
                 move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()))
-            }),
+            })
+            .key("cp"),
             MenuRow::new("Show in tree", {
                 with(|p, path, _, cx| {
                     if p.tree.row(&path).is_some_and(|r| r.folder) {
@@ -2839,24 +2842,32 @@ impl FilesPage {
                         p.show_in_tree(&path, cx);
                     }
                 })
-            }),
+            })
+            .key("t"),
         ];
         if !folder {
-            rows.push(MenuRow::new("Download", {
-                let path = path.clone();
-                let me = me.clone();
-                let node = node.clone();
-                move |_, cx| {
-                    let _ = me.update(cx, |p, cx| p.download_path(node.clone(), path.clone(), cx));
-                }
-            }));
-            rows.push(MenuRow::new(crate::outside::OPEN_HERE, {
-                let path = path.clone();
-                let me = me.clone();
-                move |_, cx| {
-                    let _ = me.update(cx, |p, cx| p.open_here(node.clone(), path.clone(), cx));
-                }
-            }));
+            rows.push(
+                MenuRow::new("Download", {
+                    let path = path.clone();
+                    let me = me.clone();
+                    let node = node.clone();
+                    move |_, cx| {
+                        let _ =
+                            me.update(cx, |p, cx| p.download_path(node.clone(), path.clone(), cx));
+                    }
+                })
+                .key("d"),
+            );
+            rows.push(
+                MenuRow::new(crate::outside::OPEN_HERE, {
+                    let path = path.clone();
+                    let me = me.clone();
+                    move |_, cx| {
+                        let _ = me.update(cx, |p, cx| p.open_here(node.clone(), path.clone(), cx));
+                    }
+                })
+                .key("o"),
+            );
         }
         if writable {
             rows.push(MenuRow::rule());
@@ -2867,15 +2878,20 @@ impl FilesPage {
             };
             rows.extend(self.new_rows(here));
             if !root {
-                rows.push(MenuRow::new(
-                    "Rename",
-                    with(|p, path, w, cx| {
-                        let from = p.menu_from.clone();
-                        p.start_rename_in(path, from, w, cx)
-                    }),
-                ));
                 rows.push(
-                    MenuRow::new("Delete", with(|p, path, _, cx| p.delete(path, cx))).danger(),
+                    MenuRow::new(
+                        "Rename",
+                        with(|p, path, w, cx| {
+                            let from = p.menu_from.clone();
+                            p.start_rename_in(path, from, w, cx)
+                        }),
+                    )
+                    .key("r"),
+                );
+                rows.push(
+                    MenuRow::new("Delete", with(|p, path, _, cx| p.delete(path, cx)))
+                        .danger()
+                        .delete_key(),
                 );
             }
         }
@@ -2896,15 +2912,18 @@ impl FilesPage {
             MenuRow::new(
                 "New file",
                 in_folder(|p, here, w, cx| p.start_naming(Naming::File(here), w, cx)),
-            ),
+            )
+            .key("n"),
             MenuRow::new(
                 "New folder",
                 in_folder(|p, here, w, cx| p.start_naming(Naming::Folder(here), w, cx)),
-            ),
+            )
+            .key("f"),
             MenuRow::new(
                 "Upload…",
                 in_folder(|p, here, w, cx| p.pick_uploads(here, w, cx)),
-            ),
+            )
+            .key("u"),
         ]
     }
     /// New, over the list: what can be made in the folder picked, and

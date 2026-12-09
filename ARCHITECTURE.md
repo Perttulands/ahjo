@@ -668,8 +668,16 @@ the real list.
     Escape or a press outside lets it go (AH84 Q2). The content draws no
     frame or close control of its own.
   - **Menus and confirms.** A menu is a popup of rows (`MenuRow`). The shell
-    draws the rows and moves through them with the keys. Any other popup
-    opening closes the menu. A danger confirm is a one-row menu that is already
+    draws the rows and moves through them with the keys. A row may take a
+    key of its own (`MenuRow::key`, `delete_key`), shown at its head: a
+    letter, with alternates, or Delete. The menu gives each row that can
+    run the first one no sibling took, when it is made; a note, rule or
+    refused row takes none. A plain key picks its row only in the menu the
+    keyboard is in; with Ctrl, Alt or Shift it is not the menu's, and a
+    held key's repeats never pick. A page's own shortcut for the same act
+    stands dim at the right (`MenuRow::chord`), and a sub-menu's state
+    after the label (`MenuRow::info`). Any other popup opening closes the
+    menu. A danger confirm is a one-row menu that is already
     armed (`Host::confirm`).
   - **Content.** A popup's content is a view. A page draws it through
     `popup::drawn`, which redraws with the page. A form in a popup is

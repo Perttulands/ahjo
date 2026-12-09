@@ -8,10 +8,39 @@ use crate::chords::Run;
 use gpui::{App, Window};
 use std::rc::Rc;
 
+/// The key that picks a row in its own menu (AH84 Q2), shown at the row's
+/// head: a letter, or the Delete key for a row that deletes. It works only
+/// while that menu has the keyboard, with no Ctrl, Alt or Shift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKey {
+    /// A lowercase letter or a digit.
+    Letter(char),
+    Delete,
+}
+
+impl RowKey {
+    /// How it reads at the row's head.
+    pub fn shown(self) -> String {
+        match self {
+            RowKey::Letter(c) => c.to_ascii_uppercase().to_string(),
+            RowKey::Delete => "Del".into(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct MenuRow {
     pub label: String,
+    /// A shortcut that does the same anywhere on its page, shown dim at
+    /// the right; not a key of the menu.
     pub chord: Option<String>,
+    /// What stands at the right after the label: a sub-menu's state and ›.
+    pub info: Option<String>,
+    /// The keys it would take, the first free one among its siblings
+    /// given when its menu is made ([`MenuRow::key`]).
+    prefer: Vec<RowKey>,
+    /// The key it took, if any: none on a note, a rule or a refused row.
+    key: Option<RowKey>,
     pub run: Option<Run>,
     /// Destroys something: the first click arms it, the second runs it.
     pub danger: bool,
@@ -33,7 +62,7 @@ impl MenuRow {
     /// A row that opens `rows` beside itself; `state` reads beside it.
     pub fn sub(label: impl Into<String>, state: Option<String>, rows: Vec<MenuRow>) -> Self {
         let mut row = Self::note(label);
-        row.chord = Some(match state {
+        row.info = Some(match state {
             Some(s) => format!("{s} ›"),
             None => "›".into(),
         });
@@ -56,6 +85,28 @@ impl MenuRow {
         row.label = label.into();
         row
     }
+    /// The letters it would be picked by, in order: the first one no
+    /// sibling took before it. `"cp"`: C, else P.
+    pub fn key(mut self, letters: &str) -> Self {
+        self.prefer = letters
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| RowKey::Letter(c.to_ascii_lowercase()))
+            .collect();
+        self
+    }
+
+    /// Picked by the Delete key, as a row that deletes is.
+    pub fn delete_key(mut self) -> Self {
+        self.prefer = vec![RowKey::Delete];
+        self
+    }
+
+    /// The key that picks it in its menu, once the menu is made.
+    pub fn row_key(&self) -> Option<RowKey> {
+        self.key
+    }
+
     pub fn chord(mut self, c: &str) -> Self {
         self.chord = Some(c.into());
         self
@@ -72,6 +123,9 @@ impl MenuRow {
         Self {
             label: String::new(),
             chord: None,
+            info: None,
+            prefer: vec![],
+            key: None,
             run: None,
             danger: false,
             checked: false,
@@ -83,6 +137,27 @@ impl MenuRow {
     pub fn is_rule(&self) -> bool {
         self.run.is_none() && self.sub.is_empty() && self.label.is_empty()
     }
+    /// Gives each row that can run the first key it prefers that no row
+    /// before it took. A row whose keys are all taken goes without, said
+    /// in the log: its menu's maker gives it an alternate.
+    fn assign_keys(rows: &mut [MenuRow]) {
+        let mut taken: Vec<RowKey> = vec![];
+        for row in rows.iter_mut() {
+            row.key = None;
+            if row.inert() {
+                continue;
+            }
+            row.key = row.prefer.iter().copied().find(|k| !taken.contains(k));
+            match row.key {
+                Some(k) => taken.push(k),
+                None if !row.prefer.is_empty() => {
+                    log::warn!("menu row {:?}: its keys are taken", row.label)
+                }
+                None => {}
+            }
+        }
+    }
+
     /// A note, or a row refused now: it reads dim and takes no click.
     pub fn inert(&self) -> bool {
         self.refused || (self.run.is_none() && self.sub.is_empty())
@@ -125,6 +200,8 @@ pub enum Key {
     Back,
     /// Enter, Space or Right: picks the keyboard's row.
     Choose,
+    /// A row's own key ([`RowKey`]): picks that row.
+    Row(RowKey),
 }
 
 impl Key {
@@ -135,6 +212,10 @@ impl Key {
             "up" => Key::Up,
             "left" | "escape" => Key::Back,
             "enter" | "space" | "right" => Key::Choose,
+            "delete" => Key::Row(RowKey::Delete),
+            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                Key::Row(RowKey::Letter(k.chars().next()?.to_ascii_lowercase()))
+            }
             _ => return None,
         })
     }
@@ -160,7 +241,8 @@ enum Pick {
 }
 
 impl Menu {
-    pub fn new(rows: Vec<MenuRow>) -> Self {
+    pub fn new(mut rows: Vec<MenuRow>) -> Self {
+        MenuRow::assign_keys(&mut rows);
         Self {
             rows,
             armed: None,
@@ -193,6 +275,20 @@ impl Menu {
                 true => Outcome::Changed,
                 false => Outcome::Ignored,
             },
+            Input::Key(Key::Row(key)) => {
+                let path = self.keyboard_path();
+                let Some(m) = self.at(&path) else {
+                    return Outcome::Ignored;
+                };
+                match m.rows.iter().position(|r| r.key == Some(key)) {
+                    Some(row) => {
+                        // The keyboard goes on from the row its key picked.
+                        m.cursor = Some(row);
+                        self.pick_at(&path, row)
+                    }
+                    None => Outcome::Ignored,
+                }
+            }
             Input::Key(Key::Choose) => {
                 let path = self.keyboard_path();
                 match self.at(&path).and_then(|m| m.cursor) {
@@ -512,5 +608,72 @@ mod tests {
         assert_eq!(m.lit(), Some(4));
         m.input(Input::Point(&[], 0));
         assert_eq!(m.lit(), Some(4), "a note lights nothing");
+    }
+
+    #[test]
+    fn a_rows_key_picks_it_only_in_the_menu_the_keyboard_is_in() {
+        let rows = vec![
+            act("Copy path").key("c"),
+            MenuRow::sub(
+                "Send",
+                None,
+                vec![act("Claude").key("c"), act("Codex").key("x")],
+            ),
+            act("Cut").key("c").refused("Nothing to cut."),
+            act("Delete").danger().delete_key(),
+        ];
+        let mut m = Menu::new(rows.clone());
+        let key = |c| Input::Key(Key::Row(RowKey::Letter(c)));
+        assert_eq!(ran(m.input(key('c')), &rows).as_deref(), Some("Copy path"));
+
+        // The same letter in a sub-menu is that menu's, once the keyboard
+        // is in it.
+        let mut m = Menu::new(vec![
+            act("Copy path").key("c"),
+            MenuRow::sub("Send", None, vec![act("Claude").key("c")]).key("s"),
+        ]);
+        let all = m.rows().to_vec();
+        assert!(matches!(m.input(key('s')), Outcome::Changed), "Send opens");
+        assert_eq!(ran(m.input(key('c')), &all).as_deref(), Some("Claude"));
+
+        // A letter no row has is not the menu's; a refused row has none.
+        let mut m = Menu::new(rows.clone());
+        assert!(matches!(m.input(key('q')), Outcome::Ignored));
+        assert!(
+            m.rows()[2].row_key().is_none(),
+            "a refused row takes no key"
+        );
+
+        // Delete arms the row that deletes; again runs it.
+        let del = Input::Key(Key::Row(RowKey::Delete));
+        assert!(matches!(
+            m.input(Input::Key(Key::Row(RowKey::Delete))),
+            Outcome::Changed
+        ));
+        assert_eq!(ran(m.input(del), &rows).as_deref(), Some("Delete"));
+    }
+
+    #[test]
+    fn a_taken_letter_gives_way_to_the_rows_alternate() {
+        let m = Menu::new(vec![
+            act("Copy").key("c"),
+            act("Copy path").key("cp"),
+            act("Close").key("c"),
+            MenuRow::note("Says").key("s"),
+        ]);
+        let keys: Vec<_> = m.rows().iter().map(|r| r.row_key()).collect();
+        assert_eq!(
+            keys,
+            [
+                Some(RowKey::Letter('c')),
+                Some(RowKey::Letter('p')),
+                None,
+                None
+            ],
+            "first come keeps its letter; a note takes none"
+        );
+        assert_eq!(Key::named("delete"), Some(Key::Row(RowKey::Delete)));
+        assert_eq!(Key::named("C"), Some(Key::Row(RowKey::Letter('c'))));
+        assert_eq!(Key::named("f5"), None, "not a row's key");
     }
 }

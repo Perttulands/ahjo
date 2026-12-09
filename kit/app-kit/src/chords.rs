@@ -184,6 +184,8 @@ pub struct KeyLike {
     pub ctrl: bool,
     pub shift: bool,
     pub platform: bool,
+    /// The key is held and this is its repeat, not a press.
+    pub repeat: bool,
 }
 
 impl KeyLike {
@@ -197,6 +199,7 @@ impl KeyLike {
             ctrl: k.modifiers.control,
             shift: k.modifiers.shift,
             platform: k.modifiers.platform,
+            repeat: e.is_held,
         }
     }
 
