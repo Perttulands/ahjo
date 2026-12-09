@@ -130,6 +130,7 @@ fn persisted(id: &str, every: i64, next: Option<&str>) -> ScheduledPrompt {
             timezone: "UTC".into(),
             ..Schedule::default()
         },
+        changed_sends: vec![],
         enabled: true,
         paused: false,
         next_send: next.map(at),
@@ -1090,4 +1091,117 @@ async fn a_once_at_a_clock_change_needs_its_offset() {
         "2026-10-25T01:30:00Z"
     );
     let _ = std::fs::remove_dir_all(&a.dir);
+}
+
+/// A daily 09:00 Helsinki prompt, due Tuesday 2026-12-01, whose Tuesday
+/// send was moved to Thursday afternoon and whose Wednesday send is
+/// skipped.
+fn changed(id: &str) -> ScheduledPrompt {
+    let mut prompt = persisted(id, 0, Some("2026-12-01T07:00:00Z"));
+    prompt.schedule = Schedule {
+        kind: "cron".into(),
+        expression: "0 9 * * *".into(),
+        timezone: "Europe/Helsinki".into(),
+        ..Schedule::default()
+    };
+    prompt.changed_sends = serde_json::from_value(json!([
+        {"nominal": "2026-12-01T07:00:00Z", "change": {"move_to": "2026-12-03T13:00:00Z"}},
+        {"nominal": "2026-12-02T07:00:00Z", "change": "skip"},
+    ]))
+    .unwrap();
+    prompt
+}
+
+/// This node cannot send changed sends yet, so a prompt seeded with them
+/// is held, saying why, and never sent as its plain schedule: not at the
+/// time it was moved from, not at the time it was moved to, not at the
+/// next ordinary send, not after a resume. Every change but deletion is
+/// refused and its file stays as it was; a copy starts without them.
+#[tokio::test]
+async fn a_node_that_cannot_send_changed_sends_never_sends_a_seeded_prompt() {
+    let dir = scratch("changed-held");
+    let now = Arc::new(Mutex::new(at("2026-11-30T10:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
+    s.store.save(&changed("tsk_changed")).unwrap();
+    let file = dir.join("tsk_changed.json");
+    let seeded = std::fs::read(&file).unwrap();
+    s.prime().unwrap();
+    assert!(!s.due.lock().unwrap().contains_key("tsk_changed"));
+    let held = s.get("tsk_changed").unwrap().held;
+    assert!(
+        held.contains("2 changed sends") && held.contains("cannot send yet"),
+        "{held}"
+    );
+
+    let a = commands_on(s.clone(), fake.clone(), dir.clone());
+    let summary = a.ok("scheduled_list", json!({})).await;
+    let summary = &summary["scheduled_prompts"][0];
+    assert_eq!(summary["held"], held.as_str());
+    assert_eq!(
+        summary["next_send"], "2026-12-03T07:00:00Z",
+        "Thursday's own send goes first: Tuesday's moved, Wednesday's skipped"
+    );
+    let full = a.ok("scheduled_list", json!({"full": true})).await;
+    assert_eq!(
+        full["scheduled_prompts"][0]["changed_sends"][1]["change"],
+        "skip"
+    );
+
+    for (name, args) in [
+        (
+            "scheduled_edit",
+            json!({"id": "tsk_changed", "prompt": "other"}),
+        ),
+        ("scheduled_pause", json!({"id": "tsk_changed"})),
+        ("scheduled_resume", json!({"id": "tsk_changed"})),
+        ("scheduled_send", json!({"id": "tsk_changed"})),
+    ] {
+        let refused = a.call(name, args).await.unwrap_err();
+        assert_eq!(refused.code, CONFLICT, "{name}: {refused}");
+        assert!(
+            refused.message.contains("changed sends"),
+            "{name}: {refused}"
+        );
+    }
+    for when in [
+        "2026-12-01T07:00:00Z",
+        "2026-12-03T07:00:00Z",
+        "2026-12-03T13:00:00Z",
+        "2026-12-04T07:00:00Z",
+    ] {
+        *now.lock().unwrap() = at(when);
+        assert!(s.send_due().await.unwrap().is_empty(), "{when}");
+    }
+    assert_eq!(fake.sends(), 0, "never sent");
+    assert_eq!(std::fs::read(&file).unwrap(), seeded, "its file as it was");
+
+    let copy = a.ok("scheduled_copy", json!({"id": "tsk_changed"})).await;
+    assert!(copy["scheduled_prompt"].get("changed_sends").is_none());
+    a.ok("scheduled_delete", json!({"id": "tsk_changed"})).await;
+    assert!(!file.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A prompt the node already keeps, given changed sends in its file by
+/// hand, is held when it falls due rather than sent as before.
+#[tokio::test]
+async fn changed_sends_written_into_a_kept_prompt_hold_it_at_its_time() {
+    let dir = scratch("changed-later");
+    let now = Arc::new(Mutex::new(at("2026-11-30T10:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = service(&dir, fake.clone(), now.clone());
+    let mut plain = changed("tsk_later");
+    plain.changed_sends.clear();
+    s.store.save(&plain).unwrap();
+    s.prime().unwrap();
+    assert!(s.due.lock().unwrap().contains_key("tsk_later"));
+    s.store.save(&changed("tsk_later")).unwrap();
+
+    *now.lock().unwrap() = at("2026-12-01T07:00:00Z");
+    assert!(s.send_due().await.unwrap().is_empty());
+    assert_eq!(fake.sends(), 0);
+    assert!(s.get("tsk_later").unwrap().held.contains("changed send"));
+    assert!(!s.due.lock().unwrap().contains_key("tsk_later"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

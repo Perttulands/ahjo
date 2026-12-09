@@ -264,12 +264,20 @@ impl ScheduledPage {
         if !zone.is_empty() && zone != "Local" && *zone != form::local_zone() {
             when = format!("{when} · {zone}");
         }
-        let next = match prompt.next_send {
-            Some(_) if prompt.live() => format!(
-                "{} ({})",
-                form::when(prompt.next_send),
-                form::countdown(prompt.next_send, now)
-            ),
+        // The next send as it goes, and where it was moved from.
+        let next = match prompt.next_scheduled_send(now) {
+            Err(e) => format!("Its changed sends do not read: {e}"),
+            Ok(Some(send)) if prompt.live() => {
+                let mut next = format!(
+                    "{} ({})",
+                    form::when(Some(send.effective)),
+                    form::countdown(Some(send.effective), now)
+                );
+                if send.nominal != send.effective {
+                    next = format!("{next} · moved from {}", form::when(Some(send.nominal)));
+                }
+                next
+            }
             _ if !prompt.held.is_empty() => "Not until it is let go".into(),
             _ if prompt.paused => "Not while paused".into(),
             _ if !prompt.enabled => "Not while off".into(),

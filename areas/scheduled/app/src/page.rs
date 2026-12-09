@@ -823,9 +823,12 @@ impl ScheduledPage {
             && start > Timestamp::now()
             && self.readings.prompt(&key.node, &key.id).is_some_and(|p| {
                 // Only a send that will go out moves: a save clears a hold,
-                // so dragging a held send would release it.
+                // so dragging a held send would release it. A drag moves the
+                // whole schedule, which would leave its changed sends
+                // behind, so a prompt with them does not move yet.
                 p.live()
                     && p.held.is_empty()
+                    && p.changed_sends.is_empty()
                     && ScheduleForm::of(&p.schedule).moved(start, start).is_some()
             })
     }

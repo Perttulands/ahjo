@@ -153,6 +153,8 @@ pub struct ScheduledSummary {
     pub paused: bool,
     /// Why the node is holding the prompt, or an empty string.
     pub held: String,
+    /// When its next send goes: at the time it was moved to where that
+    /// send is changed, and the one after where it is skipped.
     pub next_send: Option<Timestamp>,
     pub last_status: String,
 }

@@ -1,5 +1,20 @@
 //! One JSON file per prompt in the node's own folder, written whole and at
-//! once, as CHROTE's store keeps them (`tsk_*.json`).
+//! once, as CHROTE's store keeps them (`tsk_*.json`). A file is the
+//! contract's [`ScheduledPrompt`], which refuses fields it does not know;
+//! an older spelling is rewritten once on its first read (`upgrade`).
+//!
+//! A prompt's changed sends (`changed_sends`, ahjo-ndec.7) are left out of
+//! its file while it has none, so a file without them reads and is written
+//! byte for byte as before. A file that has them is new data, not a new
+//! spelling: no upgrade removes them.
+//!
+//! Rolling back past this field: a node older than it does not read a file
+//! that has changed sends (an unknown field), so it lists the prompt as
+//! unreadable and holds it, saying why; it sends nothing for it and never
+//! writes the file, which a node that reads it again picks up as it was.
+//! Deleting such a prompt there deletes its file. This node reads them but
+//! cannot send them yet, so it holds such a prompt too
+//! (`service.rs`, module docs).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -629,6 +644,88 @@ mod tests {
         );
         assert!(node.join(OLD_FOLDER).join("tsk_a.json").exists());
         std::fs::remove_dir_all(node).unwrap();
+    }
+
+    /// A file as a node wrote it before changed sends, pretty and with its
+    /// trailing newline.
+    const CURRENT: &str = r#"{
+  "id": "tsk_daily",
+  "name": "Morning",
+  "prompt": "Say what you did",
+  "targets": [
+    {
+      "session_name": "ops"
+    }
+  ],
+  "schedule": {
+    "type": "cron",
+    "expression": "0 9 * * *",
+    "timezone": "Europe/Helsinki"
+  },
+  "enabled": true,
+  "paused": false,
+  "next_send": "2026-12-01T07:00:00Z",
+  "created_by": "user",
+  "updated_by": "user",
+  "created_at": "2026-11-01T00:00:00Z",
+  "updated_at": "2026-11-01T00:00:00Z"
+}
+"#;
+
+    /// An old file is neither rewritten when read nor changed when saved
+    /// again as it read.
+    #[test]
+    fn an_old_file_reads_and_saves_without_changing_a_byte() {
+        let dir = ahjo_testkit::fresh_dir("scheduled-old-bytes");
+        let store = Store::new(dir.clone());
+        let path = dir.join("tsk_daily.json");
+        std::fs::write(&path, CURRENT).unwrap();
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let prompt = store.get("tsk_daily").unwrap().unwrap();
+        assert!(prompt.changed_sends.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), CURRENT);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written,
+            "not rewritten"
+        );
+        store.save(&prompt).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), CURRENT);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Changed sends survive a save and a read, and an actor's upgrade on
+    /// the first read keeps them and the history beside them.
+    #[test]
+    fn changed_sends_survive_save_reload_and_the_actor_upgrade() {
+        let dir = ahjo_testkit::fresh_dir("scheduled-changed-sends");
+        let store = Store::new(dir.clone());
+        let path = dir.join("tsk_daily.json");
+        let mut document: Value = serde_json::from_str(CURRENT).unwrap();
+        document["created_by"] = json!("ahjo");
+        document["changed_sends"] = json!([
+            {"nominal": "2026-12-01T07:00:00Z", "change": {"move_to": "2026-12-03T13:00:00Z"}},
+            {"nominal": "2026-12-02T07:00:00Z", "change": "skip"},
+        ]);
+        document["audit"] =
+            json!([{"at": "2026-11-01T00:00:00Z", "actor": "ahjo", "action": "created"}]);
+        std::fs::write(&path, document.to_string()).unwrap();
+
+        let prompt = store.get("tsk_daily").unwrap().unwrap();
+        assert_eq!(prompt.created_by, "agent:ahjo");
+        assert_eq!(prompt.audit[0].actor, "agent:ahjo");
+        assert_eq!(prompt.changed_sends.len(), 2);
+        let upgraded: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(upgraded["created_by"], "agent:ahjo", "rewritten once");
+        assert_eq!(upgraded["changed_sends"], document["changed_sends"]);
+
+        let mut renamed = prompt.clone();
+        renamed.name = "Mornings".into();
+        store.save(&renamed).unwrap();
+        let again = store.get("tsk_daily").unwrap().unwrap();
+        assert_eq!(again, renamed);
+        assert_eq!(again.send_changes().unwrap().iter().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

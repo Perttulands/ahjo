@@ -163,7 +163,8 @@ pub fn shape(read: Read, now: Timestamp, since: Option<Timestamp>) -> AttentionS
             }
             if prompt.paused || !prompt.enabled {
                 scheduled.paused += 1;
-            } else if let Some(next) = prompt.next_send {
+            } else if let Ok(Some(send)) = prompt.next_scheduled_send(now) {
+                let next = send.effective;
                 active.push((
                     next,
                     Found {

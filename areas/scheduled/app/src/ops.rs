@@ -88,6 +88,10 @@ pub struct Operation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Occurrence {
     pub key: OperationKey,
+    /// The time a prompt's schedule gives a coming send, which with the
+    /// prompt's id names it: its start, unless the send was moved. None for
+    /// what has happened and for a timer.
+    pub nominal: Option<Timestamp>,
     pub start: Timestamp,
     /// When it ended; the start for something instant (a send), now for
     /// something still running.
@@ -209,8 +213,17 @@ impl Ops {
             kind: Kind::Prompt,
             id: p.id.clone(),
         };
+        // Its changed sends; ones that do not read leave no coming send
+        // shown, as none can be told truly.
+        let changes = p.send_changes();
+        let unread = changes
+            .as_ref()
+            .err()
+            .map(|e| format!("Its changed sends do not read: {e}"));
         let status = if !p.held.is_empty() {
             format!("Held: {}", p.held)
+        } else if let Some(why) = &unread {
+            why.clone()
         } else if !p.enabled {
             "Off".into()
         } else if p.paused {
@@ -218,7 +231,7 @@ impl Ops {
         } else {
             String::new()
         };
-        let state = if !p.held.is_empty() {
+        let state = if !p.held.is_empty() || unread.is_some() {
             State::NeedsUser
         } else if !p.live() {
             State::Paused
@@ -239,7 +252,11 @@ impl Ops {
             when: form::describe(&p.schedule),
             status,
             state,
-            next: p.next_send,
+            next: p
+                .next_scheduled_send(w.now)
+                .ok()
+                .flatten()
+                .map(|send| send.effective),
         });
         for send in &p.recent_sends {
             if send.started_at < w.from || send.started_at >= w.until {
@@ -252,26 +269,40 @@ impl Ops {
             };
             self.occurrences.push(Occurrence {
                 key: key.clone(),
+                nominal: None,
                 start: send.started_at,
                 end: send.finished_at.max(send.started_at),
                 state,
                 words: crate::state::Scheduled::sent_words(send, p.targets.len()),
             });
         }
-        // Coming sends as the schedule reads them, from the node's next
-        // send, day by day in the calendar's days; a day with more than
-        // the schedule lists is a band. A prompt that will not send
-        // (paused, off, or held until the user acts) shows its would-be
-        // sends, in the state that says why.
+        // Coming sends as the schedule reads them with its changed sends,
+        // from the node's next send, day by day in the calendar's days; a
+        // day with more than the schedule lists is a band. A prompt that
+        // will not send (paused, off, or held until the user acts) shows
+        // its would-be sends, in the state that says why. Changed sends
+        // belong to a cron schedule, whose sends it gives itself, so the
+        // node's next send is not taken as one of them. Changes that do
+        // not read show no coming send, as none can be told truly; its
+        // days are still read for their bands of kept sends.
+        let (changes, coming) = match changes {
+            Ok(changes) => (changes, true),
+            Err(_) => (schedule::SendChanges::default(), false),
+        };
         let live = p.live() && p.held.is_empty();
         let days = w.each_day();
         let kept: Vec<Timestamp> = p.recent_sends.iter().map(|s| s.started_at).collect();
-        let first = if live { p.next_send } else { None };
-        let no_changes = schedule::SendChanges::default();
-        let by_day = schedule::sends_by_day(&p.schedule, &no_changes, first, &kept, w.now, &days);
+        let first = if live && changes.is_empty() {
+            p.next_send
+        } else {
+            None
+        };
+        let by_day = schedule::sends_by_day(&p.schedule, &changes, first, &kept, w.now, &days);
         let mut sends = vec![];
         for (&(from, until), day) in days.iter().zip(by_day) {
-            sends.extend(day.coming);
+            if coming {
+                sends.extend(day.coming);
+            }
             if day.frequent {
                 let kept = p
                     .recent_sends
@@ -294,6 +325,7 @@ impl Ops {
         for send in sends {
             self.occurrences.push(Occurrence {
                 key: key.clone(),
+                nominal: Some(send.nominal),
                 start: send.effective,
                 end: send.effective,
                 state,
@@ -400,6 +432,7 @@ impl Ops {
         };
         self.occurrences.push(Occurrence {
             key: key.clone(),
+            nominal: None,
             start,
             end,
             state,

@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::Schedule;
 
@@ -166,8 +168,11 @@ impl ScheduledSend {
     }
 }
 
-/// What happens to one send instead of going at its own time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What happens to one send instead of going at its own time. Written in
+/// a prompt's file as `{"move_to": "<instant>"}` or `"skip"`
+/// ([`crate::ChangedSend`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum SendChange {
     /// It goes at this time instead.
     MoveTo(Timestamp),

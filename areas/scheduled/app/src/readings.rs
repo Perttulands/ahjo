@@ -825,4 +825,77 @@ mod tests {
         assert_eq!(week_of(&r), ["standup"]);
         assert_eq!(r.problems(), ["Scheduled prompts could not be read: gone"]);
     }
+
+    /// A node's full listing on the wire, one prompt as before and one
+    /// whose Friday send was moved to Saturday afternoon and whose Sunday
+    /// send is skipped, read into the week: each coming send at the time
+    /// it goes, with the time its schedule gave it, and its next send the
+    /// first that goes. Changes that do not suit their schedule show no
+    /// coming send and say why.
+    #[test]
+    fn a_full_listing_with_changed_sends_reads_into_the_week_as_they_go() {
+        let prompt = |id: &str, schedule: &str, changed: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"{id}","prompt":"Say what you did","targets":[{{"session_name":"ops"}}],
+                "schedule":{schedule},{changed}
+                "enabled":true,"paused":false,"next_send":"2026-12-04T09:00:00Z",
+                "created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-01T00:00:00Z"}}"#
+            )
+        };
+        let daily = r#"{"type":"cron","expression":"0 9 * * *","timezone":"UTC"}"#;
+        let changes = r#""changed_sends":[
+            {"nominal":"2026-12-04T09:00:00Z","change":{"move_to":"2026-12-05T15:00:00Z"}},
+            {"nominal":"2026-12-06T09:00:00Z","change":"skip"}],"#;
+        let wire = format!(
+            r#"{{"node":"{NODE}","scheduled_prompts":[{},{},{}]}}"#,
+            prompt("plain", daily, ""),
+            prompt("changed", daily, changes),
+            prompt(
+                "unsuited",
+                r#"{"type":"interval","every_minutes":1440,"timezone":"UTC"}"#,
+                changes
+            ),
+        );
+        let listed: ScheduledListed = serde_json::from_str(&wire).unwrap();
+        let mut r = Readings::new(this_week(), noon());
+        let (p, _) = both(r.show(true, false, &nodes(), noon()));
+        r.finish(&p, Answer::Prompts(Ok(listed)), noon());
+        let ops = r.ops();
+        let coming = |id: &str| -> Vec<(Option<Timestamp>, Timestamp)> {
+            ops.occurrences
+                .iter()
+                .filter(|o| o.key.id == id && o.start >= noon())
+                .map(|o| (o.nominal, o.start))
+                .collect()
+        };
+        let pair = |nominal: &str, effective: &str| (Some(at(nominal)), at(effective));
+        assert_eq!(
+            coming("plain"),
+            [
+                pair("2026-12-04T09:00:00Z", "2026-12-04T09:00:00Z"),
+                pair("2026-12-05T09:00:00Z", "2026-12-05T09:00:00Z"),
+                pair("2026-12-06T09:00:00Z", "2026-12-06T09:00:00Z"),
+            ]
+        );
+        assert_eq!(
+            coming("changed"),
+            [
+                pair("2026-12-05T09:00:00Z", "2026-12-05T09:00:00Z"),
+                pair("2026-12-04T09:00:00Z", "2026-12-05T15:00:00Z"),
+            ]
+        );
+        let next = |id: &str| ops.operations.iter().find(|o| o.key.id == id).unwrap();
+        assert_eq!(next("plain").next, Some(at("2026-12-04T09:00:00Z")));
+        assert_eq!(next("changed").next, Some(at("2026-12-05T09:00:00Z")));
+        assert_eq!(next("changed").state, ops::State::Coming);
+        let unsuited = next("unsuited");
+        assert!(coming("unsuited").is_empty());
+        assert_eq!(unsuited.state, ops::State::NeedsUser);
+        assert!(
+            unsuited.status.starts_with("Its changed sends do not read"),
+            "{}",
+            unsuited.status
+        );
+        assert_eq!(unsuited.next, None);
+    }
 }

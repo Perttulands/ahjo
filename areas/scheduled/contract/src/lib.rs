@@ -153,6 +153,15 @@ pub struct ScheduledPrompt {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_ids: BTreeMap<String, String>,
     pub schedule: Schedule,
+    /// Single sends of the schedule moved to another time or skipped, as
+    /// written; [`ScheduledPrompt::send_changes`] reads them against the
+    /// schedule. Kept apart from the prompt's text and targets, and left
+    /// out of the file while there are none, so a file without them reads
+    /// and is written as before. A node older than this field does not read
+    /// a file that has them and holds it, leaving the file as it is
+    /// (`node/src/store.rs`). Not CHROTE's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_sends: Vec<ChangedSend>,
     pub enabled: bool,
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +207,53 @@ impl ScheduledPrompt {
     pub fn live(&self) -> bool {
         self.enabled && !self.paused
     }
+
+    /// Its changed sends, checked against its schedule
+    /// ([`schedule::SendChanges`]): refused, saying why, when they do not
+    /// suit it. None at all always read.
+    pub fn send_changes(&self) -> Result<schedule::SendChanges, schedule::Invalid> {
+        schedule::SendChanges::new(
+            &self.schedule,
+            self.changed_sends.iter().map(|c| (c.nominal, c.change)),
+        )
+    }
+
+    /// Its next send as it goes at `now`, with the time its schedule gives
+    /// it: the node's `next_send` where no send is changed; with changes,
+    /// the first send that goes after now, or from the node's `next_send` on
+    /// where that has come and not gone, a moved send at the time it moved
+    /// to and a skipped one passed over ([`schedule::next_effective`]).
+    /// None where the node has no next send (paused, off, or a once that
+    /// has sent); refused where the changes do not read.
+    pub fn next_scheduled_send(
+        &self,
+        now: Timestamp,
+    ) -> Result<Option<schedule::ScheduledSend>, schedule::Invalid> {
+        let changes = self.send_changes()?;
+        let Some(next) = self.next_send else {
+            return Ok(None);
+        };
+        if changes.is_empty() {
+            return Ok(Some(schedule::ScheduledSend::unchanged(next)));
+        }
+        let after = next
+            .checked_sub(jiff::SignedDuration::from_nanos(1))
+            .unwrap_or(next)
+            .min(now);
+        Ok(schedule::next_effective(&self.schedule, &changes, after).ok())
+    }
+}
+
+/// One send of a prompt's schedule changed: the time the schedule gives it
+/// (`nominal`, which with the prompt's id names the send, at full
+/// precision) and what happens to it instead. Written in the prompt's file
+/// as `{"nominal": "<instant>", "change": {"move_to": "<instant>"}}` or
+/// `{"nominal": "<instant>", "change": "skip"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedSend {
+    pub nominal: Timestamp,
+    pub change: schedule::SendChange,
 }
 
 /// A send in progress, as written ahead of its delivery.

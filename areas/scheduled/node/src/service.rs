@@ -16,6 +16,13 @@
 //! the API, an event on the Fleet floor) until it is edited or resumed. A due
 //! prompt another call holds waits for that claim to be given back, which
 //! wakes the timer.
+//!
+//! This node does not yet send a schedule's changed sends
+//! ([`ScheduledPrompt::changed_sends`]). A prompt whose file has them is
+//! never sent as its plain schedule would: it is held, saying why, for as
+//! long as it has them, and refuses every change asked of it but deletion,
+//! so its file keeps them for a node that can send them (a renamed session
+//! is still followed).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -255,7 +262,7 @@ impl Scheduled {
         }
     }
 
-    fn now(&self) -> Timestamp {
+    pub(crate) fn now(&self) -> Timestamp {
         (self.now)()
     }
 
@@ -274,6 +281,16 @@ impl Scheduled {
             return Err(Invalid::new("invalid prompt id").into());
         }
         self.store.get(id)?.ok_or(Error::NotFound)
+    }
+
+    /// The prompt, to change or send by hand: refused, and nothing done,
+    /// while it has changed sends ([`changes_held`]).
+    fn get_to_change(&self, id: &str) -> Result<ScheduledPrompt> {
+        let prompt = self.get_prompt(id)?;
+        match changes_held(&prompt) {
+            Some(why) => Err(Error::Held(why)),
+            None => Ok(prompt),
+        }
     }
 
     /// Writes the prompt and tells the timer when it is next due.
@@ -316,15 +333,18 @@ impl Scheduled {
     fn said(&self, mut prompt: ScheduledPrompt) -> ScheduledPrompt {
         if let Some(why) = self.held.lock().unwrap().get(&prompt.id) {
             prompt.held = why.clone();
+        } else if let Some(why) = changes_held(&prompt) {
+            prompt.held = why;
         }
         prompt
     }
 
+    /// Learns when the prompt is next due; one with changed sends never is.
     fn track(&self, prompt: &ScheduledPrompt) {
         let mut due = self.due.lock().unwrap();
         match prompt
             .next_send
-            .filter(|_| prompt.enabled && !prompt.paused)
+            .filter(|_| prompt.live() && prompt.changed_sends.is_empty())
         {
             Some(at) => due.insert(prompt.id.clone(), at),
             None => due.remove(&prompt.id),
@@ -484,6 +504,7 @@ impl Scheduled {
             targets: normalize_targets(r.targets),
             session_ids: Default::default(),
             schedule: r.schedule,
+            changed_sends: vec![],
             enabled: r.enabled.unwrap_or(true),
             paused: r.paused,
             next_send: None,
@@ -507,7 +528,7 @@ impl Scheduled {
 
     pub async fn patch(&self, id: &str, r: Patch) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut prompt = self.get_prompt(id)?;
+        let mut prompt = self.get_to_change(id)?;
         let now = self.now();
         let targets_changed = r.targets.is_some();
         let schedule_changed = r.schedule.is_some();
@@ -561,7 +582,7 @@ impl Scheduled {
     /// Paused keeps the prompt enabled and clears its next send.
     pub fn pause(&self, id: &str, actor: &str) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut prompt = self.get_prompt(id)?;
+        let mut prompt = self.get_to_change(id)?;
         let now = self.now();
         prompt.paused = true;
         prompt.next_send = None;
@@ -578,7 +599,7 @@ impl Scheduled {
 
     pub async fn resume(&self, id: &str, actor: &str) -> Result<ScheduledPrompt> {
         let _claim = self.claim(id)?;
-        let mut prompt = self.get_prompt(id)?;
+        let mut prompt = self.get_to_change(id)?;
         let now = self.now();
         prompt.paused = false;
         prompt.updated_at = now;
@@ -596,7 +617,7 @@ impl Scheduled {
     /// Sends the prompt now and records the send; the schedule stays.
     pub async fn send_now(&self, id: &str, actor: &str) -> Result<(ScheduledPrompt, SendEntry)> {
         let _claim = self.claim(id)?;
-        let mut prompt = self.get_prompt(id)?;
+        let mut prompt = self.get_to_change(id)?;
         if let Err(why) = self.same_sessions(&mut prompt).await {
             self.hold(id, why.clone());
             return Err(Error::Held(why));
@@ -643,6 +664,10 @@ impl Scheduled {
             self.hold(&id, unreadable_reason(&e));
         }
         for mut prompt in prompts {
+            if let Some(why) = changes_held(&prompt) {
+                self.hold(&prompt.id, why);
+                continue;
+            }
             if let Some(sending) = &prompt.sending {
                 self.hold(&prompt.id, unconfirmed(sending));
                 continue;
@@ -707,6 +732,10 @@ impl Scheduled {
                 return Err(e.into());
             }
         };
+        if let Some(why) = changes_held(&prompt) {
+            self.hold(id, why);
+            return Ok(None);
+        }
         if let Some(sending) = &prompt.sending {
             self.hold(id, unconfirmed(sending));
             return Ok(None);
@@ -1060,6 +1089,26 @@ fn unconfirmed(a: &Sending) -> String {
     )
 }
 
+/// Why a prompt whose file has changed sends is held: this node cannot
+/// send them, and sending its plain schedule instead would send what the
+/// user moved or skipped. None for a prompt without them.
+fn changes_held(prompt: &ScheduledPrompt) -> Option<String> {
+    if prompt.changed_sends.is_empty() {
+        return None;
+    }
+    let unread = match prompt.send_changes() {
+        Ok(_) => String::new(),
+        Err(e) => format!(" (and they do not read: {e})"),
+    };
+    let sends = match prompt.changed_sends.len() {
+        1 => "a changed send".to_string(),
+        n => format!("{n} changed sends"),
+    };
+    Some(format!(
+        "it has {sends}{unread}, which this node cannot send yet; it sends nothing and keeps them in the prompt's file until a node that can send them runs it, or the prompt is deleted"
+    ))
+}
+
 /// A file that does not read, listed as a held prompt of its own.
 fn unreadable(id: String, e: &anyhow::Error) -> ScheduledPrompt {
     ScheduledPrompt {
@@ -1069,6 +1118,7 @@ fn unreadable(id: String, e: &anyhow::Error) -> ScheduledPrompt {
         targets: vec![],
         session_ids: Default::default(),
         schedule: Schedule::default(),
+        changed_sends: vec![],
         enabled: false,
         paused: true,
         next_send: None,

@@ -144,9 +144,17 @@ async fn list(ctx: Arc<Ctx>, args: ScheduledList) -> Result<ScheduledListed, Err
                 .collect(),
         });
     }
+    let now = ctx.scheduled.now();
     let prompts = prompts
         .into_iter()
         .map(|prompt| {
+            // The next send as it goes: moved or passed over where its
+            // send is changed.
+            let next_send = prompt
+                .next_scheduled_send(now)
+                .ok()
+                .flatten()
+                .map(|send| send.effective);
             ListedPrompt::Summary(Box::new(ScheduledSummary {
                 id: prompt.id,
                 name: prompt.name,
@@ -154,7 +162,7 @@ async fn list(ctx: Arc<Ctx>, args: ScheduledList) -> Result<ScheduledListed, Err
                 schedule: prompt.schedule,
                 paused: prompt.paused,
                 held: prompt.held,
-                next_send: prompt.next_send,
+                next_send,
                 last_status: prompt.last_status,
             }))
         })
