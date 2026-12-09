@@ -2,6 +2,14 @@
 //! zone, as CHROTE's `schedule.go` reads them (both day fields must match;
 //! 7 is Sunday too), or once, at one time (Ahjo's own). The node keeps each prompt's next send by it, and the app
 //! lays out the coming week by it, so both read a schedule the same way.
+//!
+//! A cron schedule's single sends can be changed ([`SendChanges`]): moved to
+//! another time or skipped, each known by the time the schedule gives it.
+//! [`next_effective`] and [`effective_between`] read the schedule with its
+//! changes, one way for the next send and for a window; with no changes
+//! they read it as [`next_send`] and [`sends_between`] do.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -139,6 +147,240 @@ pub fn sends_between(
     (out, false)
 }
 
+/// One scheduled send: the time its schedule gives it (`nominal`, which
+/// with the prompt's id names the send, at full precision) and the time it
+/// goes (`effective`), the same unless a [`SendChange`] moved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScheduledSend {
+    pub nominal: Timestamp,
+    pub effective: Timestamp,
+}
+
+impl ScheduledSend {
+    /// A send that goes at its own time.
+    pub fn unchanged(at: Timestamp) -> ScheduledSend {
+        ScheduledSend {
+            nominal: at,
+            effective: at,
+        }
+    }
+}
+
+/// What happens to one send instead of going at its own time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendChange {
+    /// It goes at this time instead.
+    MoveTo(Timestamp),
+    /// It does not go.
+    Skip,
+}
+
+/// The most sends of one prompt that may be changed at once.
+pub const MOST_CHANGES: usize = 64;
+
+/// A prompt's changed sends, each keyed by its nominal time, checked
+/// against the schedule they change: a cron schedule in a named zone; each
+/// key a send of it; at most [`MOST_CHANGES`]; no two sends going at one
+/// time, whether two moved ones or a moved one and a send at its own time.
+/// None at all suits any schedule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SendChanges(BTreeMap<Timestamp, SendChange>);
+
+impl SendChanges {
+    /// The changes, refused if one nominal time is changed twice or they
+    /// do not suit `s` (see [`SendChanges`]).
+    pub fn new(
+        s: &Schedule,
+        changes: impl IntoIterator<Item = (Timestamp, SendChange)>,
+    ) -> Result<SendChanges, Invalid> {
+        let mut by_nominal = BTreeMap::new();
+        for (nominal, change) in changes {
+            if by_nominal.insert(nominal, change).is_some() {
+                return Err(Invalid::new(format!(
+                    "the send at {nominal} is changed twice"
+                )));
+            }
+        }
+        let changes = SendChanges(by_nominal);
+        changes.check(s)?;
+        Ok(changes)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each change, by nominal time.
+    pub fn iter(&self) -> impl Iterator<Item = (Timestamp, SendChange)> + '_ {
+        self.0.iter().map(|(n, c)| (*n, *c))
+    }
+
+    /// The change to the send whose nominal time is `nominal`.
+    pub fn get(&self, nominal: Timestamp) -> Option<SendChange> {
+        self.0.get(&nominal).copied()
+    }
+
+    /// Changes the send at `nominal` at `now`, replacing an earlier change
+    /// to it; moving it to its own time undoes the change. Refused, leaving
+    /// the changes as they were, when the send's time (as it stands) has
+    /// come, when it would move to a time that has, or when the result does
+    /// not suit `s`.
+    pub fn set(
+        &mut self,
+        s: &Schedule,
+        nominal: Timestamp,
+        change: SendChange,
+        now: Timestamp,
+    ) -> Result<(), Invalid> {
+        let due = match self.get(nominal) {
+            Some(SendChange::MoveTo(at)) => at,
+            _ => nominal,
+        };
+        if due <= now {
+            return Err(Invalid::new(format!(
+                "the send at {nominal} is due or gone"
+            )));
+        }
+        let mut changed = self.clone();
+        match change {
+            SendChange::MoveTo(at) if at <= now => {
+                return Err(Invalid::new("a send cannot move to a time that has come"));
+            }
+            SendChange::MoveTo(at) if at == nominal => {
+                changed.0.remove(&nominal);
+            }
+            _ => {
+                changed.0.insert(nominal, change);
+            }
+        }
+        changed.check(s)?;
+        *self = changed;
+        Ok(())
+    }
+
+    fn check(&self, s: &Schedule) -> Result<(), Invalid> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        if self.0.len() > MOST_CHANGES {
+            return Err(Invalid::new(format!(
+                "at most {MOST_CHANGES} sends can be changed"
+            )));
+        }
+        let s = normalize(s.clone())?;
+        if s.kind != "cron" {
+            return Err(Invalid::new(
+                "only a cron schedule's sends can be changed one by one",
+            ));
+        }
+        if s.timezone.eq_ignore_ascii_case("local") {
+            return Err(Invalid::new(
+                "a schedule needs a named time zone to change its sends one by one",
+            ));
+        }
+        let mut destinations = BTreeSet::new();
+        for (&nominal, change) in &self.0 {
+            if !is_nominal(&s, nominal) {
+                return Err(Invalid::new(format!(
+                    "{nominal} is not a send of this schedule"
+                )));
+            }
+            let SendChange::MoveTo(at) = *change else {
+                continue;
+            };
+            if at == nominal {
+                return Err(Invalid::new(format!(
+                    "the send at {nominal} is moved to its own time"
+                )));
+            }
+            if !destinations.insert(at) || (is_nominal(&s, at) && !self.0.contains_key(&at)) {
+                return Err(Invalid::new(format!("another send goes at {at}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The moved sends that go in `[from, until)`, wherever they were.
+    fn moved_into(
+        &self,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> impl Iterator<Item = ScheduledSend> + '_ {
+        self.0
+            .iter()
+            .filter_map(move |(&nominal, change)| match *change {
+                SendChange::MoveTo(effective) if from <= effective && effective < until => {
+                    Some(ScheduledSend { nominal, effective })
+                }
+                _ => None,
+            })
+    }
+}
+
+/// Whether the schedule gives a send at exactly `at`.
+fn is_nominal(s: &Schedule, at: Timestamp) -> bool {
+    at.checked_sub(SignedDuration::from_nanos(1))
+        .ok()
+        .and_then(|before| next_send(s, before).ok())
+        == Some(at)
+}
+
+/// The first send that goes strictly after `after`, with `changes`: the
+/// earlier of the first unchanged send and the first send moved there.
+/// [`next_send`]'s answer when there are no changes, and its refusal when
+/// nothing goes.
+pub fn next_effective(
+    s: &Schedule,
+    changes: &SendChanges,
+    after: Timestamp,
+) -> Result<ScheduledSend, Invalid> {
+    let mut nominal = next_send(s, after);
+    while let Ok(at) = nominal
+        && changes.0.contains_key(&at)
+    {
+        nominal = next_send(s, at);
+    }
+    let moved = changes
+        .moved_into(after, Timestamp::MAX)
+        .filter(|m| m.effective > after)
+        .min_by_key(|m| m.effective);
+    match (nominal, moved) {
+        (Ok(at), Some(m)) if m.effective < at => Ok(m),
+        (Ok(at), _) => Ok(ScheduledSend::unchanged(at)),
+        (Err(_), Some(m)) => Ok(m),
+        (Err(e), None) => Err(e),
+    }
+}
+
+/// Every send that goes in `[from, until)`, with `changes`, in the order
+/// they go: [`sends_between`]'s unchanged sends and the sends moved into
+/// the window, wherever their own time; at most `most`, which also says
+/// when it stopped short. It counts after merging, so a skipped or moved
+/// send never hides one that goes, and reads only as many of the
+/// schedule's own sends as `most` and the changes in the window need.
+pub fn effective_between(
+    s: &Schedule,
+    changes: &SendChanges,
+    first: Option<Timestamp>,
+    from: Timestamp,
+    until: Timestamp,
+    most: usize,
+) -> (Vec<ScheduledSend>, bool) {
+    let changed_here = changes.0.range(from..until).count();
+    let (nominal, nominal_short) =
+        sends_between(s, first, from, until, most.saturating_add(changed_here));
+    let mut out: Vec<ScheduledSend> = nominal
+        .into_iter()
+        .filter(|at| !changes.0.contains_key(at))
+        .map(ScheduledSend::unchanged)
+        .chain(changes.moved_into(from, until))
+        .collect();
+    out.sort_by_key(|send| send.effective);
+    let short = nominal_short || out.len() > most;
+    out.truncate(most);
+    (out, short)
+}
+
 /// The most sends a day of a prompt lists one by one. A day with more,
 /// kept and coming, is frequent: it is drawn as one band.
 pub const LISTED_A_DAY: usize = 12;
@@ -148,13 +390,16 @@ pub const LISTED_A_DAY: usize = 12;
 pub struct DaySends {
     /// More than [`LISTED_A_DAY`] kept and coming sends fall in the day.
     pub frequent: bool,
-    /// Its coming sends from now on, every one; none on a frequent day.
-    pub coming: Vec<Timestamp>,
+    /// Its coming sends from now on, every one, in the order they go; none
+    /// on a frequent day.
+    pub coming: Vec<ScheduledSend>,
 }
 
 /// A prompt's sends in each of `days` (`[start, end)`, in order): its
-/// `kept` sends (the node's record of its recent ones) and the schedule's
-/// coming ones from `now`, the first at `first` where the node knows it.
+/// `kept` sends (the node's record of its recent ones) and the coming ones
+/// from `now`, as the schedule with its `changes` gives them
+/// ([`effective_between`]), the first at `first` where the node knows it.
+/// A day holds the sends that go in it, a moved send on the day it goes.
 /// Every day reads one phase: an interval falls whole steps after `first`,
 /// else after the schedule's own first coming send in the days. Each day
 /// is worked out only as far as a band needs, so a prompt every minute
@@ -162,6 +407,7 @@ pub struct DaySends {
 /// send and nothing coming is empty.
 pub fn sends_by_day(
     s: &Schedule,
+    changes: &SendChanges,
     first: Option<Timestamp>,
     kept: &[Timestamp],
     now: Timestamp,
@@ -178,7 +424,7 @@ pub fn sends_by_day(
             let kept = kept.iter().filter(|t| open <= **t && **t < close).count();
             let open = open.max(start);
             let coming = if coming && open < close {
-                sends_between(s, first, open, close, LISTED_A_DAY + 1).0
+                effective_between(s, changes, first, open, close, LISTED_A_DAY + 1).0
             } else {
                 vec![]
             };
@@ -516,7 +762,14 @@ mod tests {
     #[test]
     fn a_prompt_every_minute_is_frequent_on_each_coming_day_at_a_bounded_cost() {
         let s = sched("cron", "* * * * *", 0);
-        let days = sends_by_day(&s, Some(at("2026-12-03T12:01:00Z")), &[], now(), &week());
+        let days = sends_by_day(
+            &s,
+            &SendChanges::default(),
+            Some(at("2026-12-03T12:01:00Z")),
+            &[],
+            now(),
+            &week(),
+        );
         let frequent: Vec<bool> = days.iter().map(|d| d.frequent).collect();
         // Nothing kept before now, so no band is made up there.
         assert_eq!(frequent, [false, false, false, true, true, true, true]);
@@ -527,13 +780,13 @@ mod tests {
     fn a_daily_interval_keeps_its_time_of_day_from_day_to_day() {
         let s = sched("interval", "", 1440);
         let times = |first: Option<Timestamp>| -> Vec<String> {
-            sends_by_day(&s, first, &[], now(), &week())
+            sends_by_day(&s, &SendChanges::default(), first, &[], now(), &week())
                 .into_iter()
                 .flat_map(|d| {
                     assert!(!d.frequent);
                     d.coming
                 })
-                .map(|t| t.strftime("%a %H:%M:%S").to_string())
+                .map(|t| t.effective.strftime("%a %H:%M:%S").to_string())
                 .collect()
         };
         // The node's next send is the phase of every day after it.
@@ -571,7 +824,7 @@ mod tests {
         // Tuesday kept 16 sends; Thursday's morning 7, with six to come.
         let mut kept = hourly("2026-12-01", 0..16);
         kept.extend(hourly("2026-12-03", 0..7));
-        let days = sends_by_day(&s, first, &kept, now(), &week());
+        let days = sends_by_day(&s, &SendChanges::default(), first, &kept, now(), &week());
         let seen: Vec<(bool, usize)> = days.iter().map(|d| (d.frequent, d.coming.len())).collect();
         assert_eq!(
             seen,
@@ -587,7 +840,14 @@ mod tests {
             "Monday kept nothing and Wednesday nothing: no band"
         );
         // Thursday's coming sends alone are listed when it kept few.
-        let days = sends_by_day(&s, first, &kept[..18], now(), &week());
+        let days = sends_by_day(
+            &s,
+            &SendChanges::default(),
+            first,
+            &kept[..18],
+            now(),
+            &week(),
+        );
         assert_eq!((days[3].frequent, days[3].coming.len()), (false, 6));
     }
 

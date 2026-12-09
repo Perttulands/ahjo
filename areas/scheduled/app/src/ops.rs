@@ -278,7 +278,8 @@ impl Ops {
         let days = w.each_day();
         let kept: Vec<Timestamp> = p.recent_sends.iter().map(|s| s.started_at).collect();
         let first = if live { p.next_send } else { None };
-        let by_day = schedule::sends_by_day(&p.schedule, first, &kept, w.now, &days);
+        let no_changes = schedule::SendChanges::default();
+        let by_day = schedule::sends_by_day(&p.schedule, &no_changes, first, &kept, w.now, &days);
         let mut sends = vec![];
         for (&(from, until), day) in days.iter().zip(by_day) {
             sends.extend(day.coming);
@@ -301,11 +302,11 @@ impl Ops {
         } else {
             (State::Coming, "Will send".into())
         };
-        for at in sends {
+        for send in sends {
             self.occurrences.push(Occurrence {
                 key: key.clone(),
-                start: at,
-                end: at,
+                start: send.effective,
+                end: send.effective,
                 state,
                 words: words.clone(),
             });
