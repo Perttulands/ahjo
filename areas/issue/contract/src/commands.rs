@@ -149,6 +149,80 @@ pub struct IssueCreated {
     pub reference: String,
 }
 
+/// Keep a report of something seen on screen: the user's words, the pins
+/// and the picture, whole and unchanged in a folder of its own on the node.
+/// With a project it also lands there at once; without one it stays
+/// unsorted until report_move names its project. For the app's screen
+/// capture: an agent that found a bug uses issue_create.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileReport {
+    /// What the user wrote: the first line is the title. May be empty.
+    #[serde(default)]
+    pub text: String,
+    /// What each pin marks, one line each ("Pin 1: the spot at 120,200, on
+    /// Korpi - Google Chrome (chrome.exe)").
+    #[serde(default)]
+    pub pins: Vec<String>,
+    /// What the app knew when the report was made: page, panel, builds,
+    /// the focused session's last lines.
+    #[serde(default)]
+    pub evidence: String,
+    /// The screenshot, a PNG file on this node (as a drop answers its path).
+    #[serde(default)]
+    pub picture: Option<String>,
+    /// The project to file it in now, as issue_create takes it.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+/// A report as the node keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Report {
+    /// Its folder's name: the time it was made, then a random id.
+    pub id: String,
+    /// When it was made (RFC 3339).
+    pub at: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub evidence: String,
+    /// Its folder on the node, holding report.json and the picture.
+    pub folder: String,
+    /// The screenshot's path on the node, when one came with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// The project it was filed in, once it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The issue it became there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+/// List the reports kept on the node: those no project has taken yet,
+/// oldest first, or every report with `all`.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListReports {
+    #[serde(default)]
+    pub all: bool,
+}
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReportsListed {
+    pub node: String,
+    pub reports: Vec<Report>,
+}
+/// Put an unsorted report into the project it belongs to, where it becomes
+/// an issue that names the report's folder. The folder stays as it was.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SortReport {
+    /// The report's id, as report_list shows it.
+    pub id: String,
+    /// The project, as issue_create takes it.
+    pub project: String,
+}
+
 /// Change an existing issue: only the fields given change, the rest stay as
 /// they are. A Bead through bd in its own store; a GitHub issue takes title,
 /// description, labels, assignee and open or closed, and refuses the rest as
@@ -310,6 +384,9 @@ ahjo_core::typed_commands! {
     SearchIssues => "issue_search", IssuesFound, timeout Duration::from_secs(35);
     ShowIssue => "issue_show", IssueShown, timeout Duration::from_secs(95);
     CreateIssue => "issue_create", IssueCreated, timeout Duration::from_secs(95);
+    FileReport => "report_create", Report, timeout Duration::from_secs(95);
+    ListReports => "report_list", ReportsListed, timeout Duration::from_secs(30);
+    SortReport => "report_move", Report, timeout Duration::from_secs(95);
     EditIssue => "issue_edit", IssueShown, timeout Duration::from_secs(185);
     ClaimIssue => "issue_claim", IssueShown, timeout Duration::from_secs(95);
     ReleaseIssue => "issue_release", IssueShown, timeout Duration::from_secs(95);

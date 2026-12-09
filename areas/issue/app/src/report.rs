@@ -2,8 +2,10 @@
 //! window showed as it opened goes with it ([`evidence`]): a picture of
 //! the window taken before the report drew, the builds, the page, panel
 //! and open surfaces, and the focused session's last lines, so whoever
-//! takes the issue up needs to ask nothing. The picture is dropped on the
-//! project's node, where an agent reads it by the path the issue names.
+//! takes the issue up needs to ask nothing. The node keeps the report
+//! whole in a folder of its own (`report_create`), and files it in a
+//! project when the user named one; otherwise it stays unsorted and the
+//! user moves on (ADR 0008).
 use crate::{Issue, tokens::*};
 use ahjo_app_kit::Host;
 use ahjo_app_kit::ask::Ask;
@@ -15,11 +17,10 @@ use ahjo_app_kit::theme::{FAMILY, theme};
 use ahjo_app_kit::widgets::field::{FieldEvent, TextField};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_core::NodeId;
-use ahjo_issue_contract::commands::{CreateIssue, IssueKind, ListIssues};
+use ahjo_issue_contract::commands::{FileReport, ListIssues};
 use gpui::{
     App, AppContext, Context, Entity, Focusable, Render, Task, Window, div, prelude::*, px,
 };
-use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,8 +52,10 @@ pub(crate) struct Report {
     field: Entity<TextField>,
     sessions: Option<Entity<ahjo_terminals_contract::SessionList>>,
     projects: Vec<Project>,
+    /// The project it is filed in; `None` leaves it unsorted.
     selected: Option<Project>,
-    preferred: Option<Project>,
+    /// The projects are listed, for one to be picked.
+    choosing: bool,
     pending_projects: usize,
     /// What goes with the report; `None` once the user removed it.
     evidence: Option<Evidence>,
@@ -64,12 +67,12 @@ pub(crate) struct Report {
 
 impl Report {
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new(cx, "Title, then description").prose());
+        let field = cx.new(|cx| TextField::new(cx, "What is wrong or wanted here?").multiline());
         cx.subscribe_in(
             &field,
             window,
             |report: &mut Self, _, event: &FieldEvent, _, cx| {
-                if *event == FieldEvent::SubmitAlt {
+                if matches!(event, FieldEvent::Submit | FieldEvent::SubmitAlt) {
                     report.file(cx);
                 }
             },
@@ -82,7 +85,7 @@ impl Report {
             sessions,
             projects: Vec::new(),
             selected: None,
-            preferred: None,
+            choosing: false,
             pending_projects: 0,
             evidence: None,
             layer: None,
@@ -112,14 +115,8 @@ impl Report {
         }
         self.error = None;
         self.projects.clear();
-        let remembered: Value = self.host.setting(cx).unwrap_or(Value::Null);
-        self.preferred = remembered.get("report_project").and_then(|p| {
-            Some(Project {
-                node: NodeId(p["node"].as_str()?.into()),
-                name: p["name"].as_str()?.into(),
-            })
-        });
         self.selected = None;
+        self.choosing = false;
         let nodes = self.host.nodes(cx);
         self.pending_projects = nodes.len();
         for node in nodes {
@@ -135,21 +132,10 @@ impl Report {
                                 node: node.id.clone(),
                                 name: p.project,
                             }));
-                        if report.selected.is_none()
-                            && report
-                                .preferred
-                                .as_ref()
-                                .is_some_and(|p| report.projects.contains(p))
-                        {
-                            report.selected = report.preferred.clone();
-                        }
                     } else {
                         report.error = Some("Could not read projects from the node.".into());
                     }
                     report.pending_projects = report.pending_projects.saturating_sub(1);
-                    if report.pending_projects == 0 && report.selected.is_none() {
-                        report.selected = report.projects.first().cloned();
-                    }
                     cx.notify();
                 });
             })
@@ -261,63 +247,53 @@ impl Report {
         if self.filing {
             return;
         }
-        let Some(project) = self.selected.clone() else {
-            self.error = Some("Choose a project.".into());
+        let project = self.selected.clone();
+        // An unsorted report is kept on the node the app is served by.
+        let Some(node) = project
+            .as_ref()
+            .map(|p| p.node.clone())
+            .or_else(|| self.host.nodes(cx).first().map(|n| n.id.clone()))
+        else {
+            self.error = Some("No node is connected to keep the report.".into());
             cx.notify();
             return;
         };
-        let text = self.field.read(cx).text.clone();
-        let (title, body) = text.split_once('\n').unwrap_or((&text, ""));
-        let title = title.trim();
-        if title.is_empty() {
-            self.error = Some("Enter a title.".into());
-            cx.notify();
-            return;
-        }
-        let body = body.trim().to_owned();
-        let title = title.to_owned();
+        let text = self.field.read(cx).text.trim().to_owned();
         let evidence = self.evidence.clone();
         let pins = self.pins(cx);
         self.filing = true;
         self.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let description = match evidence {
-                None => body,
-                Some(mut evidence) => {
-                    // Filed before the screen was read: it is read now.
-                    if let Some(focused) = evidence
-                        .focused
-                        .clone()
-                        .filter(|_| evidence.screen.is_none())
-                    {
-                        let Ok(task) = this.update(cx, |report, cx| report.screen(&focused, cx))
-                        else {
-                            return;
-                        };
-                        evidence.screen = Some(task.await);
-                    }
-                    let evidence = &evidence;
-                    let kept = match &evidence.picture {
-                        Ok(picture) => keep_picture(&this, &project.node, picture, cx).await,
-                        Err(why) => Err(format!("not taken: {why}")),
+            let (mut picture, mut attached) = (None, String::new());
+            if let Some(mut evidence) = evidence {
+                // Filed before the screen was read: it is read now.
+                if let Some(focused) = evidence
+                    .focused
+                    .clone()
+                    .filter(|_| evidence.screen.is_none())
+                {
+                    let Ok(task) = this.update(cx, |report, cx| report.screen(&focused, cx)) else {
+                        return;
                     };
-                    let attached = evidence_text(evidence, &kept, &pins);
-                    if body.is_empty() {
-                        attached
-                    } else {
-                        format!("{body}\n\n{attached}")
-                    }
+                    evidence.screen = Some(task.await);
                 }
-            };
+                let kept = match &evidence.picture {
+                    Ok(picture) => keep_picture(&this, &node, picture, cx).await,
+                    Err(why) => Err(format!("not taken: {why}")),
+                };
+                attached = evidence_text(&evidence, kept.as_ref().err());
+                picture = kept.ok();
+            }
             let Ok(task) = this.update(cx, |report, cx| {
                 report.host.call(
-                    project.node.clone(),
-                    CreateIssue {
-                        project: project.name.clone(),
-                        title,
-                        description,
-                        kind: IssueKind::Bug,
+                    node.clone(),
+                    FileReport {
+                        text,
+                        pins,
+                        evidence: attached,
+                        picture,
+                        project: project.as_ref().map(|p| p.name.clone()),
                     },
                     cx,
                 )
@@ -327,46 +303,38 @@ impl Report {
             let result = task.await;
             let _ = this.update(cx, |report, cx| {
                 report.filing = false;
-                let reference = result
-                    .map(|answer| answer.reference)
-                    .map_err(|error| error.message);
-                match reference {
-                    Ok(reference) => {
-                        let id = reference
-                            .rsplit('#')
-                            .next()
-                            .unwrap_or(&reference)
-                            .to_owned();
-                        let mut settings: Value =
-                            report.host.setting(cx).unwrap_or_else(|_| json!({}));
-                        if !settings.is_object() {
-                            settings = json!({});
-                        }
-                        settings["report_project"] =
-                            json!({"node": project.node.as_str(), "name": project.name});
-                        let _ = report.host.set_setting(&settings, cx);
+                match result {
+                    Ok(kept) => {
                         report
                             .field
                             .update(cx, |field, cx| field.set("", false, cx));
                         report.close(cx);
-                        let host = report.host.clone();
-                        report.host.report(
-                            Status::new(format!("Filed {id}")).action("Show", move |_, cx| {
-                                let _ = host.ask(
-                                    Ask::Reveal {
-                                        what: "item".into(),
-                                        id: reference.clone(),
-                                        node: Some(project.node.clone()),
-                                        part: None,
-                                        beside: false,
-                                    },
-                                    cx,
-                                );
-                            }),
-                            cx,
-                        );
+                        let status = match kept.reference {
+                            Some(reference) => {
+                                let id = reference
+                                    .rsplit('#')
+                                    .next()
+                                    .unwrap_or(&reference)
+                                    .to_owned();
+                                let host = report.host.clone();
+                                Status::new(format!("Filed {id}")).action("Show", move |_, cx| {
+                                    let _ = host.ask(
+                                        Ask::Reveal {
+                                            what: "item".into(),
+                                            id: reference.clone(),
+                                            node: Some(node.clone()),
+                                            part: None,
+                                            beside: false,
+                                        },
+                                        cx,
+                                    );
+                                })
+                            }
+                            None => Status::new("Report kept, unsorted"),
+                        };
+                        report.host.report(status, cx);
                     }
-                    Err(error) => report.error = Some(error),
+                    Err(error) => report.error = Some(error.message),
                 }
                 cx.notify();
             });
@@ -405,34 +373,10 @@ async fn keep_picture(
     }
 }
 
-/// The report's line of what goes with it.
-fn summary(evidence: &Evidence, pins: usize) -> String {
-    let state = &evidence.state;
-    let mut parts = vec![match evidence.picture {
-        Ok(_) => "screenshot".to_string(),
-        Err(_) => "no screenshot".to_string(),
-    }];
-    match pins {
-        0 => {}
-        1 => parts.push("1 pin".into()),
-        n => parts.push(format!("{n} pins")),
-    }
-    parts.extend(state.page.map(|page| format!("page {page}")));
-    if let Some(panel) = state.panel.as_ref().filter(|_| state.panel_is_open) {
-        parts.push(format!("panel {panel}"));
-    }
-    if let Some(focused) = &evidence.focused {
-        parts.push(format!("session {}", focused.name));
-    }
-    parts.push("build".into());
-    parts.push(format!("{}×{}", state.width.round(), state.height.round()));
-    format!("Attaches {}", parts.join(" · "))
-}
-
 /// What the filed issue says of what went with it: where the picture is
 /// kept (`picture`, its path on the project's node or why there is none)
 /// and what the window showed.
-fn evidence_text(evidence: &Evidence, picture: &Result<String, String>, pins: &[String]) -> String {
+fn evidence_text(evidence: &Evidence, no_picture: Option<&String>) -> String {
     let state = &evidence.state;
     let or = |text: &str, none: &str| {
         if text.is_empty() {
@@ -442,15 +386,7 @@ fn evidence_text(evidence: &Evidence, picture: &Result<String, String>, pins: &[
         }
     };
     let mut lines = vec!["Filed from Ahjo Swarm's report.".to_string()];
-    lines.push(match (picture, &evidence.picture) {
-        (Ok(path), Ok(p)) => format!(
-            "Screenshot: {path} ({}×{} px, the window before the report opened)",
-            p.width, p.height
-        ),
-        (Err(why), _) => format!("Screenshot: {why}"),
-        (Ok(path), Err(_)) => format!("Screenshot: {path}"),
-    });
-    lines.extend(pins.iter().cloned());
+    lines.extend(no_picture.map(|why| format!("Screenshot: {why}")));
     lines.push(format!(
         "App: ahjo-swarm {}",
         or(state.app_build, "(build unknown)")
@@ -519,30 +455,41 @@ fn evidence_text(evidence: &Evidence, picture: &Result<String, String>, pins: &[
 impl Render for Report {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
+        // Where it goes, in one quiet line: a click lists the projects.
+        let goes = match (&self.selected, self.filing) {
+            (_, true) => "Filing…".to_string(),
+            (Some(project), _) => format!("To {}", project.name),
+            (None, _) => "Unsorted: no project yet".to_string(),
+        };
         let mut projects = div().flex().flex_wrap().gap(px(SPACE_XS));
-        for (i, project) in self.projects.iter().cloned().enumerate() {
-            let label = if self.selected.as_ref() == Some(&project) {
-                format!("✓ {}", project.name)
-            } else {
-                project.name.clone()
-            };
-            projects = projects.child(
-                kit::button(&t, format!("report-project-{i}"), "", Kind::Quiet)
-                    .max_w(px(CARD_W - 2. * SPACE_4XL))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(label),
-                    )
-                    .debug_selector(move || format!("report-project-{i}"))
-                    .on_click(cx.listener(move |r, _, _, cx| {
-                        r.selected = Some(project.clone());
-                        cx.notify();
-                    })),
-            );
+        if self.choosing {
+            let choices = std::iter::once(None).chain(self.projects.iter().cloned().map(Some));
+            for (i, project) in choices.enumerate() {
+                let name = project.as_ref().map_or("Unsorted", |p| p.name.as_str());
+                let label = if self.selected == project {
+                    format!("✓ {name}")
+                } else {
+                    name.to_string()
+                };
+                projects = projects.child(
+                    kit::button(&t, format!("report-project-{i}"), "", Kind::Quiet)
+                        .max_w(px(CARD_W - 2. * SPACE_4XL))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label),
+                        )
+                        .debug_selector(move || format!("report-project-{i}"))
+                        .on_click(cx.listener(move |r, _, _, cx| {
+                            r.selected = project.clone();
+                            r.choosing = false;
+                            cx.notify();
+                        })),
+                );
+            }
         }
         // In the shell's card, which draws its frame and close control.
         div().child(
@@ -555,62 +502,31 @@ impl Render for Report {
                 .flex()
                 .flex_col()
                 .gap(px(SPACE_XL))
-                .child(kit::label(&t, "Report"))
                 .child(
                     div()
                         .debug_selector(|| "report-field".into())
                         .child(self.field.clone()),
                 )
-                .child(projects)
-                .when_some(
-                    self.evidence.as_ref().map(|e| {
-                        summary(
-                            e,
-                            self.layer.as_ref().map_or(0, |l| l.read(cx).marks().len()),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(SPACE_XS))
+                        .child(
+                            kit::button(&t, "report-goes", goes, Kind::Quiet)
+                                .debug_selector(|| "report-goes".into())
+                                .on_click(cx.listener(|r, _, _, cx| {
+                                    r.choosing = !r.choosing;
+                                    cx.notify();
+                                })),
                         )
-                    }),
-                    |d, summary| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "report-evidence".into())
-                                .flex()
-                                .items_start()
-                                .gap(px(SPACE_XS))
-                                .child(kit::note(&t, summary, None).flex_1().min_w_0())
-                                .child(
-                                    kit::button(
-                                        &t,
-                                        "report-evidence-remove",
-                                        "Remove",
-                                        Kind::Quiet,
-                                    )
-                                    .debug_selector(|| "report-evidence-remove".into())
-                                    .on_click(cx.listener(
-                                        |report, _, _, cx| {
-                                            report.evidence = None;
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                        )
-                    },
+                        .child(kit::note(&t, "Enter files", None)),
                 )
+                .when(self.choosing, |d| d.child(projects))
                 .when_some(self.error.clone(), |d, error| {
                     d.child(kit::note(&t, error, Some(t.error)))
-                })
-                .child(
-                    kit::button(
-                        &t,
-                        "report-file",
-                        if self.filing {
-                            "Filing…"
-                        } else {
-                            "File report"
-                        },
-                        Kind::Primary,
-                    )
-                    .on_click(cx.listener(|report, _, _, cx| report.file(cx))),
-                ),
+                }),
         )
     }
 }

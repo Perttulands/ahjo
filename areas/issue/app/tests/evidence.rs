@@ -10,7 +10,7 @@ use ahjo_app_kit::capture::Picture;
 use ahjo_app_kit::panel::{Panel, PanelView};
 use ahjo_app_kit::{Error, Host, Mounted, Page, mount};
 use ahjo_node_kit::{Built, Listing, Setup};
-use ahjo_testkit::app::{Served, Started, click, serve, until};
+use ahjo_testkit::app::{Served, Started, serve, until};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::{Server, eventually, session_text};
 use gpui::{
@@ -143,11 +143,22 @@ fn pin(layer: &mut gpui::VisualTestContext) {
         gpui::Modifiers::none(),
     );
     until(layer, "the report box beside the pin", |cx| {
-        cx.debug_bounds("pin-0").is_some() && cx.debug_bounds("report-evidence").is_some()
+        cx.debug_bounds("pin-0").is_some() && cx.debug_bounds("report-goes").is_some()
     });
-    until(layer, "the project", |cx| {
-        cx.debug_bounds("report-project-0").is_some()
+}
+
+/// Picks the first project from the line that says where the report goes,
+/// and gives the keyboard back to the text.
+fn to_project(layer: &mut gpui::VisualTestContext) {
+    let point = layer.debug_bounds("report-goes").unwrap().center();
+    layer.simulate_click(point, gpui::Modifiers::none());
+    until(layer, "the project's row", |cx| {
+        cx.debug_bounds("report-project-1").is_some()
     });
+    let point = layer.debug_bounds("report-project-1").unwrap().center();
+    layer.simulate_click(point, gpui::Modifiers::none());
+    let point = layer.debug_bounds("report-field").unwrap().center();
+    layer.simulate_click(point, gpui::Modifiers::none());
 }
 
 fn file_report(
@@ -238,6 +249,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
+    to_project(&mut frozen);
     file_report(cx, &mut frozen, &shell, "This panel will not close");
     until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
 
@@ -263,34 +275,45 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
         bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         "{picture} is a PNG"
     );
+    // The node keeps the report whole, in a folder of its own.
+    let folder = std::path::Path::new(picture).parent().unwrap();
     assert!(
-        picture.starts_with(
-            running
-                .store
-                .parent()
-                .unwrap()
-                .join("drops")
-                .to_str()
-                .unwrap()
-        ),
-        "{picture} is among the node's drops"
+        picture.ends_with("screen.png") && folder.join("report.json").is_file(),
+        "{picture} is in the report's folder"
+    );
+    assert!(
+        text.contains(&format!("Report: {}", folder.display())),
+        "the issue names the folder:\n{text}"
     );
 
-    // Removed, nothing goes with the next one.
+    // With no project picked, Enter keeps it unsorted and files no issue.
     cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
-    click(&mut frozen, "report-evidence-remove");
-    until(&mut frozen, "nothing goes with it", |cx| {
-        cx.debug_bounds("report-evidence").is_none()
-    });
-    let point = frozen.debug_bounds("report-field").unwrap().center();
-    frozen.simulate_click(point, gpui::Modifiers::none());
-    frozen.simulate_input("Plain");
+    frozen.simulate_input("Something is off here");
     frozen.simulate_keystrokes("enter");
-    file_report(cx, &mut frozen, &shell, "Body");
-    assert_eq!(filed(&running.store, 2), "Body");
+    until(cx, "kept unsorted", |cx| {
+        shell.read_with(cx, |s, cx| {
+            s.hub()
+                .read(cx)
+                .frame
+                .read(cx)
+                .status
+                .as_ref()
+                .is_some_and(|s| s.text == "Report kept, unsorted")
+        })
+    });
     until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
+    let kept: Vec<_> = std::fs::read_dir(folder.parent().unwrap())
+        .unwrap()
+        .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("report.json")).ok())
+        .filter(|facts| facts.contains("Something is off here"))
+        .collect();
+    assert_eq!(kept.len(), 1, "the unsorted report is kept on the node");
+    assert!(
+        !running.store.join(".beads/evidence-2").exists(),
+        "an unsorted report files no issue"
+    );
 
     // Escape gives the window back and files nothing.
     cx.simulate_keystrokes("ctrl-shift-f12");
@@ -300,7 +323,7 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     frozen.simulate_keystrokes("escape");
     until(cx, "the frozen window gone", |cx| cx.windows().len() == 1);
     assert!(
-        !running.store.join(".beads/evidence-3").exists(),
+        !running.store.join(".beads/evidence-2").exists(),
         "Escape filed nothing"
     );
 
@@ -323,8 +346,9 @@ fn a_report_names_the_page_panel_and_session_and_points_to_the_picture(cx: &mut 
     cx.simulate_keystrokes("ctrl-shift-f12");
     let mut frozen = layer(cx);
     pin(&mut frozen);
+    to_project(&mut frozen);
     file_report(cx, &mut frozen, &shell, "The label is cut off");
-    let text = filed(&running.store, 3);
+    let text = filed(&running.store, 2);
     assert!(
         text.contains("Pin 1: the spot at 120,200, on Korpi - Google Chrome (chrome.exe)"),
         "the report names the window under the pin:\n{text}"

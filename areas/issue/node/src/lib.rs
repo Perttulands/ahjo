@@ -12,6 +12,7 @@
 //! ```
 mod issues;
 mod page;
+mod reports;
 
 use ahjo_core::{Error, NodeId};
 use ahjo_issue_contract::commands::*;
@@ -56,6 +57,7 @@ pub fn build_with(setup: &Setup, bd: Bd, gh: Gh) -> Result<Built> {
     Built::now(WorkArea {
         work,
         node: setup.node.id.clone(),
+        reports: reports::Reports::new(setup.dir.join("reports")),
     })
 }
 
@@ -106,6 +108,25 @@ impl Resolver for Provided {
 struct WorkArea {
     work: Issues,
     node: NodeId,
+    reports: reports::Reports,
+}
+
+/// Files `report` as an issue in `project` and records where it went.
+async fn file_report(
+    work: &Issues,
+    reports: &reports::Reports,
+    report: Report,
+    project: String,
+) -> Result<Report, Error> {
+    let (title, description) = reports::issue(&report);
+    let request = ahjo_issue_contract::Create {
+        project: project.clone(),
+        title,
+        description,
+        kind: "bug".into(),
+    };
+    let reference = work.create(&request).await?;
+    reports.filed(&report.id, &project, &reference)
 }
 impl Area for WorkArea {
     fn commands(&self) -> Vec<Command> {
@@ -272,6 +293,41 @@ impl Area for WorkArea {
                 })
             }
         });
+        let (work, reports) = (self.work.clone(), self.reports.clone());
+        let report_file = Command::for_request(Effect::Writes, move |args: FileReport| {
+            let (work, reports) = (work.clone(), reports.clone());
+            async move {
+                let report = reports.keep(&args)?;
+                match args.project {
+                    Some(project) => file_report(&work, &reports, report, project).await,
+                    None => Ok(report),
+                }
+            }
+        });
+        let (reports, node) = (self.reports.clone(), self.node.to_string());
+        let report_list = Command::for_request(Effect::Reads, move |args: ListReports| {
+            let (reports, node) = (reports.clone(), node.clone());
+            async move {
+                Ok(ReportsListed {
+                    node,
+                    reports: reports.list(args.all)?,
+                })
+            }
+        });
+        let (work, reports) = (self.work.clone(), self.reports.clone());
+        let report_sort = Command::for_request(Effect::Writes, move |args: SortReport| {
+            let (work, reports) = (work.clone(), reports.clone());
+            async move {
+                let report = reports.read(&args.id)?;
+                if let Some(reference) = &report.reference {
+                    return Err(Error::new(
+                        "conflict",
+                        format!("report {} is already filed as {reference}", report.id),
+                    ));
+                }
+                file_report(&work, &reports, report, args.project).await
+            }
+        });
         let work = self.work.clone();
         let text = Command::for_request(Effect::Reads, move |args: ReadSnapshot| {
             let work = work.clone();
@@ -300,11 +356,28 @@ impl Area for WorkArea {
         // Tracker reads and writes may reach GitHub; the snapshot search
         // reads only what the node holds, and a Bead's owner, comments and
         // links are in its store alone.
-        [list, search, show, create, edit, text]
-            .into_iter()
-            .map(Command::open_world)
-            .chain([snapshot_search, claim, release, comment, link, unlink])
-            .collect()
+        [
+            list,
+            search,
+            show,
+            create,
+            edit,
+            text,
+            report_file,
+            report_sort,
+        ]
+        .into_iter()
+        .map(Command::open_world)
+        .chain([
+            snapshot_search,
+            claim,
+            release,
+            comment,
+            link,
+            unlink,
+            report_list,
+        ])
+        .collect()
     }
     fn channel(&self, _: Client) -> Option<Box<dyn Channel>> {
         Some(Box::new(Socket(issues::Channel::new(self.work.clone()))))

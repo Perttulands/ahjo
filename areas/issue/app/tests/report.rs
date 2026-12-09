@@ -164,15 +164,14 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
         cx.notify();
     });
     cx.simulate_keystrokes("ctrl-shift-f12");
-    until(cx, "what goes with it", |cx| {
-        cx.debug_bounds("report-evidence").is_some()
+    until(cx, "the report box", |cx| {
+        cx.debug_bounds("report-goes").is_some()
     });
     assert_eq!(shell.read_with(cx, |s, _| s.shown_page()), Some("toy"));
-    until(cx, "project", |cx| {
-        cx.debug_bounds("report-project-0").is_some()
-    });
+    // It goes nowhere until a project is picked: the first after Unsorted.
+    choose(cx, 1);
     cx.simulate_input("Title");
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("shift-enter");
     cx.simulate_input("Body");
     cx.simulate_keystrokes("ctrl-enter");
     until(cx, "filed", |cx| {
@@ -196,22 +195,20 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
     // terminals: the report says so rather than failing.
     let description = std::fs::read_to_string(filed.join("description")).unwrap();
     assert!(
-        description.starts_with("Body\n\nFiled from Ahjo Swarm's report.\nScreenshot: not taken: "),
+        description.starts_with("Body\n\nReport: ")
+            && description.contains("\n\nFiled from Ahjo Swarm's report.\nScreenshot: not taken: "),
         "{description}"
     );
     assert!(description.contains("\nFocused session: alpha on node node, user user\n"));
     assert!(description.contains("\nIts screen was not read: "));
     assert_eq!(std::fs::read_to_string(filed.join("type")).unwrap(), "bug");
     cx.simulate_keystrokes("ctrl-shift-f12");
-    until(cx, "GitHub project", |cx| {
-        cx.debug_bounds("report-project-1").is_some()
+    until(cx, "the report box again", |cx| {
+        cx.debug_bounds("report-goes").is_some()
     });
-    let point = cx.debug_bounds("report-project-1").unwrap().center();
-    cx.simulate_click(point, gpui::Modifiers::none());
-    let point = cx.debug_bounds("report-field").unwrap().center();
-    cx.simulate_click(point, gpui::Modifiers::none());
+    choose(cx, 2);
     cx.simulate_input("GitHub title");
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("shift-enter");
     cx.simulate_input("GitHub body");
     cx.simulate_keystrokes("ctrl-enter");
     until(cx, "GitHub filed", |cx| {
@@ -228,7 +225,7 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
     let args = std::fs::read_to_string(&args).unwrap();
     assert!(
         args.starts_with(
-            "issue\ncreate\n--repo\no/r\n--title\nGitHub title\n--body\nGitHub body\n\nFiled from Ahjo Swarm's report.\n"
+            "issue\ncreate\n--repo\no/r\n--title\nGitHub title\n--body\nGitHub body\n\nReport: "
         ),
         "{args}"
     );
@@ -267,4 +264,17 @@ fn reports_file_to_beads_and_github_with_context_and_escape_discards(cx: &mut Te
     stop.send(()).unwrap();
     thread.join().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Lists the projects from the line that says where the report goes, picks
+/// row `n` (0 is Unsorted) and gives the keyboard back to the text.
+fn choose(cx: &mut gpui::VisualTestContext, n: usize) {
+    let point = cx.debug_bounds("report-goes").unwrap().center();
+    cx.simulate_click(point, gpui::Modifiers::none());
+    let row: &'static str = ["report-project-0", "report-project-1", "report-project-2"][n];
+    until(cx, "the project's row", |cx| cx.debug_bounds(row).is_some());
+    let point = cx.debug_bounds(row).unwrap().center();
+    cx.simulate_click(point, gpui::Modifiers::none());
+    let point = cx.debug_bounds("report-field").unwrap().center();
+    cx.simulate_click(point, gpui::Modifiers::none());
 }
