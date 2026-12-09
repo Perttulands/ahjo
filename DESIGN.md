@@ -128,7 +128,9 @@ panel, follows these rules:
 at that thing. The user's eyes and hand stay where they were.
 
 - A rename edits the name where the name is shown.
-- A small form (a popup) opens beside what you clicked. It moves as needed to stay on screen.
+- A small form or menu (a popup) opens against what you clicked, which stays
+  outlined while it is open. It moves as needed to stay on screen. On empty
+  ground there is nothing to outline: its corner stands where you clicked.
 - The form needs no title, because its place shows what it works on.
 - The form may cover neighbouring things, but never the work.
 - Only a decision about the whole window opens in the centre.

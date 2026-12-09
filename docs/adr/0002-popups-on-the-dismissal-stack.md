@@ -8,8 +8,9 @@ one gesture behaves the same on every page and in Brain and Desk.
 ## Decision
 
 Every menu, confirm and small form that a page opens over itself is a `Popup` on
-the dismissal stack. The shell places it beside what was clicked and keeps it
-inside the window (`popup::beside`). What opens in place, such as a rename,
+the dismissal stack. The shell places it against what was clicked, outlining that thing while it is
+open (desk AH84 Q1, 2026-12-08), and keeps it inside the window
+(`popup::beside`). What opens in place, such as a rename,
 stays the page's. Only a decision about the whole window is centred.
 
 - **Escape** closes the top surface on the stack. A layer that keeps Escape for
@@ -19,8 +20,10 @@ stays the page's. Only a decision about the whole window is centred.
   (`kit::close`), so Escape is not the only way to close it. Its tip says
   Close; the panel's, and one a page draws on what opens in place, add the
   surface's key after it where the code drawing it passes one. The shell
-  draws it on every popup (menus and confirms among them) at the frame's
-  top right; on every layer, at the top right of the card it draws a
+  draws it on every popup at the frame's top right, except a menu or a
+  confirm, which has none: Escape or a press outside lets it go, and its
+  rows are all it shows (Perttu, desk AH84 Q2, 2026-12-08; menus had a ×
+  from ahjo-6yx until then); on every layer, at the top right of the card it draws a
   layer in (`Layer::card`) or of the room a covering layer fills
   (`Shape::Cover`, the layer's own head running along that top); on the
   panel's header; and on the status line. What opens in place in a page,

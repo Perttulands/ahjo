@@ -2767,13 +2767,13 @@ impl FilesPage {
         &mut self,
         path: String,
         folder: bool,
-        at: gpui::Point<gpui::Pixels>,
+        spot: ahjo_app_kit::popup::Spot,
         from: Option<Pick>,
         cx: &mut Context<Self>,
     ) {
         self.menu_from = from.map(RenameIn::Line);
         let rows = self.menu_rows(path, folder);
-        self.host.menu(rows, at, cx);
+        self.host.menu_on(rows, spot, cx);
     }
 
     /// The viewer's "…": how long lines show, then the file's own menu.

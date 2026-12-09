@@ -2019,7 +2019,7 @@ impl BrainApp {
     fn actions_spot(&self) -> Spot {
         let w = self.actions_width(self.actions_folded());
         let right = self.size.0 - self.sky_width() + chrome::INSET;
-        Spot(Bounds::new(
+        Spot::thing(Bounds::new(
             point(
                 px(self.size.0 - right - w),
                 px(chrome::INSET + (search::FIELD_HEIGHT - chrome::SWITCH_HEIGHT) / 2.),

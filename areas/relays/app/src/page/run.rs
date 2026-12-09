@@ -677,7 +677,7 @@ impl RelaysPage {
             .run
             .start_at
             .take()
-            .or_else(|| self.run.start_button.get().map(Spot))
+            .or_else(|| self.run.start_button.get().map(Spot::thing))
             .unwrap_or_else(|| Spot::point(gpui::point(px(size::PAD), px(size::TAB_BAR))));
         let view = popup::drawn(&cx.entity(), |p: &mut Self, _, cx| p.run_start_form(cx), cx);
         let (asked, closed) = (cx.entity().downgrade(), cx.entity().downgrade());

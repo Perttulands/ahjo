@@ -639,10 +639,16 @@ the real list.
   is a popup on the dismissal stack (`Host::popup`, `app-kit`'s `popup`). The
   shell handles everything except the popup's content, the same way on every
   page.
-  - **Placement.** A popup stands beside what was clicked (`Spot`: the pressed
-    button, or else the point). It opens below that spot, toward the side with
-    room. If needed, it flips above. One function (`popup::beside`) places it
-    and keeps it inside the window. A popup is never larger than the window.
+  - **Placement.** A popup stands against what it came from (`Spot`). A
+    thing (a row, a block, a button) gives its own bounds as drawn
+    (`OpensPopup::on_popup`); the shell outlines it in the light while the
+    popup is open, and the popup stands flush under it, from where it was
+    pressed along it or from the edge on the side with room. A bare point
+    (empty ground) outlines nothing; the popup's corner stands there.
+    `Spot::at` still infers a pressed button for callers not yet giving
+    bounds. One function (`popup::beside`) places it and keeps it inside
+    the window. A popup is never larger than the window, and it stands
+    where it will stay from its first frame, with no fade.
   - **Closing.** Escape closes only the top popup. A press outside either
     closes the popup (`Outside::Close`) or leaves it open (`Outside::Keep`, for
     a form holding typed text). Either way, the press reaches nothing under
@@ -655,10 +661,12 @@ the real list.
     closes while it has the keyboard, the keyboard goes back to where it was
     when the popup opened, including a terminal. If that was only the window,
     the keyboard goes to the page.
-  - **Frame.** The shell draws the popup's frame. At the frame's top right, it
-    draws the close control every surface shows (`kit::close`). A click on it
-    closes the popup as Escape does, and asks `may_close` first. The content
-    draws no frame or close control of its own.
+  - **Frame.** The shell draws the popup's frame (`popup/draw.rs`). On a
+    popup that is not a menu or a confirm, it draws the close control at the
+    frame's top right (`kit::close`). A click on it closes the popup as
+    Escape does, and asks `may_close` first. A menu or a confirm has none:
+    Escape or a press outside lets it go (AH84 Q2). The content draws no
+    frame or close control of its own.
   - **Menus and confirms.** A menu is a popup of rows (`MenuRow`). The shell
     draws the rows and moves through them with the keys. Any other popup
     opening closes the menu. A danger confirm is a one-row menu that is already

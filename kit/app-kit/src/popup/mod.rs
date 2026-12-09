@@ -27,21 +27,53 @@ use crate::theme::size;
 use crate::widgets::pane;
 use gpui::{
     Anchor, Anchored, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
-    Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size, Subscription, WeakEntity,
-    WeakFocusHandle, Window, anchored, div, point, prelude::*, px,
+    Entity, FocusHandle, IntoElement, MouseButton, Pixels, Point, Render, Size, Subscription,
+    WeakEntity, WeakFocusHandle, Window, anchored, canvas, div, point, prelude::*, px,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 
-/// What a popup stands beside: the button pressed, or the point clicked
-/// (a right click, a key's place).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Spot(pub Bounds<Pixels>);
+/// What a popup came from (AH84 Q1): a thing on the page (a row, a block,
+/// a button), outlined while the popup stands flush against it, or a bare
+/// point (a right click on empty ground), where the popup's corner stands
+/// and nothing is outlined.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spot {
+    /// The thing's bounds as drawn, in the window.
+    thing: Option<Bounds<Pixels>>,
+    /// Where along the thing it was pressed, or the bare point.
+    at: Point<Pixels>,
+}
 
 impl Spot {
-    /// The button pressed at `at`, else the point itself.
+    /// `thing`, as drawn, pressed at `at`: the popup hangs under it from
+    /// where it was pressed, as a menu on a long row does.
+    pub fn on(thing: Bounds<Pixels>, at: Point<Pixels>) -> Self {
+        Spot {
+            thing: Some(thing),
+            at,
+        }
+    }
+
+    /// `thing`, as drawn, opened by a click or a key: the popup hangs from
+    /// its edge.
+    pub fn thing(thing: Bounds<Pixels>) -> Self {
+        Spot {
+            thing: Some(thing),
+            at: thing.origin,
+        }
+    }
+
+    /// The point itself, with nothing to outline.
+    pub fn point(at: Point<Pixels>) -> Self {
+        Spot { thing: None, at }
+    }
+
+    /// The button pressed at `at`, else the point itself. Kept for callers
+    /// not yet giving what they opened from ([`OpensPopup::on_popup`]).
     pub fn at(at: Point<Pixels>, cx: &App) -> Self {
         match pointer::pressed_at(at, cx) {
-            Some(bounds) => Spot(bounds),
+            Some(bounds) => Self::thing(bounds),
             None => Self::point(at),
         }
     }
@@ -51,11 +83,39 @@ impl Spot {
         Self::at(window.mouse_position(), cx)
     }
 
-    /// The point itself, whatever was pressed there.
-    pub fn point(at: Point<Pixels>) -> Self {
-        Spot(Bounds::new(at, gpui::size(px(0.), px(0.))))
+    /// The thing to outline, if the popup came from one.
+    pub fn outlined(&self) -> Option<Bounds<Pixels>> {
+        self.thing
     }
 }
+
+/// Something a popup opens from, giving its own bounds as drawn: a press of
+/// `button` on it runs `open` with a [`Spot`] on it, so the popup stands
+/// flush against what was pressed and outlines it.
+pub trait OpensPopup: InteractiveElement + ParentElement + Sized {
+    fn on_popup(
+        self,
+        button: MouseButton,
+        open: impl Fn(Spot, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let drawn = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let keep = drawn.clone();
+        self.child(
+            canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .on_mouse_down(button, move |e, window, cx| {
+            let spot = match drawn.get() {
+                Some(thing) => Spot::on(thing, e.position),
+                None => Spot::point(e.position),
+            };
+            open(spot, window, cx)
+        })
+    }
+}
+
+impl<E: InteractiveElement + ParentElement> OpensPopup for E {}
 
 /// What a press outside an open popup does. Either way it reaches nothing
 /// under the popup.
@@ -213,22 +273,39 @@ impl Open {
     }
 }
 
-/// The one placement of every popup and menu: under `spot`, hung from its
-/// left edge in the window's left half and from its right edge in the
-/// right half, so it grows into the window; above it when there is no room
-/// below; and kept inside the window by [`size::POPUP_EDGE`].
+/// The one placement of every popup and menu (AH84 Q1): flush under the
+/// thing it came from, from where it was pressed along it, or from its
+/// left edge in the window's left half and its right edge in the right
+/// half, so it grows into the window; at a bare point, its corner there.
+/// Kept inside the window by [`size::POPUP_EDGE`].
 pub fn beside(spot: Spot, viewport: Size<Pixels>) -> Anchored {
-    let target = spot.0;
-    let (corner, anchor) = if target.center().x > viewport.width / 2. {
-        (Anchor::BottomRight, Anchor::TopRight)
-    } else {
-        (Anchor::BottomLeft, Anchor::TopLeft)
+    let place = anchored().snap_to_window_with_margin(px(size::POPUP_EDGE));
+    // In the window's right half it hangs leftwards, so it and a sub-menu
+    // beside it have room.
+    let leftwards = |x: Pixels| x > viewport.width / 2.;
+    let hang = |x: Pixels| {
+        if leftwards(x) {
+            Anchor::TopRight
+        } else {
+            Anchor::TopLeft
+        }
     };
-    anchored()
-        .attach(target, corner)
-        .anchor(anchor)
-        .offset(point(px(0.), px(size::POPUP_GAP)))
-        .snap_to_window_with_margin(px(size::POPUP_EDGE))
+    let Some(thing) = spot.thing else {
+        return place.position(spot.at).anchor(hang(spot.at.x));
+    };
+    let pressed_along =
+        spot.at != thing.origin && spot.at.x > thing.left() && spot.at.x < thing.right();
+    if pressed_along {
+        return place
+            .position(point(spot.at.x, thing.bottom()))
+            .anchor(hang(spot.at.x));
+    }
+    let corner = if leftwards(thing.center().x) {
+        Anchor::BottomRight
+    } else {
+        Anchor::BottomLeft
+    };
+    place.attach(thing, corner).anchor(hang(thing.center().x))
 }
 
 /// A small form in a popup: its `fields` scroll when the window is too

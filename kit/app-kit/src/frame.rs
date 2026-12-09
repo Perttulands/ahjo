@@ -424,12 +424,25 @@ impl AppFrame {
         keyed: bool,
         cx: &mut Context<Self>,
     ) -> PopupId {
+        let spot = Spot::at(at, cx);
+        self.menu_on(owner, rows, spot, keyed, cx)
+    }
+
+    /// A menu on what it came from: that thing outlined, the menu flush
+    /// against it.
+    pub fn menu_on(
+        &mut self,
+        owner: &str,
+        rows: Vec<MenuRow>,
+        spot: Spot,
+        keyed: bool,
+        cx: &mut Context<Self>,
+    ) -> PopupId {
         let menu = if keyed {
             Menu::new(rows).keyed()
         } else {
             Menu::new(rows)
         };
-        let spot = Spot::at(at, cx);
         self.open_popup(owner, Popup::menu(spot, menu), cx)
     }
 

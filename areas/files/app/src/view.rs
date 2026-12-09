@@ -10,6 +10,7 @@ use crate::page::{FilesPage, Naming, Pick, Rename, RenameIn};
 use crate::store::{self, Side};
 use crate::store::{format, paths, tree::Row};
 use ahjo_app_kit::drag::NodeFile;
+use ahjo_app_kit::popup::{OpensPopup, Spot};
 use ahjo_app_kit::theme::{Theme, size, theme};
 use ahjo_app_kit::web_view::WebViewSetup;
 use ahjo_app_kit::widgets::kit::{self, Kind};
@@ -522,7 +523,7 @@ impl FilesPage {
                 .pl(px(size::ROW_PAD - size::ROW_INSET + indent))
                 .debug_selector(move || selector.clone())
                 .tooltip(kit::tip(tip))
-                .on_mouse_down(
+                .on_popup(
                     MouseButton::Right,
                     self.menu_at(
                         Pick::Recent(c.path.clone()),
@@ -629,7 +630,7 @@ impl FilesPage {
                 };
                 row.debug_selector(move || selector.clone())
                     .tooltip(kit::tip(hit.path.clone()))
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Right,
                         // A line inside a file is renamed in its file's
                         // heading, where the name is.
@@ -680,7 +681,7 @@ impl FilesPage {
                 )
                 .debug_selector(move || selector.clone())
                 .tooltip(kit::tip(path.clone()))
-                .on_mouse_down(
+                .on_popup(
                     MouseButton::Right,
                     self.menu_at(Pick::HitFile(path.clone()), path.clone(), false, cx),
                 )
@@ -862,7 +863,7 @@ impl FilesPage {
                 };
                 r.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()))
             });
-        line.on_mouse_down(
+        line.on_popup(
             MouseButton::Right,
             self.menu_at(Pick::Node(path.clone()), path.clone(), folder, cx),
         )
@@ -886,12 +887,15 @@ impl FilesPage {
         path: String,
         folder: bool,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
-        cx.listener(move |p, e: &gpui::MouseDownEvent, window, cx| {
-            window.focus(&p.focus, cx);
-            p.row_menu(path.clone(), folder, e.position, Some(from.clone()), cx);
+    ) -> impl Fn(Spot, &mut Window, &mut gpui::App) + 'static {
+        let me = cx.weak_entity();
+        move |spot, window, cx| {
+            let _ = me.update(cx, |p, cx| {
+                window.focus(&p.focus, cx);
+                p.row_menu(path.clone(), folder, spot, Some(from.clone()), cx);
+            });
             cx.stop_propagation();
-        })
+        }
     }
 
     /// The field a name is given in: Enter keeps it, Esc lets it go, and

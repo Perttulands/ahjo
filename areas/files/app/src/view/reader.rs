@@ -4,6 +4,7 @@
 //! what changed grouped by where (Review) and a folder shown as a place.
 use super::*;
 use crate::store::{listing, who};
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::theme::alpha;
 use ahjo_app_kit::widgets::markdown::{self, Block};
 use ahjo_app_kit::widgets::select;
@@ -201,7 +202,7 @@ impl FilesPage {
                 },
                 None,
             ))
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
                 self.menu_at(Pick::Group(path.clone()), path.clone(), true, cx),
             )

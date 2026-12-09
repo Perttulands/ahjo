@@ -86,13 +86,28 @@ impl Pad {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_at(Spot::here(window, cx), name, outside, cx)
+    }
+
+    /// The form popup on `spot`.
+    fn open_on(&mut self, spot: Spot, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_at(spot, "form", Outside::Close, cx)
+    }
+
+    fn open_at(
+        &mut self,
+        spot: Spot,
+        name: &'static str,
+        outside: Outside,
+        cx: &mut Context<Self>,
+    ) {
         let form = cx.new(|cx| Form {
             name,
             focus: cx.focus_handle(),
             keys: Rc::new(Cell::new(0)),
         });
         let asked = self.may_close.clone();
-        let popup = Popup::beside(Spot::here(window, cx), form.clone())
+        let popup = Popup::beside(spot, form.clone())
             .focus(form.read(cx).focus.clone())
             .outside(outside)
             .may_close(move |_, _| asked.get());
@@ -275,27 +290,34 @@ fn start(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Ent
 }
 
 #[gpui::test]
-fn a_popup_stands_beside_its_button_and_on_screen_at_1366(cx: &mut TestAppContext) {
-    let (_, cx, _) = start(cx);
+fn a_popup_stands_flush_against_what_it_came_from_and_on_screen_at_1366(cx: &mut TestAppContext) {
+    let (_, cx, pad) = start(cx);
     let window = Bounds::new(point(px(0.), px(0.)), size(px(1366.), px(768.)));
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
 
-    // Near the top left: under the button, at its left edge.
+    // Near the top left: the button outlined, the popup flush under it
+    // from its left edge.
     let button = drawn(cx, "open-near").unwrap();
     click(cx, "open-near");
     let popup = drawn(cx, "popup").expect("open beside its button");
     assert!(
-        popup.top() >= button.bottom() && popup.top() - button.bottom() < px(12.),
-        "{popup:?} under {button:?}"
+        near(popup.top(), button.bottom()),
+        "{popup:?} flush under {button:?}"
     );
     assert!(
-        (popup.left() - button.left()).abs() < px(1.),
+        near(popup.left(), button.left()),
         "{popup:?} at {button:?}'s left"
     );
+    let outline = drawn(cx, "popup-origin").expect("what it came from, outlined");
+    assert!(
+        near(outline.left(), button.left()) && near(outline.bottom(), button.bottom()),
+        "{outline:?} on {button:?}"
+    );
     cx.simulate_keystrokes("escape");
-    assert!(drawn(cx, "popup").is_none());
+    assert!(drawn(cx, "popup").is_none() && drawn(cx, "popup-origin").is_none());
 
     // In the bottom right corner: it turns to stay whole on the screen,
-    // still touching its button.
+    // still against its button.
     let button = drawn(cx, "open-corner").unwrap();
     click(cx, "open-corner");
     let popup = drawn(cx, "popup").expect("open beside the corner button");
@@ -306,13 +328,32 @@ fn a_popup_stands_beside_its_button_and_on_screen_at_1366(cx: &mut TestAppContex
         "{popup:?} inside {window:?}"
     );
     assert!(
-        popup.bottom() <= button.top() && button.top() - popup.bottom() < px(12.),
+        popup.bottom() <= button.top() + px(1.) && button.top() - popup.bottom() < px(12.),
         "{popup:?} over {button:?}"
     );
+    cx.simulate_keystrokes("escape");
+
+    // Pressed along a long row: under the row, from where it was pressed.
+    let row = Bounds::new(point(px(100.), px(200.)), size(px(800.), px(28.)));
+    let at = point(px(420.), px(214.));
+    pad.update_in(cx, |p, window, cx| p.open_on(Spot::on(row, at), window, cx));
+    let popup = drawn(cx, "popup").unwrap();
     assert!(
-        (popup.right() - button.right()).abs() < px(12.),
-        "{popup:?} at {button:?}'s right"
+        near(popup.top(), row.bottom()) && near(popup.left(), at.x),
+        "{popup:?} from {at:?}"
     );
+    assert!(drawn(cx, "popup-origin").is_some());
+    cx.simulate_keystrokes("escape");
+
+    // A bare point (empty ground): its corner there, nothing outlined.
+    let at = point(px(500.), px(300.));
+    pad.update_in(cx, |p, window, cx| p.open_on(Spot::point(at), window, cx));
+    let popup = drawn(cx, "popup").unwrap();
+    assert!(
+        near(popup.top(), at.y) && near(popup.left(), at.x),
+        "{popup:?} at {at:?}"
+    );
+    assert!(drawn(cx, "popup-origin").is_none(), "no invented outline");
 }
 
 #[gpui::test]
@@ -457,8 +498,8 @@ fn the_theme_picker_is_a_popup_beside_its_control(cx: &mut TestAppContext) {
     assert!(drawn(cx, "theme-picker").is_some(), "the picker opened");
     let picker = drawn(cx, "popup").expect("in a popup");
     assert!(
-        picker.top() >= control.bottom() && picker.top() - control.bottom() < px(12.),
-        "{picker:?} under {control:?}"
+        (picker.top() - control.bottom()).abs() <= px(1.),
+        "{picker:?} flush under {control:?}"
     );
     // Its press is the button's inside its border.
     assert!(
@@ -534,7 +575,7 @@ fn its_close_control_closes_that_popup_only_and_the_keys_go_back(cx: &mut TestAp
         "the keys went back to the terminal"
     );
 
-    // A menu shows it too, and it closes the menu without running a row.
+    // A menu shows none (AH84 Q2): Escape or a press outside lets it go.
     let ran = Rc::new(Cell::new(false));
     let row = {
         let ran = ran.clone();
@@ -547,8 +588,9 @@ fn its_close_control_closes_that_popup_only_and_the_keys_go_back(cx: &mut TestAp
             .menu(vec![row], point(px(600.), px(300.)), cx)
     });
     assert!(drawn(cx, "menu-label-Do it").is_some(), "the menu opened");
-    click(cx, "popup-close");
-    assert!(drawn(cx, "menu-label-Do it").is_none(), "its × closed it");
+    assert!(drawn(cx, "popup-close").is_none(), "a menu has no ×");
+    cx.simulate_keystrokes("escape");
+    assert!(drawn(cx, "menu-label-Do it").is_none(), "Escape let it go");
     assert!(!ran.get(), "and ran nothing");
     assert!(cx.update(|window, _| term.is_focused(window)));
 }

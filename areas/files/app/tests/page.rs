@@ -4011,3 +4011,47 @@ fn the_page_scheme_serves_its_folder_and_nothing_else(cx: &mut TestAppContext) {
     drop(running);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A right click on a file stands its menu against that file (AH84 Q1):
+/// the row outlined, the menu flush under it from where it was pressed,
+/// even just after a toolbar button was pressed.
+#[gpui::test]
+fn a_files_menu_stands_against_the_file_right_clicked(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-menu-origin");
+    std::fs::write(root.join("notes.md"), "notes").unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_shell, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[ahjo_files_app::build], Some(url), None, w, cx)
+    });
+    until(cx, "the file's row", |cx| {
+        cx.debug_bounds("file-row-notes.md").is_some()
+    });
+    // A toolbar button pressed first, and its menu let go.
+    click(cx, "files-new");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    let row = cx.debug_bounds("file-row-notes.md").unwrap();
+    let at = gpui::point(row.left() + row.size.width * 0.6, row.center().y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    until(cx, "row menu", |cx| {
+        cx.debug_bounds("menu-label-Copy path").is_some()
+    });
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() <= gpui::px(1.);
+    let outline = cx.debug_bounds("popup-origin").expect("the file outlined");
+    assert!(
+        near(outline.top(), row.top()) && near(outline.bottom(), row.bottom()),
+        "{outline:?} on the file's row {row:?}"
+    );
+    let menu = cx.debug_bounds("popup").unwrap();
+    assert!(
+        near(menu.top(), row.bottom()) && near(menu.left(), at.x),
+        "{menu:?} flush under {row:?} from {at:?}"
+    );
+    assert!(cx.debug_bounds("popup-close").is_none(), "a menu has no ×");
+    drop(running);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -1,18 +1,19 @@
-//! How an open popup is drawn: beside its spot ([`super::beside`]), in
-//! the shell's frame with its close control, never larger than the window,
-//! over a cover that takes every press outside it. What a press outside or
+//! How an open popup is drawn (AH84 Q1): the thing it came from outlined,
+//! the popup flush against it ([`super::beside`]) in a plain frame, never
+//! larger than the window, over a cover that takes every press outside it.
+//! It stands where it will stay from its first frame, with no fade. A menu
+//! or a confirm has no close control (Escape or a press outside lets it
+//! go); any other popup has one at its top right. What a press outside or
 //! the close control does is the stack's ([`crate::frame::ask_close`]); the
 //! content (a page's view, or a menu's rows) comes drawn.
 
 use super::{Open, Outside};
-use crate::theme::{motion, size, theme};
+use crate::theme::{size, theme};
 use crate::widgets::{kit, pane};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, IntoElement, MouseButton, Window, deferred, div,
-    ease_out_quint, prelude::*, px,
+    AnyElement, App, IntoElement, MouseButton, Window, anchored, deferred, div, prelude::*, px,
 };
 use std::rc::Rc;
-use std::time::Duration;
 
 /// The room between a close control and its frame's corner.
 pub(crate) const CLOSE_INSET: f32 = 2.;
@@ -35,12 +36,30 @@ pub(crate) fn draw(
     let id = open.id();
     let viewport = window.viewport_size();
     let t = theme(cx).clone();
-    let close = {
+    let close = (!open.is_menu()).then(|| {
         let ask = ask_close.clone();
         kit::close(&t, "popup-close", None)
             .m(px(CLOSE_INSET))
             .on_click(move |_, window, cx| ask(window, cx))
+    });
+    let close_room = if close.is_some() {
+        size::CLOSE + 2. * CLOSE_INSET
+    } else {
+        0.
     };
+    // What it came from, outlined in the light (a world's, inside one)
+    // while it is open; it takes no press.
+    let outline = open.popup.spot.outlined().map(|thing| {
+        anchored().position(thing.origin).child(
+            div()
+                .debug_selector(|| "popup-origin".into())
+                .w(thing.size.width)
+                .h(thing.size.height)
+                .border_1()
+                .border_color(t.accent)
+                .rounded(px(size::RADIUS)),
+        )
+    });
     let mut cover = div().absolute().inset_0().occlude();
     if open.popup.outside == Outside::Close {
         for button in [MouseButton::Left, MouseButton::Right] {
@@ -49,7 +68,7 @@ pub(crate) fn draw(
         }
     }
     deferred(
-        cover.child(
+        cover.children(outline).child(
             super::beside(open.popup.spot, viewport).child(
                 // The shell's frame, its content and its close control
                 // at the top right, where it stays as the content scrolls.
@@ -70,22 +89,11 @@ pub(crate) fn draw(
                             // ([`super::form`] keeps its actions in
                             // view), and anything else taller scrolls
                             // there.
-                            .max_w(
-                                viewport.width
-                                    - px(2. * size::POPUP_EDGE + size::CLOSE + 2. * CLOSE_INSET),
-                            )
+                            .max_w(viewport.width - px(2. * size::POPUP_EDGE + close_room))
                             .max_h(viewport.height - px(2. * size::POPUP_EDGE))
                             .child(content),
                     )
-                    .child(close)
-                    .with_animation(
-                        id.element("popup-in"),
-                        Animation::new(Duration::from_millis(motion::PANEL_IN))
-                            .with_easing(ease_out_quint()),
-                        // A fade only: it stands where it will stay from
-                        // its first frame.
-                        |d, x| d.opacity(x),
-                    ),
+                    .children(close),
             ),
         ),
     )

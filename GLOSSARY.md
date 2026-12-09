@@ -153,8 +153,8 @@ one, shown on every page.
 _Avoid_: side panel
 
 **Popup**:
-A small menu, question or form that opens next to what you clicked and closes
-with Escape.
+A small menu, question or form that opens against what you clicked, which stays
+outlined while it is open, and closes with Escape.
 _Avoid_: popover
 
 **Layer**:

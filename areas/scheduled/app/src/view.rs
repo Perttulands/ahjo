@@ -401,7 +401,9 @@ impl ScheduledPage {
                 let _ = moved.update(cx, |page, cx| page.move_send(key, from, to, cx));
             });
         let on_slot: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, window, cx| {
-            let _ = me.update(cx, |page, cx| page.new_at(slot, Spot(bounds), window, cx));
+            let _ = me.update(cx, |page, cx| {
+                page.new_at(slot, Spot::thing(bounds), window, cx)
+            });
         });
         let week = self.calendar.days(
             t,

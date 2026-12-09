@@ -420,8 +420,14 @@ impl Host {
 
     /// Opens a menu beside `at`: the button pressed there, else the point.
     pub fn menu(&self, rows: Vec<MenuRow>, at: Point<Pixels>, cx: &mut App) {
+        self.menu_on(rows, Spot::at(at, cx), cx);
+    }
+
+    /// Opens a menu on what it came from ([`crate::popup::OpensPopup`]):
+    /// that thing outlined, the menu flush against it.
+    pub fn menu_on(&self, rows: Vec<MenuRow>, spot: Spot, cx: &mut App) {
         let page = self.page;
-        self.update_frame(cx, |f, cx| f.menu(page, rows, at, false, cx));
+        self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, false, cx));
     }
 
     /// Opens a menu beside `at` with its danger row `armed` already: a key
@@ -435,7 +441,8 @@ impl Host {
     /// is chosen, so Enter runs it and the arrows move on.
     pub fn menu_keyed(&self, rows: Vec<MenuRow>, at: Point<Pixels>, cx: &mut App) {
         let page = self.page;
-        self.update_frame(cx, |f, cx| f.menu(page, rows, at, true, cx));
+        let spot = Spot::at(at, cx);
+        self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, true, cx));
     }
 
     /// Asks before `row` runs, beside `spot`: its one row, a danger armed
