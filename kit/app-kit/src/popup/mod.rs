@@ -23,7 +23,7 @@ pub(crate) mod draw;
 use crate::chords::Run;
 use crate::menu::Menu;
 use crate::pointer;
-use crate::theme::size;
+use crate::theme::{Theme, size};
 use crate::widgets::pane;
 use gpui::{
     Anchor, Anchored, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
@@ -116,6 +116,30 @@ pub trait OpensPopup: InteractiveElement + ParentElement + Sized {
 }
 
 impl<E: InteractiveElement + ParentElement> OpensPopup for E {}
+
+/// Something a popup opens from on a click rather than a press, so a
+/// drag that starts on it opens nothing: a block on a week, a row that
+/// moves. As [`OpensPopup::on_popup`], the popup stands flush against it.
+pub trait OpensPopupOnClick: StatefulInteractiveElement + ParentElement + Sized {
+    fn on_popup_click(self, open: impl Fn(Spot, &mut Window, &mut App) + 'static) -> Self {
+        let drawn = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let keep = drawn.clone();
+        self.child(
+            canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .on_click(move |e, window, cx| {
+            let spot = match drawn.get() {
+                Some(thing) => Spot::on(thing, e.position()),
+                None => Spot::point(e.position()),
+            };
+            open(spot, window, cx)
+        })
+    }
+}
+
+impl<E: StatefulInteractiveElement + ParentElement> OpensPopupOnClick for E {}
 
 /// What a press outside an open popup does. Either way it reaches nothing
 /// under the popup.
@@ -315,6 +339,39 @@ pub fn beside(spot: Spot, viewport: Size<Pixels>) -> Anchored {
 /// control are the shell's.
 pub fn form(id: impl Into<ElementId>, fields: impl IntoElement, actions: impl IntoElement) -> Div {
     form_with_scroll(pane::scroll(id), fields, actions)
+}
+
+/// A thing's details in a popup beside it (AH84 Q6): its `head` (what it
+/// is), its `body`, which scrolls when the window is too short for it,
+/// and its `acts`, under a rule and always in view. Only the content is
+/// the page's; the frame and its close control are the shell's, so a card
+/// has none of its own.
+pub fn card(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    head: impl IntoElement,
+    body: impl IntoElement,
+    acts: Option<AnyElement>,
+) -> Div {
+    let fields = div()
+        .p(px(size::PAD))
+        .flex()
+        .flex_col()
+        .gap(px(size::HEAD_PAD))
+        .child(head)
+        .child(body);
+    let acts = acts.map(|acts| {
+        div()
+            .mx(px(size::PAD))
+            .py(px(size::PAD))
+            .border_t_1()
+            .border_color(t.divider)
+            .flex()
+            .items_center()
+            .gap(px(size::HEAD_GAP))
+            .child(acts)
+    });
+    form(id, fields, div().children(acts))
 }
 
 /// A form that can reveal a named field on validation failure.

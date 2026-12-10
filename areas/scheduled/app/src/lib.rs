@@ -2,10 +2,10 @@
 //! week as a calendar (or an agenda) of every node's scheduled prompts
 //! and the host's systemd timers, each kind told by its mark's shape and
 //! each time's state by its colour. A press on an empty time opens the
-//! editor beside it for a new prompt; a press on a time
-//! shows its operation in the inspector in the panel: what it is for, who
-//! does it, when, how it stands and what happened each time, and for a
-//! prompt Edit, Send now, Pause or Resume, Duplicate and Delete. Timers
+//! editor beside it for a new prompt; a press on a time opens its
+//! operation's details card beside it: what it is for, who does it, when,
+//! how it stands and what happened each time, and for a prompt Edit, Send
+//! now, Pause or Resume, Duplicate and Delete. Timers
 //! are shown, not changed: the host owns them. Relay runs are not here:
 //! a relay is started on purpose, and its runs show on the Relays page.
 //!
@@ -22,10 +22,10 @@
 //!
 //! The sessions to send to come from the Sessions page's published read model.
 
+mod card;
 mod draft;
 mod editor;
 mod form;
-mod inspector;
 pub mod ops;
 mod page;
 mod readings;

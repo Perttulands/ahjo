@@ -1,11 +1,12 @@
 //! The page: what it reads from each node (prompts, timers), the
 //! week it shows, what the editor changes, and the requests that save, act
-//! and delete. Drawing is in [`crate::view`], the inspector in
-//! [`crate::inspector`], the editor in [`crate::editor`].
+//! and delete. Drawing is in [`crate::view`], the details card in
+//! [`crate::card`], the editor in [`crate::editor`].
 
 use std::cell::Cell;
 use std::time::Duration;
 
+use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::hub::now_ms;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
@@ -29,7 +30,6 @@ use jiff::{Timestamp, Zoned};
 
 use crate::draft::{DraftId, Editor};
 use crate::form::{Mode, PromptForm, Save, ScheduleForm, describe};
-use crate::inspector::Inspector;
 use crate::ops::{Kind, OperationKey};
 use crate::readings::{Answer, Ask, Readings};
 use crate::state::Scheduled;
@@ -111,7 +111,7 @@ pub struct ScheduledPage {
     pub(crate) look: Look,
     /// The kinds shown; the rest are filtered out.
     pub(crate) kinds: Vec<Kind>,
-    /// The operation the inspector shows.
+    /// The operation the details card shows while it is open.
     pub(crate) chosen: Option<OperationKey>,
     pub(crate) calendar: Calendar,
     /// The agenda's scroll, and whether it is to bring today's day (or
@@ -126,7 +126,13 @@ pub struct ScheduledPage {
     /// The editor's one draft, and its popup while it is open.
     pub(crate) draft: Editor,
     pub(crate) editor: Option<(DraftId, PopupId)>,
-    pub(crate) inspector: Option<Entity<Inspector>>,
+    /// The details card's popup while it is open, and where it stands,
+    /// which the editor it opens stands at too.
+    pub(crate) card: Option<(PopupId, Spot)>,
+    /// Counts the cards opened, so a late dismissal leaves a newer card.
+    cards_opened: u64,
+    /// The card's keys (E, N, P) while it has the keyboard.
+    pub(crate) card_focus: FocusHandle,
     /// What each node gave the page for the week shown, and the
     /// operations gathered from it, which views draw.
     pub(crate) readings: Readings,
@@ -312,7 +318,9 @@ impl ScheduledPage {
             moves_asked: 0,
             draft: Editor::default(),
             editor: None,
-            inspector: None,
+            card: None,
+            cards_opened: 0,
+            card_focus: cx.focus_handle(),
             readings: Readings::new(this_week(), Timestamp::now()),
         }
     }
@@ -373,8 +381,15 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Shows an operation in the inspector, in the panel.
-    pub(crate) fn choose(&mut self, key: OperationKey, cx: &mut Context<Self>) {
+    /// Opens `key`'s details card beside `spot`, the send, band or line
+    /// pressed; one card at a time.
+    pub(crate) fn open_card(
+        &mut self,
+        key: OperationKey,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if key.kind == Kind::Prompt {
             self.state.selected = Some((key.node.clone(), key.id.clone()));
         }
@@ -382,23 +397,71 @@ impl ScheduledPage {
             self.state.notice = None;
             self.state.error = None;
         }
+        if let Some((old, _)) = self.card.take() {
+            self.host.close_popup(old, cx);
+        }
         self.chosen = Some(key);
-        let page = cx.entity();
-        let inspector = self
-            .inspector
-            .get_or_insert_with(|| cx.new(|cx| Inspector::new(&page, cx)))
-            .clone();
-        self.host.show_panel(
-            ahjo_app_kit::panel::Panel::new(crate::inspector::PANEL, inspector).on_its_page(),
+        self.cards_opened += 1;
+        let opened = self.cards_opened;
+        let view = popup::drawn(&cx.entity(), |p: &mut Self, w, cx| Some(p.card(w, cx)), cx);
+        let closed = cx.entity().downgrade();
+        let id = self.host.popup(
+            Popup::beside(spot, view)
+                .focus(self.card_focus.clone())
+                .on_dismiss(move |_, cx| {
+                    let _ = closed.update(cx, |p, cx| p.card_closed(opened, cx));
+                }),
             cx,
         );
+        self.card = id.map(|id| (id, spot));
+        window.focus(&self.card_focus, cx);
         cx.notify();
     }
 
-    /// The inspector was put away.
-    pub(crate) fn unchoose(&mut self, cx: &mut Context<Self>) {
-        self.chosen = None;
+    /// The `opened`th card's popup closed. Its dismissal can come after
+    /// another card opened: the open one stays.
+    fn card_closed(&mut self, opened: u64, cx: &mut Context<Self>) {
+        if opened == self.cards_opened {
+            self.card = None;
+            self.chosen = None;
+        }
         cx.notify();
+    }
+
+    /// Closes the card, leaving where it stood for what it opens.
+    fn close_card(&mut self, cx: &mut Context<Self>) -> Option<Spot> {
+        let (id, spot) = self.card.take()?;
+        self.chosen = None;
+        self.host.close_popup(id, cx);
+        Some(spot)
+    }
+
+    /// The card's Edit: the editor on its prompt, where the card stood.
+    pub(crate) fn edit_from_card(
+        &mut self,
+        node: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spot = self
+            .close_card(cx)
+            .unwrap_or_else(|| Spot::here(window, cx));
+        self.edit(node, id, spot, window, cx);
+    }
+
+    /// The card's Duplicate: the editor on a copy, where the card stood.
+    pub(crate) fn duplicate_from_card(
+        &mut self,
+        node: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spot = self
+            .close_card(cx)
+            .unwrap_or_else(|| Spot::here(window, cx));
+        self.duplicate(node, id, spot, window, cx);
     }
 
     /// A node's device and environment, for words.
@@ -881,7 +944,7 @@ impl ScheduledPage {
     /// A prompt's send at `from` dropped at `to`: its schedule moves as its
     /// preset reads ([`ScheduleForm::moved`]) through the node's edit, and
     /// the prompt is shown. It is drawn where the node puts it; a refused
-    /// move stays put and its inspector says why.
+    /// move stays put and the status line says why.
     pub(crate) fn move_send(
         &mut self,
         key: OperationKey,
@@ -893,9 +956,6 @@ impl ScheduledPage {
             return;
         };
         let mut form = PromptForm::edit(&key.node, prompt);
-        // The moved prompt is the one shown, so its inspector says how the
-        // move went.
-        self.choose(key.clone(), cx);
         let Some(moved) = form.schedule.moved(from, to.timestamp()) else {
             return;
         };
@@ -904,8 +964,8 @@ impl ScheduledPage {
         }
         form.schedule = moved;
         if let Some(why) = form.error() {
-            self.state.error = Some(why.into());
-            cx.notify();
+            self.host
+                .report(Status::failure(format!("Not moved: {why}")), cx);
             return;
         }
         let Save::Edit(edit) = form.save() else {
@@ -930,11 +990,12 @@ impl ScheduledPage {
                         let asks =
                             page.readings
                                 .put(&key.node, saved.scheduled_prompt, Timestamp::now());
-                        page.state.error = None;
-                        page.state.notice = Some(format!("Moved: {when}."));
+                        page.host.toast(&format!("Moved: {when}."), cx);
                         page.ask(asks, cx);
                     }
-                    Err(e) => page.state.error = Some(format!("Not moved: {e}")),
+                    Err(e) => page
+                        .host
+                        .report(Status::failure(format!("Not moved: {e}")), cx),
                 }
                 cx.notify();
             },
@@ -962,11 +1023,6 @@ impl ScheduledPage {
                          cx: &mut Context<Self>| {
             match answer {
                 Ok(saved) => {
-                    let chosen = OperationKey {
-                        node: at.clone(),
-                        kind: Kind::Prompt,
-                        id: saved.scheduled_prompt.id.clone(),
-                    };
                     let asks = page
                         .readings
                         .put(&at, saved.scheduled_prompt, Timestamp::now());
@@ -974,8 +1030,8 @@ impl ScheduledPage {
                         page.close_editor(draft, cx);
                     }
                     page.ask(asks, cx);
-                    page.choose(chosen, cx);
-                    page.state.notice = Some(notice.into());
+                    // The week shows it where it goes: no panel opens.
+                    page.host.toast(notice, cx);
                 }
                 Err(e) => {
                     page.draft.answered(draft, Err(e));
@@ -1128,8 +1184,7 @@ impl ScheduledPage {
                             page.close_editor(draft, cx);
                         }
                         if page.chosen.as_ref().is_some_and(|k| k.id == gone) {
-                            page.chosen = None;
-                            page.host.close_panel(crate::inspector::PANEL, cx);
+                            page.close_card(cx);
                         }
                         let asks = page.readings.remove(&at, &gone, Timestamp::now());
                         page.ask(asks, cx);

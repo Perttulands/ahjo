@@ -8,14 +8,14 @@
 use std::collections::BTreeSet;
 
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::popup::Spot;
+use ahjo_app_kit::popup::{OpensPopupOnClick, Spot};
 use ahjo_app_kit::theme::{Theme, alpha, size, theme};
 use ahjo_app_kit::widgets::calendar::{self, Frame, Item, place};
 use ahjo_app_kit::widgets::kit::{self, Kind as Button};
 use ahjo_app_kit::widgets::pane;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, KeyDownEvent, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, Hsla, KeyDownEvent, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -141,6 +141,19 @@ impl ScheduledPage {
             out.push(line(n, t.text2));
         }
         out
+    }
+
+    /// What a press on one of `key`'s sends, bands or lines does: its
+    /// details card, beside what was pressed.
+    fn opens_card(
+        &self,
+        key: OperationKey,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+        let page = cx.entity().downgrade();
+        move |spot, window, cx| {
+            let _ = page.update(cx, |p, cx| p.open_card(key.clone(), spot, window, cx));
+        }
     }
 
     /// The head: the week shown and the ways to move it, how it is shown,
@@ -358,7 +371,6 @@ impl ScheduledPage {
                     .filter(|band| shown.contains(&band.key))
                     .map(|band| {
                         let key = band.key.clone();
-                        let chosen = self.chosen.as_ref() == Some(&band.key);
                         let colour = if band.failed > 0 { t.error } else { t.text2 };
                         div()
                             .id(SharedString::from(format!(
@@ -376,7 +388,6 @@ impl ScheduledPage {
                             .px(px(size::HEAD_GAP))
                             .rounded(px(size::RADIUS))
                             .bg(alpha(t.text2, PAST_FILL / 2.))
-                            .when(chosen, |d| d.border_1().border_color(t.accent))
                             .cursor_pointer()
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -385,9 +396,7 @@ impl ScheduledPage {
                             .child(kind_mark(t, key.kind, colour, true))
                             .child(div().text_color(t.text).child(band.name.clone()))
                             .child(band_counts(t, band))
-                            .on_click(
-                                cx.listener(move |page, _, _, cx| page.choose(key.clone(), cx)),
-                            )
+                            .on_popup_click(self.opens_card(key, cx))
                             .into_any_element()
                     })
                     .collect()
@@ -440,7 +449,6 @@ impl ScheduledPage {
         let name = op.map_or_else(|| o.key.id.clone(), |op| op.name.clone());
         let colour = state_colour(t, o.state);
         let coming = matches!(o.state, State::Coming | State::Paused);
-        let chosen = self.chosen.as_ref() == Some(&o.key);
         let at = o.start.to_zoned(local()).strftime("%H:%M").to_string();
         let key = o.key.clone();
         let tip = format!("{name}\n{at} · {}", o.words);
@@ -470,7 +478,6 @@ impl ScheduledPage {
                         .bg(alpha(colour, PAST_FILL))
                 }
             })
-            .when(chosen, |d| d.border_color(t.accent).bg(t.accent_soft()))
             .cursor_pointer()
             .text_size(px(size::SMALL))
             .tooltip(kit::tip(tip))
@@ -497,7 +504,7 @@ impl ScheduledPage {
             .when(height >= TWO_LINES, |d| {
                 d.child(div().text_color(t.text2).whitespace_nowrap().child(at))
             })
-            .on_click(cx.listener(move |page, _, _, cx| page.choose(key.clone(), cx)))
+            .on_popup_click(self.opens_card(key, cx))
     }
 
     /// The agenda: the week's days one under another, each its times in
@@ -551,9 +558,8 @@ impl ScheduledPage {
                         },
                         band.name.clone(),
                         band.words.clone(),
-                        self.chosen.as_ref() == Some(key),
                     )
-                    .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
+                    .on_popup_click(self.opens_card(k, cx))
                     .into_any_element(),
                 );
             }
@@ -577,9 +583,8 @@ impl ScheduledPage {
                         o.state,
                         name,
                         o.words.clone(),
-                        self.chosen.as_ref() == Some(&o.key),
                     )
-                    .on_click(cx.listener(move |page, _, _, cx| page.choose(k.clone(), cx)))
+                    .on_popup_click(self.opens_card(k, cx))
                     .into_any_element(),
                 );
             }
@@ -648,12 +653,11 @@ fn agenda_row(
     state: State,
     name: String,
     words: String,
-    chosen: bool,
 ) -> Stateful<Div> {
     let colour = state_colour(t, state);
     let coming = matches!(state, State::Coming | State::Paused);
     let selector = format!("agenda-{name}");
-    pane::row(t, SharedString::from(id), chosen)
+    pane::row(t, SharedString::from(id), false)
         .debug_selector(move || selector)
         .flex()
         .items_center()

@@ -306,10 +306,10 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
     assert!(cx.debug_bounds("operations-problem").is_none());
 
-    // A press on it shows it in the inspector, with what can be done.
+    // A press on it opens its details card, with what can be done.
     click(cx, band);
-    until(cx, "the inspector to open", |cx| {
-        cx.debug_bounds("prompt-send").is_some() && cx.debug_bounds("pane-title-nudge").is_some()
+    until(cx, "the card to open", |cx| {
+        cx.debug_bounds("prompt-send").is_some() && cx.debug_bounds("card-title-nudge").is_some()
     });
     click(cx, "prompt-pause-false");
     until(cx, "paused notice", |cx| {
@@ -319,7 +319,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         cx.debug_bounds("prompt-pause-true").is_some()
     });
     click(cx, "prompt-pause-true");
-    until(cx, "resumed from the inspector", |cx| {
+    until(cx, "resumed from the card", |cx| {
         cx.debug_bounds("scheduled-banner-Prompt resumed.")
             .is_some()
             && cx.debug_bounds("prompt-pause-false").is_some()
@@ -337,7 +337,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         &["edit", prompt, "--name", "CLI edited prompt"],
     );
     until(cx, "CLI edit on the open page", |cx| {
-        cx.debug_bounds("pane-title-CLI edited prompt").is_some()
+        cx.debug_bounds("card-title-CLI edited prompt").is_some()
     });
     let copied = cli_call(&running.url, &["copy", prompt]);
     let copy = leak(format!(
@@ -348,6 +348,11 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         cx.debug_bounds(copy).is_some()
     });
 
+    // Escape puts the card away.
+    cx.simulate_keystrokes("escape");
+    until(cx, "the card put away", |cx| {
+        cx.debug_bounds("card-title-CLI edited prompt").is_none()
+    });
     // Publish the two scratch tmux sessions as the Sessions page does.
     publish_sessions(&shell, node, cx);
 
@@ -394,8 +399,8 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("echo once-42");
     click(cx, "form-save");
     until(cx, "the once prompt saved", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
-            .is_some()
+        cx.debug_bounds("toast-Prompt scheduled.").is_some()
+            && cx.debug_bounds("scheduled-prompt").is_none()
     });
     let listed = || listed(&running.url);
     let named = |prompts: &[serde_json::Value], name: &str| {
@@ -419,11 +424,12 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         "occurrence-{}-Coming",
         once["id"].as_str().unwrap()
     ));
-    // Saved, it is the operation the inspector shows, and a mark on the
-    // week where it was pressed.
-    until(cx, "the once prompt inspected and on the week", |cx| {
-        cx.debug_bounds("pane-title-echo once-42").is_some() && cx.debug_bounds(mark).is_some()
+    // Saved, it is a mark on the week where it was pressed; no card or
+    // panel opens over it.
+    until(cx, "the once prompt on the week", |cx| {
+        cx.debug_bounds(mark).is_some()
     });
+    assert!(cx.debug_bounds("card-title-echo once-42").is_none());
 
     // New from the head, to both sessions, every so often.
     click(cx, "operations-today");
@@ -455,20 +461,29 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     click(cx, "menu-row-1");
     click(cx, "form-save");
     until(cx, "the created prompt notice", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt scheduled.")
-            .is_some()
-            && cx.debug_bounds("pane-title-echo journey-42").is_some()
+        cx.debug_bounds("toast-Prompt scheduled.").is_some()
+            && cx.debug_bounds("scheduled-prompt").is_none()
     });
     let created = named(&listed(), "echo journey-42");
     assert_eq!(created["schedule"]["type"], "interval");
     assert_eq!(created["sessions"].as_array().unwrap().len(), 2);
+    // Its band opens its card.
+    let made = leak(format!("band-{}", created["id"].as_str().unwrap()));
+    let open_card = |cx: &mut gpui::VisualTestContext, name: &str| {
+        let title = leak(format!("card-title-{name}"));
+        until(cx, "its band", |cx| cx.debug_bounds(made).is_some());
+        click(cx, made);
+        until(cx, "its card", |cx| cx.debug_bounds(title).is_some());
+    };
+    open_card(cx, "echo journey-42");
     click(cx, "prompt-send");
     until(cx, "send delivery shown, and in its history", |cx| {
         cx.debug_bounds("scheduled-banner-Sent to 2 sessions.")
             .is_some()
             && cx.debug_bounds("prompt-history-0-success").is_some()
     });
-    click(cx, "prompt-edit");
+    // E is the card's Edit.
+    cx.simulate_keystrokes("e");
     until(cx, "the editor on the prompt", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
@@ -478,11 +493,11 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("echo journey-42 edited");
     click(cx, "form-save");
     until(cx, "updated prompt", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt updated.")
-            .is_some()
+        cx.debug_bounds("toast-Prompt updated.").is_some()
             && cx.debug_bounds("scheduled-prompt").is_none()
     });
-    // Duplicate and Delete wait in the head's "…" menu.
+    // Duplicate and Delete wait in the card's "…" menu.
+    open_card(cx, "echo journey-42 edited");
     click(cx, "prompt-more");
     until(cx, "the prompt's menu", |cx| {
         cx.debug_bounds("menu-row-0").is_some()
@@ -510,18 +525,17 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("0 9 * * 1");
     click(cx, "form-save");
     until(cx, "the copy saved", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt duplicated, paused.")
+        cx.debug_bounds("toast-Prompt duplicated, paused.")
             .is_some()
     });
     let prompts = listed();
     let cron = named(&prompts, "echo journey-42 edited (copy)");
     assert_eq!(cron["schedule"]["expression"], "0 9 * * 1");
     assert_eq!(cron["paused"], true, "a copy starts paused");
-    assert!(
-        cx.debug_bounds("pane-title-echo journey-42 edited (copy)")
-            .is_some(),
-        "the copy is the operation shown"
-    );
+    let copy_send = leak(format!(
+        "occurrence-{}-Paused",
+        cron["id"].as_str().unwrap()
+    ));
     // Search narrows the week, and the agenda with it, which lists the
     // week's times by day: the prompt made above, every half hour, a line
     // a day.
@@ -548,6 +562,16 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         cx.debug_bounds("operations-calendar").is_some() && cx.debug_bounds(band).is_some()
     });
 
+    // Next Monday's paused send opens the copy's card.
+    click(cx, "operations-on");
+    until(cx, "the copy's paused send", |cx| {
+        cx.debug_bounds(copy_send).is_some()
+    });
+    click(cx, copy_send);
+    until(cx, "the copy's card", |cx| {
+        cx.debug_bounds("card-title-echo journey-42 edited (copy)")
+            .is_some()
+    });
     click(cx, "prompt-more");
     until(cx, "the prompt's menu", |cx| {
         cx.debug_bounds("menu-row-1").is_some()
@@ -560,10 +584,11 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         "the menu asks again"
     );
     click(cx, "menu-row-1");
-    until(cx, "prompt deleted, its inspector gone", |cx| {
-        cx.debug_bounds("pane-title-echo journey-42 edited (copy)")
+    until(cx, "prompt deleted, its card gone", |cx| {
+        cx.debug_bounds("card-title-echo journey-42 edited (copy)")
             .is_none()
     });
+    click(cx, "operations-today");
     assert!(
         !listed()
             .iter()
@@ -657,8 +682,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.run_until_parked();
     cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
     until(cx, "the move said", |cx| {
-        cx.debug_bounds("scheduled-banner-Moved: Daily at 10:30.")
-            .is_some()
+        cx.debug_bounds("toast-Moved: Daily at 10:30.").is_some()
     });
     assert_eq!(
         named(&listed(), "drag-daily")["schedule"]["expression"],

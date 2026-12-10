@@ -419,6 +419,25 @@ pub fn cap(t: &Theme, text: &str, filled: bool) -> Div {
     }
 }
 
+/// The key that picks a thing while its popup has the keyboard, at the
+/// head of the thing: a menu's row (AH84 Q2), a card's act.
+pub fn letter(t: &Theme, key: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .px(px(4.))
+        .min_w(px(16.))
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(size::RADIUS_SMALL))
+        .border_1()
+        .border_color(t.divider)
+        .text_size(px(size::SMALL))
+        .text_color(t.text2)
+        .child(key.into())
+}
+
 /// Caps joined with `+`, as the keys panel and the echo show them.
 pub fn caps(t: &Theme, list: &[String]) -> Div {
     let mut row = div().flex().items_center().gap(px(6.));

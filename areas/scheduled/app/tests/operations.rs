@@ -251,14 +251,14 @@ fn timer_shown(cx: &mut VisualTestContext) -> Option<&'static str> {
     .find(|s| cx.debug_bounds(s).is_some())
 }
 
-/// The user's timer, once on the week, shown in the inspector.
+/// The user's timer, once on the week, shown in its details card.
 fn inspect_timer(cx: &mut VisualTestContext) {
     until(cx, "the user's timer on the week", |cx| {
         timer_shown(cx).is_some()
     });
     let shown = timer_shown(cx).unwrap();
     click(cx, shown);
-    until(cx, "the timer's command in the inspector", |cx| {
+    until(cx, "the timer's command in its card", |cx| {
         cx.debug_bounds("timer-command-0").is_some()
     });
 }
@@ -412,14 +412,14 @@ fn a_frequent_day_is_a_band_with_its_counts_and_a_listed_day_marks(cx: &mut Test
     );
 
     click(cx, "band-backup.timer");
-    until(cx, "Tuesday's counts in the inspector", |cx| {
+    until(cx, "Tuesday's counts in the card", |cx| {
         cx.debug_bounds("timer-day-18-done-2-failed-2-listed")
             .is_some()
     });
 }
 
 /// The link to the node leaves Open: its prompts and timers leave the
-/// page at once, and the inspector no longer shows the timer as current.
+/// page at once, and the open card no longer shows the timer as current.
 /// Answers that land after are the readings' to drop, tested there.
 #[gpui::test]
 fn a_node_out_of_reach_shows_neither_its_prompts_nor_its_timers(cx: &mut TestAppContext) {
@@ -428,7 +428,7 @@ fn a_node_out_of_reach_shows_neither_its_prompts_nor_its_timers(cx: &mut TestApp
     until(cx, "the band", |cx| {
         cx.debug_bounds("band-tsk_minutely").is_some()
     });
-    // The timer in the inspector, which stays open beside the week.
+    // The timer in its card, which stays open over the week.
     inspect_timer(cx);
     assert!(cx.debug_bounds("operations-count-Prompts-1").is_some());
     assert!(cx.debug_bounds("operations-count-Timers-1").is_some());
@@ -451,7 +451,7 @@ fn a_node_out_of_reach_shows_neither_its_prompts_nor_its_timers(cx: &mut TestApp
     });
     assert!(
         cx.debug_bounds("timer-command-0").is_none(),
-        "the inspector no longer shows the timer as current"
+        "the card no longer shows the timer as current"
     );
     assert!(cx.debug_bounds("band-tsk_minutely").is_none());
     assert!(timer_shown(cx).is_none());

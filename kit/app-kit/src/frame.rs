@@ -787,7 +787,10 @@ fn render_toast(t: &Theme, toast: &Toast, most: f32) -> AnyElement {
         .debug_selector(|| "toast".into())
         .px(px(size::HEAD_PAD))
         .py(px(size::HEAD_GAP))
-        .child(toast.text.clone());
+        .child({
+            let said = format!("toast-{}", toast.text);
+            div().debug_selector(move || said).child(toast.text.clone())
+        });
     // Each toast rises in, and fades as it goes.
     let id = ElementId::Name(format!("toast-{:?}-{leaving}", toast.at).into());
     if leaving {
@@ -1119,20 +1122,7 @@ fn render_menu(
             .when(keyed, |d| {
                 d.child(div().w(px(28.)).flex().children(row.row_key().map(|k| {
                     let name = format!("menu-key-{}", row.label);
-                    div()
-                        .debug_selector(move || name)
-                        .px(px(4.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(size::RADIUS_SMALL))
-                        .border_1()
-                        .border_color(t.divider)
-                        .text_size(px(size::SMALL))
-                        .text_color(t.text2)
-                        .child(k.shown())
+                    kit::letter(&t, k.shown()).debug_selector(move || name)
                 })))
             })
             .child({

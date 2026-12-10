@@ -1,92 +1,37 @@
-//! The inspector: the operation chosen on the week, in the panel. What it
-//! is for, who does it, where, when, how it stands and what happened each
-//! time; for a prompt, what can be done to it.
+//! The details card: an operation's details in a popup beside the send,
+//! band or agenda line pressed (AH84 Q6), outlined while it is open. What
+//! it is for, who does it, where, when, how it stands and what happened
+//! each time; for a prompt, what can be done to it, each act with its
+//! letter while the card has the keyboard. Long reading (files, a
+//! session) opens in the panel, through the page that shows it.
 
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::panel::PanelView;
-use ahjo_app_kit::popup::Spot;
+use ahjo_app_kit::popup::{self, OpensPopup};
 use ahjo_app_kit::theme::{Theme, size, theme};
-use ahjo_app_kit::widgets::kit;
+use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_core::NodeId;
 use ahjo_host_contract::{HostTimer, HostTimerScope};
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Render, SharedString,
-    Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, KeyDownEvent, MouseButton, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 use jiff::Timestamp;
 
 use crate::editor::{target_key, target_name};
 use crate::form;
-use crate::ops::{Band, Kind, OperationKey, Ops, State};
+use crate::ops::{Band, Kind as OpKind, OperationKey, Ops, State};
 use crate::page::{Act, ScheduledPage, local};
 use crate::tokens::*;
 use crate::view::{kind_mark, state_colour, state_word};
 
-/// The inspector's name among the page's panel contents.
-pub const PANEL: &str = "operation";
-
 /// What happened each time: when, how it went, what it came to.
 const TIMES: [Col; 2] = [Col::fixed("When", SEND_WHEN_W), Col::fill("What happened")];
 
-/// The panel's content: draws what the page has chosen.
-pub struct Inspector {
-    page: WeakEntity<ScheduledPage>,
-    focus: FocusHandle,
-    _page: Subscription,
-}
-
-impl Inspector {
-    pub fn new(page: &Entity<ScheduledPage>, cx: &mut Context<Self>) -> Self {
-        Inspector {
-            page: page.downgrade(),
-            focus: cx.focus_handle(),
-            _page: cx.observe(page, |_, _, cx| cx.notify()),
-        }
-    }
-}
-
-impl Render for Inspector {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = self
-            .page
-            .update(cx, |p, cx| p.inspector(window, cx))
-            .unwrap_or_else(|_| div().into_any_element());
-        div()
-            .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(pane::panel_detail(
-                theme(cx),
-                "operation-inspector",
-                None,
-                body,
-            ))
-    }
-}
-
-impl PanelView for Inspector {
-    fn head(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.page
-            .update(cx, |p, cx| p.inspector_head(window, cx))
-            .unwrap_or_else(|_| div().into_any_element())
-    }
-
-    fn may_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        let _ = self.page.update(cx, |p, cx| p.unchoose(cx));
-        true
-    }
-
-    fn focus(&self, _: &App) -> Option<FocusHandle> {
-        Some(self.focus.clone())
-    }
-}
-
 impl ScheduledPage {
-    /// The chosen operation, as the week shown has it.
+    /// The card's operation, as the week shown has it.
     fn inspected(&self) -> Option<(OperationKey, std::rc::Rc<Ops>)> {
         let key = self.chosen.clone()?;
         let ops = self.readings.ops();
@@ -94,85 +39,197 @@ impl ScheduledPage {
         Some((key, ops))
     }
 
-    /// The panel's head: the operation's name, and for a prompt its acts.
-    pub(crate) fn inspector_head(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The card's content: its head, the operation's details and, for a
+    /// prompt, its acts. An operation gone from the week shown says so,
+    /// and offers nothing to act on.
+    pub(crate) fn card(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx).clone();
         let Some((key, ops)) = self.inspected() else {
-            return pane::title(&t, "Gone").into_any_element();
+            return div()
+                .w(px(EDITOR_W))
+                .p(px(size::PAD))
+                .debug_selector(|| "card-gone".into())
+                .text_color(t.text2)
+                .child("This operation is not in the week shown any more.")
+                .into_any_element();
         };
-        let op = ops.operation(&key).expect("inspected");
+        let op = ops.operation(&key).expect("inspected").clone();
         let head = div()
-            .flex_1()
-            .min_w_0()
             .flex()
             .items_center()
             .gap(px(size::HEAD_GAP))
             .child(kind_mark(&t, key.kind, state_colour(&t, op.state), true))
-            .child(pane::title(&t, op.name.clone()));
-        let Some(prompt) = (key.kind == Kind::Prompt)
+            .child(
+                div()
+                    .debug_selector({
+                        let s = format!("card-title-{}", op.name);
+                        move || s
+                    })
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(op.name.clone()),
+            );
+        let several = self.host.nodes(cx).len() > 1;
+        let state = div()
+            .flex()
+            .items_center()
+            .gap(px(size::HEAD_GAP))
+            .text_color(state_colour(&t, op.state))
+            .child(state_word(op.state));
+        // How it stands, when that is news: a send still to come says so
+        // under Next.
+        let lines =
+            div()
+                .flex()
+                .flex_col()
+                .when(op.state != State::Coming || !op.status.is_empty(), |d| {
+                    d.child(pane::line(
+                        &t,
+                        "State",
+                        state.when(!op.status.is_empty(), |d| {
+                            d.child(div().text_color(t.text2).child(op.status.clone()))
+                        }),
+                    ))
+                });
+        let prompt = (key.kind == OpKind::Prompt)
             .then(|| self.readings.prompt(&key.node, &key.id).cloned())
-            .flatten()
-        else {
-            return head.into_any_element();
+            .flatten();
+        let body = match (&prompt, key.kind) {
+            (Some(prompt), _) => self.prompt_body(&t, &key.node, prompt, lines, cx),
+            (None, OpKind::Timer) => match self.readings.timer(&key.node, &key.id).cloned() {
+                Some(timer) => self.timer_body(&t, &key.node, &timer, &ops, &key, lines),
+                None => div(),
+            },
+            (None, OpKind::Prompt) => div(),
         };
-        let busy = self.state.busy;
-        let node = key.node.clone();
-        let (edit_node, edit_id) = (node.clone(), prompt.id.clone());
-        let (send_node, send) = (node.clone(), prompt.clone());
-        let (pause_node, pause) = (node.clone(), prompt.clone());
-        let (more_node, more) = (node.clone(), prompt.clone());
-        let paused = prompt.paused;
-        head.child(
-            pane::act(&t, "prompt-edit", "Edit")
-                .debug_selector(|| "prompt-edit".into())
-                .on_click(cx.listener(move |page, e: &ClickEvent, window, cx| {
-                    let spot = Spot::at(e.position(), cx);
-                    page.edit(&edit_node, &edit_id, spot, window, cx)
-                })),
-        )
-        .child(
-            pane::act(&t, "prompt-send", "Send now")
-                .debug_selector(|| "prompt-send".into())
-                .tooltip(kit::tip("Send the prompt now"))
-                .when(busy, |b| b.opacity(BUSY))
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    if !page.state.busy {
-                        page.act(&send_node, &send, Act::Send, cx)
-                    }
-                })),
-        )
-        .child(
-            pane::act(&t, "prompt-pause", if paused { "Resume" } else { "Pause" })
-                .debug_selector(move || format!("prompt-pause-{paused}"))
-                .when(busy, |b| b.opacity(BUSY))
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    if !page.state.busy {
-                        let verb = if pause.paused {
-                            Act::Resume
-                        } else {
-                            Act::Pause
-                        };
-                        page.act(&pause_node, &pause, verb, cx)
-                    }
-                })),
-        )
-        .child(
-            pane::act(&t, "prompt-more", "…")
-                .debug_selector(|| "prompt-more".into())
-                .on_click(cx.listener(move |page, e: &ClickEvent, _, cx| {
-                    let rows = page.prompt_menu(&more_node, &more, e.position(), cx);
-                    page.host.menu(rows, e.position(), cx);
-                })),
-        )
-        .into_any_element()
+        let node = several.then(|| {
+            div()
+                .text_color(t.text2)
+                .child(format!("On {}", self.node_name(&key.node, cx)))
+        });
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(CARD_GAP))
+            .children(self.notices(&t))
+            .children(node)
+            .child(body);
+        let acts = prompt.map(|p| self.prompt_acts(&t, &key.node, &p, cx).into_any_element());
+        popup::card(&t, "operation-card", head, body, acts)
+            .debug_selector(|| "operation-card".into())
+            .w(px(EDITOR_W))
+            .text_color(t.text)
+            .track_focus(&self.card_focus)
+            .on_key_down(cx.listener(Self::card_key))
+            .into_any_element()
     }
 
-    /// What the "…" offers: the actions a prompt needs now and then.
+    /// A card's letters: E edits, N sends now, P pauses or resumes.
+    fn card_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if e.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(key) = self.chosen.clone() else {
+            return;
+        };
+        let Some(prompt) = self.readings.prompt(&key.node, &key.id).cloned() else {
+            return;
+        };
+        match e.keystroke.key.as_str() {
+            "e" => self.edit_from_card(&key.node, &prompt.id, window, cx),
+            "n" => self.card_act(&key.node, &prompt, Act::Send, cx),
+            "p" if prompt.paused => self.card_act(&key.node, &prompt, Act::Resume, cx),
+            "p" => self.card_act(&key.node, &prompt, Act::Pause, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn card_act(&mut self, node: &str, prompt: &ScheduledPrompt, act: Act, cx: &mut Context<Self>) {
+        if !self.state.busy {
+            self.act(node, prompt, act, cx)
+        }
+    }
+
+    /// A prompt's acts at the foot of its card: the rarer ones behind
+    /// "⋯", Send now, Pause or Resume, and Edit, the card's verb.
+    fn prompt_acts(
+        &self,
+        t: &Theme,
+        node: &str,
+        prompt: &ScheduledPrompt,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let busy = self.state.busy;
+        let paused = prompt.paused;
+        let me = cx.entity().downgrade();
+        let more = {
+            let (me, node, prompt) = (me.clone(), node.to_string(), prompt.clone());
+            kit::button(t, "prompt-more", "⋯", Kind::Quiet)
+                .debug_selector(|| "prompt-more".into())
+                .tooltip(kit::tip("Duplicate, Delete"))
+                .on_popup(MouseButton::Left, move |spot, _, cx| {
+                    let _ = me.update(cx, |page, cx| {
+                        let rows = page.prompt_menu(&node, &prompt, cx);
+                        page.host.menu_on(rows, spot, cx);
+                    });
+                })
+        };
+        let send = {
+            let (node, prompt) = (node.to_string(), prompt.clone());
+            keyed(t, "prompt-send", "N", "Send now")
+                .debug_selector(|| "prompt-send".into())
+                .when(busy, |b| b.opacity(BUSY))
+                .on_click(
+                    cx.listener(move |page, _, _, cx| page.card_act(&node, &prompt, Act::Send, cx)),
+                )
+        };
+        let pause = {
+            let (node, prompt) = (node.to_string(), prompt.clone());
+            keyed(
+                t,
+                "prompt-pause",
+                "P",
+                if paused { "Resume" } else { "Pause" },
+            )
+            .debug_selector(move || format!("prompt-pause-{paused}"))
+            .when(busy, |b| b.opacity(BUSY))
+            .on_click(cx.listener(move |page, _, _, cx| {
+                let act = if prompt.paused {
+                    Act::Resume
+                } else {
+                    Act::Pause
+                };
+                page.card_act(&node, &prompt, act, cx)
+            }))
+        };
+        let edit = {
+            let (node, id) = (node.to_string(), prompt.id.clone());
+            kit::button(t, "prompt-edit", "Edit", Kind::Primary)
+                .debug_selector(|| "prompt-edit".into())
+                .gap(px(size::HEAD_GAP))
+                .child(kit::letter(t, "E"))
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.edit_from_card(&node, &id, window, cx)
+                }))
+        };
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(size::HEAD_GAP))
+            .child(more)
+            .child(send)
+            .child(pause)
+            .child(div().flex_1())
+            .child(edit)
+    }
+
+    /// What the "⋯" offers: the acts a prompt needs now and then.
+    /// Duplicate opens the editor where the card stood.
     fn prompt_menu(
         &self,
         node: &str,
         prompt: &ScheduledPrompt,
-        at: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> Vec<MenuRow> {
         let page = cx.entity().downgrade();
@@ -180,73 +237,18 @@ impl ScheduledPage {
         let duplicate = MenuRow::new("Duplicate", {
             let page = page.clone();
             move |window, cx| {
-                let spot = Spot::at(at, cx);
-                let _ = page.update(cx, |p, cx| p.duplicate(&dup_node, &dup, spot, window, cx));
+                let _ = page.update(cx, |p, cx| {
+                    p.duplicate_from_card(&dup_node, &dup, window, cx)
+                });
             }
-        });
+        })
+        .key("d");
         let (del_node, del) = (node.to_string(), prompt.id.clone());
         let delete = MenuRow::new("Delete", move |_, cx| {
             let _ = page.update(cx, |p, cx| p.delete(&del_node, &del, cx));
         })
         .danger();
         vec![duplicate, delete]
-    }
-
-    /// The panel's body for the chosen operation.
-    pub(crate) fn inspector(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx).clone();
-        let Some((key, ops)) = self.inspected() else {
-            return pane::empty(
-                &t,
-                "This operation is not in the week shown any more.",
-                None,
-            )
-            .into_any_element();
-        };
-        let op = ops.operation(&key).expect("inspected").clone();
-        let several = self.host.nodes(cx).len() > 1;
-        let mut lines = div().flex().flex_col();
-        let state = div()
-            .flex()
-            .items_center()
-            .gap(px(size::HEAD_GAP))
-            .text_color(state_colour(&t, op.state))
-            .child(state_word(op.state));
-        lines = lines.child(pane::line(
-            &t,
-            "State",
-            state.when(!op.status.is_empty(), |d| {
-                d.child(div().text_color(t.text2).child(op.status.clone()))
-            }),
-        ));
-        let body = match key.kind {
-            Kind::Prompt => {
-                let Some(prompt) = self.readings.prompt(&key.node, &key.id).cloned() else {
-                    return div().into_any_element();
-                };
-                self.prompt_body(&t, &key.node, &prompt, lines, cx)
-            }
-            Kind::Timer => {
-                let timer = self.readings.timer(&key.node, &key.id).cloned();
-                match timer {
-                    Some(timer) => self.timer_body(&t, &key.node, &timer, &ops, &key, lines),
-                    None => div(),
-                }
-            }
-        };
-        let node = several.then(|| {
-            div()
-                .text_color(t.text2)
-                .child(format!("On {}", self.node_name(&key.node, cx)))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(size::SECTION_GAP))
-            .children(self.notices(&t))
-            .children(node)
-            .child(body)
-            .into_any_element()
     }
 
     fn prompt_body(
@@ -284,13 +286,13 @@ impl ScheduledPage {
             _ => "Nothing more: it has sent".into(),
         };
         let mut lines = lines
-            .child(pane::line(t, "Schedule", div().child(when)))
-            .child(pane::line(t, "Next", div().child(next)))
             .child(pane::line(
                 t,
                 "Sends to",
                 self.sends_to(t, node, prompt, cx),
-            ));
+            ))
+            .child(pane::line(t, "Schedule", div().child(when)))
+            .child(pane::line(t, "Next", div().child(next)));
         if !prompt.held.is_empty() {
             lines = lines.child(pane::line(
                 t,
@@ -329,19 +331,18 @@ impl ScheduledPage {
                 .into_any_element()
             })
             .collect();
+        // What it says first, as the user wrote it; then to whom and when.
         div()
             .flex()
             .flex_col()
-            .gap(px(size::SECTION_GAP))
-            .child(lines)
+            .gap(px(CARD_GAP))
             .child(
-                pane::section(t, "Prompt").child(
-                    div()
-                        .whitespace_normal()
-                        .text_color(t.text)
-                        .child(prompt.prompt.clone()),
-                ),
+                div()
+                    .whitespace_normal()
+                    .text_color(t.text)
+                    .child(prompt.prompt.clone()),
             )
+            .child(lines)
             .child(history(t, "Sends, newest first", "Never sent yet.", sends))
     }
 
@@ -600,4 +601,16 @@ fn history(t: &Theme, title: &str, empty: &str, rows: Vec<AnyElement>) -> Div {
     } else {
         section.child(pane::table(t, &TIMES, rows))
     }
+}
+
+/// An act with its letter at its head, as a menu's rows have theirs.
+fn keyed(t: &Theme, id: &'static str, key: &'static str, label: &'static str) -> Stateful<Div> {
+    kit::button(t, id, "", Kind::Quiet).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(size::HEAD_GAP))
+            .child(kit::letter(t, key))
+            .child(label),
+    )
 }

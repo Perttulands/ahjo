@@ -683,6 +683,13 @@ the real list.
     `popup::drawn`, which redraws with the page. A form in a popup is
     `popup::form`. Its fields scroll when the window is short. Its actions stay
     under the fields, always in view.
+  - **Details cards.** What a thing is and what can be done with it, opened
+    by a click on the thing (`OpensPopupOnClick`, so a drag stays a drag), is
+    a details card: `popup::card`, a head, a body of named lines and a
+    footer of acts, a key cap (`kit::letter`) beside each act the card's
+    keys reach. It closes on a press outside. Its Edit and Duplicate open
+    the editor where the card stood. Operations shows its prompts and
+    timers this way; nothing of it opens in the panel.
   - **In place.** What opens in place stays the page's own, such as a rename in
     a head or a tab, a relay's comment field, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the
