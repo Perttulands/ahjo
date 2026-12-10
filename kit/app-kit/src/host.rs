@@ -14,7 +14,9 @@ use crate::popup::{Popup, PopupId, Spot};
 use crate::settings::KnownNode;
 use ahjo_core::frame::{Kinds, owns};
 use ahjo_core::{Error, NodeId, TypedCommand};
-use gpui::{AnyView, App, Context, Entity, Pixels, Point, SystemNotification, Task, WeakEntity};
+use gpui::{
+    AnyView, App, Context, Entity, Pixels, Point, SystemNotification, Task, WeakEntity, Window,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -423,6 +425,26 @@ impl Host {
         self.menu_on(rows, Spot::at(at, cx), cx);
     }
 
+    /// What a press that opens a menu does ([`crate::popup::OpensPopup`]):
+    /// the press goes no further, `rows` are made from `page` as it is
+    /// then, and a menu with any opens against what was pressed.
+    pub fn menu_from<T: 'static>(
+        &self,
+        page: WeakEntity<T>,
+        rows: impl Fn(&mut T, Spot, &mut Context<T>) -> Vec<MenuRow> + 'static,
+    ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+        let host = self.clone();
+        move |spot, _, cx| {
+            cx.stop_propagation();
+            let Ok(rows) = page.update(cx, |p, cx| rows(p, spot, cx)) else {
+                return;
+            };
+            if !rows.is_empty() {
+                host.menu_on(rows, spot, cx);
+            }
+        }
+    }
+
     /// Opens a menu on what it came from ([`crate::popup::OpensPopup`]):
     /// that thing outlined, the menu flush against it.
     pub fn menu_on(&self, rows: Vec<MenuRow>, spot: Spot, cx: &mut App) {
@@ -430,18 +452,17 @@ impl Host {
         self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, false, cx));
     }
 
-    /// Opens a menu beside `at` with its danger row `armed` already: a key
+    /// Opens a menu at `spot` with its danger row `armed` already: a key
     /// that asked for the danger opens it one confirmation away.
-    pub fn menu_armed(&self, rows: Vec<MenuRow>, at: Point<Pixels>, armed: usize, cx: &mut App) {
+    pub fn menu_armed(&self, rows: Vec<MenuRow>, spot: Spot, armed: usize, cx: &mut App) {
         let menu = Menu::new(rows).armed(armed);
-        self.popup(Popup::menu(Spot::at(at, cx), menu), cx);
+        self.popup(Popup::menu(spot, menu), cx);
     }
 
-    /// Opens a menu beside `at` for the keyboard: its first row it can pick
+    /// Opens a menu at `spot` for the keyboard: its first row it can pick
     /// is chosen, so Enter runs it and the arrows move on.
-    pub fn menu_keyed(&self, rows: Vec<MenuRow>, at: Point<Pixels>, cx: &mut App) {
+    pub fn menu_keyed(&self, rows: Vec<MenuRow>, spot: Spot, cx: &mut App) {
         let page = self.page;
-        let spot = Spot::at(at, cx);
         self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, true, cx));
     }
 

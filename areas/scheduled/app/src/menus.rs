@@ -4,33 +4,29 @@
 //! there; on a day's head, a new prompt that day. Each act is the one the
 //! card or the editor runs, and each opens where the press was.
 
+use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::Spot;
 use gpui::{App, Context, Window};
 use jiff::Zoned;
-use jiff::civil::{Date, time};
+use jiff::civil::{Time, time};
 
 use crate::ops::{Kind, OperationKey};
-use crate::page::{Act, Pressed, ScheduledPage, local};
+use crate::page::{Act, Pressed, ScheduledPage};
 
 /// When a day's head makes a new prompt: the morning, to change in the
 /// editor.
-const DAY_AT: (i8, i8) = (9, 0);
+const DAY_AT: Time = time(9, 0, 0, 0);
 
 impl ScheduledPage {
-    /// A menu opened by a press, against what was pressed: its `rows`
-    /// are made as it opens, from the page as it is then.
-    pub(crate) fn menu_on_press(
+    /// What a press on a New does: a new prompt beside it.
+    pub(crate) fn opens_new(
         &self,
         cx: &mut Context<Self>,
-        rows: impl Fn(&mut Self, Spot, &mut Context<Self>) -> Vec<MenuRow> + 'static,
     ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
         let page = cx.entity().downgrade();
-        move |spot, _, cx| {
-            let _ = page.update(cx, |p, cx| {
-                let rows = rows(p, spot, cx);
-                p.host.menu_on(rows, spot, cx);
-            });
+        move |spot, window, cx| {
+            let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
         }
     }
 
@@ -42,9 +38,10 @@ impl ScheduledPage {
         pressed: Option<Pressed>,
         cx: &mut Context<Self>,
     ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
-        self.menu_on_press(cx, move |p, spot, cx| {
-            p.operation_menu(&key, pressed, spot, cx)
-        })
+        self.host
+            .menu_from(cx.entity().downgrade(), move |p, spot, cx| {
+                p.operation_menu(&key, pressed, spot, cx)
+            })
     }
 
     /// The rows for `key`, whose send, band or line (`pressed`) stands at
@@ -131,17 +128,19 @@ impl ScheduledPage {
         self.host.menu_on(vec![new], spot, cx);
     }
 
-    /// A secondary press on a day's head: a new prompt that day, in the
-    /// morning.
-    pub(crate) fn day_menu(&mut self, day: Date, spot: Spot, cx: &mut Context<Self>) {
-        let Ok(at) = day
-            .to_datetime(time(DAY_AT.0, DAY_AT.1, 0, 0))
-            .to_zoned(local())
-        else {
-            return;
+    /// A secondary press on a day's head (`day` its start, in the week's
+    /// zone): a new prompt that day, in the morning.
+    pub(crate) fn day_menu(&mut self, day: Zoned, spot: Spot, cx: &mut Context<Self>) {
+        let at = match day.with().time(DAY_AT).build() {
+            Ok(at) => at,
+            Err(e) => {
+                let words = format!("No {} on {}: {e}", DAY_AT.strftime("%H:%M"), day.date());
+                self.host.report(Status::failure(words), cx);
+                return;
+            }
         };
         let page = cx.entity().downgrade();
-        let label = format!("New prompt this day at {:02}:{:02}", DAY_AT.0, DAY_AT.1);
+        let label = format!("New prompt this day at {}", DAY_AT.strftime("%H:%M"));
         let new = MenuRow::new(label, move |window, cx| {
             let at = at.clone();
             let _ = page.update(cx, |p, cx| p.new_at(at, spot, window, cx));

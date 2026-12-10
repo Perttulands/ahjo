@@ -75,12 +75,7 @@ impl Render for ScheduledPage {
             pane::vacant(&t, "Not connected to the node.", None).into_any_element()
         } else if ops.operations.is_empty() && self.readings.problems().is_empty() {
             let new = kit::button(&t, "scheduled-empty-new", "New prompt", Button::Primary)
-                .on_popup(MouseButton::Left, {
-                    let page = cx.entity().downgrade();
-                    move |spot, window, cx| {
-                        let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
-                    }
-                });
+                .on_popup(MouseButton::Left, self.opens_new(cx));
             pane::vacant(
                 &t,
                 "Nothing runs on its own here yet. Schedule a prompt to send to your \
@@ -263,12 +258,7 @@ impl ScheduledPage {
                     .debug_selector(|| "scheduled-new".into())
                     .child(self.new_button.track())
                     .tooltip(kit::tip("New prompt (N), or press a time on the week"))
-                    .on_popup(MouseButton::Left, {
-                        let page = cx.entity().downgrade();
-                        move |spot, window, cx| {
-                            let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
-                        }
-                    }),
+                    .on_popup(MouseButton::Left, self.opens_new(cx)),
             )
             .child(
                 pane::act(t, "operations-more", "…")
@@ -278,31 +268,32 @@ impl ScheduledPage {
                     ))
                     .on_popup(
                         MouseButton::Left,
-                        self.menu_on_press(cx, move |page, _, cx| {
-                            let me = cx.entity().downgrade();
-                            let refresh = me.clone();
-                            let rows = vec![MenuRow::new("Refresh", move |_, cx| {
-                                let _ = refresh.update(cx, |p, cx| p.read_all(cx));
-                            })];
-                            // Folded, each kind shows whether it is shown, and
-                            // the looks which one is.
-                            let folded = |act: HeadAct| {
-                                let me = me.clone();
-                                let on = match act {
-                                    HeadAct::Kind(kind) => page.kinds.contains(&kind),
-                                    HeadAct::Look(l) => page.look == l,
+                        self.host
+                            .menu_from(cx.entity().downgrade(), move |page, _, cx| {
+                                let me = cx.entity().downgrade();
+                                let refresh = me.clone();
+                                let rows = vec![MenuRow::new("Refresh", move |_, cx| {
+                                    let _ = refresh.update(cx, |p, cx| p.read_all(cx));
+                                })];
+                                // Folded, each kind shows whether it is shown, and
+                                // the looks which one is.
+                                let folded = |act: HeadAct| {
+                                    let me = me.clone();
+                                    let on = match act {
+                                        HeadAct::Kind(kind) => page.kinds.contains(&kind),
+                                        HeadAct::Look(l) => page.look == l,
+                                    };
+                                    let row = MenuRow::new(act.label(), move |_, cx| {
+                                        let _ = me.update(cx, |p, cx| p.head_act(act, cx));
+                                    })
+                                    .checked(on);
+                                    match act {
+                                        HeadAct::Look(_) => row.chord("A"),
+                                        HeadAct::Kind(_) => row,
+                                    }
                                 };
-                                let row = MenuRow::new(act.label(), move |_, cx| {
-                                    let _ = me.update(cx, |p, cx| p.head_act(act, cx));
-                                })
-                                .checked(on);
-                                match act {
-                                    HeadAct::Look(_) => row.chord("A"),
-                                    HeadAct::Kind(_) => row,
-                                }
-                            };
-                            fold.menu(folded, rows)
-                        }),
+                                fold.menu(folded, rows)
+                            }),
                     ),
             )
     }
@@ -432,11 +423,11 @@ impl ScheduledPage {
             });
         });
         let slot_page = cx.entity().downgrade();
-        let on_slot_menu: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, _, cx| {
-            let _ = slot_page.update(cx, |page, cx| page.slot_menu(slot, Spot::thing(bounds), cx));
+        let on_slot_menu: calendar::OnMenu = std::rc::Rc::new(move |slot, spot, _, cx| {
+            let _ = slot_page.update(cx, |page, cx| page.slot_menu(slot, spot, cx));
         });
         let day_page = cx.entity().downgrade();
-        let on_day_menu: calendar::OnDay = std::rc::Rc::new(move |day, spot, _, cx| {
+        let on_day_menu: calendar::OnMenu = std::rc::Rc::new(move |day, spot, _, cx| {
             let _ = day_page.update(cx, |page, cx| page.day_menu(day, spot, cx));
         });
         let week = self.calendar.days(

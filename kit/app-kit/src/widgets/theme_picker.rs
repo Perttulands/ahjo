@@ -291,8 +291,8 @@ pub fn swatch(th: &Theme) -> Div {
         .child(dot(th.error))
 }
 
-/// The closed picker: the theme drawn now, as a control. Its press is
-/// reported, so the picker opens beside it ([`Spot::here`]).
+/// The closed picker: the theme drawn now, as a control. Its caller
+/// opens the picker from it ([`crate::popup::OpensPopup::on_popup`]).
 pub fn button(t: &Theme, id: &str) -> Stateful<Div> {
     let selector = id.to_string();
     let accent = t.accent;

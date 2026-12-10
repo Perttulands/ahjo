@@ -5781,6 +5781,30 @@ fn a_window_head_starts_splits_maximizes_and_closes(cx: &mut TestAppContext) {
         windows(cx) == 2 && cx.debug_bounds("window-1").is_some()
     });
 
+    // The keyboard opens the focused window's menu under its head, the
+    // rows lettered, and a letter runs one.
+    let focused = page.read_with(cx, |p, _| p.settings.workspace.focus);
+    let head = cx
+        .debug_bounds(Box::leak(format!("window-head-{focused}").into_boxed_str()))
+        .expect("the focused head");
+    cx.simulate_keystrokes("ctrl-shift-e");
+    until(cx, "the focused window's menu", |cx| {
+        cx.debug_bounds("menu-label-Split").is_some()
+    });
+    let menu = cx.debug_bounds("popup").expect("in a popup");
+    assert!(
+        (menu.top() - head.bottom()).abs() <= px(1.) && menu.left() < head.right(),
+        "{menu:?} under {head:?}"
+    );
+    assert!(
+        cx.debug_bounds("menu-key-Split").is_some(),
+        "Split has its letter"
+    );
+    cx.simulate_keystrokes("escape");
+    until(cx, "the menu gone", |cx| {
+        cx.debug_bounds("menu-label-Split").is_none()
+    });
+
     // A double-click on alpha's head fills the tab; another gives it back.
     let double = |cx: &mut VisualTestContext| {
         let at = cx.debug_bounds("window-head-0").unwrap().right_center() - point(px(120.), px(0.));

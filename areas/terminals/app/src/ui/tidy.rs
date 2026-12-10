@@ -10,7 +10,9 @@ use crate::store::tidy::{self, Tidy};
 use crate::store::workspace::{Binding, TileState};
 use crate::theme::{size, theme};
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::widgets::kit::{self, Kind};
+use gpui::MouseButton;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 impl Terminals {
@@ -101,9 +103,10 @@ impl Terminals {
                 .child(
                     kit::button(&t, "tidy-open", "Tidy…", Kind::Quiet)
                         .debug_selector(|| "tidy-open".into())
-                        .on_click(cx.listener(move |s, e: &gpui::ClickEvent, window, cx| {
-                            s.menu(menu.clone(), e.position(), window, cx);
-                        })),
+                        .on_popup(
+                            MouseButton::Left,
+                            self.menu_on_press(move |_, _| menu.clone()),
+                        ),
                 )
                 .child(
                     kit::cross(&t, "tidy-later")

@@ -12,7 +12,7 @@ use ahjo_app_kit::ask::{Answers, Ask};
 use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::page::Meta;
-use ahjo_app_kit::popup::{OpensPopup, Origin, Spot};
+use ahjo_app_kit::popup::{Opener, OpensPopup, Spot};
 use ahjo_app_kit::settings::DEFAULT_NODE;
 use ahjo_app_kit::text::fuzzy;
 use ahjo_app_kit::theme::{Direction, Theme, size, theme};
@@ -33,9 +33,6 @@ use gpui::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-
-/// How many frames a reveal waits for the theme's control to be drawn.
-const FRAMES_TO_DRAW: u8 = 4;
 
 /// The page's id, which no other page may take.
 pub const ID: &str = "settings";
@@ -98,7 +95,7 @@ pub struct SettingsPage {
     picker: Option<WeakEntity<ThemePicker>>,
     /// Where the theme's control was drawn, which the picker opens beside
     /// when a key asks for it.
-    theme_at: Origin,
+    theme_at: Opener,
 }
 
 impl Page for SettingsPage {
@@ -155,8 +152,11 @@ impl Page for SettingsPage {
         }
         if id == "theme" {
             // Beside the control, once it is drawn in the group just shown.
-            self.theme_at = Origin::default();
-            self.picker_when_drawn(FRAMES_TO_DRAW, window, cx);
+            let page = cx.entity().downgrade();
+            self.theme_at.when_drawn(move |spot, window, cx| {
+                let _ = page.update(cx, |p, cx| p.picker_open(spot, window, cx));
+            });
+            cx.notify();
         } else if let Some(field) = self
             .fields
             .get(&(Owner::App, "node"))
@@ -234,7 +234,7 @@ impl SettingsPage {
             fields,
             _fields: subscriptions,
             picker: None,
-            theme_at: Origin::default(),
+            theme_at: Opener::default(),
         }
     }
 
@@ -244,17 +244,6 @@ impl SettingsPage {
         let at = groups.iter().position(|(g, _)| *g == self.chosen);
         let to = at.map_or(0, |i| i.saturating_add_signed(by).min(groups.len() - 1));
         self.chosen = groups[to].0;
-    }
-
-    /// Opens the picker beside the theme's control as soon as it has been
-    /// drawn, waiting `frames` more at most; then where the pointer is.
-    fn picker_when_drawn(&mut self, frames: u8, window: &mut Window, cx: &mut Context<Self>) {
-        cx.on_next_frame(window, move |p, window, cx| match p.theme_at.spot() {
-            Some(spot) => p.picker_open(spot, window, cx),
-            None if frames > 0 => p.picker_when_drawn(frames - 1, window, cx),
-            None => p.picker_open(Spot::point(window.mouse_position()), window, cx),
-        });
-        cx.notify();
     }
 
     /// Opens the picker at `spot`, beside the theme's control, the

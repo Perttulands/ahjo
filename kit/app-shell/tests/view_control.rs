@@ -196,6 +196,38 @@ fn an_agent_opens_a_page_and_a_path_on_it_in_the_app(cx: &mut TestAppContext) {
     let (code, _) = ahjo(&rt, cx, &url, &["open", "--page", "beside"]);
     assert_eq!(code, 1, "a page without a tab is never shown itself");
 
+    // An agent revealing the theme setting: the picker opens beside the
+    // theme's control as the settings page draws it, wherever the
+    // pointer is.
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(5.), gpui::px(700.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    let (code, opened) = ahjo(
+        &rt,
+        cx,
+        &url,
+        &["open", "--page", "settings", "--setting", "theme"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(opened, json!({ "page": "settings" }));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cx.debug_bounds("theme-picker").is_none() {
+        assert!(Instant::now() < deadline, "the picker never opened");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let control = cx
+        .debug_bounds("setting-app-theme")
+        .expect("the theme's control");
+    let picker = cx.debug_bounds("popup").expect("the picker's popup");
+    assert!(
+        (picker.top() - control.bottom()).abs() <= gpui::px(1.)
+            && (picker.left() - control.left()).abs() < gpui::px(2.),
+        "{picker:?} under {control:?}"
+    );
+
     rt.block_on(node.stop());
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }

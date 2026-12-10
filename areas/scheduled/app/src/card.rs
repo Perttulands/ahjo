@@ -195,7 +195,10 @@ impl ScheduledPage {
                 .tooltip(kit::tip("Duplicate, Delete"))
                 .on_popup(
                     MouseButton::Left,
-                    self.menu_on_press(cx, move |page, _, cx| page.prompt_menu(&node, &prompt, cx)),
+                    self.host
+                        .menu_from(cx.entity().downgrade(), move |page, _, cx| {
+                            page.prompt_menu(&node, &prompt, cx)
+                        }),
                 )
                 .into_any_element()
         };

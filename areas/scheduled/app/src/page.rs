@@ -135,7 +135,7 @@ pub struct ScheduledPage {
     /// Counts the cards opened, so a late dismissal leaves a newer card.
     cards_opened: u64,
     /// Where the head's New was drawn, which N opens beside.
-    pub(crate) new_button: popup::Origin,
+    pub(crate) new_button: popup::Opener,
     /// The card's keyboard, where its acts' letters are heard.
     pub(crate) card_focus: FocusHandle,
     /// What each node gave the page for the week shown, and the
@@ -209,11 +209,7 @@ impl Page for ScheduledPage {
             }
         };
         vec![
-            Chord::on_page(
-                "N",
-                "New scheduled prompt",
-                me(|p, w, cx| p.new_prompt(w, cx)),
-            ),
+            Chord::on_page("N", "New scheduled prompt", me(|p, _, cx| p.new_prompt(cx))),
             Chord::on_page("T", "This week", me(|p, _, cx| p.today(cx))),
             Chord::on_page(
                 "Left",
@@ -327,7 +323,7 @@ impl ScheduledPage {
             card: None,
             cards_opened: 0,
             card_focus: cx.focus_handle(),
-            new_button: popup::Origin::default(),
+            new_button: popup::Opener::default(),
             readings: Readings::new(this_week(), Timestamp::now()),
         }
     }
@@ -796,7 +792,7 @@ impl ScheduledPage {
             return;
         }
         match event.keystroke.key.as_str() {
-            "n" => self.new_prompt(window, cx),
+            "n" => self.new_prompt(cx),
             "t" => self.today(cx),
             "left" => self.step_week(-1, cx),
             "right" => self.step_week(1, cx),
@@ -824,12 +820,12 @@ impl ScheduledPage {
 
     /// New prompt from N: against the head's New, sent once tomorrow at
     /// nine unless another preset is chosen.
-    pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let spot = self
-            .new_button
-            .spot()
-            .unwrap_or_else(|| Spot::point(window.mouse_position()));
-        self.new_prompt_at(spot, window, cx);
+    pub(crate) fn new_prompt(&mut self, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        self.new_button.when_drawn(move |spot, window, cx| {
+            let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
+        });
+        cx.notify();
     }
 
     /// New prompt beside `spot` (the New pressed).

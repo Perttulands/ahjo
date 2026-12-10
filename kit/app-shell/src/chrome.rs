@@ -184,13 +184,12 @@ impl Shell {
                     .child(kit::tab_label(&shown.map_or(MORE.to_string(), |i| {
                         format!("{}{MORE_MARK}", self.pages[i].meta.title)
                     })))
-                    .on_popup(MouseButton::Left, {
-                        let me = cx.entity().downgrade();
-                        move |spot, _, cx| {
-                            cx.stop_propagation();
-                            let _ = me.update(cx, |s, cx| {
-                                let rows = more
-                                    .iter()
+                    .on_popup(
+                        MouseButton::Left,
+                        // Under the tab, so the tabs stay in sight.
+                        self.host
+                            .menu_from(cx.entity().downgrade(), move |s, _, cx| {
+                                more.iter()
                                     .map(|&i| {
                                         let shell = cx.entity().downgrade();
                                         MenuRow::new(s.pages[i].meta.title, move |window, cx| {
@@ -200,12 +199,9 @@ impl Shell {
                                         // Its name's first letter not taken.
                                         .key(s.pages[i].meta.title)
                                     })
-                                    .collect();
-                                // Under the tab, so the tabs stay in sight.
-                                s.host.menu_on(rows, spot, cx);
-                            });
-                        }
-                    }),
+                                    .collect()
+                            }),
+                    ),
             );
         }
         let bar = bar
@@ -243,14 +239,13 @@ impl Shell {
                             s.set_keys(Some(true), cx);
                         }
                     }))
-                    .on_popup(MouseButton::Right, {
-                        let me = cx.entity().downgrade();
-                        move |spot, _, cx| {
-                            let _ = me.update(cx, |s, cx| {
+                    .on_popup(
+                        MouseButton::Right,
+                        self.host.menu_from(cx.entity().downgrade(), |s, _, cx| {
                             let shell = cx.entity().downgrade();
                             let shell2 = shell.clone();
                             let on = s.hub.read(cx).settings.keys;
-                            let rows = vec![
+                            vec![
                                 MenuRow::new("Every shortcut", move |window, cx| {
                                     let _ = shell.update(cx, |s, cx| s.toggle_keys(window, cx));
                                 })
@@ -262,11 +257,9 @@ impl Shell {
                                 })
                                 .key("o")
                                 .checked(on),
-                            ];
-                            s.host.menu_on(rows, spot, cx);
-                            });
-                        }
-                    }),
+                            ]
+                        }),
+                    ),
             );
         kit::tab_bar(&t).flex_none().h(px(size::TAB_BAR)).child(bar)
     }

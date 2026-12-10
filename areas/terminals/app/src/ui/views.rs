@@ -9,9 +9,10 @@ use crate::store::views::VIEW_KEYS;
 use crate::store::workspace::{Arrange, MAX_WINDOWS, Workspace};
 use crate::theme::{size, theme};
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{OpensPopup, Spot};
 use ahjo_app_kit::widgets::kit;
 
-use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, point, prelude::*, px};
+use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px};
 
 /// The chord a view is kept on, as menus show it.
 pub fn view_chord(key: u8) -> String {
@@ -35,7 +36,7 @@ pub fn layout_rows(acts: &Acts, ws: &Workspace, i: usize) -> Vec<MenuRow> {
         .into_iter()
         .map(|(label, side)| acts.row(label, Act::Split(i, side)))
         .collect();
-        MenuRow::sub("Split", None, sides)
+        crate::ui::page::sub("Split", None, sides)
     });
     if n > 1 {
         let filling = ws.maximized() == Some(i);
@@ -93,7 +94,7 @@ pub fn views_menu(acts: &Acts, ws: &Workspace) -> Vec<MenuRow> {
         })
         .collect();
     rows.push(MenuRow::rule());
-    rows.push(MenuRow::sub("Keep this tab as view", None, keep));
+    rows.push(crate::ui::page::sub("Keep this tab as view", None, keep));
     if !ws.views.is_empty() {
         let rename = (ws.views.iter())
             .map(|v| acts.row(format!("{}  {}", v.key, v.name), Act::RenameView(v.key)))
@@ -104,8 +105,8 @@ pub fn views_menu(acts: &Acts, ws: &Workspace) -> Vec<MenuRow> {
                     .danger()
             })
             .collect();
-        rows.push(MenuRow::sub("Rename view", None, rename));
-        rows.push(MenuRow::sub("Delete view", None, delete));
+        rows.push(crate::ui::page::sub("Rename view", None, rename));
+        rows.push(crate::ui::page::sub("Delete view", None, delete));
     }
     rows
 }
@@ -224,11 +225,9 @@ impl Terminals {
                         view_chord(key)
                     )))
                     .on_click(cx.listener(move |s, _, _, cx| s.recall_view(key, cx)))
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Right,
-                        cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                            s.menu(view_menu(&s.acts(), key), e.position, window, cx);
-                        }),
+                        self.menu_on_press(move |s, _| view_menu(&s.acts(), key)),
                     ),
             );
         }
@@ -254,10 +253,10 @@ impl Terminals {
                     // No tooltip: it would land over the menu a quick
                     // click opens, and the menu names the keys itself.
                     .child("…")
-                    .on_click(cx.listener(|s, e: &gpui::ClickEvent, window, cx| {
-                        let rows = views_menu(&s.acts(), &s.settings.workspace);
-                        s.menu(rows, e.position(), window, cx);
-                    })),
+                    .on_popup(
+                        MouseButton::Left,
+                        self.menu_on_press(|s, _| views_menu(&s.acts(), &s.settings.workspace)),
+                    ),
             )
             .into_any_element()
     }
@@ -302,9 +301,17 @@ impl Terminals {
             Some(key) => self.session_menu(i, &key),
             None => layout_rows(&self.acts(), ws, i),
         };
+        // Hanging from the window's head, which stands over its body as
+        // last laid out; a window not laid out yet has none, and the menu
+        // opens where the pointer is.
         let at = self.tile_bounds.borrow()[i]
-            .map(|b| b.origin + point(px(24.), px(24.)))
-            .unwrap_or_else(|| window.mouse_position());
+            .map(|body| {
+                Spot::thing(gpui::Bounds::new(
+                    gpui::point(body.left(), body.top() - px(size::TILE_HEAD)),
+                    gpui::size(body.size.width, px(size::TILE_HEAD)),
+                ))
+            })
+            .unwrap_or_else(|| Spot::point(window.mouse_position()));
         // The keyboard is in the menu from its first row.
         self.menu_at = at;
         self.host.menu_keyed(items, at, cx);

@@ -267,7 +267,10 @@ impl ScheduledPage {
                 .tooltip(kit::tip("Every, Monthly, Cron"))
                 .on_popup(
                     MouseButton::Left,
-                    self.menu_on_press(cx, move |page, _, cx| cadences(page, mode, cx)),
+                    self.host
+                        .menu_from(cx.entity().downgrade(), move |page, _, cx| {
+                            cadences(page, mode, cx)
+                        }),
                 ),
         );
         // "Every" counts minutes, which no zone changes.
@@ -279,7 +282,8 @@ impl ScheduledPage {
                     .tooltip(kit::tip(zone))
                     .on_popup(
                         MouseButton::Left,
-                        self.menu_on_press(cx, |page, _, cx| zones(page, cx)),
+                        self.host
+                            .menu_from(cx.entity().downgrade(), |page, _, cx| zones(page, cx)),
                     ),
             );
         }

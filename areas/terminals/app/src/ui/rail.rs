@@ -17,6 +17,7 @@ use crate::store::workspace::LinkState;
 use crate::theme::{Theme, size, theme};
 use ahjo_app_kit::drag::NodeFile;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::{field, fit, pane, pick};
 use ahjo_terminals_contract::{AgentEvent, EventKind, Session};
@@ -586,13 +587,9 @@ impl Terminals {
                     .group_hover(group.clone(), |d| d.text_color(t.text2))
                     .hover(|d| d.bg(t.raised).text_color(t.text))
                     .child("…")
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Left,
-                        cx.listener(move |sh, e: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            let items = sh.menu_for(&k1);
-                            sh.menu(items, e.position, window, cx);
-                        }),
+                        self.menu_on_press(move |sh, _| sh.menu_for(&k1)),
                     ),
             )
             .on_click(cx.listener(move |sh, e: &gpui::ClickEvent, window, cx| {
@@ -602,12 +599,9 @@ impl Terminals {
                 };
                 sh.rail_click(&k2, Gesture::of(&e.modifiers()), down, window, cx)
             }))
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
-                cx.listener(move |sh, e: &MouseDownEvent, window, cx| {
-                    let items = sh.menu_for(&k3);
-                    sh.menu(items, e.position, window, cx);
-                }),
+                self.menu_on_press(move |sh, _| sh.menu_for(&k3)),
             )
             .on_drag(
                 Dragged {
@@ -662,7 +656,7 @@ impl Terminals {
             let to = (0..n)
                 .map(|w| acts.row(format!("Window {}", w + 1), Act::Attach(key.clone(), w)))
                 .collect();
-            items.push(MenuRow::sub("Attach to window", None, to));
+            items.push(crate::ui::page::sub("Attach to window", None, to));
         }
         if self.settings.workspace.bound(key).is_some() {
             items.push(acts.row("Unassign", Act::Unassign(key.clone())));

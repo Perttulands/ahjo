@@ -10,12 +10,13 @@ use crate::store::workspace::{MAX_WINDOWS, Workspace, tab_label};
 use crate::term::paint::{self, Look};
 use crate::theme::{Theme, size, theme};
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::pane;
 use ahjo_app_kit::widgets::pick::{Pick, Rows};
 use gpui::{
-    AnyElement, ContentMask, Context, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, Window, canvas, div, prelude::*, px,
+    AnyElement, ContentMask, Context, Focusable, FontWeight, KeyDownEvent, MouseButton, Window,
+    canvas, div, prelude::*, px,
 };
 use std::collections::HashMap;
 
@@ -92,12 +93,9 @@ impl Terminals {
                     .on_click(
                         cx.listener(move |s, _, window, cx| s.run(Action::Tab(i), window, cx)),
                     )
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Right,
-                        cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                            let items = s.tab_menu(i);
-                            s.menu(items, e.position, window, cx);
-                        }),
+                        self.menu_on_press(move |s, _| s.tab_menu(i)),
                     ),
             );
         }
@@ -185,16 +183,16 @@ pub(super) fn tab_menu(acts: &Acts, ws: &Workspace, i: usize) -> Vec<MenuRow> {
     let mut items = vec![
         acts.row("Rename tab", Act::RenameTab(i)),
         MenuRow::rule(),
-        MenuRow::sub("Windows", Some(n.to_string()), windows),
+        crate::ui::page::sub("Windows", Some(n.to_string()), windows),
     ];
     // Arranging and views act on the tab on screen.
     if i == ws.active {
-        items.push(MenuRow::sub(
+        items.push(crate::ui::page::sub(
             "Arrange",
             None,
             super::views::arrange_rows(acts),
         ));
-        items.push(MenuRow::sub(
+        items.push(crate::ui::page::sub(
             "Views",
             None,
             super::views::views_menu(acts, ws),

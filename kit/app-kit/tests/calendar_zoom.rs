@@ -31,7 +31,7 @@ enum Heard {
     Slot(Zoned),
     Moved(&'static str, Zoned),
     SlotMenu(Zoned),
-    DayMenu(Date),
+    DayMenu(Zoned),
 }
 
 /// A week with one thing on Monday at 07:00 for half an hour, which moves.
@@ -253,7 +253,7 @@ fn a_secondary_press_answers_only_what_it_is_on(cx: &mut TestAppContext) {
         *heard.borrow(),
         [
             Heard::SlotMenu(monday(10, 15)),
-            Heard::DayMenu(date(2026, 12, 2))
+            Heard::DayMenu(date(2026, 12, 2).to_zoned(zone()).unwrap())
         ]
     );
 }

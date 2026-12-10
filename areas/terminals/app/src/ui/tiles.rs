@@ -19,6 +19,7 @@ use crate::theme::{Theme, alpha, size, theme};
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::drag::NodeFile;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{OpensPopup, Spot};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::zoom::{self, Zoom};
 use ahjo_core::NodeId;
@@ -995,14 +996,11 @@ impl Terminals {
                     }
                 }),
             )
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
-                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    let items = match &key {
-                        Some(key) => s.session_menu(i, key),
-                        None => super::views::layout_rows(&s.acts(), &s.settings.workspace, i),
-                    };
-                    s.menu(items, e.position, window, cx);
+                self.menu_on_press(move |s, _| match &key {
+                    Some(key) => s.session_menu(i, key),
+                    None => super::views::layout_rows(&s.acts(), &s.settings.workspace, i),
                 }),
             )
             .into_any_element()
@@ -1151,13 +1149,9 @@ impl Terminals {
                     }
                 }),
             )
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
-                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    let items = s.session_menu(i, &k_menu);
-                    s.menu(items, e.position, window, cx);
-                }),
+                self.menu_on_press(move |s, _| s.session_menu(i, &k_menu)),
             )
             // A tag of this window dropped on this one takes its place.
             .drag_over::<Dragged>({
@@ -1394,7 +1388,7 @@ impl Terminals {
                 ))],
             };
             let _ = this.update(cx, |s, cx| {
-                s.host.menu(items, s.menu_at, cx);
+                s.host.menu_on(items, s.menu_at, cx);
             });
         })
         .detach();
@@ -2224,7 +2218,8 @@ impl Terminals {
                     Some(key) => self.session_menu(i, &key),
                     None => super::views::layout_rows(&self.acts(), ws, i),
                 };
-                self.menu(items, e.position, window, cx);
+                // A point in the window's body, not a thing on it.
+                self.menu(items, Spot::point(e.position), cx);
                 cx.stop_propagation();
             }
             return;
@@ -2304,7 +2299,8 @@ impl Terminals {
                     }
                 };
                 if !items.is_empty() {
-                    self.menu(items, e.position, window, cx);
+                    // A point in the terminal, not a thing on it.
+                    self.menu(items, Spot::point(e.position), cx);
                 }
             }
             _ => {}

@@ -31,7 +31,7 @@ use gpui::{
     SharedString, Size, Stateful, Subscription, WeakEntity, WeakFocusHandle, Window, anchored,
     canvas, div, point, prelude::*, px,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What a popup came from (AH84 Q1): a thing on the page (a row, a block,
@@ -90,26 +90,37 @@ impl Spot {
     }
 }
 
-/// Where something a popup can open from was last drawn, for a popup
-/// opened by a key rather than a press on it (N for a new prompt beside
-/// New, a menu key on a focused tile): the thing gets [`Origin::track`]
-/// as a child, the key's act opens at [`Origin::spot`].
+/// Something a popup opens from by a key or an agent rather than a press
+/// on it (N for a new prompt beside New, a revealed setting beside its
+/// control): the thing gets [`Opener::track`] as a child, and the popup
+/// opens against it as it is next drawn ([`Opener::when_drawn`]).
 #[derive(Clone, Default)]
-pub struct Origin(Rc<Cell<Option<Bounds<Pixels>>>>);
+pub struct Opener(Rc<RefCell<Option<OnDrawn>>>);
 
-impl Origin {
-    /// Records the bounds of the element it is a child of, each frame.
+type OnDrawn = Box<dyn FnOnce(Spot, &mut Window, &mut App)>;
+
+impl Opener {
+    /// Goes as a child of the thing: each time it is drawn, a popup
+    /// waiting for it opens against it.
     pub fn track(&self) -> impl IntoElement {
-        let keep = self.0.clone();
-        canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
-            .absolute()
-            .inset_0()
+        let waiting = self.0.clone();
+        canvas(
+            move |bounds, window, cx| {
+                if let Some(open) = waiting.borrow_mut().take() {
+                    window.defer(cx, move |window, cx| open(Spot::thing(bounds), window, cx));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
-    /// On the thing as last drawn, as a key opens it ([`Spot::thing`]);
-    /// none before it was drawn.
-    pub fn spot(&self) -> Option<Spot> {
-        self.0.get().map(Spot::thing)
+    /// Runs `open` against the thing as it is next drawn, so a thing the
+    /// key just brought into view is where it stands then. Only the last
+    /// asked waits; the caller asks for the draw (`notify`).
+    pub fn when_drawn(&self, open: impl FnOnce(Spot, &mut Window, &mut App) + 'static) {
+        *self.0.borrow_mut() = Some(Box::new(open));
     }
 }
 

@@ -220,6 +220,29 @@ fn a_secondary_press_offers_the_acts_of_what_it_is_on(cx: &mut TestAppContext) {
         cx.debug_bounds(head).is_some()
     });
 
+    // Each new prompt the menus make is sent to alpha and saved; what the
+    // node then holds says when it is sent.
+    let save_as = |cx: &mut VisualTestContext, words: &str| -> jiff::Zoned {
+        click(cx, "scheduled-send-to");
+        cx.simulate_input("alpha");
+        let alpha = leak(format!("send-to-{}|:alpha", running.id));
+        until(cx, "alpha found", |cx| cx.debug_bounds(alpha).is_some());
+        click(cx, alpha);
+        click(cx, "scheduled-prompt");
+        cx.simulate_input(words);
+        click(cx, "form-save");
+        until(cx, "saved", |cx| {
+            cx.debug_bounds("scheduled-prompt").is_none()
+        });
+        let made = listed(&running.url)
+            .into_iter()
+            .find(|p| p["name"] == words)
+            .unwrap_or_else(|| panic!("{words} listed"));
+        assert_eq!(made["schedule"]["type"], "once");
+        let at: jiff::Timestamp = made["schedule"]["at"].as_str().unwrap().parse().unwrap();
+        at.to_zoned(jiff::tz::TimeZone::system())
+    };
+
     // On a day's head: a new prompt that day, in the morning.
     right_click(cx, head);
     until(cx, "the day's menu", |cx| {
@@ -230,19 +253,26 @@ fn a_secondary_press_offers_the_acts_of_what_it_is_on(cx: &mut TestAppContext) {
     until(cx, "the editor for that day", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
-    cx.simulate_keystrokes("escape");
-    until(cx, "the untouched draft let go", |cx| {
-        cx.debug_bounds("scheduled-prompt").is_none()
-    });
-
-    // On an empty time: a new prompt then, once.
-    let week = cx.debug_bounds("operations-calendar").expect("the week");
-    let evening = gpui::point(
-        week.origin.x + week.size.width - gpui::px(20.),
-        week.origin.y + week.size.height - gpui::px(20.),
+    let at = save_as(cx, "echo from the day");
+    assert_eq!(
+        (at.date(), at.hour(), at.minute()),
+        (sunday, 9, 0),
+        "that day at nine"
     );
-    cx.simulate_mouse_down(evening, gpui::MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(evening, gpui::MouseButton::Right, Modifiers::none());
+
+    // On an empty time: a new prompt then, once. The lowest hour the
+    // week shows, just under its rule.
+    let week = cx.debug_bounds("operations-calendar").expect("the week");
+    let (hour, rule) = (1..24)
+        .rev()
+        .find_map(|h| {
+            let rule = cx.debug_bounds(leak(format!("calendar-rule-{h}")))?;
+            (rule.top() + gpui::px(30.) < week.bottom()).then_some((h, rule))
+        })
+        .expect("an hour in sight");
+    let slot = gpui::point(week.right() - gpui::px(20.), rule.top() + gpui::px(4.));
+    cx.simulate_mouse_down(slot, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(slot, gpui::MouseButton::Right, Modifiers::none());
     until(cx, "the time's menu", |cx| {
         cx.debug_bounds("menu-label-New prompt here").is_some()
     });
@@ -254,26 +284,10 @@ fn a_secondary_press_offers_the_acts_of_what_it_is_on(cx: &mut TestAppContext) {
     until(cx, "the editor at that time", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
-    click(cx, "scheduled-send-to");
-    cx.simulate_input("alpha");
-    let alpha = leak(format!("send-to-{}|:alpha", running.id));
-    until(cx, "alpha found", |cx| cx.debug_bounds(alpha).is_some());
-    click(cx, alpha);
-    click(cx, "scheduled-prompt");
-    cx.simulate_input("echo from the menu");
-    click(cx, "form-save");
-    until(cx, "saved", |cx| {
-        cx.debug_bounds("scheduled-prompt").is_none()
-    });
-    let made = listed(&running.url)
-        .into_iter()
-        .find(|p| p["name"] == "echo from the menu")
-        .expect("listed");
-    assert_eq!(made["schedule"]["type"], "once");
-    let at: jiff::Timestamp = made["schedule"]["at"].as_str().unwrap().parse().unwrap();
+    let at = save_as(cx, "echo from the menu");
     assert_eq!(
-        at.to_zoned(jiff::tz::TimeZone::system()).date(),
-        sunday,
+        (at.date(), at.hour(), at.minute()),
+        (sunday, hour, 0),
         "the time pressed"
     );
     let _ = std::fs::remove_dir_all(settings_dir("menus"));

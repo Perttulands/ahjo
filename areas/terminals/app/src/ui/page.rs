@@ -128,12 +128,20 @@ impl Acts {
         Self(Rc::new(bind))
     }
 
-    /// A row that does `act` when picked.
+    /// A row that does `act` when picked, its key its label's first
+    /// letter its siblings left free ([`MenuRow::key`] to choose another).
     pub fn row(&self, label: impl Into<String>, act: Act) -> MenuRow {
-        let mut row = MenuRow::note(label);
+        let label = label.into();
+        let mut row = MenuRow::note(label.clone()).key(&label);
         row.run = Some((self.0)(act));
         row
     }
+}
+
+/// A row that opens `rows` beside itself, its key its label's first letter
+/// its siblings left free, as [`Acts::row`]'s.
+pub fn sub(label: &str, state: Option<String>, rows: Vec<MenuRow>) -> MenuRow {
+    MenuRow::sub(label, state, rows).key(label)
 }
 
 /// A window reading back: on the pane's live screen, with its lines grown
@@ -347,7 +355,7 @@ pub struct Terminals {
     /// The rail's list, whose scrollbar shows where it is.
     pub rail_scroll: gpui::ScrollHandle,
     /// Where the last menu a row was picked from stood.
-    pub menu_at: Point<Pixels>,
+    pub menu_at: Spot,
     /// How many links were clicked: a printed path's answer from its
     /// device opens only if no link was clicked after it.
     pub(super) link_clicks: u64,
@@ -490,7 +498,7 @@ impl Terminals {
             divider: ahjo_app_kit::widgets::drag::Held::new(cx),
             group_bounds: Default::default(),
             rail_scroll: Default::default(),
-            menu_at: Point::default(),
+            menu_at: Spot::point(Point::default()),
             link_clicks: 0,
             restarting: HashSet::new(),
             zoom_wheel: Default::default(),
@@ -1132,7 +1140,7 @@ impl Terminals {
         );
         let page = self.me.clone();
         let Some(id) = self.host.popup(
-            Popup::beside(Spot::at(self.menu_at, cx), view)
+            Popup::beside(self.menu_at, view)
                 .focus(self.view_name.focus_handle(cx))
                 .on_dismiss(move |_, cx| {
                     let _ = page.update(cx, |p, cx| {
@@ -1235,15 +1243,21 @@ impl Terminals {
     }
 
     /// Opens the app's menu at `at` with these rows.
-    pub fn menu(
-        &mut self,
-        rows: Vec<MenuRow>,
-        at: Point<Pixels>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn menu(&mut self, rows: Vec<MenuRow>, at: Spot, cx: &mut Context<Self>) {
         self.menu_at = at;
-        self.host.menu(rows, at, cx);
+        self.host.menu_on(rows, at, cx);
+    }
+
+    /// A menu opened by a press, against what was pressed
+    /// ([`Host::menu_from`]), kept as where the next popup from it opens.
+    pub fn menu_on_press(
+        &self,
+        rows: impl Fn(&mut Self, &mut Context<Self>) -> Vec<MenuRow> + 'static,
+    ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+        self.host.menu_from(self.me.clone(), move |p, spot, cx| {
+            p.menu_at = spot;
+            rows(p, cx)
+        })
     }
 
     /// Rows whose acts run on this page.

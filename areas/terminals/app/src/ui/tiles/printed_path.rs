@@ -21,6 +21,7 @@ use crate::remotes::PaneAt;
 use crate::term::links::{self, Link, Target};
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::Spot;
 use ahjo_core::NodeId;
 use ahjo_files_contract::commands::{FileSearchPaths, FileStat};
 use ahjo_terminals_contract::commands::SessionListWindows;
@@ -286,7 +287,8 @@ impl Terminals {
                     if incomplete {
                         items.push(MenuRow::note(INCOMPLETE.to_string()));
                     }
-                    s.host.menu(items, at, cx);
+                    // The path's place in the terminal: a point.
+                    s.host.menu_on(items, Spot::point(at), cx);
                 }
             });
         })

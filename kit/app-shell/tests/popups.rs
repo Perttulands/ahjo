@@ -709,7 +709,7 @@ fn a_picked_menu_row_can_open_a_form_and_type_there(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             let host = pad.read(cx).host.clone();
             if by_key {
-                host.menu_keyed(vec![row], point(px(600.), px(300.)), cx)
+                host.menu_keyed(vec![row], Spot::point(point(px(600.), px(300.))), cx)
             } else {
                 host.menu(vec![row], point(px(600.), px(300.)), cx)
             }
@@ -765,4 +765,37 @@ fn a_held_key_never_runs_the_destructive_row_it_armed(cx: &mut TestAppContext) {
     assert!(drawn(cx, "menu-armed").is_some(), "still asking");
     cx.simulate_keystrokes("k");
     assert!(ran.get(), "a second press runs it");
+}
+
+#[gpui::test]
+fn the_tab_bars_menus_hang_from_their_tabs_and_answer_their_letters(cx: &mut TestAppContext) {
+    let (shell, cx, _) = start(cx);
+    // Narrow enough that Settings waits under More.
+    cx.simulate_resize(size(px(260.), px(600.)));
+    let more = drawn(cx, "tab-more").expect("More, in a narrow window");
+    click(cx, "tab-more");
+    let menu = drawn(cx, "popup").expect("More's menu");
+    assert!(
+        (menu.top() - more.bottom()).abs() <= px(1.),
+        "{menu:?} under {more:?}"
+    );
+    assert!(
+        drawn(cx, "menu-key-Settings").is_some(),
+        "Settings has its letter"
+    );
+    cx.simulate_keystrokes("s");
+    assert_eq!(shell.read_with(cx, |s, _| s.shown_page()), Some("settings"));
+
+    // Keys: its menu turns the shortcuts off by its letter.
+    cx.simulate_resize(size(px(1366.), px(768.)));
+    let keys = drawn(cx, "keys-toggle").expect("Keys").center();
+    cx.simulate_mouse_down(keys, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(keys, gpui::MouseButton::Right, Modifiers::none());
+    assert!(drawn(cx, "menu-key-Shortcuts on").is_some(), "its letter");
+    let on =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.hub().read(cx).settings.keys);
+    assert!(on(cx));
+    cx.simulate_keystrokes("o");
+    cx.run_until_parked();
+    assert!(!on(cx), "O turned them off");
 }

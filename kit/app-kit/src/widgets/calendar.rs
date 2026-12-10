@@ -37,9 +37,10 @@ use crate::zoom::{self, Wheel};
 /// bounds in the window (`popup::Spot` beside it).
 pub type OnSlot = Rc<dyn Fn(Zoned, Bounds<Pixels>, &mut Window, &mut App)>;
 
-/// What a secondary press on a day's head answers: the day, and where its
-/// head stands (`popup::Spot` against it).
-pub type OnDay = Rc<dyn Fn(Date, crate::popup::Spot, &mut Window, &mut App)>;
+/// What a secondary press answers, on an empty slot or a day's head: the
+/// slot's time, or the start of the day in the calendar's zone, and where
+/// the press was against what was pressed.
+pub type OnMenu = Rc<dyn Fn(Zoned, crate::popup::Spot, &mut Window, &mut App)>;
 
 /// What a drop of a moved thing on the hours answers: the thing's key,
 /// and the slot it lands on (its start, at the step under the pointer).
@@ -93,9 +94,9 @@ pub struct Frame<K> {
     /// A secondary press on an empty slot, at the same step. A secondary
     /// press on a thing is the thing's alone: it never reaches the slot
     /// under it.
-    pub on_slot_menu: Option<OnSlot>,
+    pub on_slot_menu: Option<OnMenu>,
     /// A secondary press on a day's head.
-    pub on_day_menu: Option<OnDay>,
+    pub on_day_menu: Option<OnMenu>,
     /// A moved thing dropped on the hours, at the same step.
     pub on_move: Option<OnMove<K>>,
     pub step: u32,
@@ -219,9 +220,13 @@ impl Calendar {
             .child(div().w(px(m::GUTTER)).flex_none())
             .children(frame.days.dates().map(|date| {
                 let menu = frame.on_day_menu.clone();
+                let zone = frame.days.zone.clone();
                 head(t, date, date == today, date < today).when_some(menu, |d, menu| {
                     d.on_popup(MouseButton::Right, move |spot, window, cx| {
-                        menu(date, spot, window, cx)
+                        match date.to_zoned(zone.clone()) {
+                            Ok(start) => menu(start, spot, window, cx),
+                            Err(e) => log::error!("day {date} has no start in its zone: {e}"),
+                        }
                     })
                 })
             }));
@@ -364,7 +369,7 @@ impl Calendar {
             .when_some(frame.on_slot_menu, move |d, menu| {
                 d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
                     if let Some((at, bounds)) = menu_at.slot_at(&menu_days, e.position, step) {
-                        menu(at, bounds, window, cx);
+                        menu(at, crate::popup::Spot::on(bounds, e.position), window, cx);
                     }
                 })
             })
