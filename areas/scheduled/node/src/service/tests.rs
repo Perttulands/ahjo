@@ -253,7 +253,7 @@ async fn a_send_fans_out_and_survives_one_dead_session() {
     let s = service(&dir, fake.clone(), now);
     let mut prompt = persisted("tsk_fan", 10, None);
     prompt.targets = vec![target("worker-1"), target("worker-2"), target("worker-3")];
-    let send = s.fire(&mut prompt, "manual").await.unwrap();
+    let send = s.fire(&mut prompt, "manual", None).await.unwrap();
     assert_eq!(fake.sends(), 3, "a dead session does not stop the rest");
     assert_eq!(send.status, PARTIAL);
     assert_eq!(send.message, "alice/worker-2: session is gone");
@@ -285,10 +285,10 @@ async fn checks_and_sends_overlap_at_most_eight_at_a_time() {
     let s = service(&dir, fake.clone(), Arc::new(Mutex::new(at(T0))));
     let mut prompt = persisted("tsk_wide", 10, None);
     prompt.targets = names.iter().map(|n| target(n)).collect();
-    s.prepare(&mut prompt, true, at(T0)).await.unwrap();
+    s.prepare(&mut prompt, true).await.unwrap();
     assert_eq!(fake.most_at_once(), CONCURRENT_DELIVERIES, "validation");
     *fake.busy.lock().unwrap() = (0, 0);
-    let send = s.fire(&mut prompt, "manual").await.unwrap();
+    let send = s.fire(&mut prompt, "manual", None).await.unwrap();
     assert_eq!(send.status, SUCCESS);
     assert_eq!(fake.most_at_once(), CONCURRENT_DELIVERIES, "delivery");
     let order: Vec<_> = send.targets.iter().map(|t| &t.session_name).collect();
@@ -367,7 +367,7 @@ async fn one_deadline_covers_validation_and_the_paste() {
     s.send_timeout = Duration::from_millis(20);
     let mut prompt = persisted("tsk_budget", 10, None);
     prompt.targets = vec![target("worker-1")];
-    let send = s.fire(&mut prompt, "manual").await.unwrap();
+    let send = s.fire(&mut prompt, "manual", None).await.unwrap();
     assert_eq!(fake.sends(), 0, "no fresh deadline after validation");
     assert_eq!(send.status, ERROR);
     assert!(send.targets[0].message.contains("deadline"), "{send:?}");
@@ -1096,112 +1096,351 @@ async fn a_once_at_a_clock_change_needs_its_offset() {
 /// A daily 09:00 Helsinki prompt, due Tuesday 2026-12-01, whose Tuesday
 /// send was moved to Thursday afternoon and whose Wednesday send is
 /// skipped.
-fn changed(id: &str) -> ScheduledPrompt {
-    let mut prompt = persisted(id, 0, Some("2026-12-01T07:00:00Z"));
+/// A cron prompt in UTC with `changes` as its file would hold them,
+/// next due at `next` as the node that wrote it left it.
+fn changed(id: &str, cron: &str, next: &str, changes: serde_json::Value) -> ScheduledPrompt {
+    let mut prompt = persisted(id, 0, Some(next));
     prompt.schedule = Schedule {
         kind: "cron".into(),
-        expression: "0 9 * * *".into(),
-        timezone: "Europe/Helsinki".into(),
+        expression: cron.into(),
+        timezone: "UTC".into(),
         ..Schedule::default()
     };
-    prompt.changed_sends = serde_json::from_value(json!([
-        {"nominal": "2026-12-01T07:00:00Z", "change": {"move_to": "2026-12-03T13:00:00Z"}},
-        {"nominal": "2026-12-02T07:00:00Z", "change": "skip"},
-    ]))
-    .unwrap();
+    prompt.changed_sends = serde_json::from_value(changes).unwrap();
     prompt
 }
 
-/// This node cannot send changed sends yet, so a prompt seeded with them
-/// is held, saying why, and never sent as its plain schedule: not at the
-/// time it was moved from, not at the time it was moved to, not at the
-/// next ordinary send, not after a resume. Every change but deletion is
-/// refused and its file stays as it was; a copy starts without them.
+/// Sets the clock and fires what is due: how many went out.
+async fn at_time(s: &Scheduled, now: &Mutex<Timestamp>, when: &str) -> usize {
+    *now.lock().unwrap() = at(when);
+    s.send_due().await.unwrap().len()
+}
+
+fn next_wake(s: &Scheduled, id: &str) -> Option<Timestamp> {
+    s.due.lock().unwrap().get(id).copied()
+}
+
+/// The restart oracle (plan-v2 O7): Monday's send moved to Thursday, a
+/// Tuesday send as usual, a manual one on Wednesday, the node restarted
+/// before Thursday and again after. Monday sends nothing, Thursday sends
+/// once, named as the Monday send it is, and the change goes only once
+/// both its times have passed.
 #[tokio::test]
-async fn a_node_that_cannot_send_changed_sends_never_sends_a_seeded_prompt() {
-    let dir = scratch("changed-held");
-    let now = Arc::new(Mutex::new(at("2026-11-30T10:00:00Z")));
+async fn a_moved_send_goes_once_at_its_new_time_across_sends_and_restarts() {
+    let dir = scratch("moved-later");
+    let now = Arc::new(Mutex::new(at("2026-12-06T12:00:00Z")));
     let fake = Arc::new(Fake::default().allow(&["ops"]));
-    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
-    s.store.save(&changed("tsk_changed")).unwrap();
-    let file = dir.join("tsk_changed.json");
-    let seeded = std::fs::read(&file).unwrap();
+    let s = service(&dir, fake.clone(), now.clone());
+    s.store
+        .save(&changed(
+            "tsk_m",
+            "0 10 * * 1,2",
+            "2026-12-07T10:00:00Z",
+            json!([{"nominal": "2026-12-07T10:00:00Z", "change": {"move_to": "2026-12-10T15:00:00Z"}}]),
+        ))
+        .unwrap();
     s.prime().unwrap();
-    assert!(!s.due.lock().unwrap().contains_key("tsk_changed"));
-    let held = s.get("tsk_changed").unwrap().held;
-    assert!(
-        held.contains("2 changed sends") && held.contains("cannot send yet"),
-        "{held}"
-    );
+    assert!(s.get("tsk_m").unwrap().held.is_empty());
+    assert_eq!(next_wake(&s, "tsk_m"), Some(at("2026-12-08T10:00:00Z")));
 
-    let a = commands_on(s.clone(), fake.clone(), dir.clone());
-    let summary = a.ok("scheduled_list", json!({})).await;
-    let summary = &summary["scheduled_prompts"][0];
-    assert_eq!(summary["held"], held.as_str());
     assert_eq!(
-        summary["next_send"], "2026-12-03T07:00:00Z",
-        "Thursday's own send goes first: Tuesday's moved, Wednesday's skipped"
+        at_time(&s, &now, "2026-12-07T10:00:00Z").await,
+        0,
+        "Monday moved"
     );
-    let full = a.ok("scheduled_list", json!({"full": true})).await;
     assert_eq!(
-        full["scheduled_prompts"][0]["changed_sends"][1]["change"],
-        "skip"
+        at_time(&s, &now, "2026-12-08T10:00:00Z").await,
+        1,
+        "Tuesday"
     );
+    let p = s.get("tsk_m").unwrap();
+    assert_eq!(p.next_send, Some(at("2026-12-10T15:00:00Z")));
+    assert_eq!(p.changed_sends.len(), 1, "still to go");
+    assert_eq!(p.recent_sends[0].due, None, "Tuesday's own send");
 
-    for (name, args) in [
-        (
-            "scheduled_edit",
-            json!({"id": "tsk_changed", "prompt": "other"}),
-        ),
-        ("scheduled_pause", json!({"id": "tsk_changed"})),
-        ("scheduled_resume", json!({"id": "tsk_changed"})),
-        ("scheduled_send", json!({"id": "tsk_changed"})),
-    ] {
-        let refused = a.call(name, args).await.unwrap_err();
-        assert_eq!(refused.code, CONFLICT, "{name}: {refused}");
-        assert!(
-            refused.message.contains("changed sends"),
-            "{name}: {refused}"
-        );
-    }
-    for when in [
-        "2026-12-01T07:00:00Z",
-        "2026-12-03T07:00:00Z",
-        "2026-12-03T13:00:00Z",
-        "2026-12-04T07:00:00Z",
-    ] {
-        *now.lock().unwrap() = at(when);
-        assert!(s.send_due().await.unwrap().is_empty(), "{when}");
-    }
-    assert_eq!(fake.sends(), 0, "never sent");
-    assert_eq!(std::fs::read(&file).unwrap(), seeded, "its file as it was");
+    *now.lock().unwrap() = at("2026-12-09T12:00:00Z");
+    s.send_now("tsk_m", "op").await.unwrap();
+    let p = s.get("tsk_m").unwrap();
+    assert_eq!(
+        p.next_send,
+        Some(at("2026-12-10T15:00:00Z")),
+        "a manual send takes nothing from the schedule"
+    );
+    assert_eq!(p.changed_sends.len(), 1);
+    drop(s);
 
-    let copy = a.ok("scheduled_copy", json!({"id": "tsk_changed"})).await;
-    assert!(copy["scheduled_prompt"].get("changed_sends").is_none());
-    a.ok("scheduled_delete", json!({"id": "tsk_changed"})).await;
-    assert!(!file.exists());
+    let s = service(&dir, fake.clone(), now.clone());
+    *now.lock().unwrap() = at("2026-12-09T13:00:00Z");
+    s.prime().unwrap();
+    assert_eq!(at_time(&s, &now, "2026-12-09T13:00:00Z").await, 0);
+    assert_eq!(next_wake(&s, "tsk_m"), Some(at("2026-12-10T15:00:00Z")));
+    assert_eq!(
+        at_time(&s, &now, "2026-12-10T15:00:00Z").await,
+        1,
+        "Thursday"
+    );
+    let p = s.get("tsk_m").unwrap();
+    let due = p.recent_sends[0].due.expect("named as the send it is");
+    assert_eq!(
+        (due.nominal, due.effective),
+        (at("2026-12-07T10:00:00Z"), at("2026-12-10T15:00:00Z"))
+    );
+    assert!(p.changed_sends.is_empty(), "both its times have passed");
+    assert_eq!(p.next_send, Some(at("2026-12-14T10:00:00Z")));
+    drop(s);
+
+    let s = service(&dir, fake.clone(), now.clone());
+    *now.lock().unwrap() = at("2026-12-10T16:00:00Z");
+    s.prime().unwrap();
+    assert_eq!(at_time(&s, &now, "2026-12-10T16:00:00Z").await, 0);
+    let sent = fake.sent.lock().unwrap().len();
+    assert_eq!(sent, 3, "Tuesday, Wednesday by hand, Thursday once");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A prompt the node already keeps, given changed sends in its file by
-/// hand, is held when it falls due rather than sent as before.
+/// A send moved earlier goes at its new time, and its own time stays
+/// quiet through a restart, until it has passed.
 #[tokio::test]
-async fn changed_sends_written_into_a_kept_prompt_hold_it_at_its_time() {
-    let dir = scratch("changed-later");
-    let now = Arc::new(Mutex::new(at("2026-11-30T10:00:00Z")));
+async fn a_send_moved_earlier_keeps_its_own_time_quiet_through_a_restart() {
+    let dir = scratch("moved-earlier");
+    let now = Arc::new(Mutex::new(at("2026-12-07T12:00:00Z")));
     let fake = Arc::new(Fake::default().allow(&["ops"]));
     let s = service(&dir, fake.clone(), now.clone());
-    let mut plain = changed("tsk_later");
-    plain.changed_sends.clear();
-    s.store.save(&plain).unwrap();
+    s.store
+        .save(&changed(
+            "tsk_e",
+            "0 10 * * 2,4",
+            "2026-12-08T10:00:00Z",
+            json!([{"nominal": "2026-12-10T10:00:00Z", "change": {"move_to": "2026-12-08T15:00:00Z"}}]),
+        ))
+        .unwrap();
     s.prime().unwrap();
-    assert!(s.due.lock().unwrap().contains_key("tsk_later"));
-    s.store.save(&changed("tsk_later")).unwrap();
+    assert_eq!(
+        at_time(&s, &now, "2026-12-08T10:00:00Z").await,
+        1,
+        "Tuesday's own"
+    );
+    assert_eq!(
+        at_time(&s, &now, "2026-12-08T15:00:00Z").await,
+        1,
+        "Thursday's, early"
+    );
+    let p = s.get("tsk_e").unwrap();
+    assert_eq!(p.changed_sends.len(), 1, "it keeps Thursday quiet");
+    assert_eq!(p.next_send, Some(at("2026-12-15T10:00:00Z")));
+    drop(s);
 
-    *now.lock().unwrap() = at("2026-12-01T07:00:00Z");
-    assert!(s.send_due().await.unwrap().is_empty());
+    let s = service(&dir, fake.clone(), now.clone());
+    *now.lock().unwrap() = at("2026-12-09T12:00:00Z");
+    s.prime().unwrap();
+    assert_eq!(
+        at_time(&s, &now, "2026-12-10T10:00:00Z").await,
+        0,
+        "Thursday quiet"
+    );
+    assert_eq!(at_time(&s, &now, "2026-12-15T10:00:00Z").await, 1);
+    assert!(s.get("tsk_e").unwrap().changed_sends.is_empty());
+    assert_eq!(fake.sends(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A node down for days sends the earliest send it missed once, passes
+/// over the rest, says so, and goes on from now: a moved send it slept
+/// through does not come back, a skip still to come stays.
+#[tokio::test]
+async fn a_node_back_after_days_sends_once_and_passes_over_the_rest() {
+    let dir = scratch("missed");
+    let now = Arc::new(Mutex::new(at("2026-12-11T12:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = service(&dir, fake.clone(), now.clone());
+    s.store
+        .save(&changed(
+            "tsk_x",
+            "0 10 * * *",
+            "2026-12-07T10:00:00Z",
+            json!([
+                {"nominal": "2026-12-09T10:00:00Z", "change": {"move_to": "2026-12-09T15:00:00Z"}},
+                {"nominal": "2026-12-12T10:00:00Z", "change": "skip"},
+            ]),
+        ))
+        .unwrap();
+    s.prime().unwrap();
+    assert_eq!(at_time(&s, &now, "2026-12-11T12:00:00Z").await, 1, "once");
+    assert_eq!(
+        at_time(&s, &now, "2026-12-11T12:00:00Z").await,
+        0,
+        "no burst"
+    );
+    let p = s.get("tsk_x").unwrap();
+    assert_eq!(
+        p.next_send,
+        Some(at("2026-12-13T10:00:00Z")),
+        "Saturday skipped"
+    );
+    assert_eq!(
+        serde_json::to_value(&p.changed_sends).unwrap(),
+        json!([{"nominal": "2026-12-12T10:00:00Z", "change": "skip"}]),
+        "the slept-through move let go, the skip to come kept"
+    );
+    let missed = p.audit.iter().find(|a| a.action == "missed").expect("said");
+    assert!(
+        missed.message.starts_with("4 later sends"),
+        "{}",
+        missed.message
+    );
+    assert_eq!(next_wake(&s, "tsk_x"), Some(at("2026-12-13T10:00:00Z")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Paused, a prompt keeps the changes still to come; resumed, it goes on
+/// from now without sending what the pause passed over. Edits that leave
+/// the schedule alone keep the changes; a new cadence is refused while
+/// any are still to come.
+#[tokio::test]
+async fn pause_resume_and_edits_keep_changes_still_to_come() {
+    let dir = scratch("changed-pause");
+    let now = Arc::new(Mutex::new(at("2026-12-08T12:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
+    s.store
+        .save(&changed(
+            "tsk_p",
+            "0 10 * * *",
+            "2026-12-09T10:00:00Z",
+            json!([
+                {"nominal": "2026-12-09T10:00:00Z", "change": "skip"},
+                {"nominal": "2026-12-11T10:00:00Z", "change": {"move_to": "2026-12-11T15:00:00Z"}},
+            ]),
+        ))
+        .unwrap();
+    s.prime().unwrap();
+    s.pause("tsk_p", "op").unwrap();
+    assert_eq!(s.get("tsk_p").unwrap().changed_sends.len(), 2);
+    *now.lock().unwrap() = at("2026-12-10T12:00:00Z");
+    let p = s.resume("tsk_p", "op").await.unwrap();
+    assert_eq!(p.next_send, Some(at("2026-12-11T15:00:00Z")), "on from now");
+    assert_eq!(p.changed_sends.len(), 1, "the passed skip let go");
+    assert_eq!(fake.sends(), 0, "the pause is not replayed");
+
+    let a = commands_on(s.clone(), fake.clone(), dir.clone());
+    a.ok(
+        "scheduled_edit",
+        json!({"id": "tsk_p", "prompt": "other words"}),
+    )
+    .await;
+    assert_eq!(s.get("tsk_p").unwrap().changed_sends.len(), 1);
+    let refused = a
+        .call(
+            "scheduled_edit",
+            json!({"id": "tsk_p", "cron": "0 11 * * *", "timezone": "UTC"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, BAD_REQUEST, "{refused}");
+    assert!(refused.message.contains("put them back"), "{refused}");
+    assert_eq!(s.get("tsk_p").unwrap().schedule.expression, "0 10 * * *");
+    assert_eq!(at_time(&s, &now, "2026-12-11T15:00:00Z").await, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A moved send cut short by a restart is held, named, and never sent
+/// again on its own: not at the next wake, not at the next send.
+#[tokio::test]
+async fn a_moved_send_cut_short_by_a_restart_is_held_not_sent_again() {
+    let dir = scratch("moved-cut");
+    let release = Arc::new(Notify::new());
+    let (entered, mut began) = tokio::sync::mpsc::unbounded_channel();
+    let fake = Arc::new(
+        Fake {
+            gate: Some((entered, release.clone())),
+            ..Fake::default()
+        }
+        .allow(&["ops"]),
+    );
+    let now = Arc::new(Mutex::new(at("2026-12-08T15:00:00Z")));
+    let first = Arc::new(service(&dir, fake.clone(), now.clone()));
+    first
+        .store
+        .save(&changed(
+            "tsk_c",
+            "0 10 * * 1,2",
+            "2026-12-08T15:00:00Z",
+            json!([{"nominal": "2026-12-07T10:00:00Z", "change": {"move_to": "2026-12-08T15:00:00Z"}}]),
+        ))
+        .unwrap();
+    first.prime().unwrap();
+    let firing = tokio::spawn({
+        let s = first.clone();
+        async move { s.send_due().await }
+    });
+    began.recv().await.unwrap();
+    firing.abort();
+    let _ = firing.await;
+    drop(first);
+    let written = std::fs::read_to_string(dir.join("tsk_c.json")).unwrap();
+    assert!(
+        written.contains("\"due\""),
+        "named in its write-ahead: {written}"
+    );
+
+    let again = Arc::new(Fake::default().allow(&["ops"]));
+    let s = service(&dir, again.clone(), now.clone());
+    s.prime().unwrap();
+    let held = s.get("tsk_c").unwrap().held;
+    assert!(
+        held.contains("unconfirmed") && held.contains("moved to"),
+        "{held}"
+    );
+    assert_eq!(at_time(&s, &now, "2026-12-08T15:00:01Z").await, 0);
+    assert_eq!(at_time(&s, &now, "2026-12-14T10:00:00Z").await, 0);
+    assert_eq!(again.sends(), 0, "never sent again");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Changes that do not suit their schedule are not guessed at: the prompt
+/// is held, sends nothing, and refuses every change but deletion; a copy
+/// starts without them.
+#[tokio::test]
+async fn changes_that_do_not_read_hold_the_prompt() {
+    let dir = scratch("changed-unread");
+    let now = Arc::new(Mutex::new(at("2026-12-06T12:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
+    s.store
+        .save(&changed(
+            "tsk_u",
+            "0 10 * * *",
+            "2026-12-07T10:00:00Z",
+            json!([{"nominal": "2026-12-07T11:00:00Z", "change": "skip"}]),
+        ))
+        .unwrap();
+    let file = dir.join("tsk_u.json");
+    let seeded = std::fs::read(&file).unwrap();
+    s.prime().unwrap();
+    let held = s.get("tsk_u").unwrap().held;
+    assert!(held.contains("do not read"), "{held}");
+    let a = commands_on(s.clone(), fake.clone(), dir.clone());
+    for (name, args) in [
+        ("scheduled_edit", json!({"id": "tsk_u", "prompt": "other"})),
+        ("scheduled_pause", json!({"id": "tsk_u"})),
+        ("scheduled_resume", json!({"id": "tsk_u"})),
+        ("scheduled_send", json!({"id": "tsk_u"})),
+    ] {
+        let refused = a.call(name, args).await.unwrap_err();
+        assert_eq!(refused.code, CONFLICT, "{name}: {refused}");
+    }
+    for when in [
+        "2026-12-07T10:00:00Z",
+        "2026-12-07T11:00:00Z",
+        "2026-12-08T10:00:00Z",
+    ] {
+        assert_eq!(at_time(&s, &now, when).await, 0, "{when}");
+    }
     assert_eq!(fake.sends(), 0);
-    assert!(s.get("tsk_later").unwrap().held.contains("changed send"));
-    assert!(!s.due.lock().unwrap().contains_key("tsk_later"));
+    assert_eq!(std::fs::read(&file).unwrap(), seeded, "its file as it was");
+    let copy = a.ok("scheduled_copy", json!({"id": "tsk_u"})).await;
+    assert!(copy["scheduled_prompt"].get("changed_sends").is_none());
+    a.ok("scheduled_delete", json!({"id": "tsk_u"})).await;
+    assert!(!file.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

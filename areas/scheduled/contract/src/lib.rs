@@ -121,6 +121,11 @@ pub struct SendEntry {
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<TargetSend>,
+    /// The scheduled send this was, where a change moved it from its own
+    /// time; none for a manual send or one at its own time, so a file of
+    /// a prompt without changed sends reads as before on an older node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<schedule::ScheduledSend>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -263,6 +268,9 @@ pub struct Sending {
     pub send_id: String,
     pub trigger: String,
     pub started_at: Timestamp,
+    /// The moved send going out, as on [`SendEntry::due`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<schedule::ScheduledSend>,
 }
 
 /// The session id of a [`ScheduledPrompt::session_ids`] entry, without its server.

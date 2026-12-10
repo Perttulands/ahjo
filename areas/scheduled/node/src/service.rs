@@ -17,12 +17,20 @@
 //! prompt another call holds waits for that claim to be given back, which
 //! wakes the timer.
 //!
-//! This node does not yet send a schedule's changed sends
-//! ([`ScheduledPrompt::changed_sends`]). A prompt whose file has them is
-//! never sent as its plain schedule would: it is held, saying why, for as
-//! long as it has them, and refuses every change asked of it but deletion,
-//! so its file keeps them for a node that can send them (a renamed session
-//! is still followed).
+//! A cron schedule's single sends may be changed
+//! ([`ScheduledPrompt::changed_sends`]): moved to another time or skipped.
+//! The node sends them as they go ([`schedule::next_effective`]): its
+//! `next_send` is where it is in the schedule, every send that goes from
+//! there on still to come. The send due is named (the time its schedule
+//! gives it and the time it goes) before anything moves `next_send`, and a
+//! moved one is named in its write-ahead and its record. After a scheduled
+//! send `next_send` moves past now, so a node that was down sends its
+//! earliest missed send once and the rest are passed over, said in the
+//! audit. A manual send leaves `next_send` where it was. A change is let
+//! go only once both its times are behind `next_send`'s reckoning, never
+//! by `last_send`. A prompt whose changes do not read is held and refuses
+//! every change but deletion; its cadence or zone cannot be edited while
+//! it has changes still to come.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -42,7 +50,7 @@ use jiff::Timestamp;
 use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::store::{self, Store};
-use ahjo_scheduled_contract::schedule;
+use ahjo_scheduled_contract::schedule::{self, ScheduledSend};
 
 /// The kind of event the area records when it holds a prompt back.
 const EVENT: &str = "scheduled";
@@ -284,7 +292,7 @@ impl Scheduled {
     }
 
     /// The prompt, to change or send by hand: refused, and nothing done,
-    /// while it has changed sends ([`changes_held`]).
+    /// while its changed sends do not read ([`changes_held`]).
     fn get_to_change(&self, id: &str) -> Result<ScheduledPrompt> {
         let prompt = self.get_prompt(id)?;
         match changes_held(&prompt) {
@@ -339,13 +347,15 @@ impl Scheduled {
         prompt
     }
 
-    /// Learns when the prompt is next due; one with changed sends never is.
+    /// Learns when the prompt's next send goes, changed sends counted;
+    /// one whose changes do not read never is.
     fn track(&self, prompt: &ScheduledPrompt) {
+        let next = match prompt.live() {
+            true => prompt.next_scheduled_send(self.now()).ok().flatten(),
+            false => None,
+        };
         let mut due = self.due.lock().unwrap();
-        match prompt
-            .next_send
-            .filter(|_| prompt.live() && prompt.changed_sends.is_empty())
-        {
+        match next.map(|send| send.effective) {
             Some(at) => due.insert(prompt.id.clone(), at),
             None => due.remove(&prompt.id),
         };
@@ -520,7 +530,8 @@ impl Scheduled {
             sending: None,
             replaced: vec![],
         };
-        self.prepare(&mut prompt, true, now).await?;
+        self.prepare(&mut prompt, true).await?;
+        recompute(&mut prompt, now)?;
         audit(&mut prompt, now, &updated_by, "created", "");
         self.save(&prompt)?;
         Ok(prompt)
@@ -532,6 +543,7 @@ impl Scheduled {
         let now = self.now();
         let targets_changed = r.targets.is_some();
         let schedule_changed = r.schedule.is_some();
+        let was = schedule::normalize(prompt.schedule.clone()).ok();
         if let Some(name) = r.name {
             prompt.name = name.trim().to_string();
         }
@@ -556,9 +568,27 @@ impl Scheduled {
         if schedule_changed && prompt.live() {
             not_passed(&prompt.schedule, now)?;
         }
+        // Changed sends belong to the cadence and zone they were made in.
+        retire(&mut prompt, now);
+        if was != schedule::normalize(prompt.schedule.clone()).ok()
+            && !prompt.changed_sends.is_empty()
+        {
+            return Err(Invalid::new(format!(
+                "{} of this prompt's sends {} moved or skipped and still to come; \
+                 put them back before changing its schedule or time zone",
+                prompt.changed_sends.len(),
+                if prompt.changed_sends.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                }
+            ))
+            .into());
+        }
         prompt.updated_at = now;
         prompt.sending = None;
-        self.prepare(&mut prompt, targets_changed, now).await?;
+        self.prepare(&mut prompt, targets_changed).await?;
+        recompute(&mut prompt, now)?;
         let actor = prompt.updated_by.clone();
         audit(&mut prompt, now, &actor, "updated", "");
         self.save(&prompt)?;
@@ -607,7 +637,8 @@ impl Scheduled {
         if !actor.trim().is_empty() {
             prompt.updated_by = actor.trim().to_string();
         }
-        self.prepare(&mut prompt, false, now).await?;
+        self.prepare(&mut prompt, false).await?;
+        recompute(&mut prompt, now)?;
         let actor = prompt.updated_by.clone();
         audit(&mut prompt, now, &actor, "resumed", "");
         self.save(&prompt)?;
@@ -622,7 +653,8 @@ impl Scheduled {
             self.hold(id, why.clone());
             return Err(Error::Held(why));
         }
-        let send = match self.fire(&mut prompt, "manual").await {
+        // A send by hand is no send of the schedule: next_send stays.
+        let send = match self.fire(&mut prompt, "manual", None).await {
             Ok(send) => send,
             Err(e) => {
                 self.hold(id, format!("{NOT_SENT}: {e}"));
@@ -675,9 +707,9 @@ impl Scheduled {
             if prompt.enabled
                 && !prompt.paused
                 && prompt.next_send.is_none()
-                && let Ok(next) = schedule::next_send(&prompt.schedule, now)
+                && recompute(&mut prompt, now).is_ok()
+                && prompt.next_send.is_some()
             {
-                prompt.next_send = Some(next);
                 if let Err(e) = self.save(&prompt) {
                     self.hold(&prompt.id, format!("its next send could not be saved: {e}"));
                 }
@@ -741,20 +773,27 @@ impl Scheduled {
             return Ok(None);
         }
         let was = prompt.updated_at;
-        let due = prompt.enabled && !prompt.paused && prompt.next_send.is_some_and(|at| at <= now);
-        if !due {
+        // The send due, named before anything moves next_send.
+        let due = match prompt.live() {
+            true => prompt.next_scheduled_send(now).ok().flatten(),
+            false => None,
+        }
+        .filter(|send| send.effective <= now);
+        let Some(due) = due else {
             self.track(&prompt);
             return Ok(None);
-        }
+        };
         let mut send = None;
-        match self.prepare(&mut prompt, false, now).await {
+        match self.prepare(&mut prompt, false).await {
             Err(e) => {
                 prompt.last_status = ERROR.into();
                 prompt.updated_at = now;
                 // Not CHROTE: its 30 s tick tries again; this timer would
                 // spin on a time in the past, so the prompt waits for its
                 // next time, or for an edit when its schedule does not read.
-                prompt.next_send = schedule::next_send(&prompt.schedule, now).ok();
+                if recompute(&mut prompt, now).is_err() {
+                    prompt.next_send = None;
+                }
                 audit(&mut prompt, now, "", "scheduler-error", &e.to_string());
             }
             Ok(()) => {
@@ -762,14 +801,31 @@ impl Scheduled {
                     self.hold(id, why);
                     return Ok(None);
                 }
-                let fired = match self.fire(&mut prompt, "scheduled").await {
+                let fired = match self.fire(&mut prompt, "scheduled", Some(due)).await {
                     Ok(fired) => fired,
                     Err(e) => {
                         self.hold(id, format!("{NOT_SENT}: {e}"));
                         return Err(e);
                     }
                 };
+                // On from when it finished: what else came due while it
+                // waited is passed over, not sent in a burst.
+                let missed = passed_over(&prompt, due, fired.finished_at);
+                let _ = recompute(&mut prompt, fired.finished_at);
                 prompt.updated_at = now;
+                if missed > 0 {
+                    audit(
+                        &mut prompt,
+                        now,
+                        "",
+                        "missed",
+                        &format!(
+                            "{missed} later {} came due while it waited and {} passed over",
+                            if missed == 1 { "send" } else { "sends" },
+                            if missed == 1 { "was" } else { "were" }
+                        ),
+                    );
+                }
                 audit(
                     &mut prompt,
                     now,
@@ -826,12 +882,7 @@ impl Scheduled {
         Ok(send)
     }
 
-    async fn prepare(
-        &self,
-        prompt: &mut ScheduledPrompt,
-        check_targets: bool,
-        now: Timestamp,
-    ) -> Result<()> {
+    async fn prepare(&self, prompt: &mut ScheduledPrompt, check_targets: bool) -> Result<()> {
         let invalid = |m: &str| Err(Error::Invalid(Invalid::new(m)));
         if prompt.name.is_empty() {
             return invalid("name is required");
@@ -866,7 +917,9 @@ impl Scheduled {
             }
         }
         prompt.schedule = schedule::normalize(prompt.schedule.clone()).map_err(Invalid::from)?;
-        recompute(prompt, now)?;
+        if let Err(e) = prompt.send_changes() {
+            return Err(Invalid::new(format!("its changed sends do not read: {e}")).into());
+        }
         let labels: HashSet<String> = prompt.targets.iter().map(Target::label).collect();
         prompt.session_ids.retain(|label, _| labels.contains(label));
         if check_targets && self.validate_targets {
@@ -930,13 +983,23 @@ impl Scheduled {
     /// session is recorded against that target alone and never holds up
     /// the rest. If the send cannot be written nothing is sent: a send
     /// the node could not remember could be sent again after a restart.
-    async fn fire(&self, prompt: &mut ScheduledPrompt, trigger: &str) -> Result<SendEntry> {
+    /// `due` is the scheduled send this is; a moved one is named in the
+    /// write-ahead and the record. Where the schedule goes next is the
+    /// caller's to say.
+    async fn fire(
+        &self,
+        prompt: &mut ScheduledPrompt,
+        trigger: &str,
+        due: Option<ScheduledSend>,
+    ) -> Result<SendEntry> {
         let started = self.now();
         let id = new_id("send", started);
+        let due = due.and_then(ScheduledSend::if_moved);
         prompt.sending = Some(Sending {
             send_id: id.clone(),
             trigger: trigger.into(),
             started_at: started,
+            due,
         });
         if let Err(e) = self.store.save(prompt) {
             prompt.sending = None;
@@ -950,6 +1013,7 @@ impl Scheduled {
             status: String::new(),
             message: String::new(),
             targets: vec![],
+            due,
         };
         let targets = normalize_targets(prompt.targets.clone());
         if targets.is_empty() {
@@ -985,7 +1049,6 @@ impl Scheduled {
         prompt.recent_sends.insert(0, send.clone());
         prompt.recent_sends.truncate(MAX_RECENT_SENDS);
         prompt.sending = None;
-        let _ = recompute(prompt, finished);
         Ok(send)
     }
 
@@ -1083,29 +1146,22 @@ fn unreadable_reason(e: &anyhow::Error) -> String {
 
 /// Why a prompt found mid-send as the node starts is held, not sent again.
 fn unconfirmed(a: &Sending) -> String {
+    let moved = a.due.map_or(String::new(), |d| {
+        format!(" (its {} send, moved to {})", d.nominal, d.effective)
+    });
     format!(
-        "unconfirmed: a {} send began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the prompt",
+        "unconfirmed: a {} send{moved} began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the prompt",
         a.trigger, a.started_at
     )
 }
 
-/// Why a prompt whose file has changed sends is held: this node cannot
-/// send them, and sending its plain schedule instead would send what the
-/// user moved or skipped. None for a prompt without them.
+/// Why a prompt whose changed sends do not read is held: sending its
+/// plain schedule instead could send what the user moved or skipped.
+/// None for a prompt whose changes read, or that has none.
 fn changes_held(prompt: &ScheduledPrompt) -> Option<String> {
-    if prompt.changed_sends.is_empty() {
-        return None;
-    }
-    let unread = match prompt.send_changes() {
-        Ok(_) => String::new(),
-        Err(e) => format!(" (and they do not read: {e})"),
-    };
-    let sends = match prompt.changed_sends.len() {
-        1 => "a changed send".to_string(),
-        n => format!("{n} changed sends"),
-    };
+    let e = prompt.send_changes().err()?;
     Some(format!(
-        "it has {sends}{unread}, which this node cannot send yet; it sends nothing and keeps them in the prompt's file until a node that can send them runs it, or the prompt is deleted"
+        "its changed sends do not read ({e}); it sends nothing and keeps them in its file until they are mended by hand or the prompt is deleted"
     ))
 }
 
@@ -1136,16 +1192,54 @@ fn unreadable(id: String, e: &anyhow::Error) -> ScheduledPrompt {
     }
 }
 
-/// A once whose time has passed has no next send, and that is no fault: it
-/// has sent, or was sent when the node came back.
-fn recompute(prompt: &mut ScheduledPrompt, now: Timestamp) -> Result<(), Invalid> {
+/// Moves the prompt on past `after`: lets go of the changes `after` has
+/// left behind ([`retire`]) and sets `next_send` to the first send that
+/// goes after it, changed sends counted. A once whose time has passed has
+/// no next send, and that is no fault: it has sent, or was sent when the
+/// node came back.
+fn recompute(prompt: &mut ScheduledPrompt, after: Timestamp) -> Result<(), Invalid> {
+    retire(prompt, after);
     prompt.next_send =
-        if !prompt.enabled || prompt.paused || schedule::passed(&prompt.schedule, now) {
+        if !prompt.enabled || prompt.paused || schedule::passed(&prompt.schedule, after) {
             None
         } else {
-            Some(schedule::next_send(&prompt.schedule, now)?)
+            let changes = prompt.send_changes()?;
+            Some(schedule::next_effective(&prompt.schedule, &changes, after)?.effective)
         };
     Ok(())
+}
+
+/// Lets go of each change both of whose times are at or before `after`:
+/// a skip once its own time is, a move once the time it was moved from
+/// (whose send it keeps from going) and the time it goes are. One still
+/// to keep its own time from sending, or still to go, stays.
+fn retire(prompt: &mut ScheduledPrompt, after: Timestamp) {
+    prompt.changed_sends.retain(|c| {
+        c.nominal > after || matches!(c.change, schedule::SendChange::MoveTo(at) if at > after)
+    });
+}
+
+/// How many sends went by after `due` and by `until` without being sent:
+/// the ones a node that was down, or a send that waited, passes over.
+fn passed_over(prompt: &ScheduledPrompt, due: ScheduledSend, until: Timestamp) -> usize {
+    const MOST: usize = 1000;
+    let Ok(changes) = prompt.send_changes() else {
+        return 0;
+    };
+    let (Ok(from), Ok(until)) = (
+        due.effective
+            .checked_add(jiff::SignedDuration::from_nanos(1)),
+        until.checked_add(jiff::SignedDuration::from_nanos(1)),
+    ) else {
+        return 0;
+    };
+    // A window that starts between whole seconds reads from the second
+    // before it, so the send due itself is counted out by time.
+    schedule::effective_between(&prompt.schedule, &changes, None, from, until, MOST)
+        .0
+        .iter()
+        .filter(|send| send.effective > due.effective)
+        .count()
 }
 
 /// A live prompt is given a once's time still to come; a paused one (a
