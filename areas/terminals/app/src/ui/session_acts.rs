@@ -210,14 +210,30 @@ impl Terminals {
     }
 
     /// A node answered a kill.
-    pub fn killed(&mut self, node: &str, id: u32, ok: bool, text: &str) {
+    pub fn killed(&mut self, node: &str, id: u32, ok: bool, text: &str, cx: &mut Context<Self>) {
         if let Some(r) = self.kills.answered(node, id, ok, text) {
             self.kill_receipt(r);
+            self.sync(cx);
+            self.save(cx);
+            cx.notify();
         }
     }
 
+    /// A kill the user made is done: what it killed leaves the rail's
+    /// pick and every window, where a session that ended on its own would
+    /// stay as Ended (DESIGN.md, Sessions).
     fn kill_receipt(&mut self, r: Receipt) {
         self.pick.without(&r.killed);
+        let ws = &mut self.settings.workspace;
+        let keys: Vec<Key> = (ws.tabs.iter())
+            .flat_map(|t| &t.windows)
+            .flat_map(|w| &w.sessions)
+            .map(|b| b.key.clone())
+            .filter(|k| r.killed.contains(&k.text()))
+            .collect();
+        if ws.clear_ended(&keys) > 0 {
+            self.histories.clear();
+        }
         self.report(&r.text, r.error, None);
     }
 

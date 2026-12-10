@@ -1749,6 +1749,53 @@ fn restart_recovers_the_launched_harness_and_folder(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
+/// A session the user kills in Swarm leaves its window with it; one that
+/// ends on its own stays there as Ended
+/// (`restart_of_external_session_uses_last_folder_and_says_shell`).
+#[gpui::test]
+fn a_session_the_user_kills_leaves_its_window(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-kill-leaves") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "kill-leaves", cx);
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let in_window = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| {
+            (p.settings.workspace.tabs.iter())
+                .flat_map(|t| &t.windows)
+                .flat_map(|w| &w.sessions)
+                .any(|b| b.key.name == "alpha")
+        })
+    };
+    assert!(in_window(cx), "alpha is in a window");
+    let row = cx
+        .debug_bounds(Box::leak(
+            format!("row-{}::alpha", running.node).into_boxed_str(),
+        ))
+        .expect("alpha's row");
+    cx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    until(cx, "alpha's menu", |cx| {
+        cx.debug_bounds("menu-label-Kill session").is_some()
+    });
+    // A danger row arms on the first click and runs on the second.
+    click(cx, "menu-label-Kill session".into());
+    cx.run_until_parked();
+    click(cx, "menu-label-Kill session".into());
+    until(cx, "alpha killed", |_| {
+        !tmux(&running, &["list-sessions", "-F", "#{session_name}"])
+            .lines()
+            .any(|name| name == "alpha")
+    });
+    until(cx, "alpha out of its window", |cx| !in_window(cx));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("ended-0-0").is_none(),
+        "no Ended tile is left behind"
+    );
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
 #[gpui::test]
 fn restart_of_external_session_uses_last_folder_and_says_shell(cx: &mut TestAppContext) {
     let Some(running) = start("terminals-restart-external") else {

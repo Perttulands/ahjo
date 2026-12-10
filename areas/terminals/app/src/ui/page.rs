@@ -895,7 +895,7 @@ impl Terminals {
                     l.update(cx, |l, cx| l.done(cx));
                 }
             }
-            Notice::Deleted { id, ok, text } => self.killed(node, id, ok, &text),
+            Notice::Deleted { id, ok, text } => self.killed(node, id, ok, &text, cx),
             Notice::Moused { id, ok, text } => self.moused(node, id, ok, &text),
             Notice::Renamed { id, ok, text } => {
                 let Some((old, name)) = self.renames.remove(&(node.to_string(), id)) else {
