@@ -168,10 +168,10 @@ impl DeskApp {
             rows.push(MenuRow::rule());
             for tool in [Tool::Look].into_iter().chain(Tool::DRAW) {
                 rows.push(
-                    // Its letter here is its key on the surface.
+                    // Its letter here is its key on the surface, so it says
+                    // no chord besides.
                     MenuRow::new(tool.name(), act.run(move |app, cx| app.set_tool(tool, cx)))
                         .key(tool.key())
-                        .chord(tool.key())
                         .checked(self.tool == tool),
                 );
             }
