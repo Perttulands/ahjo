@@ -17,6 +17,14 @@ use serde_json::Value;
 
 const AHJO: &str = env!("CARGO_BIN_EXE_ahjo");
 const UNIT: &str = "ahjo-install-test";
+/// How long `install` and `upgrade` wait for a healthy node where the test
+/// expects one. A healthy node ends the wait when it answers, so this costs
+/// nothing when the machine is well; it is only how long a stalled runner is
+/// waited out. One CI runner (run 48551320312) stalled long enough that
+/// even `ahjo help` took 4 s instead of 0.3 s, and a node took over 10 s to
+/// answer. A minute stays inside nextest's two-minute stop. Tests that expect
+/// the health check to fail pass a short `--timeout` of their own.
+const HEALTHY_WITHIN: &str = "60";
 
 /// `systemctl --user` for one scratch folder: calls go to `calls`, a
 /// started unit's process id to `<unit>.pid`, its output to `<unit>.log`.
@@ -146,7 +154,7 @@ impl Machine {
         command.args(["--unit", UNIT, "--unit-dir"]);
         command.arg(self.dir.join("units"));
         if verb != "uninstall" {
-            command.args(["--timeout", "10"]);
+            command.args(["--timeout", HEALTHY_WITHIN]);
         }
         command.args(extra);
         let path = format!(
@@ -230,14 +238,20 @@ impl Drop for Stopped {
     }
 }
 
-fn succeeded(out: &Output) -> Value {
-    assert!(
-        out.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).unwrap()
+impl Machine {
+    /// What `out` printed, as JSON, after asserting it succeeded; if not,
+    /// the node's own log says how far it got.
+    fn succeeded(&self, out: &Output) -> Value {
+        let log = self.dir.join(format!("systemd/{UNIT}.service.log"));
+        assert!(
+            out.status.success(),
+            "{}\n{}\nthe node's log:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
 }
 
 async fn health(listen: &str) -> Value {
@@ -281,14 +295,14 @@ async fn an_upgrade_keeps_every_session_and_the_new_node_serves_it() {
     tmux.new_session("alpha", 100, 30);
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     let pane = tmux.display("alpha", "#{pane_pid}");
     send(&machine, "alpha", "echo before-$((6*7))").await;
     shows(&machine, "alpha", "before-42").await;
     let old_node = machine.node_pid().unwrap();
 
     let second = machine.build("second");
-    let upgraded = succeeded(&machine.ahjo(&second, "upgrade", &[]));
+    let upgraded = machine.succeeded(&machine.ahjo(&second, "upgrade", &[]));
     assert_eq!(upgraded["version"], ahjo_node_kit::VERSION);
     assert_eq!(upgraded["previous"], ahjo_node_kit::VERSION);
 
@@ -316,7 +330,7 @@ async fn a_build_that_fails_its_health_check_is_rolled_back() {
     tmux.new_session("alpha", 100, 30);
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     send(&machine, "alpha", "echo kept-$((6*7))").await;
     shows(&machine, "alpha", "kept-42").await;
 
@@ -361,7 +375,7 @@ async fn a_rollback_stops_the_new_build_then_puts_its_upgraded_files_back_then_s
     };
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     let relays = machine.dir.join("xdg/ahjo/relays/relays");
     let relay = relays.join("x.relay.toml");
 
@@ -425,7 +439,7 @@ async fn a_rollback_to_a_build_that_does_not_say_its_process_says_it_took_its_ve
     };
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     // The installed build becomes an older one: its node answers health
     // with its version and status alone. The unit's process only waits; the
     // test answers for it.
@@ -494,7 +508,7 @@ async fn install_is_idempotent_and_writes_the_expected_unit() {
     };
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    let installed = succeeded(&machine.install(&first));
+    let installed = machine.succeeded(&machine.install(&first));
     assert_eq!(installed["changed"], true);
     assert_eq!(installed["listen"], machine.listen());
     let unit = std::fs::read_to_string(machine.unit_file()).unwrap();
@@ -529,7 +543,7 @@ async fn install_is_idempotent_and_writes_the_expected_unit() {
     );
     let pid = machine.node_pid().unwrap();
 
-    let again = succeeded(&machine.install(&first));
+    let again = machine.succeeded(&machine.install(&first));
     assert_eq!(again["changed"], false, "{again}");
     assert!(
         again["summary"]
@@ -660,14 +674,14 @@ async fn uninstall_takes_the_unit_and_the_build_away_and_keeps_sessions_and_conf
     tmux.new_session("alpha", 100, 30);
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     let node = machine.node_pid().unwrap();
     let pane = tmux.display("alpha", "#{pane_pid}");
     let service = format!("{UNIT}.service");
     let enabled = machine.dir.join(format!("systemd/{service}.enabled"));
     assert!(enabled.exists());
 
-    let gone = succeeded(&machine.ahjo(&first, "uninstall", &[]));
+    let gone = machine.succeeded(&machine.ahjo(&first, "uninstall", &[]));
     assert_eq!(gone["unit"], service.as_str());
     assert_eq!(
         gone["removed"],
@@ -742,7 +756,7 @@ async fn an_upgrade_puts_the_windows_apps_beside_the_node_which_hands_them_out()
     };
     let machine = Machine::new(&tmux);
     let first = machine.build("first");
-    succeeded(&machine.install(&first));
+    machine.succeeded(&machine.install(&first));
     let listen = machine.listen();
     // The node keeps none yet, and says how they come.
     let (status, body) = get(&listen, "/apps/windows");
@@ -774,7 +788,7 @@ async fn an_upgrade_puts_the_windows_apps_beside_the_node_which_hands_them_out()
 
     let version = ahjo_node_kit::VERSION;
     let windows = windows_build(&machine.dir.join("win"), version);
-    let upgraded = succeeded(&machine.ahjo(
+    let upgraded = machine.succeeded(&machine.ahjo(
         &second,
         "upgrade",
         &["--windows-apps", windows.to_str().unwrap()],
@@ -821,7 +835,7 @@ async fn an_upgrade_puts_the_windows_apps_beside_the_node_which_hands_them_out()
 
     // From the installed build, the apps alone: nothing restarts.
     let pid = machine.node_pid();
-    let again = succeeded(&machine.ahjo(
+    let again = machine.succeeded(&machine.ahjo(
         &machine.installed(),
         "upgrade",
         &["--windows-apps", windows.to_str().unwrap()],
@@ -835,6 +849,6 @@ async fn an_upgrade_puts_the_windows_apps_beside_the_node_which_hands_them_out()
     assert_eq!(get(&listen, "/apps/windows").0, 200);
 
     // Uninstall takes them away with the build.
-    succeeded(&machine.ahjo(&machine.installed(), "uninstall", &[]));
+    machine.succeeded(&machine.ahjo(&machine.installed(), "uninstall", &[]));
     assert!(!machine.dir.join("root/apps").exists());
 }
