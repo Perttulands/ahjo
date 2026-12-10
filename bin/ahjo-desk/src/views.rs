@@ -19,6 +19,7 @@ use crate::panel::{BLOCK, readable};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use ahjo_app_kit::frame::{self, Cover};
 use ahjo_app_kit::panel::EdgeColumn;
+use ahjo_app_kit::popup::{self, OpensPopup, OpensPopupOnClick};
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, theme, ty};
 use ahjo_app_kit::widgets::kit::{self, GripEdge, Kind, Phase};
 use ahjo_app_kit::widgets::pane;
@@ -167,7 +168,10 @@ impl DeskApp {
             })
             // Not over the menu it opened.
             .when(!open, |d| d.tooltip(kit::tip(tip)))
-            .on_click(cx.listener(|app, e: &ClickEvent, _, cx| app.open_menu(e.position(), cx)))
+            .on_popup_click(popup::to_page(
+                cx.entity().downgrade(),
+                |app, spot, _, cx| app.open_menu(spot, cx),
+            ))
     }
 
     /// Update, when the node it was installed from hands out another
@@ -566,7 +570,7 @@ impl DeskApp {
                             }),
                     )
                     .child(meta_line(rt, &meta, when))
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Right,
                         DeskApp::on_right(Target::Ask(key.clone()), cx),
                     )
@@ -689,7 +693,7 @@ impl DeskApp {
                     .child("All"),
             )
             .tooltip(kit::tip("Every desk's asks"))
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Desk(None), cx),
             )
@@ -733,7 +737,7 @@ impl DeskApp {
                 })
                 .child(face)
                 .tooltip(kit::tip(format!("{name}: {state}{key}")))
-                .on_mouse_down(
+                .on_popup(
                     MouseButton::Right,
                     DeskApp::on_right(Target::Desk(Some(d)), cx),
                 )
@@ -873,7 +877,7 @@ impl DeskApp {
             } else {
                 format!("Only {name}'s asks")
             }))
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Desk(Some(d)), cx),
             )
@@ -1290,7 +1294,7 @@ impl DeskApp {
             .copied()
             .collect::<Vec<_>>()
             .join("\n\n");
-        turn.on_mouse_down(
+        turn.on_popup(
             MouseButton::Right,
             DeskApp::on_right(Target::Words(words), cx),
         )
@@ -1333,6 +1337,10 @@ impl DeskApp {
             let gone = m.id.clone();
             let row = div()
                 .id(SharedString::from(format!("mark-{}", m.id)))
+                .debug_selector({
+                    let id = m.id.clone();
+                    move || format!("mark-{id}")
+                })
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -1377,7 +1385,7 @@ impl DeskApp {
                         .line_clamp(2)
                         .into_any_element()
                 })
-                .on_mouse_down(
+                .on_popup(
                     MouseButton::Right,
                     DeskApp::on_right(Target::Mark(m.id.clone()), cx),
                 )
@@ -1425,7 +1433,7 @@ impl DeskApp {
             .map(|a| a.comment.trim().to_string())
             .unwrap_or_default();
         div()
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Words(words), cx),
             )
@@ -1436,7 +1444,7 @@ impl DeskApp {
     /// A comment between rounds, its words copied by a right click.
     fn comment_turn(&self, t: &Theme, c: &model::Comment, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(Target::Words(c.text.trim().to_string()), cx),
             )

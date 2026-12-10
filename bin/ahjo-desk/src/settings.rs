@@ -6,6 +6,7 @@ use crate::app::{DeskApp, Reach};
 use crate::desk::Order;
 use crate::tokens::{self, GAP, GAP_SMALL, META, PAD};
 use crate::views::{button, chip};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::theme::{Direction, Theme, theme};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::{pane, theme_picker};
@@ -89,9 +90,10 @@ impl DeskApp {
             } else {
                 "The Desk's own. Up and Down try one, Enter keeps it."
             },
-            theme_picker::button(t, "theme-open").on_click(
-                cx.listener(|app, _: &ClickEvent, window, cx| app.pick_theme(window, cx)),
-            ),
+            theme_picker::button(t, "theme-open").on_popup_click(popup::to_page(
+                cx.entity().downgrade(),
+                |app, spot, window, cx| app.pick_theme(spot, window, cx),
+            )),
         )
     }
 

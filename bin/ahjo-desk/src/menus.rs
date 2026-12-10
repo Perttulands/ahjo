@@ -9,7 +9,8 @@ use crate::marks::{self, Tool};
 use crate::model::{Compare, Form, MediaKind, Stamp};
 use crate::paper;
 use ahjo_app_kit::menu::MenuRow;
-use gpui::{App, ClipboardItem, Context, MouseDownEvent, Pixels, Point, Window};
+use ahjo_app_kit::popup::Spot;
+use gpui::{App, ClipboardItem, Context, Pixels, Point, Window};
 
 /// What owns the Desk's right-click menus on its frame.
 const CONTEXT: &str = "desk-context";
@@ -45,23 +46,29 @@ pub enum Target {
 }
 
 impl DeskApp {
-    /// What `.on_mouse_down(MouseButton::Right, …)` takes: the menu for
-    /// `target` beside the pointer.
+    /// What `.on_popup(MouseButton::Right, …)` takes: the menu for
+    /// `target`, hanging from the row, tile, card or mark pressed; for
+    /// words or the page, at the press.
     pub fn on_right(
         target: Target,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |app, e: &MouseDownEvent, _, cx| {
+    ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+        let me = cx.weak_entity();
+        move |spot, _, cx| {
             cx.stop_propagation();
-            app.context_menu(target.clone(), e.position, cx);
-        })
+            let spot = match target {
+                Target::Words(_) | Target::Page => Spot::point(spot.pressed()),
+                _ => spot,
+            };
+            let _ = me.update(cx, |app, cx| app.context_menu(target.clone(), spot, cx));
+        }
     }
 
-    /// Opens the menu for `target` at `at`.
-    pub fn context_menu(&mut self, target: Target, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Opens the menu for `target` from `spot`.
+    pub fn context_menu(&mut self, target: Target, spot: Spot, cx: &mut Context<Self>) {
         // A link under the pointer, and words selected in the
         // conversation, come first.
-        let mut rows = self.prose_rows(at, &target);
+        let mut rows = self.prose_rows(spot.pressed(), &target);
         rows.extend(match target {
             Target::Surface { at: spot, mark } => self.surface_rows(spot, mark, cx),
             Target::Paper(at) => self.paper_rows(at, cx),
@@ -77,7 +84,7 @@ impl DeskApp {
             return;
         }
         self.frame
-            .update(cx, |f, cx| f.menu(CONTEXT, rows, at, false, cx));
+            .update(cx, |f, cx| f.menu_on(CONTEXT, rows, spot, false, cx));
     }
 
     /// The link at `at` in the conversation's words, to open or copy, and

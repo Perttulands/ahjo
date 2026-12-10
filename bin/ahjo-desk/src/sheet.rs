@@ -12,6 +12,7 @@ use crate::menus::Target;
 use crate::model::{Ask, Mark};
 use crate::paper::{self, Extra, Followed, Kind as Block, Level, Piece, Rect, Shown, Style};
 use crate::tokens::{self, paper as P};
+use ahjo_app_kit::popup::{OpensPopup, Spot};
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, rgba};
 use ahjo_app_kit::widgets::kit;
 use gpui::{
@@ -417,7 +418,7 @@ impl DeskApp {
                         }
                     }),
                 )
-                .on_mouse_down(
+                .on_popup(
                     MouseButton::Right,
                     DeskApp::on_right(Target::Words(whole), cx),
                 )
@@ -1147,7 +1148,7 @@ fn piece(
             cx.listener(move |app, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if let Some(at) = source_under(&right.0, &right.1, e.position) {
-                    app.context_menu(Target::Paper(at), e.position, cx);
+                    app.context_menu(Target::Paper(at), Spot::point(e.position), cx);
                 }
             }),
         )

@@ -6,6 +6,7 @@ mod support;
 
 use ahjo_app_desk::app::DeskApp;
 use ahjo_app_desk::menus::Target;
+use ahjo_app_kit::popup::Spot;
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     VisualTestContext,
@@ -141,7 +142,11 @@ fn a_web_address_in_the_words_is_a_link(cx: &mut gpui::TestAppContext) {
     let ui = cx.update(|window, _| window.ui_scale());
     cx.update(|_, cx| {
         app.update(cx, |a, cx| {
-            a.context_menu(Target::Words(String::new()), link.map(|v| v / ui), cx)
+            a.context_menu(
+                Target::Words(String::new()),
+                Spot::point(link.map(|v| v / ui)),
+                cx,
+            )
         })
     });
     cx.run_until_parked();

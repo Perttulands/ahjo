@@ -14,6 +14,7 @@ use crate::menus::Target;
 use crate::model::{self, Ask, Choice, Form, Question};
 use crate::tokens::{self, GAP_SMALL, META};
 use crate::views::{button, check_block, chip, number};
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::theme::{Theme, alpha, rgb, ty};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::select::Selectable;
@@ -243,7 +244,7 @@ impl DeskApp {
                 .then(|| card_reason(&ask.recommend, &o.name, &o.why, &by))
                 .flatten();
             let sel = self.prose.clone();
-            let card = option_card(&sel, t, &ask.options, i, o, reason, on, now).on_mouse_down(
+            let card = option_card(&sel, t, &ask.options, i, o, reason, on, now).on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(
                     Target::Choice {
@@ -402,7 +403,7 @@ impl DeskApp {
                 .then(|| card_reason(&q.recommend, &o.name, &o.why, &by))
                 .flatten();
             let sel = self.prose.clone();
-            let card = option_card(&sel, t, &q.options, k, o, reason, on, now).on_mouse_down(
+            let card = option_card(&sel, t, &q.options, k, o, reason, on, now).on_popup(
                 MouseButton::Right,
                 DeskApp::on_right(
                     Target::Choice {
@@ -810,6 +811,10 @@ impl DeskApp {
             rows = rows.child(
                 div()
                     .id(SharedString::from(format!("mark-{}", m.id)))
+                    .debug_selector({
+                        let id = m.id.clone();
+                        move || format!("mark-{id}")
+                    })
                     .flex()
                     .items_start()
                     .gap(px(tokens::MARK_GAP))
@@ -835,7 +840,7 @@ impl DeskApp {
                             },
                         )))
                     })
-                    .on_mouse_down(
+                    .on_popup(
                         MouseButton::Right,
                         DeskApp::on_right(Target::Mark(m.id.clone()), cx),
                     )

@@ -5,6 +5,7 @@
 mod support;
 
 use ahjo_app_desk::menus::Target;
+use ahjo_app_kit::popup::Spot;
 use support::*;
 
 /// "Note here" pins the spot clicked and opens its note beside the pin,
@@ -108,7 +109,11 @@ fn a_right_click_on_a_passage_offers_the_pens(cx: &mut gpui::TestAppContext) {
     let (app, cx) = open(&desk, &dir, cx);
     let tap = text.find("opens").unwrap();
     let at = centre(cx, "paper");
-    cx.update(|_, cx| app.update(cx, |a, cx| a.context_menu(Target::Paper(tap), at, cx)));
+    cx.update(|_, cx| {
+        app.update(cx, |a, cx| {
+            a.context_menu(Target::Paper(tap), Spot::point(at), cx)
+        })
+    });
     cx.run_until_parked();
     let sentence = text.find("It **").unwrap()..text.find("step.").unwrap() + 5;
     assert_eq!(
@@ -135,5 +140,55 @@ fn a_right_click_on_a_passage_offers_the_pens(cx: &mut gpui::TestAppContext) {
             "Which step?"
         )
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A right click on a mark in the list opens its menu against that mark,
+/// in the light of the ask's world, and what it does is done to that mark.
+#[gpui::test]
+fn the_mark_menu_acts_on_the_clicked_mark_in_its_worlds_light(cx: &mut gpui::TestAppContext) {
+    let desk = FakeDesk::in_world("Korpi", vec![picture_ask("AH1")]);
+    let dir = scratch("right-mark");
+    let (app, cx) = open(&desk, &dir, cx);
+    until(cx, "the picture", |cx| {
+        app.read_with(cx, |a, _| a.picture_shown())
+    });
+    let ui = cx.update(|w, _| w.ui_scale());
+    let middle = centre(cx, "stage");
+    for dx in [-30., 30.] {
+        let at = gpui::point(middle.x + gpui::px(dx), middle.y);
+        right_click(cx, at);
+        click(cx, "menu-label-Note here");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    let marks = app.read_with(cx, |a, _| a.marks());
+    assert_eq!(marks.len(), 2);
+    let (first, second) = (marks[0].id.clone(), marks[1].id.clone());
+    let row: &'static str = format!("mark-{second}").leak();
+    let mut drawn = None;
+    until(cx, "the second mark listed", |cx| {
+        drawn = cx.debug_bounds(row);
+        drawn.is_some()
+    });
+    let drawn = drawn.unwrap();
+    right_click(cx, drawn.center().map(|v| v * ui));
+    let menu = cx.debug_bounds("popup").expect("its menu");
+    assert!(
+        (menu.top() - drawn.bottom()).abs() <= gpui::px(1.)
+            && menu.left() < drawn.right()
+            && menu.right() > drawn.left(),
+        "{menu:?} hangs from the mark's row {drawn:?}"
+    );
+    let (light, now) = app.read_with(cx, |a, cx| {
+        (
+            a.world(0).unwrap().theme(&a.base).accent,
+            ahjo_app_kit::theme::theme(cx).accent,
+        )
+    });
+    assert_eq!(now, light, "the menu stands in the world's light");
+    click(cx, "menu-label-Remove mark 2");
+    let left: Vec<String> = app.read_with(cx, |a, _| a.marks().into_iter().map(|m| m.id).collect());
+    assert_eq!(left, [first], "only the clicked mark went");
     let _ = std::fs::remove_dir_all(dir);
 }

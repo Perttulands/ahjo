@@ -16,6 +16,7 @@ use crate::menus::Target;
 use crate::model::{Ask, Compare, Mark, MediaKind, Reply};
 use crate::tokens::{self, CAP_TEXT, GAP, GAP_SMALL, META};
 use crate::views::{button, icon_button};
+use ahjo_app_kit::popup::{OpensPopup, Spot};
 use ahjo_app_kit::theme::{FAMILY, Theme, alpha, rgb, theme};
 use ahjo_app_kit::web_view::{self, WebViewSetup};
 use ahjo_app_kit::widgets::kit::{self, GripEdge, Kind, Phase};
@@ -325,7 +326,7 @@ impl DeskApp {
                             ),
                     )
                     .tooltip(kit::tip(caption))
-                    .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
+                    .on_popup(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.open_item(i, cx))),
             );
         }
@@ -979,7 +980,7 @@ impl DeskApp {
                         at: app.on_picture(e.position, false),
                         mark: app.mark_under(e.position, true),
                     };
-                    app.context_menu(target, e.position, cx);
+                    app.context_menu(target, Spot::point(e.position), cx);
                 }),
             )
             // The middle button moves the picture whatever the tool.
@@ -1527,7 +1528,7 @@ impl DeskApp {
     fn page_outside(&self, t: &Theme, why: String, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
-            .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Page, cx))
+            .on_popup(MouseButton::Right, DeskApp::on_right(Target::Page, cx))
             .flex()
             .flex_col()
             .items_center()
@@ -1803,7 +1804,7 @@ impl DeskApp {
                     } else {
                         item.media.caption.clone()
                     }))
-                    .on_mouse_down(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
+                    .on_popup(MouseButton::Right, DeskApp::on_right(Target::Item(i), cx))
                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.show_item(i, cx))),
             );
         }

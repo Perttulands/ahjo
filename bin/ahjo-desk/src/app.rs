@@ -2439,13 +2439,13 @@ impl DeskApp {
     }
 
     /// Opens the theme picker beside the theme's control.
-    pub fn pick_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_theme(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let now = ahjo_app_kit::theme::Direction::from_key(&self.config.theme);
         let me = cx.weak_entity();
         theme_picker::open(
             &self.frame,
             THEME,
-            Spot::here(window, cx),
+            spot,
             Picker::new(now, true),
             move |d, _, cx| {
                 let _ = me.update(cx, |app, cx| app.set_theme(d, cx));
@@ -2608,9 +2608,9 @@ impl DeskApp {
         self.point_words(cx);
     }
 
-    /// Opens the settings menu beside `at`: the desks and how they stand,
+    /// Opens the settings menu from `spot`: the desks and how they stand,
     /// the list's order, and the few things done to the whole Desk.
-    pub fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn open_menu(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let me = cx.weak_entity();
         let act = |run: fn(&mut DeskApp, &mut Window, &mut Context<DeskApp>)| {
             let me = me.clone();
@@ -2658,7 +2658,7 @@ impl DeskApp {
             .chord("Ctrl ,"),
         );
         self.frame
-            .update(cx, |f, cx| f.menu(MENU, rows, at, false, cx));
+            .update(cx, |f, cx| f.menu_on(MENU, rows, spot, false, cx));
     }
 
     /// The settings menu is open.

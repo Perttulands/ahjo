@@ -88,6 +88,12 @@ impl Spot {
     pub fn outlined(&self) -> Option<Bounds<Pixels>> {
         self.thing
     }
+
+    /// Where it was pressed (a thing opened by a key: its corner), for
+    /// rows about what lies under the press, such as a link.
+    pub fn pressed(&self) -> Point<Pixels> {
+        self.at
+    }
 }
 
 /// Something a popup opens from by a key or an agent rather than a press
