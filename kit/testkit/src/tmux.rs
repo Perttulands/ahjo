@@ -19,10 +19,18 @@ pub const SERVER_DIR: &str = "ahjo-tmux";
 /// `tmux`). When the test ends its server is stopped by its process id and,
 /// once that process has exited, the directory is removed. A server that
 /// cannot be confirmed stopped fails the test and keeps its directory.
+///
+/// A test process killed outright (nextest's timeout) drops nothing, and
+/// tmux runs its server apart from the test, so a warden stops it then:
+/// a shell in a process group of its own, which nextest's signal to the
+/// test's group does not reach, waits for the test's end of a pipe to
+/// close and then ends the server and removes its directory (ahjo-w2rs).
+/// Left running, the server would hold the build's heavy reservation.
 pub struct Server {
     /// Unique to this server; tests name their own scratch files after it.
     pub name: String,
     dir: PathBuf,
+    warden: Child,
 }
 
 impl Server {
@@ -70,7 +78,8 @@ impl Server {
             crate::home(&dir.join("process-home"));
         }
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        Some(Server { name, dir })
+        let warden = warden(&dir);
+        Some(Server { name, dir, warden })
     }
 
     /// The private directory holding this server's socket. Removed, with
@@ -327,8 +336,32 @@ impl Server {
     }
 }
 
+/// Waits on its stdin, which only this process writes to; once that closes
+/// without the warden being stopped first, the test is gone, and the
+/// warden ends the server on the socket in `dir` and removes `dir`. The
+/// pipe's end here closes on exec, so no process the test starts holds it.
+fn warden(dir: &Path) -> Child {
+    use std::os::unix::process::CommandExt;
+    Command::new("sh")
+        .args([
+            "-c",
+            r#"read _; "$0" -S "$1/tmux" kill-server 2>/dev/null; sleep 1; rm -rf -- "$1""#,
+        ])
+        .arg(program())
+        .arg(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("start the tmux server's warden")
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
+        // The test ends its server itself; the warden is for when it can't.
+        let _ = self.warden.kill();
+        let _ = self.warden.wait();
         let stopped = self.stop().and_then(|()| {
             std::fs::remove_dir_all(&self.dir).map_err(|e| format!("removing it: {e}"))
         });
@@ -531,6 +564,83 @@ pub fn whoami() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where `a_test_killed_outright_leaves_no_server` has its stand-in
+    /// say which server it started.
+    const ABANDON: &str = "AHJO_TESTKIT_ABANDON";
+
+    /// A test nextest kills on its timeout drops nothing: its group gets
+    /// SIGTERM, then SIGKILL. Its server still stops, and its folder goes,
+    /// so nothing holds the run's heavy reservation (ahjo-w2rs).
+    #[test]
+    fn a_test_killed_outright_leaves_no_server() {
+        use std::os::unix::process::CommandExt;
+        if Server::start().is_none() {
+            return;
+        }
+        let said = crate::fresh_dir("abandon").join("said");
+        let mut test = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "tmux::tests::a_server_whose_test_is_killed",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(ABANDON, &said)
+            .stdout(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + crate::timeout(Duration::from_secs(20));
+        let (pid, dir) = loop {
+            let text = std::fs::read_to_string(&said).unwrap_or_default();
+            if let Some((pid, dir)) = text.strip_suffix('\n').and_then(|t| t.split_once(' ')) {
+                break (pid.parse::<libc::pid_t>().unwrap(), PathBuf::from(dir));
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the stand-in never started its server"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // SAFETY: signals only the stand-in's own process group.
+        assert_eq!(
+            unsafe { libc::killpg(test.id() as libc::pid_t, libc::SIGKILL) },
+            0
+        );
+        test.wait().unwrap();
+        loop {
+            // SAFETY: signal 0 only asks whether the process exists.
+            let gone = unsafe { libc::kill(pid, 0) } != 0;
+            if gone && !dir.exists() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "server {pid} or its folder outlived its killed test"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::remove_dir_all(said.parent().unwrap()).unwrap();
+    }
+
+    /// The stand-in for a killed test: run only by the test above.
+    #[test]
+    #[ignore = "run by a_test_killed_outright_leaves_no_server"]
+    fn a_server_whose_test_is_killed() {
+        let Some(said) = std::env::var_os(ABANDON) else {
+            return;
+        };
+        let server = Server::start().unwrap();
+        server.new_session("left", 80, 24);
+        let pid = server.run(&["display-message", "-p", "#{pid}"]);
+        let line = format!("{} {}\n", pid.trim(), server.dir().display());
+        std::fs::write(PathBuf::from(&said).with_extension("part"), line).unwrap();
+        std::fs::rename(PathBuf::from(&said).with_extension("part"), &said).unwrap();
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
 
     #[tokio::test]
     async fn a_launch_uses_only_the_test_shells_startup_settings() {
