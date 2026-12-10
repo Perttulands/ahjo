@@ -357,7 +357,10 @@ fn form_with_scroll(
     fields: impl IntoElement,
     actions: impl IntoElement,
 ) -> Div {
+    // A width the page gives it is its widest: in a narrower window it
+    // gives way to the room the frame has.
     div()
+        .max_w_full()
         .min_h_0()
         .flex()
         .flex_col()

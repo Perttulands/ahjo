@@ -83,9 +83,6 @@ pub struct Frame<K> {
     /// Per day, things too frequent to place (a band each), drawn in a row
     /// under the heads; empty draws no row.
     pub bands: Vec<Vec<AnyElement>>,
-    /// A slot held while something is made there (a popup's form open),
-    /// drawn as an outline: its start and its length in minutes.
-    pub held: Option<(Zoned, u32)>,
     /// A press on an empty slot, rounded down to `step` minutes.
     pub on_slot: Option<OnSlot>,
     /// A moved thing dropped on the hours, at the same step.
@@ -247,10 +244,10 @@ impl Calendar {
                 column.push(place_item(i, p, item.element, item.moves, day_h));
             }
         }
-        // The slot held while something is made there, and the one a thing
-        // being moved would land on: an outline each.
+        // The slot a thing being moved would land on, outlined. A slot a
+        // popup was opened from is outlined by the popup itself.
         let landing = self.landing.borrow().clone();
-        for (start, minutes) in frame.held.iter().chain(landing.iter()) {
+        for (start, minutes) in landing.iter() {
             if let Some(day) = frame.days.day_of(start.timestamp()) {
                 let top = frame.days.time_of_day(start.timestamp()) * day_h;
                 columns[day].push(

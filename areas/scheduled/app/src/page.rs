@@ -122,10 +122,8 @@ pub struct ScheduledPage {
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
     /// Counts the moves asked, so only the latest one's answer is shown.
     moves_asked: u64,
-    /// The editor's popup while it is open, and the slot it was opened
-    /// from, drawn held on the week.
+    /// The editor's popup while it is open.
     pub(crate) editor: Option<PopupId>,
-    pub(crate) held: Option<Zoned>,
     pub(crate) inspector: Option<Entity<Inspector>>,
     /// What each node gave the page for the week shown, and the
     /// operations gathered from it, which views draw.
@@ -315,7 +313,6 @@ impl ScheduledPage {
             head_fold: Default::default(),
             moves_asked: 0,
             editor: None,
-            held: None,
             inspector: None,
             readings: Readings::new(this_week(), Timestamp::now()),
         }
@@ -576,15 +573,13 @@ impl ScheduledPage {
         }
     }
 
-    /// Opens the editor on `form` beside `spot`, with the keyboard in its
-    /// prompt; `held` is the slot it was opened from, drawn held on the
-    /// week while it is open. One editor at a time: an open one with
-    /// changes asks first.
+    /// Opens the editor on `form` beside `spot` (outlined while it is
+    /// open), with the keyboard in its prompt. One editor at a time: an
+    /// open one with changes asks first.
     pub(crate) fn open(
         &mut self,
         form: PromptForm,
         spot: Spot,
-        held: Option<Zoned>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -598,7 +593,6 @@ impl ScheduledPage {
         }
         self.state.open(form, now_ms());
         self.fill(cx);
-        self.held = held;
         let view = popup::drawn(
             &cx.entity(),
             |p: &mut Self, w, cx| Some(p.editor(w, cx)),
@@ -630,7 +624,6 @@ impl ScheduledPage {
     /// The editor is gone (saved, Cancel, Escape): its form with it.
     fn editor_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor = None;
-        self.held = None;
         self.state.form = None;
         self.state.dirty = false;
         self.state.discard_armed = None;
@@ -649,7 +642,7 @@ impl ScheduledPage {
     ) {
         let mut form = PromptForm::new(&self.new_node(cx), vec![]);
         form.schedule = ScheduleForm::at_slot(&slot);
-        self.open(form, spot, Some(slot), window, cx);
+        self.open(form, spot, window, cx);
     }
 
     /// Tab goes on to the form's next field: the prompt, the schedule's
@@ -772,7 +765,7 @@ impl ScheduledPage {
         } else {
             form.schedule.mode = Mode::Once;
         }
-        self.open(form, spot, None, window, cx);
+        self.open(form, spot, window, cx);
     }
 
     /// The editor on a prompt, beside `spot`.
@@ -785,7 +778,7 @@ impl ScheduledPage {
         cx: &mut Context<Self>,
     ) {
         if let Some(prompt) = self.readings.prompt(node, id).cloned() {
-            self.open(PromptForm::edit(node, &prompt), spot, None, window, cx);
+            self.open(PromptForm::edit(node, &prompt), spot, window, cx);
         }
     }
 
@@ -1111,7 +1104,7 @@ impl ScheduledPage {
         let Some(prompt) = self.readings.prompt(node, id).cloned() else {
             return;
         };
-        self.open(PromptForm::duplicate(node, &prompt), spot, None, window, cx);
+        self.open(PromptForm::duplicate(node, &prompt), spot, window, cx);
     }
 
     /// Deletes the prompt; the menu that offers it has asked twice.

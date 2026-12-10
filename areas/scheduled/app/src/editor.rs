@@ -4,11 +4,11 @@
 //! week it goes on (Daily, Weekdays and Weekly as the days pressed), and
 //! Every, Monthly and Cron behind its "⋯".
 
-use ahjo_app_kit::popup;
+use ahjo_app_kit::popup::{self, OpensPopup};
 use ahjo_app_kit::theme::{Theme, size, theme};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_scheduled_contract::Target;
-use gpui::{AnyElement, Context, Div, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, MouseButton, SharedString, Window, div, prelude::*, px};
 
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::finder::Choice;
@@ -196,7 +196,14 @@ impl ScheduledPage {
     /// its menu.
     pub(crate) fn when(&self, t: &Theme, s: &ScheduleForm, cx: &mut Context<Self>) -> Div {
         let fields = &self.fields;
-        let mut row = div().flex().items_center().gap(px(TOGGLE_GAP));
+        // In a narrow window the days go on under the time; the "⋯" and
+        // the zone stay at the right.
+        let mut row = div()
+            .flex_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(TOGGLE_GAP));
         let time = || {
             div()
                 .debug_selector(|| "scheduled-time".into())
@@ -256,29 +263,45 @@ impl ScheduledPage {
             }
         }
         let mode = s.mode;
-        row = row.child(div().flex_1()).child(
+        let mut rest = div().flex_none().flex().items_center().gap(px(TOGGLE_GAP));
+        rest = rest.child(
             kit::button(t, "scheduled-more", "⋯", Kind::Quiet)
                 .debug_selector(|| "scheduled-more".into())
                 .tooltip(kit::tip("Every, Monthly, Cron"))
-                .on_click(cx.listener(move |page, e: &gpui::ClickEvent, _, cx| {
-                    let rows = cadences(page, mode, cx);
-                    page.host.menu(rows, e.position(), cx);
-                })),
+                .on_popup(MouseButton::Left, {
+                    let me = cx.entity().downgrade();
+                    move |spot, _, cx| {
+                        let _ = me.update(cx, |page, cx| {
+                            let rows = cadences(page, mode, cx);
+                            page.host.menu_on(rows, spot, cx);
+                        });
+                    }
+                }),
         );
         // "Every" counts minutes, which no zone changes.
         if s.mode != Mode::Every {
             let zone = s.timezone.clone();
-            row = row.child(
+            rest = rest.child(
                 kit::button(t, "scheduled-zone", zone_short(&zone), Kind::Quiet)
                     .debug_selector(|| "scheduled-zone".into())
                     .tooltip(kit::tip(zone))
-                    .on_click(cx.listener(|page, e: &gpui::ClickEvent, _, cx| {
-                        let rows = zones(page, cx);
-                        page.host.menu(rows, e.position(), cx);
-                    })),
+                    .on_popup(MouseButton::Left, {
+                        let me = cx.entity().downgrade();
+                        move |spot, _, cx| {
+                            let _ = me.update(cx, |page, cx| {
+                                let rows = zones(page, cx);
+                                page.host.menu_on(rows, spot, cx);
+                            });
+                        }
+                    }),
             );
         }
-        row
+        div()
+            .flex()
+            .items_center()
+            .gap(px(TOGGLE_GAP))
+            .child(row)
+            .child(rest)
     }
 }
 

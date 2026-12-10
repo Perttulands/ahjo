@@ -4,7 +4,7 @@
 /// A button that waits for the node's answer.
 pub const BUSY: f32 = 0.5;
 /// The editor: its width beside the slot, and its fields'.
-pub const EDITOR_W: f32 = 448.;
+pub const EDITOR_W: f32 = 472.;
 /// Between the editor's parts: the prompt, who, when.
 pub const EDITOR_GAP: f32 = 10.;
 /// A chosen session's chip.

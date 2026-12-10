@@ -9,11 +9,12 @@ use ahjo_testkit::app::{Served, Started, click, serve, until};
 
 use ahjo_app_kit::Host;
 use ahjo_app_kit::link::client::LinkState;
+use ahjo_app_shell::Shell;
 use ahjo_node_kit::{Listing, cli};
 use ahjo_terminals_contract::{Session, SessionList};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::{Server, eventually, session_text};
-use gpui::{Modifiers, TestAppContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
@@ -102,21 +103,14 @@ fn cli_call(url: &str, args: &[&str]) -> serde_json::Value {
     .unwrap()
 }
 
-#[gpui::test]
-fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut TestAppContext) {
-    let Some(running) = start() else {
-        assert!(
-            std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
-            "AHJO_REQUIRE_TMUX is set but tmux did not start"
-        );
-        return;
-    };
-    let (node, prompt) = (&running.id, &running.prompt);
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let settings = std::env::temp_dir()
-        .join(format!("ahjo-scheduled-page-{}", std::process::id()))
-        .join("app.json");
-    std::fs::create_dir_all(settings.parent().expect("its folder")).expect("a folder");
+/// The app against `running`'s node, on the Operations page.
+fn open_page<'a>(
+    cx: &'a mut TestAppContext,
+    running: &Served<Fixture>,
+    name: &str,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    let settings = settings_dir(name).join("app.json");
+    std::fs::create_dir_all(settings_dir(name)).expect("a folder");
     // The node and the link run on their own threads.
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
@@ -138,6 +132,153 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     until(cx, "the Operations page to show", |cx| {
         shell.read_with(cx, |s, _| s.shown_page()) == Some("scheduled")
     });
+    (shell, cx)
+}
+
+/// Where the app run `name` keeps its settings.
+fn settings_dir(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("ahjo-scheduled-page-{name}-{}", std::process::id()))
+}
+
+/// The two scratch tmux sessions, published as the Sessions page does.
+fn publish_sessions(shell: &Entity<Shell>, node: &str, cx: &mut VisualTestContext) {
+    shell.update(cx, |s, cx| {
+        let list = SessionList {
+            sessions: ["alpha", "beta"]
+                .into_iter()
+                .map(|name| Session {
+                    node: node.to_string(),
+                    name: name.into(),
+                    ..Session::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let terminals = Host::new(s.hub()).for_page("sessions", &[]);
+        terminals.publish(list, cx).expect("one publisher");
+    });
+}
+
+/// The prompts the node lists, through the CLI.
+fn listed(url: &str) -> Vec<serde_json::Value> {
+    cli_call(url, &["list"])["scheduled_prompts"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// The editor beside a slot is a popup like any other: a menu opened in
+/// it closes back into the draft, Escape on a changed draft only warns,
+/// and in a short, narrow window its verb stays in view and saves.
+#[gpui::test]
+fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext) {
+    let Some(running) = start() else {
+        assert!(
+            std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
+            "AHJO_REQUIRE_TMUX is set but tmux did not start"
+        );
+        return;
+    };
+    let (shell, cx) = open_page(cx, &running, "editor");
+    publish_sessions(&shell, &running.id, cx);
+    // Next week, so the slot pressed is still to come.
+    let today = jiff::Zoned::now()
+        .with_time_zone(jiff::tz::TimeZone::system())
+        .date();
+    let back = i64::from(today.weekday().to_monday_zero_offset());
+    let next: &'static str = Box::leak(
+        format!(
+            "operations-range-{}",
+            today.checked_add(jiff::Span::new().days(7 - back)).unwrap()
+        )
+        .into_boxed_str(),
+    );
+    until(cx, "the week", |cx| {
+        cx.debug_bounds("operations-on").is_some()
+    });
+    click(cx, "operations-on");
+    until(cx, "next week", |cx| cx.debug_bounds(next).is_some());
+    let week = cx.debug_bounds("operations-calendar").expect("the week");
+    cx.simulate_click(week.center(), Modifiers::none());
+    until(cx, "the editor beside the slot", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    click(cx, "scheduled-send-to");
+    cx.simulate_input("alpha");
+    let alpha: &'static str = Box::leak(format!("send-to-{}|:alpha", running.id).into_boxed_str());
+    until(cx, "alpha found", |cx| cx.debug_bounds(alpha).is_some());
+    click(cx, alpha);
+    until(cx, "alpha chosen", |cx| {
+        cx.debug_bounds("chosen-:alpha").is_some()
+    });
+    click(cx, "scheduled-prompt");
+    cx.simulate_input("echo draft");
+
+    // Escape closes the cadences' menu only; typing goes on in the draft.
+    click(cx, "scheduled-more");
+    until(cx, "the cadences", |cx| {
+        cx.debug_bounds("menu-row-0").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    until(cx, "the menu gone", |cx| {
+        cx.debug_bounds("menu-row-0").is_none()
+    });
+    cx.simulate_input(" kept");
+
+    // Escape on the changed draft is refused: the editor says why and
+    // keeps it.
+    cx.simulate_keystrokes("escape");
+    until(cx, "the editor says why it stays", |cx| {
+        cx.debug_bounds(
+            "scheduled-banner-This prompt has unsaved changes. Do the same once more to discard them.",
+        )
+        .is_some()
+    });
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_some(),
+        "it stays open"
+    );
+
+    // A window too short and narrow for the editor: its verb is still in
+    // view, and its save closes it even though Escape could not.
+    cx.simulate_resize(gpui::size(gpui::px(480.), gpui::px(300.)));
+    cx.run_until_parked();
+    let window = cx.update(|window, _| window.viewport_size());
+    let verb = cx.debug_bounds("form-save").expect("the verb drawn");
+    let form = cx.debug_bounds("scheduled-form").expect("the form drawn");
+    let close = cx.debug_bounds("popup-close").expect("the popup's ×");
+    assert!(
+        verb.bottom() <= window.height && verb.right() <= window.width,
+        "the verb {verb:?} is inside the window {window:?}"
+    );
+    assert!(
+        form.right() <= close.left(),
+        "the form {form:?} gives way to the room beside the × {close:?}"
+    );
+    click(cx, "form-save");
+    until(cx, "the editor closed by its save", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
+    let saved = listed(&running.url);
+    assert!(
+        saved.iter().any(|p| p["name"] == "echo draft kept"),
+        "the draft as typed, across the menu (its first line names it): {saved:?}"
+    );
+    let _ = std::fs::remove_dir_all(settings_dir("editor"));
+}
+
+#[gpui::test]
+fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut TestAppContext) {
+    let Some(running) = start() else {
+        assert!(
+            std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
+            "AHJO_REQUIRE_TMUX is set but tmux did not start"
+        );
+        return;
+    };
+    let (node, prompt) = (&running.id, &running.prompt);
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let (shell, cx) = open_page(cx, &running, "journey");
     // Both prompts send more often than every two hours: each is a band a
     // day on the week, not a mark an hour. A node with no timers to give
     // says no error of them.
@@ -190,21 +331,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
 
     // Publish the two scratch tmux sessions as the Sessions page does.
-    shell.update(cx, |s, cx| {
-        let list = SessionList {
-            sessions: ["alpha", "beta"]
-                .into_iter()
-                .map(|name| Session {
-                    node: node.to_string(),
-                    name: name.into(),
-                    ..Session::default()
-                })
-                .collect(),
-            ..Default::default()
-        };
-        let terminals = Host::new(s.hub()).for_page("sessions", &[]);
-        terminals.publish(list, cx).expect("one publisher");
-    });
+    publish_sessions(&shell, node, cx);
 
     // A press on an empty time of next week opens the editor beside it,
     // to send once at that time.
@@ -252,25 +379,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         cx.debug_bounds("scheduled-banner-Prompt scheduled.")
             .is_some()
     });
-    let listed = {
-        let url = running.url.clone();
-        move || {
-            let url = url.clone();
-            std::thread::spawn(move || {
-                tokio::runtime::Runtime::new()
-                    .unwrap()
-                    .block_on(async move {
-                        let args = ["list", "--node", &url, "--json"].map(String::from);
-                        let mut output = Vec::new();
-                        assert_eq!(cli::run("scheduled", &args, &mut output).await.unwrap(), 0);
-                        let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
-                        listed["scheduled_prompts"].as_array().unwrap().clone()
-                    })
-            })
-            .join()
-            .unwrap()
-        }
-    };
+    let listed = || listed(&running.url);
     let named = |prompts: &[serde_json::Value], name: &str| {
         prompts
             .iter()
@@ -574,5 +683,5 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         shell.read_with(cx, |s, cx| s.hub().read(cx).settings.size),
         105
     );
-    let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
+    let _ = std::fs::remove_dir_all(settings_dir("journey"));
 }

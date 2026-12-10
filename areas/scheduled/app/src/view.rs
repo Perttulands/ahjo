@@ -413,7 +413,6 @@ impl ScheduledPage {
                 now: Timestamp::now(),
                 items,
                 bands,
-                held: self.held.clone().map(|z| (z, STEP)),
                 on_slot: Some(on_slot),
                 on_move: Some(on_move),
                 step: STEP,

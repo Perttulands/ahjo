@@ -75,7 +75,6 @@ impl Render for Week {
                 now: now.unwrap(),
                 items: vec![item],
                 bands: vec![],
-                held: None,
                 on_slot: Some(Rc::new(move |at, _, _, _| {
                     slots.borrow_mut().push(Heard::Slot(at))
                 })),
