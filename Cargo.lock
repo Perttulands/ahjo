@@ -883,6 +883,8 @@ dependencies = [
  "ahjo-issue-app",
  "ahjo-issue-contract",
  "ahjo-node-kit",
+ "ahjo-relays-contract",
+ "ahjo-scheduled-contract",
  "ahjo-term",
  "ahjo-terminals",
  "ahjo-terminals-contract",

@@ -19,12 +19,15 @@ pub const FIND: &str = "find";
 pub const PEEK: &str = "peek";
 pub const RENAME_TAB: &str = "rename-tab";
 pub const RENAME_SESSION: &str = "rename-session";
+pub const TIDY: &str = "tidy";
 
 /// A layer to open over the page, and what it is about.
 #[derive(Clone, Debug)]
 pub enum Surface {
     Overview,
     Peek,
+    /// The list of quiet sessions to end (`ui::tidy`).
+    Tidy,
     /// Its field is drawn in the tab itself.
     RenameTab(usize),
     /// Its field is drawn where the session's name was right-clicked.
@@ -36,6 +39,7 @@ impl Surface {
         match self {
             Surface::Overview => OVERVIEW,
             Surface::Peek => PEEK,
+            Surface::Tidy => TIDY,
             Surface::RenameTab(_) => RENAME_TAB,
             Surface::RenameSession(..) => RENAME_SESSION,
         }
@@ -138,6 +142,7 @@ impl Terminals {
         match name {
             OVERVIEW => Some(self.render_overview(window, cx)),
             PEEK => self.render_peek(window, cx),
+            TIDY => Some(self.render_tidy_list(cx)),
             _ => None,
         }
     }

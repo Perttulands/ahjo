@@ -73,8 +73,8 @@ pub enum Act {
     /// Takes ended sessions' tags out of every window.
     ClearEnded(Vec<Key>),
     /// Picks these sessions in the rail, and only them.
-    PickKeys(Vec<Key>),
-    KillKeys(Vec<Key>),
+    OpenTidy,
+    EndTidy,
     /// The offer to tidy up waits until there is more.
     TidyLater,
     Send(Key),
@@ -320,6 +320,8 @@ pub struct Terminals {
     pub kills: crate::store::selection::Kills,
     /// Rail rows picked to kill together; on this device only, never kept.
     pub pick: crate::store::selection::Pick,
+    /// The tidy list while open: who sends to sessions, what is selected.
+    pub tidy_list: super::tidy::TidyList,
     /// The rail's rows as last drawn, in order: what a Shift+click range
     /// and Kill N count from.
     pub rail_shown: Vec<Key>,
@@ -484,6 +486,7 @@ impl Terminals {
             status_revision: 0,
             kills: Default::default(),
             pick: Default::default(),
+            tidy_list: Default::default(),
             rail_shown: vec![],
             rail_at: None,
             rail_focus: cx.focus_handle(),
@@ -1093,6 +1096,7 @@ impl Terminals {
         let focus = match &s {
             Surface::Overview => self.focus.clone(),
             Surface::Peek => self.peek_focus.clone(),
+            Surface::Tidy => self.focus.clone(),
             Surface::RenameTab(i) => {
                 self.name_in_field(Naming::Tab(*i), cx);
                 self.name_edit.focus_handle(cx)
@@ -1114,6 +1118,7 @@ impl Terminals {
         match s {
             Surface::Peek => layer = layer.keeps_escape(),
             Surface::RenameTab(_) | Surface::RenameSession(..) => layer = layer.in_place(),
+            Surface::Tidy => layer = layer.card().middle().closes_outside(),
             Surface::Overview => {}
         }
         self.host.layer(layer, cx);
@@ -1413,25 +1418,11 @@ impl Terminals {
                 };
                 self.report(&text, false, None);
             }
-            Act::PickKeys(keys) => {
-                self.pick.clear();
-                for k in &keys {
-                    self.pick.toggle(&k.text());
-                }
-                self.host.set_side_open(true, cx);
-                window.focus(&self.rail_focus, cx);
-                self.report(
-                    &format!(
-                        "Picked {} in the list: Delete offers to kill them",
-                        keys.len()
-                    ),
-                    false,
-                    None,
-                );
-                cx.notify();
+            Act::OpenTidy => {
+                self.open_tidy(window, cx);
                 return;
             }
-            Act::KillKeys(keys) => self.kill_sessions(&keys, true),
+            Act::EndTidy => self.end_tidy(cx),
             Act::TidyLater => self.settings.tidy_seen = self.tidy().texts(),
             Act::CopyPath(k) => {
                 match self.fleet.session(&k).and_then(|s| s.cwd.clone()) {

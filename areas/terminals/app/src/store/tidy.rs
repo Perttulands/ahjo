@@ -1,34 +1,161 @@
 //! What could be cleared away: tags whose session has ended, and sessions
-//! nobody has used for a day or more. The page offers them once, quietly;
-//! clearing an ended tag frees a window, and a live session goes only on
-//! the user's own click. What was offered and waved away is not
-//! offered again until something new joins it.
+//! quiet for a day or more. The page offers them once, quietly; its list
+//! shows each quiet session as one that can end or one that is kept, with
+//! why, and ends the ones the user leaves selected. Only live work keeps a
+//! session (desk AH96): its agent works, it waits for an answer in its
+//! terminal, it is the session being typed into, or a scheduled prompt or
+//! a running relay sends to it. An open desk ask does not: when the user
+//! answers, a fresh session starts on the ask. What was offered and waved
+//! away is not offered again until something new joins it.
 
+use super::selection::Pick;
 use super::sessions::{Key, waiting};
 use super::workspace::Workspace;
 use ahjo_terminals_contract::Session;
 
-/// How long a session sits unused before it is offered for clearing.
+/// How long a session sits quiet before it is offered for ending.
 pub const IDLE_LONG_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Why a quiet session is kept.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Keep {
+    /// Its agent is working: never ended from the list.
+    Working,
+    /// It waits for the user's answer in its terminal.
+    Asks,
+    /// It is the session the user types into: the focused window's.
+    Typing,
+    /// The scheduled prompt of this name sends to it.
+    Scheduled(String),
+    /// A running relay of this name has a seat in it.
+    Relay(String),
+}
+
+impl Keep {
+    /// The reason, in a few words, beside the session in the list.
+    pub fn words(&self) -> String {
+        match self {
+            Keep::Working => "its agent is working".into(),
+            Keep::Asks => "waits for your answer".into(),
+            Keep::Typing => "you are typing in it".into(),
+            Keep::Scheduled(name) => format!("scheduled prompt \u{201c}{name}\u{201d} sends to it"),
+            Keep::Relay(name) => format!("relay \u{201c}{name}\u{201d} is running in it"),
+        }
+    }
+
+    /// Whether the user may select it to end it anyway.
+    pub fn may_end(&self) -> bool {
+        !matches!(self, Keep::Working)
+    }
+}
+
+/// A quiet session in the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub key: Key,
+    /// How long it has been quiet, in ms.
+    pub quiet: u64,
+    /// Why it is kept; none when it can end.
+    pub keep: Option<Keep>,
+}
+
+/// Who sends to sessions: scheduled prompts that will send again and
+/// relays still running, as their nodes listed them when the list opened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Senders {
+    /// (node, target label as `Target::label`, prompt name).
+    pub scheduled: Vec<(String, String, String)>,
+    /// (node, session name, relay name).
+    pub relays: Vec<(String, String, String)>,
+}
+
+impl Senders {
+    fn keep(&self, k: &Key) -> Option<Keep> {
+        let label = if k.user.is_empty() {
+            k.name.clone()
+        } else {
+            format!("{}/{}", k.user, k.name)
+        };
+        if let Some((_, _, name)) =
+            (self.scheduled.iter()).find(|(n, l, _)| *n == k.node && *l == label)
+        {
+            return Some(Keep::Scheduled(name.clone()));
+        }
+        (self.relays.iter())
+            .find(|(n, s, _)| *n == k.node && k.user.is_empty() && *s == k.name)
+            .map(|(_, _, name)| Keep::Relay(name.clone()))
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tidy {
     /// Bound tags whose session has ended, each once.
     pub ended: Vec<Key>,
-    /// Live sessions unused a day or more, the longest first, with how
-    /// long.
-    pub idle: Vec<(Key, u64)>,
+    /// Sessions quiet a day or more: those that can end, the longest
+    /// quiet first, then those kept, the same way.
+    pub rows: Vec<Row>,
 }
 
 impl Tidy {
     pub fn is_empty(&self) -> bool {
-        self.ended.is_empty() && self.idle.is_empty()
+        self.ended.is_empty() && self.rows.is_empty()
+    }
+
+    /// The rows that can end.
+    pub fn can_end(&self) -> impl Iterator<Item = &Row> {
+        self.rows.iter().filter(|r| r.keep.is_none())
+    }
+
+    /// The rows kept.
+    pub fn kept(&self) -> impl Iterator<Item = &Row> {
+        self.rows.iter().filter(|r| r.keep.is_some())
+    }
+
+    /// The keys of the rows the user may select, as `Key::text`, in the
+    /// order drawn: where a Shift+click range runs.
+    pub fn selectable(&self) -> Vec<String> {
+        (self.can_end().chain(self.kept()))
+            .filter(|r| r.keep.as_ref().is_none_or(Keep::may_end))
+            .map(|r| r.key.text())
+            .collect()
+    }
+
+    /// The selection the list opens with: every row that can end.
+    pub fn opening_pick(&self) -> Pick {
+        Pick {
+            keys: self.can_end().map(|r| r.key.text()).collect(),
+            anchor: None,
+        }
+    }
+
+    /// Changes `pick` for a click on row `key`: a plain or Ctrl+click
+    /// flips it, a Shift+click selects from the last clicked row to it. A
+    /// row that may not end is never selected.
+    pub fn click(&self, pick: &mut Pick, key: &str, range: bool) {
+        let shown = self.selectable();
+        if !shown.iter().any(|k| k == key) {
+            return;
+        }
+        if range {
+            pick.range(key, &shown);
+        } else {
+            pick.toggle(key);
+        }
+    }
+
+    /// The selected rows, in the order drawn, only those that may end.
+    pub fn to_end(&self, pick: &Pick) -> Vec<Key> {
+        let shown = self.selectable();
+        (self.can_end().chain(self.kept()))
+            .filter(|r| pick.has(&r.key.text()) && shown.contains(&r.key.text()))
+            .map(|r| r.key.clone())
+            .collect()
     }
 
     /// Every key it holds, as `Key::text`, to remember it waved away.
     pub fn texts(&self) -> Vec<String> {
         let mut out: Vec<String> = self.ended.iter().map(Key::text).collect();
-        out.extend(self.idle.iter().map(|(k, _)| k.text()));
+        out.extend(self.can_end().map(|r| r.key.text()));
         out.sort();
         out
     }
@@ -46,22 +173,23 @@ impl Tidy {
             1 => parts.push("1 ended session".to_string()),
             n => parts.push(format!("{n} ended sessions")),
         }
-        match self.idle.len() {
+        match self.can_end().count() {
             0 => {}
-            n => parts.push(format!("{n} idle over a day")),
+            n => parts.push(format!("{n} quiet over a day")),
         }
-        parts.join(" · ")
+        parts.join(" \u{b7} ")
     }
 }
 
 /// What could be cleared: tags `ended` says have ended, and `sessions`
-/// unused since a day before `now_ms`. A session that works, waits for
-/// an answer, or is the one a window shows is in use.
+/// quiet since a day before `now_ms`, each kept or not, `senders` naming
+/// those a scheduled prompt or relay sends to.
 pub fn find(
     ws: &Workspace,
     ended: impl Fn(&Key) -> bool,
     sessions: &[Session],
     now_ms: u64,
+    senders: &Senders,
 ) -> Tidy {
     let mut out = Tidy::default();
     for b in ws.tabs[..ws.count]
@@ -73,19 +201,30 @@ pub fn find(
             out.ended.push(b.key.clone());
         }
     }
-    let on_screen: Vec<Key> = ws.on_screen().map(|b| b.key.clone()).collect();
+    let typing = ws.shown(ws.focus).map(|b| b.key.clone());
     for s in sessions {
         let key = Key::of(s);
         let quiet = now_ms.saturating_sub(s.last.unwrap_or(now_ms));
+        if quiet < IDLE_LONG_MS {
+            continue;
+        }
         let asks = waiting(s).is_some()
             || s.event.as_ref().is_some_and(|e| {
                 !e.seen && e.kind == ahjo_terminals_contract::EventKind::NeedsInput
             });
-        if s.active != Some(true) && !asks && quiet >= IDLE_LONG_MS && !on_screen.contains(&key) {
-            out.idle.push((key, quiet));
-        }
+        let keep = if s.active == Some(true) {
+            Some(Keep::Working)
+        } else if asks {
+            Some(Keep::Asks)
+        } else if typing.as_ref() == Some(&key) {
+            Some(Keep::Typing)
+        } else {
+            senders.keep(&key)
+        };
+        out.rows.push(Row { key, quiet, keep });
     }
-    out.idle.sort_by_key(|(_, quiet)| std::cmp::Reverse(*quiet));
+    out.rows
+        .sort_by_key(|r| (r.keep.is_some(), std::cmp::Reverse(r.quiet)));
     out
 }
 
@@ -151,11 +290,14 @@ mod tests {
     }
 
     #[test]
-    fn ended_tags_and_long_idle_sessions_are_offered_and_used_ones_are_not() {
+    fn quiet_sessions_can_end_unless_live_work_keeps_them() {
         let mut ws = Workspace::default();
         ws.bind(0, key("gone"), None);
         ws.split(0, Side::Right);
-        ws.bind(1, key("looked-at"), None);
+        ws.bind(1, key("shown"), None);
+        ws.split(1, Side::Right);
+        ws.bind(2, key("typing"), None);
+        ws.focus = 2;
         let mut working = session("working", 3 * IDLE_LONG_MS);
         working.active = Some(true);
         let mut asking = session("asking", 3 * IDLE_LONG_MS);
@@ -167,15 +309,43 @@ mod tests {
             session("old", 2 * IDLE_LONG_MS),
             session("older", 5 * IDLE_LONG_MS),
             session("fresh", IDLE_LONG_MS / 2),
-            session("looked-at", 4 * IDLE_LONG_MS),
+            // Shown in a window but not typed into: it can end.
+            session("shown", 4 * IDLE_LONG_MS),
+            session("typing", 4 * IDLE_LONG_MS),
+            session("nightly", 2 * IDLE_LONG_MS),
+            session("seat", 2 * IDLE_LONG_MS),
             working,
             asking,
         ];
-        let t = find(&ws, |k| k.name == "gone", &sessions, NOW);
+        let senders = Senders {
+            scheduled: vec![("n".into(), "nightly".into(), "Nightly check".into())],
+            relays: vec![("n".into(), "seat".into(), "daily".into())],
+        };
+        let t = find(&ws, |k| k.name == "gone", &sessions, NOW, &senders);
         assert_eq!(t.ended, [key("gone")]);
-        let idle: Vec<&str> = t.idle.iter().map(|(k, _)| k.name.as_str()).collect();
-        assert_eq!(idle, ["older", "old"], "the longest first");
-        assert_eq!(t.line(), "1 ended session · 2 idle over a day");
+        let can: Vec<&str> = t.can_end().map(|r| r.key.name.as_str()).collect();
+        assert_eq!(can, ["older", "shown", "old"], "the longest quiet first");
+        let kept: Vec<(&str, String)> = t
+            .kept()
+            .map(|r| (r.key.name.as_str(), r.keep.as_ref().unwrap().words()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("typing", "you are typing in it".to_string()),
+                ("working", "its agent is working".to_string()),
+                ("asking", "waits for your answer".to_string()),
+                (
+                    "nightly",
+                    "scheduled prompt \u{201c}Nightly check\u{201d} sends to it".to_string()
+                ),
+                (
+                    "seat",
+                    "relay \u{201c}daily\u{201d} is running in it".to_string()
+                ),
+            ]
+        );
+        assert_eq!(t.line(), "1 ended session \u{b7} 3 quiet over a day");
         // Waved away, it stays quiet until something new joins it.
         let seen = t.texts();
         assert!(!t.news(&seen));
@@ -184,9 +354,52 @@ mod tests {
             |k| k.name == "gone",
             &[session("other", 2 * IDLE_LONG_MS)],
             NOW,
+            &Senders::default(),
         );
         assert!(more.news(&seen));
-        assert!(find(&Workspace::default(), |_| true, &[], NOW).is_empty());
+        assert!(
+            find(
+                &Workspace::default(),
+                |_| true,
+                &[],
+                NOW,
+                &Senders::default()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_list_opens_with_what_can_end_and_a_working_session_is_never_ended() {
+        let mut working = session("working", 3 * IDLE_LONG_MS);
+        working.active = Some(true);
+        let sessions = [
+            session("a", 4 * IDLE_LONG_MS),
+            session("b", 3 * IDLE_LONG_MS),
+            session("c", 2 * IDLE_LONG_MS),
+            session("nightly", 2 * IDLE_LONG_MS),
+            working,
+        ];
+        let senders = Senders {
+            scheduled: vec![("n".into(), "nightly".into(), "Nightly".into())],
+            relays: vec![],
+        };
+        let t = find(&Workspace::default(), |_| false, &sessions, NOW, &senders);
+        let names = |keys: Vec<Key>| keys.into_iter().map(|k| k.name).collect::<Vec<_>>();
+        let mut pick = t.opening_pick();
+        assert_eq!(names(t.to_end(&pick)), ["a", "b", "c"]);
+        // A click takes one out, and puts it back.
+        t.click(&mut pick, &key("b").text(), false);
+        assert_eq!(names(t.to_end(&pick)), ["a", "c"]);
+        // A kept session can be added; a working one cannot.
+        t.click(&mut pick, &key("nightly").text(), false);
+        t.click(&mut pick, &key("working").text(), false);
+        assert_eq!(names(t.to_end(&pick)), ["a", "c", "nightly"]);
+        // Shift+click runs from the last clicked row over the rows that may end.
+        let mut pick = crate::store::selection::Pick::default();
+        t.click(&mut pick, &key("a").text(), false);
+        t.click(&mut pick, &key("nightly").text(), true);
+        assert_eq!(names(t.to_end(&pick)), ["a", "b", "c", "nightly"]);
     }
 
     #[test]

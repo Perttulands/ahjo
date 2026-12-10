@@ -16,6 +16,8 @@ ahjo-terminals-contract = { path = "../contract" }
 ahjo-issue-contract = { path = "../../issue/contract" }
 ahjo-files-contract = { path = "../../files/contract" }
 ahjo-harness-contract = { path = "../../harness/contract" }
+ahjo-relays-contract = { path = "../../relays/contract" }
+ahjo-scheduled-contract = { path = "../../scheduled/contract" }
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 alacritty_terminal = "0.26"
 async-channel = "2"
