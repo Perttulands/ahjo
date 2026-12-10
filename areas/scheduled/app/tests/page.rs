@@ -1331,3 +1331,169 @@ fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("move-card").is_none());
     let _ = std::fs::remove_dir_all(settings_dir("drop"));
 }
+
+/// AH83 journey 5: one Repeat choice in words, read from the day pressed,
+/// read back as it is chosen and saved as read; an advanced cron tried
+/// against a preset and taken back is saved as it was.
+#[gpui::test]
+fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
+    let zone = jiff::tz::TimeZone::system();
+    let zone = zone.iana_name().unwrap_or("UTC").to_string();
+    let theirs = zone.clone();
+    let running = serve(move || async move {
+        let zone = theirs;
+        let prompts = ahjo_testkit::fresh_dir("scheduled-repeat").join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        let config = format!("[scheduled]\ndir = {prompts:?}\n");
+        let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
+        let node = Node::start(areas, &config).await.expect("a node");
+        let fakes = node.fake_sessions();
+        fakes.add("alpha");
+        let made = node
+            .call(
+                "scheduled_create",
+                json!({ "name": "work hours", "prompt": "look", "sessions": ["alpha"],
+                    "cron": "*/15 9-17 * * 1-5", "timezone": zone }),
+            )
+            .await
+            .expect("made");
+        let id = made["scheduled_prompt"]["id"].as_str().unwrap().to_owned();
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: Some(fakes),
+            },
+        )
+    });
+    let leak = |s: String| -> &'static str { s.leak() };
+    let (shell, cx) = open_page(cx, &running, "repeat");
+    publish_sessions(&shell, &running.id, cx);
+    let banner = |text: String| -> &'static str { format!("scheduled-banner-{text}").leak() };
+
+    // Thursday next week, 08:00, pressed.
+    click(cx, "operations-on");
+    let today = jiff::Zoned::now().date();
+    let monday = today
+        .checked_sub(jiff::Span::new().days(today.weekday().to_monday_zero_offset() as i64))
+        .unwrap()
+        .checked_add(jiff::Span::new().days(7))
+        .unwrap();
+    let thu = monday.checked_add(jiff::Span::new().days(3)).unwrap();
+    let head = leak(format!("calendar-day-{thu}"));
+    until(cx, "next week", |cx| cx.debug_bounds(head).is_some());
+    let x = cx.debug_bounds(head).unwrap().center().x;
+    let slot = at_time(cx, x, 8, 0);
+    cx.simulate_click(slot, Modifiers::none());
+    until(cx, "the editor", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    let day = thu.strftime("%a %-d %b").to_string();
+    let n = thu.day();
+    let th = match n {
+        1 | 21 | 31 => "st",
+        2 | 22 => "nd",
+        3 | 23 => "rd",
+        _ => "th",
+    };
+    let once = banner(format!("Once, {day} at 08:00"));
+    until(cx, "Once read back", |cx| cx.debug_bounds(once).is_some());
+    // Daily's and Weekdays' next send comes before Thursday's.
+    let next = |cron: &str| {
+        let s = ahjo_scheduled_contract::Schedule {
+            kind: "cron".into(),
+            expression: cron.into(),
+            timezone: zone.clone(),
+            ..Default::default()
+        };
+        let at = ahjo_scheduled_contract::schedule::next_send(&s, jiff::Timestamp::now()).unwrap();
+        at.to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%a %-d %b")
+            .to_string()
+    };
+    for (choice, words) in [
+        (
+            "mode-Daily",
+            format!("Daily at 08:00 · next {}", next("0 8 * * *")),
+        ),
+        (
+            "mode-Weekdays",
+            format!("Weekdays at 08:00 · next {}", next("0 8 * * 1-5")),
+        ),
+        (
+            "mode-Weekly",
+            format!("Weekly on Thursday at 08:00 · next {day}"),
+        ),
+        (
+            "mode-Monthly",
+            format!("Monthly on the {n}{th} at 08:00 · next {day}"),
+        ),
+    ] {
+        click(cx, choice);
+        let said = banner(words);
+        until(cx, said, |cx| cx.debug_bounds(said).is_some());
+    }
+    let alpha = leak(format!("send-to-{}|:alpha", running.id));
+    click(cx, "scheduled-send-to");
+    cx.simulate_input("alpha");
+    until(cx, "alpha found", |cx| cx.debug_bounds(alpha).is_some());
+    click(cx, alpha);
+    until(cx, "alpha chosen", |cx| {
+        cx.debug_bounds("chosen-:alpha").is_some()
+    });
+    click(cx, "scheduled-prompt");
+    cx.simulate_input("monthly look");
+    click(cx, "form-save");
+    until(cx, "saved", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
+    let made = listed(&running.url)
+        .into_iter()
+        .find(|p| p["name"] == "monthly look")
+        .expect("the new prompt");
+    assert_eq!(made["schedule"]["expression"], format!("0 8 {n} * *"));
+
+    // The advanced cron, edited: Weekly tried and Cron taken back saves
+    // its text as it was, with the prompt's new words.
+    let band = leak(format!("band-{}", running.prompt));
+    until(cx, "its band", |cx| cx.debug_bounds(band).is_some());
+    click(cx, band);
+    until(cx, "its card", |cx| {
+        cx.debug_bounds("card-title-work hours").is_some()
+    });
+    cx.simulate_keystrokes("e");
+    until(cx, "the editor on it", |cx| {
+        cx.debug_bounds("scheduled-cron").is_some()
+    });
+    // Weekly reads its day from the prompt's next send.
+    let shown = cli_call(&running.url, &["show", &running.prompt])["scheduled_prompt"].clone();
+    let goes: jiff::Timestamp = shown["next_send"].as_str().unwrap().parse().unwrap();
+    let goes = goes.to_zoned(jiff::tz::TimeZone::system());
+    let (name, cron) = (
+        goes.strftime("%A").to_string(),
+        format!("0 9 * * {}", goes.weekday().to_sunday_zero_offset()),
+    );
+    click(cx, "mode-Weekly");
+    let weekly = banner(format!("Weekly on {name} at 09:00 · next {}", next(&cron)));
+    until(cx, "Weekly on the next send's day", |cx| {
+        cx.debug_bounds(weekly).is_some()
+    });
+    click(cx, "scheduled-more");
+    until(cx, "the advanced choices", |cx| {
+        cx.debug_bounds("menu-label-Cron").is_some()
+    });
+    click(cx, "menu-label-Cron");
+    until(cx, "the cron field", |cx| {
+        cx.debug_bounds("scheduled-cron").is_some()
+    });
+    click(cx, "scheduled-prompt");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("look again");
+    click(cx, "form-save");
+    until(cx, "saved", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
+    let kept = cli_call(&running.url, &["show", &running.prompt])["scheduled_prompt"].clone();
+    assert_eq!(kept["prompt"], "look again");
+    assert_eq!(kept["schedule"]["expression"], "*/15 9-17 * * 1-5");
+}

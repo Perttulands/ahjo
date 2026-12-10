@@ -170,28 +170,111 @@ impl ScheduleForm {
         }
     }
 
-    /// A day's letter pressed: the days pressed now say the preset. None
-    /// left is Once again; all seven are Daily; Monday to Friday is
-    /// Weekdays; any other set is Weekly on those days. From Every, Monthly
-    /// or Cron a letter starts from that day alone.
+    /// A day's letter pressed while Weekly: that day goes or comes, and
+    /// the last day stays, so Weekly always has one. The Repeat choice
+    /// stays Weekly; the read-back says what the days add up to.
     pub fn press_day(&mut self, day: u8) {
-        let mut days = self.days();
+        let mut days = sort_days(&self.weekdays);
         match days.iter().position(|d| *d == day) {
+            Some(_) if days.len() == 1 => {}
             Some(i) => {
                 days.remove(i);
             }
             None => days.push(day),
         }
-        let days = sort_days(&days);
-        self.mode = match days.len() {
-            0 => Mode::Once,
-            7 => Mode::Daily,
-            _ if is_weekdays(&days) => Mode::Weekdays,
-            _ => Mode::Weekly,
-        };
-        if !days.is_empty() {
-            self.weekdays = days;
+        self.mode = Mode::Weekly;
+        self.weekdays = sort_days(&days);
+    }
+
+    /// The day the choices are read from: the day pressed for a new
+    /// prompt, the next send's day for one being edited.
+    fn day(&self) -> Option<jiff::civil::Date> {
+        self.date.trim().parse().ok()
+    }
+
+    /// One Repeat choice made. Weekly starts on the form's day ("Weekly on
+    /// Thursday") and Monthly on its day of the month ("Monthly on the
+    /// 10th"), unless the form already repeats that way. Cron starts from
+    /// what the form says now when its own text says nothing a preset
+    /// could not, so advanced text is never thrown away.
+    pub fn choose(&mut self, mode: Mode) {
+        if mode == self.mode {
+            return;
         }
+        let day = self.day();
+        match mode {
+            Mode::Weekly => {
+                if let Some(d) = day {
+                    self.weekdays = vec![d.weekday().to_sunday_zero_offset() as u8];
+                }
+            }
+            Mode::Monthly => {
+                if let Some(d) = day {
+                    self.day_of_month = d.day() as u8;
+                }
+            }
+            Mode::Cron => {
+                let plain = ScheduleForm::of(&Schedule {
+                    kind: "cron".into(),
+                    expression: self.cron.clone(),
+                    ..Schedule::default()
+                })
+                .mode
+                    != Mode::Cron;
+                let now = self.schedule();
+                if plain && now.kind == "cron" && self.error().is_none() {
+                    self.cron = now.expression;
+                }
+            }
+            _ => {}
+        }
+        self.mode = mode;
+    }
+
+    /// A Repeat choice in words, read from the form's day: "Weekly on
+    /// Thursday", "Monthly on the 10th".
+    pub fn repeat_words(&self, mode: Mode) -> String {
+        let mut chosen = self.clone();
+        chosen.choose(mode);
+        let day = |d: u8| WEEKDAYS.iter().find(|w| w.0 == d).map_or("?", |w| w.2);
+        match mode {
+            Mode::Once => "Does not repeat".into(),
+            Mode::Daily => "Every day".into(),
+            Mode::Weekdays => "Monday to Friday".into(),
+            Mode::Weekly => match chosen.days()[..] {
+                [one] => format!("Weekly on {}", day(one)),
+                ref days => format!(
+                    "Weekly on {}",
+                    days.iter().map(|d| day(*d)).collect::<Vec<_>>().join(", ")
+                ),
+            },
+            Mode::Monthly => format!("Monthly on the {}", ordinal(chosen.day_of_month as u32)),
+            Mode::Every => "Every few minutes or hours".into(),
+            Mode::Cron => "Cron".into(),
+        }
+    }
+
+    /// What the editor reads back: why the form cannot be saved, or its
+    /// repeat in words and when it goes next after `now`.
+    pub fn read_back(&self, now: Timestamp) -> Result<String, &'static str> {
+        if let Some(why) = self.error() {
+            return Err(why);
+        }
+        let s = self.schedule();
+        let words = describe(&s);
+        let next = match (self.mode, schedule::next_send(&s, now)) {
+            (Mode::Once | Mode::Every, _) | (_, Err(_)) => return Ok(words),
+            (mode, Ok(at)) => {
+                let zone = schedule::zone(&s.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+                let format = if mode == Mode::Cron {
+                    "%a %-d %b %H:%M"
+                } else {
+                    "%a %-d %b"
+                };
+                at.to_zoned(zone).strftime(format).to_string()
+            }
+        };
+        Ok(format!("{words} · next {next}"))
     }
 
     pub fn error(&self) -> Option<&'static str> {
@@ -460,6 +543,9 @@ pub fn describe(s: &Schedule) -> String {
             let weekdays = days.len() == 5 && (1..=5).all(|d| days.contains(&d));
             let when = if weekdays {
                 "Weekdays".to_string()
+            } else if let [one] = days[..] {
+                let day = WEEKDAYS.iter().find(|w| w.0 == one).map_or("?", |w| w.2);
+                format!("Weekly on {day}")
             } else {
                 days.iter()
                     .map(|d| WEEKDAYS.iter().find(|w| w.0 == *d).map_or("?", |w| w.1))
@@ -504,7 +590,7 @@ fn cron_words(expression: &str) -> Option<String> {
         // `30 9 1 * *`: a day of each month.
         (_, Some(m), _, Some(h)) if weekday == "*" => {
             let d = num(day, 31).filter(|d| *d > 0)?;
-            return Some(format!("Day {d} of each month at {h:02}:{m:02}"));
+            return Some(format!("Monthly on the {} at {h:02}:{m:02}", ordinal(d)));
         }
         _ => return None,
     };
@@ -517,6 +603,18 @@ fn cron_words(expression: &str) -> Option<String> {
         "0,6" | "6,0" => Some(format!("{when} at weekends")),
         _ => None,
     }
+}
+
+/// 1st, 2nd, 3rd, 4th, 11th, 21st.
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// `in 2h 5m`, `due now`: liveness as words.
@@ -662,14 +760,21 @@ impl PromptForm {
     }
 
     pub fn edit(node: &str, t: &ScheduledPrompt) -> PromptForm {
+        let mut schedule = ScheduleForm::of(&t.schedule);
+        // The Repeat choices read their day from the next send.
+        if let (Some(next), Ok(zone)) = (t.next_send, schedule::zone(&schedule.timezone))
+            && schedule.mode != Mode::Once
+        {
+            schedule.date = next.to_zoned(zone).date().to_string();
+        }
         PromptForm {
             node: node.into(),
             id: Some(t.id.clone()),
             name: t.name.clone(),
             prompt: t.prompt.clone(),
             targets: t.targets.clone(),
-            schedule: ScheduleForm::of(&t.schedule),
-            opened: Some(ScheduleForm::of(&t.schedule)),
+            opened: Some(schedule.clone()),
+            schedule,
             copy_of: None,
             opened_prompt: Some(t.prompt.clone()),
         }
@@ -695,11 +800,14 @@ impl PromptForm {
         self.schedule.error()
     }
 
-    /// The form's schedule, or `None` while When is as it was opened, so
+    /// The form's schedule, or `None` while When says what it said when
+    /// opened (choices tried and left leave a day behind in the form), so
     /// an edit keeps the schedule as the node has it.
     pub fn schedule_to_save(&self) -> Option<Schedule> {
         match &self.opened {
-            Some(form) if *form == self.schedule => None,
+            Some(form) if *form == self.schedule || form.schedule() == self.schedule.schedule() => {
+                None
+            }
             _ => Some(self.schedule.schedule()),
         }
     }
@@ -783,29 +891,129 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_day_letters_say_the_preset() {
+    fn the_day_letters_keep_weekly_with_at_least_one_day() {
         let mut s = ScheduleForm {
-            mode: Mode::Once,
+            mode: Mode::Weekly,
+            weekdays: vec![4],
             ..ScheduleForm::default()
         };
-        for d in [1, 2, 3, 4] {
+        s.press_day(4);
+        assert_eq!(
+            (s.mode, s.days()),
+            (Mode::Weekly, vec![4]),
+            "the last day stays"
+        );
+        for d in [1, 2, 3, 5] {
             s.press_day(d);
         }
-        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![1, 2, 3, 4]));
-        s.press_day(5);
-        assert_eq!(s.mode, Mode::Weekdays);
-        s.press_day(6);
+        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![1, 2, 3, 4, 5]));
+        assert_eq!(
+            describe(&s.schedule()),
+            "Weekdays at 09:00",
+            "the words say what the days add up to"
+        );
         s.press_day(0);
-        assert_eq!(s.mode, Mode::Daily);
-        s.press_day(0);
-        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![1, 2, 3, 4, 5, 6]));
-        for d in [1, 2, 3, 4, 5, 6] {
-            s.press_day(d);
-        }
-        assert_eq!(s.mode, Mode::Once);
-        s.mode = Mode::Cron;
-        s.press_day(3);
-        assert_eq!((s.mode, s.days()), (Mode::Weekly, vec![3]));
+        s.press_day(4);
+        assert_eq!(s.days(), vec![1, 2, 3, 5, 0]);
+    }
+
+    /// Journey 5: one Repeat choice, read from the day pressed (Thursday
+    /// 10 December 2026, 09:00 in Helsinki), and the read-back says it.
+    #[test]
+    fn each_repeat_choice_reads_from_the_day_pressed() {
+        let slot = jiff::civil::date(2026, 12, 10)
+            .at(9, 0, 0, 0)
+            .in_tz("Europe/Helsinki")
+            .unwrap();
+        let now: Timestamp = "2026-12-09T12:00:00Z".parse().unwrap();
+        let mut f = ScheduleForm::at_slot(&slot);
+        let said = |f: &mut ScheduleForm, mode| {
+            f.choose(mode);
+            (f.read_back(now).unwrap(), f.schedule().expression)
+        };
+        assert_eq!(said(&mut f, Mode::Once).0, "Once, Thu 10 Dec at 09:00");
+        assert_eq!(
+            said(&mut f, Mode::Daily),
+            (
+                "Daily at 09:00 · next Thu 10 Dec".into(),
+                "0 9 * * *".into()
+            )
+        );
+        assert_eq!(
+            said(&mut f, Mode::Weekdays),
+            (
+                "Weekdays at 09:00 · next Thu 10 Dec".into(),
+                "0 9 * * 1-5".into()
+            )
+        );
+        assert_eq!(
+            said(&mut f, Mode::Weekly),
+            (
+                "Weekly on Thursday at 09:00 · next Thu 10 Dec".into(),
+                "0 9 * * 4".into()
+            )
+        );
+        assert_eq!(
+            said(&mut f, Mode::Monthly),
+            (
+                "Monthly on the 10th at 09:00 · next Thu 10 Dec".into(),
+                "0 9 10 * *".into()
+            )
+        );
+        // Cron starts from what the form says now.
+        assert_eq!(
+            said(&mut f, Mode::Cron),
+            (
+                "Monthly on the 10th at 09:00 · next Thu 10 Dec 09:00".into(),
+                "0 9 10 * *".into()
+            )
+        );
+        f.choose(Mode::Every);
+        assert_eq!(f.read_back(now).unwrap(), "Every 30 minutes");
+        // Each choice says itself in words before it is made.
+        let words: Vec<String> = [Mode::Once, Mode::Weekly, Mode::Monthly]
+            .into_iter()
+            .map(|m| ScheduleForm::at_slot(&slot).repeat_words(m))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "Does not repeat",
+                "Weekly on Thursday",
+                "Monthly on the 10th"
+            ]
+        );
+    }
+
+    /// An advanced cron opened in the editor stays as it is: its words and
+    /// next send are read back, nothing is saved for When, and a trip
+    /// through a preset and back to Cron keeps its text.
+    #[test]
+    fn an_advanced_cron_is_kept() {
+        let prompt: ScheduledPrompt = serde_json::from_str(
+            r#"{"id":"tsk_1","name":"work hours","prompt":"p","targets":[{"session_name":"ops"}],
+            "schedule":{"type":"cron","expression":"*/15 9-17 * * 1-5","timezone":"Europe/Helsinki"},
+            "next_send":"2026-12-10T07:00:00Z",
+            "enabled":true,"paused":false,"created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}"#,
+        )
+        .unwrap();
+        let mut form = PromptForm::edit("n", &prompt);
+        assert_eq!(form.schedule.mode, Mode::Cron);
+        let now: Timestamp = "2026-12-09T12:00:00Z".parse().unwrap();
+        assert!(
+            form.schedule
+                .read_back(now)
+                .unwrap()
+                .starts_with("Cron */15 9-17 * * 1-5 · next "),
+            "{:?}",
+            form.schedule.read_back(now)
+        );
+        assert_eq!(form.schedule_to_save(), None);
+        form.schedule.choose(Mode::Weekly);
+        assert_eq!(form.schedule.weekdays, vec![4], "the next send's Thursday");
+        form.schedule.choose(Mode::Cron);
+        assert_eq!(form.schedule.cron, "*/15 9-17 * * 1-5");
+        assert_eq!(form.schedule_to_save(), None, "back where it opened");
     }
 
     #[test]
@@ -1005,7 +1213,7 @@ mod tests {
 
     #[test]
     fn schedules_read_as_words() {
-        assert_eq!(describe(&cron("0 9 * * 1")), "Mon at 09:00");
+        assert_eq!(describe(&cron("0 9 * * 1")), "Weekly on Monday at 09:00");
         assert_eq!(describe(&cron("0 9 * * 1-5")), "Weekdays at 09:00");
         assert_eq!(
             describe(&cron("0 9 * * 1-3,5")),
@@ -1024,10 +1232,7 @@ mod tests {
             describe(&cron("*/10 * * * 1-5")),
             "Every 10 minutes on weekdays"
         );
-        assert_eq!(
-            describe(&cron("30 9 1 * *")),
-            "Day 1 of each month at 09:30"
-        );
+        assert_eq!(describe(&cron("30 9 1 * *")), "Monthly on the 1st at 09:30");
         // What does not read as a sentence keeps its cron text.
         assert_eq!(describe(&cron("0 9-17 * * *")), "Cron 0 9-17 * * *");
         assert_eq!(describe(&cron("0 0 1 1 *")), "Cron 0 0 1 1 *");

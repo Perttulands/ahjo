@@ -1,8 +1,8 @@
 //! The editor: a prompt written, sent to and timed, in a popup beside
 //! the slot pressed on the week (a new one) or beside Edit (an existing
-//! one). The same editor for both: a time with Once or the days of the
-//! week it goes on (Daily, Weekdays and Weekly as the days pressed), and
-//! Every, Monthly and Cron behind its "⋯".
+//! one). The same editor for both: one Repeat choice in words, read from
+//! the day pressed (AH83 journey 5), with Every and Cron as the advanced
+//! choices behind its "⋯", and the repeat read back beside the verb.
 
 use ahjo_app_kit::popup::{self, OpensPopup};
 use ahjo_app_kit::theme::{Theme, size, theme};
@@ -92,9 +92,9 @@ impl ScheduledPage {
             Some(Said::Note(n)) => return line(n, t.text2),
             None => {}
         }
-        match form.schedule.error() {
-            Some(why) => line(why.to_string(), t.error),
-            None => line(form::describe(&form.schedule.schedule()), t.text),
+        match form.schedule.read_back(jiff::Timestamp::now()) {
+            Err(why) => line(why.to_string(), t.error),
+            Ok(words) => line(words, t.text),
         }
     }
 
@@ -188,13 +188,52 @@ impl ScheduledPage {
             )
     }
 
-    /// When: the time, Once or the days of the week it goes on, the rarer
-    /// cadences behind the "⋯", and the zone, said quietly, changed from
-    /// its menu.
+    /// When: one Repeat choice in words (Once, Daily, Weekdays, Weekly,
+    /// Monthly, read from the day pressed), with Every and Cron as the
+    /// advanced choices behind the "⋯"; under it the time and what the
+    /// choice needs (Weekly's days, Monthly's day), and the zone, said
+    /// quietly, changed from its menu.
     pub(crate) fn when(&self, t: &Theme, s: &ScheduleForm, cx: &mut Context<Self>) -> Div {
         let fields = &self.fields;
-        // In a narrow window the days go on under the time; the "⋯" and
-        // the zone stay at the right.
+        let mut repeat = div()
+            .debug_selector(|| "scheduled-repeat".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(TOGGLE_GAP));
+        for (mode, label) in REPEATS {
+            let selector = format!("mode-{label}");
+            repeat = repeat.child(
+                toggle(t, selector.clone(), label, s.mode == mode)
+                    .debug_selector(move || selector)
+                    .tooltip(kit::tip(s.repeat_words(mode)))
+                    .on_click(cx.listener(move |page, _, _, cx| page.repeat(mode, cx))),
+            );
+        }
+        let mode = s.mode;
+        // Filled while an advanced choice is on; the row under it says
+        // which, so the Repeat row keeps to one line.
+        let advanced = matches!(mode, Mode::Every | Mode::Cron);
+        let tip = match mode {
+            Mode::Every => "Every few minutes or hours (chosen), or Cron",
+            Mode::Cron => "Cron (chosen), or every few minutes or hours",
+            _ => "Every few minutes or hours, or Cron",
+        };
+        repeat = repeat.child(
+            toggle(t, "scheduled-more".into(), "⋯", advanced)
+                .debug_selector(|| "scheduled-more".into())
+                .tooltip(kit::tip(tip))
+                .on_popup(
+                    MouseButton::Left,
+                    self.host
+                        .menu_from(cx.entity().downgrade(), move |_, _, cx| {
+                            advanced_choices(mode, cx)
+                        }),
+                ),
+        );
+
+        // In a narrow window the days go on under the time; the zone stays
+        // at the right.
         let mut row = div()
             .flex_1()
             .flex()
@@ -209,15 +248,8 @@ impl ScheduledPage {
                 .child(fields.time.clone())
         };
         match s.mode {
-            Mode::Once | Mode::Daily | Mode::Weekdays | Mode::Weekly => {
-                row = row.child(time()).child(
-                    toggle(t, "mode-Once".into(), "Once", s.mode == Mode::Once)
-                        .debug_selector(|| "mode-Once".into())
-                        .on_click(cx.listener(|page, _, _, cx| {
-                            page.editor.change(|f| f.schedule.mode = Mode::Once);
-                            cx.notify();
-                        })),
-                );
+            Mode::Once | Mode::Daily | Mode::Weekdays => row = row.child(time()),
+            Mode::Weekly => {
                 let pressed = s.days();
                 let mut days = div().flex().items_center().gap(px(DAY_GAP));
                 for (value, short, long) in WEEKDAYS {
@@ -235,7 +267,7 @@ impl ScheduledPage {
                             })),
                     );
                 }
-                row = row.child(days);
+                row = row.child(time()).child(days);
             }
             Mode::Every => {
                 row = row
@@ -259,20 +291,7 @@ impl ScheduledPage {
                 );
             }
         }
-        let mode = s.mode;
         let mut rest = div().flex_none().flex().items_center().gap(px(TOGGLE_GAP));
-        rest = rest.child(
-            kit::button(t, "scheduled-more", "⋯", Kind::Quiet)
-                .debug_selector(|| "scheduled-more".into())
-                .tooltip(kit::tip("Every, Monthly, Cron"))
-                .on_popup(
-                    MouseButton::Left,
-                    self.host
-                        .menu_from(cx.entity().downgrade(), move |page, _, cx| {
-                            cadences(page, mode, cx)
-                        }),
-                ),
-        );
         // "Every" counts minutes, which no zone changes.
         if s.mode != Mode::Every {
             let zone = s.timezone.clone();
@@ -289,38 +308,57 @@ impl ScheduledPage {
         }
         div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap(px(TOGGLE_GAP))
-            .child(row)
-            .child(rest)
+            .child(repeat)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(TOGGLE_GAP))
+                    .child(row)
+                    .child(rest),
+            )
+    }
+
+    /// A Repeat choice made: the form takes its days from the day pressed,
+    /// and the fields it shows follow.
+    pub(crate) fn repeat(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.editor.change(|f| f.schedule.choose(mode));
+        if let Some(f) = self.editor.form() {
+            let pairs = [
+                (self.fields.day.clone(), f.schedule.day_of_month.to_string()),
+                (self.fields.cron.clone(), f.schedule.cron.clone()),
+            ];
+            for (field, text) in pairs {
+                field.update(cx, |f, cx| f.set(&text, false, cx));
+            }
+        }
+        cx.notify();
     }
 }
 
-/// The "⋯" menu: back to Once and the days, or Every, Monthly or Cron.
-fn cadences(page: &ScheduledPage, now: Mode, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> {
+/// The Repeat choices in the order they are offered.
+const REPEATS: [(Mode, &str); 5] = [
+    (Mode::Once, "Once"),
+    (Mode::Daily, "Daily"),
+    (Mode::Weekdays, "Weekdays"),
+    (Mode::Weekly, "Weekly"),
+    (Mode::Monthly, "Monthly"),
+];
+
+/// The "⋯" menu: the advanced choices, Every and Cron.
+fn advanced_choices(now: Mode, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> {
     let me = cx.entity().downgrade();
-    let row = |label: &str, mode: Mode, on: bool| {
+    let row = |label: &str, mode: Mode| {
         let me = me.clone();
         let mut row = MenuRow::new(label, move |_, cx| {
-            let _ = me.update(cx, |p, cx| {
-                p.editor.change(|f| f.schedule.mode = mode);
-                cx.notify();
-            });
+            let _ = me.update(cx, |p, cx| p.repeat(mode, cx));
         });
-        row.checked = on;
+        row.checked = now == mode;
         row
     };
-    let _ = page;
-    let days = matches!(
-        now,
-        Mode::Once | Mode::Daily | Mode::Weekdays | Mode::Weekly
-    );
-    vec![
-        row("Once or on days", Mode::Once, days),
-        row("Every…", Mode::Every, now == Mode::Every),
-        row("Monthly", Mode::Monthly, now == Mode::Monthly),
-        row("Cron", Mode::Cron, now == Mode::Cron),
-    ]
+    vec![row("Every…", Mode::Every), row("Cron", Mode::Cron)]
 }
 
 /// The zone's menu: this computer's, the prompt's own, and UTC.
