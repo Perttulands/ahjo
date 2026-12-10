@@ -548,7 +548,10 @@ fn read_grok_cache(home: &Path) -> Option<Vec<GrokModel>> {
         .map(|cache| cache.models.0)
 }
 
-/// The models Freehand lists, in its cache's order; hidden ones left out.
+/// The ChatGPT plan models Freehand lists, in its cache's order. Only the
+/// plan's entries carry `visibility`; models another connection lists
+/// (OpenRouter's hundreds) do not, and Ahjo launches Freehand on the plan
+/// alone, so they are left out with the hidden ones.
 fn read_freehand_cache(home: &Path) -> Option<Vec<String>> {
     let raw = std::fs::read(home.join("models.json")).ok()?;
     let cache = serde_json::from_slice::<FreehandCache>(&raw).ok()?;
@@ -556,7 +559,7 @@ fn read_freehand_cache(home: &Path) -> Option<Vec<String>> {
         cache
             .models
             .into_iter()
-            .filter(|(id, model)| !id.is_empty() && model["visibility"] != "hide")
+            .filter(|(id, model)| !id.is_empty() && model["visibility"] == "list")
             .map(|(id, _)| id)
             .collect(),
     )
@@ -728,7 +731,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join("models.json"),
-            r#"{"fetched":1.0,"models":{"gpt-6-luna":{"visibility":"list"},"gpt-reserve":{"visibility":"hide"},"gpt-6.1-terra":{"context_window":500000}}}"#,
+            r#"{"fetched":1.0,"models":{"gpt-6-luna":{"visibility":"list"},"gpt-reserve":{"visibility":"hide"},"gpt-6.1-terra":{"visibility":"list"},"openai/gpt-6-luna":{"context_window":500000}}}"#,
         )
         .unwrap();
         let harnesses = Harnesses::from_freehand_home(&home);
@@ -747,6 +750,12 @@ mod tests {
         assert!(
             harnesses
                 .check_offered("seat", "freehand", "gpt-reserve", "medium")
+                .is_err()
+        );
+        // OpenRouter's models bill the key, not the plan: not offered.
+        assert!(
+            harnesses
+                .check_offered("seat", "freehand", "openai/gpt-6-luna", "medium")
                 .is_err()
         );
         assert!(harnesses.check("seat", "freehand", "", "ultra").is_err());
