@@ -328,7 +328,33 @@ fn work_column_and_terminal_links_open_cards_and_send(cx: &mut TestAppContext) {
         cx.debug_bounds("issue-panel-row-fixture-1").is_some()
     });
     assert!(cx.debug_bounds("panel-right").is_some());
+    // A row opens its details beside it, over the tree, which stays.
+    click(cx, "issue-panel-row-fixture-2");
+    until(cx, "the child's card", |cx| {
+        cx.debug_bounds("issue-glance-title-Child title").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    until(cx, "the child's card closed", |cx| {
+        cx.debug_bounds("issue-glance").is_none()
+    });
     click(cx, "issue-panel-row-fixture-1");
+    until(cx, "fixture-1's card", |cx| {
+        cx.debug_bounds("issue-glance-title-Read the fixture")
+            .is_some()
+    });
+    assert!(cx.debug_bounds("issue-panel-row-fixture-2").is_some());
+    until(cx, "its text's start, read from the node", |cx| {
+        cx.debug_bounds("issue-glance-gist").is_some()
+    });
+    // A named act acts on the card's item, not the row beside it.
+    cx.simulate_keystrokes("c");
+    until(cx, "C copied fixture-1's id", |cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t.ends_with("fixture-1"))
+    });
+    // Open reads it in the panel.
+    cx.simulate_keystrokes("o");
     until(cx, "item in the panel", |cx| {
         cx.debug_bounds("issue-card-title-Read the fixture")
             .is_some()

@@ -4,6 +4,7 @@
 //! and the project's tree in a panel over the terminals.
 mod beside;
 mod chart;
+mod glance;
 mod layouts;
 mod natural;
 mod panel;
@@ -174,6 +175,10 @@ pub struct Issue {
     /// what holds the keyboard in the panel once the find is left.
     panel_search: Entity<TextField>,
     pub(crate) panel_focus: FocusHandle,
+    /// The details card open beside a row of the panel's tree.
+    glance: Option<glance::Glance>,
+    glances: u64,
+    glance_focus: FocusHandle,
     /// Items' text, which the snapshot leaves out, as read from their
     /// node: by reference, with the update it was read for.
     texts: HashMap<String, (Option<u64>, text::Text)>,
@@ -396,6 +401,9 @@ impl Issue {
             panel_project: None,
             panel_search,
             panel_focus: cx.focus_handle(),
+            glance: None,
+            glances: 0,
+            glance_focus: cx.focus_handle(),
             show_finished: false,
             list_scroll: gpui::ScrollHandle::new(),
             reveal: false,

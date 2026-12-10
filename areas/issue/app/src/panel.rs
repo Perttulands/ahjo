@@ -5,6 +5,7 @@ use crate::Issue;
 use crate::store::issue::outline::{self, Line};
 use crate::tokens::*;
 use crate::view::{Place, status_meta};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::theme::{FAMILY, Theme, size, theme};
 use ahjo_app_kit::widgets::field::{self, FieldEvent};
 use ahjo_app_kit::widgets::{kit, pane};
@@ -232,10 +233,14 @@ impl Issue {
                                 + line.depth.min(MAX_DEPTH) as f32 * INDENT))
                             .child(pane::cell(r.title.clone()))
                             .children(status_meta(&t, r).map(|(s, c)| pane::meta(&t, s, Some(c))))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.panel_item = Some(key.clone());
-                                cx.notify();
-                            })),
+                            // A row opens its details beside it; Open
+                            // there reads the item in the panel.
+                            .on_popup_click(popup::to_page(
+                                cx.entity().downgrade(),
+                                move |w, spot, window, cx| {
+                                    w.open_glance(key.clone(), spot, window, cx)
+                                },
+                            )),
                     );
                 }
                 let find = pane::list_head(

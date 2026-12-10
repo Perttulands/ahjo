@@ -704,7 +704,11 @@ the real list.
     relay's run board does too: a gate, an end or the run's start is
     read whole in its card, and a step's long reading opens in the
     panel through its Open. A card on the relay's own board opens its
-    editor, since the panel stays for editing.
+    editor, since the panel stays for editing. A row of the Issue
+    panel's tree opens its item's card beside it, and Open reads the
+    item in the panel; a Bead id pressed in a terminal opens straight in
+    the panel, since that is reading, and the Issues page keeps its
+    detail beside its list.
   - **In place.** What opens in place stays the page's own, such as a rename in
     a head or a tab, a relay's comment field, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the
