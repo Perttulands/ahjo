@@ -737,6 +737,8 @@ impl PromptForm {
             at: at.clone(),
             timezone: timezone.clone(),
             by: by.clone(),
+            // The editor saves what it shows, whatever came since.
+            updated_at: None,
             // The page says what it reads on the node it saves to.
             reads: None,
         };

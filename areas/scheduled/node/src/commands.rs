@@ -328,6 +328,7 @@ async fn edit(ctx: Arc<Ctx>, args: ScheduledEdit) -> Result<ScheduledPromptResul
         targets: args.sessions.map(targets),
         schedule: schedule(args.every, args.cron, args.at, args.timezone)?,
         updated_by: actor(args.by)?,
+        seen: args.updated_at,
         ..Default::default()
     };
     let prompt = ctx.scheduled.patch(&id, patch).await?;

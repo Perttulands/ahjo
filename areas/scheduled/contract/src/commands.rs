@@ -83,6 +83,9 @@ pub struct ScheduledEdit {
     pub timezone: Option<String>,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// The prompt's updated_at as the caller saw it; refused if it has changed since. Without it, the edit applies to the prompt as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Timestamp>,
     /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads: Option<Vec<String>>,

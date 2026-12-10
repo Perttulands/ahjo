@@ -1170,7 +1170,20 @@ fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
         format!("at-{id}-{date}T{time}").leak()
     };
     let prompt = || cli_call(&running.url, &["show", &running.prompt])["scheduled_prompt"].clone();
-    let (_shell, cx) = open_page(cx, &running, "drop");
+    let (shell, cx) = open_page(cx, &running, "drop");
+    let said = |cx: &mut VisualTestContext| -> String {
+        shell.read_with(cx, |s, cx| {
+            let frame = s.hub().read(cx).frame.read(cx);
+            frame
+                .status
+                .as_ref()
+                .map(|s| s.text.to_string())
+                .unwrap_or_default()
+        })
+    };
+    let ghost = |date: jiff::civil::Date, time: &str| -> &'static str {
+        format!("ghost-{}-{date}T{time}", running.prompt).leak()
+    };
     // Next week, where every send is still to come: Tuesday's, dropped
     // at 10:30 on Tuesday.
     click(cx, "operations-on");
@@ -1195,8 +1208,10 @@ fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
     until(cx, "the question at the drop", |cx| {
         cx.debug_bounds("move-only").is_some() && cx.debug_bounds("move-every").is_some()
     });
-    // The dropped send is shown where it was dropped; the others stay.
+    // The dropped send is shown where it was dropped, a dashed ghost
+    // where it came from; the others stay.
     assert!(cx.debug_bounds(shown(tue, "10:30")).is_some());
+    assert!(cx.debug_bounds(ghost(tue, "09:00")).is_some());
     assert!(cx.debug_bounds(shown(wed, "09:00")).is_some());
     // Pointing at Every send shows every send moved, and writes nothing.
     let every = cx.debug_bounds("move-every").unwrap().center();
@@ -1219,7 +1234,56 @@ fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
         cx.debug_bounds("move-card").is_none() && cx.debug_bounds(shown(tue, "09:00")).is_some()
     });
     assert!(cx.debug_bounds(shown(tue, "10:30")).is_none());
+    assert!(cx.debug_bounds(ghost(tue, "09:00")).is_none());
     assert_eq!(prompt(), before, "Escape writes nothing");
+    // So does a press outside the question.
+    let from = cx.debug_bounds(shown(tue, "09:00")).unwrap().center();
+    let to = at_time(cx, from.x, 10, 30);
+    drag(cx, from, to);
+    until(cx, "the question", |cx| {
+        cx.debug_bounds("move-card").is_some()
+    });
+    let head: &'static str = format!("calendar-day-{wed}").leak();
+    click(cx, head);
+    until(cx, "the question gone, the send back", |cx| {
+        cx.debug_bounds("move-card").is_none() && cx.debug_bounds(shown(tue, "09:00")).is_some()
+    });
+    assert_eq!(prompt(), before, "a press outside writes nothing");
+    // Changed elsewhere while the question was open, either answer is
+    // refused by the node: the status line says why, and the week is as
+    // the node has it.
+    for answer in ["o", "e"] {
+        let from = cx.debug_bounds(shown(tue, "09:00")).unwrap().center();
+        let to = at_time(cx, from.x, 10, 30);
+        drag(cx, from, to);
+        until(cx, "the question", |cx| {
+            cx.debug_bounds("move-card").is_some()
+        });
+        let text = format!("changed elsewhere before {answer}");
+        cli_call(&running.url, &["edit", &running.prompt, "--prompt", &text]);
+        cx.simulate_keystrokes(answer);
+        until(cx, "the refusal said", |cx| {
+            said(cx).starts_with("Not moved:")
+        });
+        assert!(said(cx).contains("read it again"), "{}", said(cx));
+        until(cx, "the week as the node has it", |cx| {
+            cx.debug_bounds("move-card").is_none()
+                && cx.debug_bounds(shown(tue, "09:00")).is_some()
+                && cx.debug_bounds(shown(tue, "10:30")).is_none()
+        });
+        let now = prompt();
+        assert_eq!(now["prompt"], json!(text), "the other change kept");
+        assert_eq!(now["schedule"]["expression"], "0 9 * * *");
+        assert!(now.get("changed_sends").is_none(), "{now}");
+        shell.update(cx, |s, cx| {
+            s.hub().update(cx, |h, cx| {
+                h.frame.update(cx, |f, cx| {
+                    f.status = None;
+                    cx.notify();
+                })
+            })
+        });
+    }
     // Dropped again, the keyboard points at Every send and back; O moves
     // only this send.
     let from = cx.debug_bounds(shown(tue, "09:00")).unwrap().center();
@@ -1230,6 +1294,18 @@ fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("tab tab");
     until(cx, "Tab to Every send previews it", |cx| {
+        cx.debug_bounds(shown(wed, "10:30")).is_some()
+    });
+    // The pointer crossing Only this send shows it while there; leaving,
+    // the keyboard's Every send is pointed at again.
+    let only = cx.debug_bounds("move-only").unwrap().center();
+    cx.simulate_mouse_move(only, None, Modifiers::none());
+    until(cx, "Only this send under the pointer", |cx| {
+        cx.debug_bounds(shown(wed, "09:00")).is_some()
+    });
+    let words = cx.debug_bounds("move-words").unwrap().center();
+    cx.simulate_mouse_move(words, None, Modifiers::none());
+    until(cx, "the keyboard's Every send again", |cx| {
         cx.debug_bounds(shown(wed, "10:30")).is_some()
     });
     cx.simulate_keystrokes("shift-tab");

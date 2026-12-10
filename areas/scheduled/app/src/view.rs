@@ -329,11 +329,17 @@ impl ScheduledPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let days = self.days();
-        let marked: Vec<&Occurrence> = ops
+        let mut marked: Vec<&Occurrence> = ops
             .occurrences
             .iter()
             .filter(|o| shown.contains(&o.key) && ops.marked(o))
             .collect();
+        // While a move is asked about, where its sends were before it: a
+        // dashed ghost each, after the sends drawn.
+        let read = self.readings.ops();
+        let ghosts = self.ghosts(&read, ops);
+        let drawn = marked.len();
+        marked.extend(ghosts.iter().filter(|o| shown.contains(&o.key)));
         let spans: Vec<(usize, Timestamp, Timestamp)> = marked
             .iter()
             .enumerate()
@@ -344,6 +350,13 @@ impl ScheduledPage {
             .into_iter()
             .map(|placed| {
                 let o = marked[placed.key];
+                if placed.key >= drawn {
+                    return Item {
+                        placed: placed.with_key((o.key.clone(), o.start)),
+                        element: ghost(t, ops, o).into_any_element(),
+                        moves: None,
+                    };
+                }
                 let height = placed.height * hour * 24.;
                 let movable = self.moves(&o.key, o.start);
                 // One that moves shows a hand; the rest the pointer, so a
@@ -807,4 +820,31 @@ pub(crate) fn state_word(state: State) -> &'static str {
         State::Coming => "Coming",
         State::Paused => "Paused",
     }
+}
+
+/// Where a send was before the answer pointed at in a move's question
+/// would move it: its outline in dashes, its name dim.
+fn ghost(t: &Theme, ops: &Ops, o: &Occurrence) -> Div {
+    let name = ops
+        .operation(&o.key)
+        .map_or_else(|| o.key.id.clone(), |op| op.name.clone());
+    let s = format!(
+        "ghost-{}-{}",
+        o.key.id,
+        o.start.to_zoned(local()).strftime("%Y-%m-%dT%H:%M")
+    );
+    div()
+        .debug_selector(move || s)
+        .size_full()
+        .px(px(size::HEAD_GAP))
+        .rounded(px(size::RADIUS))
+        .border_1()
+        .border_dashed()
+        .border_color(t.dim)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(size::SMALL))
+        .text_color(t.dim)
+        .child(name)
 }

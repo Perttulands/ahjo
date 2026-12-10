@@ -287,6 +287,9 @@ pub struct Patch {
     pub enabled: Option<bool>,
     pub paused: Option<bool>,
     pub updated_by: String,
+    /// The prompt's updated_at as the caller saw it: refused as stale if
+    /// it has changed since.
+    pub seen: Option<Timestamp>,
 }
 
 pub struct Scheduled {
@@ -616,6 +619,7 @@ impl Scheduled {
         let _claim = self.claim(id)?;
         let mut prompt = self.get_to_change(id)?;
         let now = self.now();
+        stale(id, &prompt, r.seen)?;
         // Sends that came due and have not gone are moved past by the
         // edit; said in its audit.
         let missed = missed_by(&prompt, now);
@@ -752,12 +756,7 @@ impl Scheduled {
         let _claim = self.claim(id)?;
         let mut prompt = self.get_to_change(id)?;
         let now = self.now();
-        if prompt.updated_at != m.updated_at {
-            return Err(Error::Stale(format!(
-                "{id} was changed at {} since it was read at {}; read it again",
-                prompt.updated_at, m.updated_at
-            )));
-        }
+        stale(id, &prompt, Some(m.updated_at))?;
         if !prompt.live() {
             return Err(Invalid::new("a paused prompt's sends cannot be moved").into());
         }
@@ -1505,6 +1504,18 @@ fn new_id(prefix: &str, now: Timestamp) -> String {
         "{prefix}_{}_{random:08x}",
         String::from_utf8(base36).expect("ascii")
     )
+}
+
+/// Refused as stale when the caller saw the prompt at `seen` and it has
+/// changed since.
+fn stale(id: &str, prompt: &ScheduledPrompt, seen: Option<Timestamp>) -> Result<()> {
+    match seen {
+        Some(seen) if seen != prompt.updated_at => Err(Error::Stale(format!(
+            "{id} was changed at {} since it was read at {seen}; read it again",
+            prompt.updated_at
+        ))),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

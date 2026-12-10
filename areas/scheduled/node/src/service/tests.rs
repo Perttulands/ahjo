@@ -2010,3 +2010,40 @@ async fn an_older_reader_is_told_every_reason_a_prompt_is_held() {
         )
     );
 }
+
+/// An edit that names the updated_at it saw is refused once the prompt
+/// has changed since, changing nothing; one that saw it as it is applies,
+/// and what it does not name stays as it is.
+#[tokio::test]
+async fn an_edit_that_saw_an_older_prompt_is_refused() {
+    let (a, s, _) = daily("edit-seen", true);
+    let before = std::fs::read(a.dir.join("tsk_d.json")).unwrap();
+    let refused = a
+        .call(
+            "scheduled_edit",
+            json!({ "id": "tsk_d", "cron": "0 11 * * *", "updated_at": "2026-01-01T00:00:00Z",
+                "reads": [READS] }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ahjo_scheduled_contract::CONFLICT);
+    assert!(
+        refused.message.contains("read it again"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(std::fs::read(a.dir.join("tsk_d.json")).unwrap(), before);
+    let seen = s.get("tsk_d").unwrap();
+    let edited = a
+        .ok(
+            "scheduled_edit",
+            json!({ "id": "tsk_d", "cron": "0 11 * * *", "updated_at": seen.updated_at,
+                "reads": [READS] }),
+        )
+        .await;
+    let p = &edited["scheduled_prompt"];
+    assert_eq!(p["schedule"]["expression"], json!("0 11 * * *"));
+    assert_eq!(p["prompt"], json!(seen.prompt));
+    assert_eq!(p["name"], json!(seen.name));
+    std::fs::remove_dir_all(&a.dir).unwrap();
+}

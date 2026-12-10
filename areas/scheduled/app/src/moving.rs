@@ -15,7 +15,7 @@ use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::popup::{self, CardAct, Popup, PopupId, Spot};
 use ahjo_app_kit::theme::{size, theme};
 use ahjo_app_kit::widgets::calendar::Dropped;
-use ahjo_scheduled_contract::commands::{ScheduledMoveSend, ScheduledPromptResult};
+use ahjo_scheduled_contract::commands::{ScheduledEdit, ScheduledMoveSend, ScheduledPromptResult};
 use ahjo_scheduled_contract::schedule::{self, FARTHEST_MOVE, SendChange};
 use ahjo_scheduled_contract::{ChangedSend, ScheduledPrompt, USER};
 use gpui::{
@@ -35,6 +35,15 @@ pub(crate) enum Choice {
     Only,
     /// The schedule moves, and every send with it.
     Every,
+}
+
+impl Choice {
+    fn words(self) -> &'static str {
+        match self {
+            Choice::Only => "Only this send",
+            Choice::Every => "Every send",
+        }
+    }
 }
 
 /// What a drop proposes.
@@ -156,6 +165,9 @@ fn every(
     let moved = form
         .moved(nominal, to)
         .ok_or("its schedule is edited, not dragged")?;
+    if moved == *form {
+        return Err("every send already goes at that time of day".into());
+    }
     if let Some(why) = moved.error() {
         return Err(why.trim_end_matches('.').to_lowercase());
     }
@@ -165,6 +177,32 @@ fn every(
         return Err(format!("{} does not send then", describe(&s)));
     }
     Ok(moved)
+}
+
+/// The edit that moves `prompt`'s schedule to `moved` and nothing else:
+/// its name, text and sessions stay as they are on the node, not as read
+/// here, and the node refuses it if the prompt changed since it was read.
+fn every_edit(
+    node: &str,
+    prompt: &ScheduledPrompt,
+    moved: &ScheduleForm,
+) -> Result<ScheduledEdit, &'static str> {
+    let mut form = PromptForm::edit(node, prompt);
+    if *moved == form.schedule {
+        return Err("its schedule would not change");
+    }
+    if let Some(why) = moved.error() {
+        return Err(why);
+    }
+    form.schedule = moved.clone();
+    let Save::Edit(mut edit) = form.save() else {
+        return Err("the prompt read is not one to edit");
+    };
+    edit.name = None;
+    edit.prompt = None;
+    edit.sessions = None;
+    edit.updated_at = Some(prompt.updated_at);
+    Ok(edit)
 }
 
 impl Proposal {
@@ -216,11 +254,23 @@ impl Proposal {
 /// week as each answer would leave it.
 pub(crate) struct Moving {
     pub proposal: Proposal,
-    pub pointed: Option<Choice>,
+    /// The answer the keyboard points at, and the one under the pointer,
+    /// which goes first while it is there: leaving it points where the
+    /// keyboard did.
+    keyed: Option<Choice>,
+    hovered: Option<Choice>,
     only: Rc<Ops>,
     every: Option<Rc<Ops>>,
     popup: Option<PopupId>,
     opened: u64,
+}
+
+impl Moving {
+    /// The answer pointed at: under the pointer, else where the keyboard
+    /// points.
+    pub(crate) fn pointed(&self) -> Option<Choice> {
+        self.hovered.or(self.keyed)
+    }
 }
 
 impl ScheduledPage {
@@ -256,7 +306,7 @@ impl ScheduledPage {
     /// would leave it while a drop is asked about, else as read.
     pub(crate) fn shown_ops(&self) -> Rc<Ops> {
         match &self.moving {
-            Some(m) if m.pointed == Some(Choice::Every) && m.every.is_some() => {
+            Some(m) if m.pointed() == Some(Choice::Every) && m.every.is_some() => {
                 m.every.clone().expect("checked")
             }
             Some(m) => m.only.clone(),
@@ -276,6 +326,26 @@ impl ScheduledPage {
                 .occurrences
                 .iter()
                 .any(|a| a.key == o.key && a.start == o.start)
+    }
+
+    /// While a move is asked about, its prompt's sends as read that `shown`
+    /// (the week as the answer pointed at would leave it) does not have:
+    /// where they were.
+    pub(crate) fn ghosts(&self, read: &Ops, shown: &Ops) -> Vec<Occurrence> {
+        let Some(m) = &self.moving else {
+            return vec![];
+        };
+        read.occurrences
+            .iter()
+            .filter(|o| o.key == m.proposal.key && o.nominal.is_some())
+            .filter(|o| {
+                !shown
+                    .occurrences
+                    .iter()
+                    .any(|s| s.key == o.key && s.start == o.start)
+            })
+            .cloned()
+            .collect()
     }
 
     /// A send of `key` that went at `from`, dropped: a once moves; a
@@ -337,7 +407,8 @@ impl ScheduledPage {
         let opened = self.moves_opened;
         self.moving = Some(Moving {
             proposal,
-            pointed: None,
+            keyed: None,
+            hovered: None,
             only,
             every,
             popup: None,
@@ -368,12 +439,23 @@ impl ScheduledPage {
         cx.notify();
     }
 
-    /// Points at `choice` (or at neither), the week showing what it does.
-    fn point(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
-        if let Some(m) = self.moving.as_mut()
-            && m.pointed != choice
-        {
-            m.pointed = choice;
+    /// The keyboard points at `choice`, the week showing what it does.
+    fn key_to(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
+        if let Some(m) = self.moving.as_mut() {
+            m.keyed = choice;
+            m.hovered = None;
+            cx.notify();
+        }
+    }
+
+    /// The pointer came onto `choice` (`on`) or left it.
+    fn hover(&mut self, choice: Choice, on: bool, cx: &mut Context<Self>) {
+        if let Some(m) = self.moving.as_mut() {
+            match on {
+                true => m.hovered = Some(choice),
+                false if m.hovered == Some(choice) => m.hovered = None,
+                false => return,
+            }
             cx.notify();
         }
     }
@@ -389,22 +471,21 @@ impl ScheduledPage {
         if let Some(id) = m.popup {
             self.host.close_popup(id, cx);
         }
-        let now_read = self.readings.prompt(&p.key.node, &p.key.id);
-        if now_read.map(|r| r.updated_at) != Some(p.prompt.updated_at) {
-            self.host.report(
-                Status::failure("Not moved: it changed while you chose; drag it again."),
-                cx,
-            );
-            cx.notify();
-            return;
-        }
+        // Each command carries the prompt as read at the drop: the node
+        // refuses it if the prompt changed since.
         match (choice, &p.only, &p.every) {
             (Choice::Only, Ok(_), _) => self.move_only(m.proposal, cx),
             (Choice::Every, _, Ok(form)) => {
                 let form = form.clone();
                 self.move_every(p.key.clone(), &p.prompt.clone(), form, cx)
             }
-            _ => {}
+            (choice, _, _) => self.host.report(
+                Status::failure(format!(
+                    "Not moved: {} cannot be made here.",
+                    choice.words()
+                )),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -428,16 +509,9 @@ impl ScheduledPage {
                 let _ = run.update(cx, |p, cx| p.choose(choice, cx));
             })
             .key(key)
-            .pointed(m.pointed == Some(choice))
+            .pointed(m.pointed() == Some(choice))
             .on_hover(move |on, _, cx| {
-                let _ = hover.update(cx, |p, cx| {
-                    let pointed = p.moving.as_ref().and_then(|m| m.pointed);
-                    match (on, pointed) {
-                        (true, _) => p.point(Some(choice), cx),
-                        (false, Some(c)) if c == choice => p.point(None, cx),
-                        _ => {}
-                    }
-                });
+                let _ = hover.update(cx, |p, cx| p.hover(choice, on, cx));
             })
         };
         let mut acts = vec![];
@@ -486,7 +560,7 @@ impl ScheduledPage {
             .on_key_down(move |e: &KeyDownEvent, _, cx| {
                 let key = e.keystroke.key.as_str();
                 let _ = keys.update(cx, |page, cx| {
-                    let pointed = page.moving.as_ref().and_then(|m| m.pointed);
+                    let pointed = page.moving.as_ref().and_then(Moving::pointed);
                     let at = pointed.and_then(|c| open.iter().position(|o| *o == c));
                     let step = |by: isize| {
                         let n = open.len() as isize;
@@ -498,9 +572,9 @@ impl ScheduledPage {
                         open.get(i as usize).copied()
                     };
                     match key {
-                        "tab" if e.keystroke.modifiers.shift => page.point(step(-1), cx),
-                        "tab" | "right" | "down" => page.point(step(1), cx),
-                        "left" | "up" => page.point(step(-1), cx),
+                        "tab" if e.keystroke.modifiers.shift => page.key_to(step(-1), cx),
+                        "tab" | "right" | "down" => page.key_to(step(1), cx),
+                        "left" | "up" => page.key_to(step(-1), cx),
                         "enter" => match pointed {
                             Some(c) => page.choose(c, cx),
                             None => return,
@@ -548,21 +622,18 @@ impl ScheduledPage {
         moved: ScheduleForm,
         cx: &mut Context<Self>,
     ) {
-        let mut form = PromptForm::edit(&key.node, prompt);
-        if moved == form.schedule {
-            return;
-        }
-        form.schedule = moved;
-        if let Some(why) = form.error() {
-            self.host
-                .report(Status::failure(format!("Not moved: {why}")), cx);
-            return;
-        }
-        let Save::Edit(mut edit) = form.save() else {
-            return;
+        let mut edit = match every_edit(&key.node, prompt, &moved) {
+            Ok(edit) => edit,
+            Err(why) => {
+                self.host.report(
+                    Status::failure(format!("Not moved: {}.", why.trim_end_matches('.'))),
+                    cx,
+                );
+                return;
+            }
         };
         edit.reads = self.reads(&key.node);
-        let when = describe(&form.schedule.schedule());
+        let when = describe(&moved.schedule());
         let node = key.node.clone();
         self.moves_asked += 1;
         let asked = self.moves_asked;
@@ -740,12 +811,14 @@ mod tests {
         let p = prompt("30 7 * * *", "[]");
         let proposal = ask(&p, "2026-10-21T04:30:00Z", "2026-10-21T10:00", true);
         let form = proposal.every.clone().unwrap();
-        let mut edit = PromptForm::edit("n", &p);
-        edit.schedule = form;
-        let Save::Edit(saved) = edit.save() else {
-            panic!("an edit");
-        };
+        let saved = every_edit("n", &p, &form).unwrap();
         assert_eq!(saved.cron.as_deref(), Some("0 10 * * *"));
+        // The cadence alone, refused if the prompt changed since it was read.
+        assert_eq!(
+            (&saved.name, &saved.prompt, &saved.sessions),
+            (&None, &None, &None)
+        );
+        assert_eq!(saved.updated_at, Some(p.updated_at));
         assert_eq!(saved.timezone.as_deref(), Some("Europe/Helsinki"));
         let preview = proposal.preview(Choice::Every, at(NOW));
         let after = sends(&preview);
@@ -829,5 +902,83 @@ mod tests {
             propose(&key(), &daily, send, send, &here, true, at(NOW)),
             Ok(Proposed::Nothing)
         ));
+    }
+
+    /// A daily send dropped on another day at its own time: every send
+    /// already goes then, and that day's own send is there, so neither
+    /// answer moves anything and the drop says why.
+    #[test]
+    fn a_drop_that_changes_nothing_offers_nothing() {
+        let daily = prompt("30 7 * * *", "[]");
+        let wed = "2026-10-21T04:30:00Z";
+        let refused = propose(
+            &key(),
+            &daily,
+            at(wed),
+            at(wed),
+            &drop_on("2026-10-22T07:30"),
+            true,
+            at(NOW),
+        )
+        .unwrap_err();
+        assert!(refused.contains("already goes"), "{refused}");
+    }
+
+    /// Every send previews the sends to come: those gone by, drawn from
+    /// what happened, stay where they were.
+    #[test]
+    fn every_moves_only_the_sends_to_come() {
+        let mut p = prompt("30 7 * * *", "[]");
+        p.recent_sends = [
+            "2026-10-19T04:30:00Z",
+            "2026-10-20T04:30:00Z",
+            "2026-10-21T04:30:00Z",
+        ]
+        .iter()
+        .map(|t| {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("s{t}"), "trigger": "schedule", "started_at": t,
+                "finished_at": t, "status": "success"
+            }))
+            .unwrap()
+        })
+        .collect();
+        let now = at("2026-10-21T12:00:00Z");
+        let gathered = |p: &ScheduledPrompt| -> Vec<(Timestamp, crate::ops::State)> {
+            let read = Read {
+                prompts: vec![("n", p)],
+                timers: vec![],
+            };
+            Ops::gather(&read, Window::new(week(), now))
+                .occurrences
+                .iter()
+                .map(|o| (o.start, o.state))
+                .collect()
+        };
+        let thu = at("2026-10-22T04:30:00Z");
+        let proposal = match propose(
+            &key(),
+            &p,
+            thu,
+            thu,
+            &drop_on("2026-10-22T10:00"),
+            true,
+            now,
+        ) {
+            Ok(Proposed::Ask(proposal)) => proposal,
+            other => panic!("{other:?}"),
+        };
+        let (before, after) = (
+            gathered(&p),
+            gathered(&proposal.preview(Choice::Every, now)),
+        );
+        let gone = |v: &[(Timestamp, crate::ops::State)]| -> Vec<(Timestamp, crate::ops::State)> {
+            v.iter().filter(|(t, _)| *t < now).copied().collect()
+        };
+        assert_eq!(gone(&before).len(), 3, "{before:?}");
+        assert_eq!(gone(&after), gone(&before));
+        for (t, _) in after.iter().filter(|(t, _)| *t >= now) {
+            assert_eq!(t.to_zoned(helsinki()).hour(), 10, "{t}");
+        }
     }
 }
