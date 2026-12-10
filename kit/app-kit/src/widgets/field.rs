@@ -302,7 +302,8 @@ impl TextField {
     }
 
     /// A right click on the field: the field takes the keyboard and its
-    /// [`TextField::edit_rows`] open as a menu where the click was, in
+    /// [`TextField::edit_rows`] open as a menu at the point pressed in the
+    /// text (a point, not a thing to stand against), in
     /// every app, so the menu gives the keyboard back to it. What the
     /// field stands in offers nothing of its own over it.
     fn edit_menu(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,7 +316,8 @@ impl TextField {
         let (field, at) = (cx.entity(), e.position);
         window.defer(cx, move |_, cx| {
             let rows = Self::edit_rows(&field, cx);
-            frame.update(cx, |f, cx| f.menu("field", rows, at, false, cx));
+            let spot = crate::popup::Spot::point(at);
+            frame.update(cx, |f, cx| f.menu_on("field", rows, spot, false, cx));
         });
     }
 
@@ -328,6 +330,7 @@ impl TextField {
         let chosen = !f.selected.is_empty();
         let row =
             |label: &str,
+             letter: &str,
              chord: &str,
              run: fn(&mut TextField, &mut Window, &mut Context<TextField>)| {
                 let field = field.clone();
@@ -337,23 +340,24 @@ impl TextField {
                         run(f, window, cx);
                     });
                 })
+                .key(letter)
                 .chord(chord)
             };
         let need = |r: MenuRow, ok: bool, why: &str| if ok { r } else { r.refused(why) };
         vec![
             need(
-                row("Cut", "Ctrl X", |f, w, cx| f.cut(&Cut, w, cx)),
+                row("Cut", "t", "Ctrl X", |f, w, cx| f.cut(&Cut, w, cx)),
                 chosen,
                 "Nothing is selected",
             ),
             need(
-                row("Copy", "Ctrl C", |f, w, cx| f.copy(&Copy, w, cx)),
+                row("Copy", "c", "Ctrl C", |f, w, cx| f.copy(&Copy, w, cx)),
                 chosen,
                 "Nothing is selected",
             ),
-            row("Paste", "Ctrl V", |f, w, cx| f.paste(&Paste, w, cx)),
+            row("Paste", "p", "Ctrl V", |f, w, cx| f.paste(&Paste, w, cx)),
             need(
-                row("Select all", "Ctrl A", |f, w, cx| {
+                row("Select all", "a", "Ctrl A", |f, w, cx| {
                     f.select_all(&SelectAll, w, cx)
                 }),
                 !f.text.is_empty(),
@@ -361,12 +365,12 @@ impl TextField {
             ),
             MenuRow::rule(),
             need(
-                row("Undo", "Ctrl Z", |f, w, cx| f.undo(&Undo, w, cx)),
+                row("Undo", "u", "Ctrl Z", |f, w, cx| f.undo(&Undo, w, cx)),
                 f.history.can_undo(),
                 "Nothing to undo",
             ),
             need(
-                row("Redo", "Ctrl Y", |f, w, cx| f.redo(&Redo, w, cx)),
+                row("Redo", "r", "Ctrl Y", |f, w, cx| f.redo(&Redo, w, cx)),
                 f.history.can_redo(),
                 "Nothing to redo",
             ),
@@ -1535,6 +1539,36 @@ mod tests {
         assert_eq!(keep_in_view(s, px(0.), px(250.), w), px(0.));
         // Deleting the tail pulls the text back rather than show empty space.
         assert_eq!(keep_in_view(s, px(80.), px(80.), w), px(0.));
+    }
+
+    #[gpui::test]
+    fn copy_in_the_edit_menu_acts_on_the_selection(cx: &mut gpui::TestAppContext) {
+        use crate::menu::{Input, Key, Menu, Outcome, RowKey};
+        cx.update(|cx| cx.set_global(crate::theme::Theme::default()));
+        let (f, cx) = cx.add_window_view(|_, cx| TextField::new(cx, ""));
+        f.update(cx, |f, cx| {
+            f.set("hello brave world", false, cx);
+            f.selected = 6..11;
+        });
+        let rows = cx.update(|_, cx| TextField::edit_rows(&f, cx));
+        let mut menu = Menu::new(rows);
+        let live: Vec<_> = menu
+            .rows()
+            .iter()
+            .filter(|r| r.run.is_some() && !r.refused)
+            .map(|r| (r.label.clone(), r.row_key()))
+            .collect();
+        assert!(
+            live.iter().all(|(_, k)| k.is_some()),
+            "every live row has its letter: {live:?}"
+        );
+        let Outcome::Run(copy) = menu.input(Input::Key(Key::Row(RowKey::Letter('c')))) else {
+            panic!("C picks Copy");
+        };
+        cx.update(|window, cx| copy(window, cx));
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some("brave"));
+        assert_eq!(f.read_with(cx, |f, _| f.text.clone()), "hello brave world");
     }
 
     /// A text area in a window 300 px wide, drawn once with `text`.
