@@ -572,8 +572,9 @@ impl ScheduledPage {
 }
 
 /// One time it happened: when, and what it came to in its state's colour.
-/// `text` with each absolute path in it a link that opens it in Files in
-/// the window's panel, on `node`, where the prompt or timer lives.
+/// `text` with each path in it a link that opens it in Files in the
+/// window's panel, at its line when it names one, on `node`, where the
+/// prompt or timer lives.
 fn paths_text(
     t: &Theme,
     id: impl Into<String>,
@@ -582,20 +583,17 @@ fn paths_text(
     cx: &mut Context<ScheduledPage>,
 ) -> AnyElement {
     let id = id.into();
-    let found = ahjo_app_kit::text::paths::absolute(&text);
-    let paths: Vec<String> = found.iter().map(|r| text[r.clone()].to_string()).collect();
+    let found = ahjo_app_kit::text::paths::find(&text);
+    let links = found.iter().map(|f| f.range.clone()).collect();
     let me = cx.entity().downgrade();
     let node = node.to_string();
-    let open = {
-        let paths = paths.clone();
-        move |n: usize, _: &mut Window, cx: &mut App| {
-            if let Some(path) = paths.get(n) {
-                let _ = me.update(cx, |page, cx| page.open_path(&node, path, cx));
-            }
+    let open = move |n: usize, _: &mut Window, cx: &mut App| {
+        if let Some(path) = found.get(n) {
+            let _ = me.update(cx, |page, cx| page.open_path(&node, path, cx));
         }
     };
     let text_id = SharedString::from(format!("{id}-text"));
-    let drawn = kit::linked_text(text_id, text, found, t.accent, open);
+    let drawn = kit::linked_text(t, text_id, text, links, t.accent, open);
     div()
         .debug_selector(move || id)
         .child(drawn)

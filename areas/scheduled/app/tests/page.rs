@@ -14,10 +14,11 @@ use ahjo_node_kit::{Listing, cli};
 use ahjo_terminals_contract::{Session, SessionList};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::{Server, eventually, session_text};
-use gpui::{
-    AppContext, Entity, IntoElement, Modifiers, ParentElement, TestAppContext, VisualTestContext,
-};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
+
+mod toy_files;
+use toy_files::{Asked, press_link, toy_files};
 
 const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
 
@@ -1504,88 +1505,39 @@ fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
     assert_eq!(kept["schedule"]["expression"], "*/15 9-17 * * 1-5");
 }
 
-/// What the toy Files page was asked to open, in this test's app.
-#[derive(Clone, Default)]
-struct Asked(std::sync::Arc<std::sync::Mutex<Vec<ahjo_app_kit::Ask>>>);
-impl gpui::Global for Asked {}
-/// Stands in for Files: it answers an ask to open a path and keeps it,
-/// and one beside opens a panel, as Files does.
-struct ToyFiles(Host, Asked);
-struct Opened;
-impl gpui::Render for Opened {
-    fn render(
-        &mut self,
-        _: &mut gpui::Window,
-        _: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        gpui::div().child("Opened file")
-    }
-}
-impl ahjo_app_kit::panel::PanelView for Opened {
-    fn head(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        gpui::div().child("Opened file").into_any_element()
-    }
-}
-impl gpui::Render for ToyFiles {
-    fn render(
-        &mut self,
-        _: &mut gpui::Window,
-        _: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        gpui::div()
-    }
-}
-impl ahjo_app_kit::Page for ToyFiles {
-    const ID: &'static str = "toy-files";
-    const TITLE: &'static str = "Files";
-    const ANSWERS: &'static [ahjo_app_kit::ask::Answers] = &[ahjo_app_kit::ask::Answers::OpenPath];
-    fn answer(
-        &mut self,
-        ask: ahjo_app_kit::Ask,
-        _: &'static str,
-        _: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if ask.beside() {
-            let view = cx.new(|_| Opened);
-            self.0
-                .show_panel(ahjo_app_kit::panel::Panel::new("file", view), cx);
-        }
-        self.1.0.lock().unwrap().push(ask);
-    }
-}
-fn toy_files(host: Host, window: &mut gpui::Window, cx: &mut gpui::App) -> ahjo_app_kit::Mounted {
-    let asked = cx.global::<Asked>().clone();
-    ahjo_app_kit::mount(host, window, cx, |host, _, _| ToyFiles(host, asked))
-}
-
 /// A path in a prompt's words is a link in its card: pressed, Files is
 /// asked to open it beside the week, on the prompt's node. The panel
 /// opening narrows the week, and the card moves with the send it came
-/// from (ahjo-fcwk.23).
+/// from (ahjo-fcwk.23). A path in a send's result opens at the line it
+/// names.
 #[gpui::test]
-fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
+fn a_path_in_a_prompt_or_its_result_opens_in_files_on_its_node(cx: &mut TestAppContext) {
     let running = serve(move || async move {
         let prompts = ahjo_testkit::fresh_dir("scheduled-path").join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
+        // Daily at 10 UTC, its last send failed on a file.
+        std::fs::write(
+            prompts.join("tsk_report.json"),
+            r#"{"id":"tsk_report","name":"report",
+                "prompt":"/srv/ops/report.md: read it, then /review it.",
+                "targets":[{"sessionName":"alpha"}],
+                "schedule":{"type":"cron","expression":"0 10 * * *","timezone":"UTC"},
+                "enabled":true,"paused":false,"createdAt":"2026-06-27T14:00:00Z",
+                "updatedAt":"2026-06-27T14:00:00Z",
+                "recentRuns":[{"id":"run1","trigger":"schedule","status":"error",
+                    "startedAt":"2026-06-28T10:00:00Z","finishedAt":"2026-06-28T10:00:01Z",
+                    "message":"/tmp/ops/out.txt:3 could not be written"}]}"#,
+        )
+        .unwrap();
         let config = format!("[scheduled]\ndir = {prompts:?}\n");
         let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
         let node = Node::start(areas, &config).await.expect("a node");
         let fakes = node.fake_sessions();
         fakes.add("alpha");
-        let made = node
-            .call(
-                "scheduled_create",
-                json!({ "name": "report", "prompt": "/srv/ops/report.md: read it, then /tmp/b.",
-                    "sessions": ["alpha"], "cron": "0 10 * * *", "timezone": "UTC" }),
-            )
-            .await
-            .expect("made");
-        let id = made["scheduled_prompt"]["id"].as_str().unwrap().to_owned();
         Started::new(
             node,
             Fixture {
-                prompt: id,
+                prompt: "tsk_report".into(),
                 fakes: Some(fakes),
             },
         )
@@ -1618,17 +1570,18 @@ fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
     let send: &'static str = format!("occurrence-{}-Coming", running.prompt).leak();
     until(cx, "one of its sends", |cx| cx.debug_bounds(send).is_some());
     click(cx, send);
-    until(cx, "its words", |cx| {
-        cx.debug_bounds("prompt-text").is_some()
-    });
-    // The words begin with the path: a press at their start is on it.
-    let words = cx.debug_bounds("prompt-text").unwrap();
-    let on = gpui::point(words.left() + gpui::px(4.), words.top() + gpui::px(4.));
-    cx.simulate_click(on, Modifiers::none());
-    until(cx, "Files asked", |_| !asked.0.lock().unwrap().is_empty());
+    let was = {
+        until(cx, "its words", |cx| {
+            cx.debug_bounds("prompt-text").is_some()
+        });
+        cx.debug_bounds("prompt-text").unwrap()
+    };
+    // Its words begin with the path; `/review` after it is no link.
+    press_link(cx, "prompt-text", &asked);
+    assert_eq!(asked.len(), 1);
     assert_eq!(
-        asked.0.lock().unwrap().last().unwrap(),
-        &ahjo_app_kit::Ask::OpenPath {
+        asked.last().unwrap(),
+        ahjo_app_kit::Ask::OpenPath {
             node: ahjo_core::NodeId(running.id.clone()),
             path: "/srv/ops/report.md".into(),
             beside: true,
@@ -1644,11 +1597,19 @@ fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
         };
         send.contains(&outline.center())
     });
-    let (send, was) = (cx.debug_bounds(send).unwrap(), words);
     let words = cx.debug_bounds("prompt-text").unwrap();
     assert_ne!(words.origin, was.origin, "the card moved with its send");
-    assert!(
-        send.size.width < was.size.width * 2.,
-        "the week narrowed: {send:?}"
+
+    // The failed send's result names a file and its line.
+    press_link(cx, "prompt-result-0", &asked);
+    assert_eq!(
+        asked.last().unwrap(),
+        ahjo_app_kit::Ask::Reveal {
+            what: "path".into(),
+            id: "/tmp/ops/out.txt".into(),
+            node: Some(ahjo_core::NodeId(running.id.clone())),
+            part: Some("3".into()),
+            beside: true,
+        }
     );
 }

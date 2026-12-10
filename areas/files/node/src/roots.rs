@@ -46,6 +46,8 @@ pub struct Roots {
     scratch: Vec<PathBuf>,
     /// Folders under a root that are never served.
     withheld: Vec<PathBuf>,
+    /// The home folder, which a path written from `~` starts at.
+    home: Option<PathBuf>,
 }
 
 /// Opens `path` with `options` without waiting for a pipe's other end (a
@@ -116,6 +118,7 @@ impl Roots {
             roots,
             scratch: Vec::new(),
             withheld: Vec::new(),
+            home,
         })
     }
 
@@ -155,7 +158,7 @@ impl Roots {
     /// An existing path under a root, with every link resolved. A root itself
     /// is one.
     pub fn existing(&self, path: &str) -> Result<PathBuf, FilesError> {
-        let path = absolute(path)?;
+        let path = absolute(path, self.home.as_deref())?;
         let canonical = path.canonicalize()?;
         if self.contains(&canonical) {
             Ok(canonical)
@@ -167,7 +170,7 @@ impl Roots {
     /// The entry a path names, existing or not: its parent resolved, its last
     /// component as given. Never a root itself.
     pub fn entry(&self, path: &str) -> Result<PathBuf, FilesError> {
-        let path = absolute(path)?;
+        let path = absolute(path, self.home.as_deref())?;
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(FilesError::Root);
         };
@@ -186,7 +189,7 @@ impl Roots {
     /// folder still standing with every link resolved, the rest as given.
     /// What a deleted file's repository is asked about.
     pub fn gone(&self, path: &str) -> Result<PathBuf, FilesError> {
-        let path = absolute(path)?;
+        let path = absolute(path, self.home.as_deref())?;
         if path
             .components()
             .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
@@ -501,7 +504,18 @@ fn label(path: &str) -> String {
 }
 
 /// An absolute path whose last component is a name, not `.` or `..`.
-fn absolute(path: &str) -> Result<&Path, FilesError> {
+/// `path` as a path from the root of the file system: one written from
+/// `~` (`~/notes`, as a prompt or a session names it) starts at `home`.
+/// What it names is checked after, as any path's is.
+fn absolute(path: &str, home: Option<&Path>) -> Result<PathBuf, FilesError> {
+    let path = match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_string_lossy().into_owned(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => {
+            home.join(&rest[1..]).to_string_lossy().into_owned()
+        }
+        _ => path.to_owned(),
+    };
+    let path = path.as_str();
     // Windows does not normalize dot components under a verbatim prefix.
     // Check the original spelling: Path::components can discard `.` and
     // verbatim paths may contain either separator in client input.
@@ -519,7 +533,7 @@ fn absolute(path: &str) -> Result<&Path, FilesError> {
     }
     match path.components().next_back() {
         Some(Component::CurDir | Component::ParentDir) => Err(FilesError::Outside),
-        _ => Ok(path),
+        _ => Ok(path.to_path_buf()),
     }
 }
 
@@ -532,6 +546,35 @@ mod tests {
     /// it is refused when opened; once opened, a write goes to the folder
     /// that was checked, wherever it moved, never through the link.
     #[cfg(target_os = "linux")]
+    /// A path written from `~` (a prompt's `~/notes.txt`) reads from the
+    /// home folder, and is held to the roots as any other.
+    #[test]
+    fn a_path_from_home_starts_at_the_home_folder() {
+        let scratch = Scratch::new();
+        let home = scratch.dir("home");
+        let other = scratch.dir("other");
+        fs::write(home.join("notes.txt"), "mine").unwrap();
+        let roots = Roots::new(std::slice::from_ref(&other), Some(&home)).unwrap();
+        assert!(
+            matches!(roots.existing("~/notes.txt"), Err(FilesError::Outside)),
+            "home is no root here"
+        );
+        let roots = Roots::new(std::slice::from_ref(&home), Some(&home)).unwrap();
+        let home = home.canonicalize().unwrap();
+        assert_eq!(
+            roots.existing("~/notes.txt").unwrap(),
+            home.join("notes.txt")
+        );
+        assert_eq!(roots.existing("~").unwrap(), home);
+        assert!(matches!(
+            roots.existing("~/../other"),
+            Err(FilesError::Outside)
+        ));
+        assert!(roots.existing("~user/notes.txt").is_err());
+        let roots = Roots::new(std::slice::from_ref(&home), None).unwrap();
+        assert!(roots.existing("~/notes.txt").is_err(), "no home, no ~");
+    }
+
     #[test]
     fn a_folder_swapped_for_a_link_is_not_written_through() {
         let scratch = Scratch::new();

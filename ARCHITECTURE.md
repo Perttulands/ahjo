@@ -887,6 +887,7 @@ means `widgets::pane`.
 | Rename in place | a name renamed where it is shown | `widgets::inline_edit::InlineEdit` |
 | Fitted name | a name in a row too narrow for it at times (a session in the list, a window's tab): whole when it fits, else its first words, `…` and its last, cut only as far as its laid-out width needs, so it grows back when its room does; letters a search found stay marked | `widgets::fit::words`, `fit::fit` |
 | Search | every filter of a list. It tolerates a mistyped letter and marks what matched | `text::fuzzy::filter`, `fuzzy::matches` |
+| Paths in prose | a path written in a prompt, a result or a command (`/srv/x`, `~/x`, `/x.md:12:5`), offered as a link that opens it in Files, at its line; a slash command (`/review`) is not one | `text::paths::find`, drawn with `kit::linked_text` |
 | Finder | picking one or several things from a list by typing, keyboard first; once rows are marked, Enter leaves instead of taking another. Its rows are a pick list | `widgets::finder::Finder` |
 | Notices | the status line and the toast (`Host::report`, `Host::toast`). They are drawn over the page, or in the flow where an app gives them a place | `frame::notices`, `frame::notices_in` |
 | Settings file | an app's JSON settings: read, written, a broken file set aside, an outside edit picked up | `settings_file::SettingsFile`, `KeepsSettings` |
@@ -894,7 +895,7 @@ means `widgets::pane`.
 | Unsaved work | a view holding edits not yet kept, asked about when the window closes | `Host::guard_close` |
 | Theme picker | choosing the theme, in every app | `widgets::theme_picker::button`, `open` |
 | Tip | an explanation shown on hover: `.tooltip(kit::tip(why))` | `kit::tip` |
-| Buttons and toggles | an act (`Kind::Primary`, `Plain`, `Quiet`), a chosen option, a switch, a quiet act in a head, and an act written as words in running text (where a thing came from, a path that opens) | `kit::button`, `kit::option`, `kit::toggle`, `pane::act`, `kit::link`, `kit::linked_text` (links inside prose, such as the paths `text::paths` finds) |
+| Buttons and toggles | an act (`Kind::Primary`, `Plain`, `Quiet`), a chosen option, a switch, a quiet act in a head, and an act written as words in running text (where a thing came from, a path that opens) | `kit::button`, `kit::option`, `kit::toggle`, `pane::act`, `kit::link`, `kit::linked_text` (links inside prose) |
 | Folding head actions | a head's actions that go into its "…" menu, the last first, when the head has no room for them, so none is cut off; the menu offers them first, together, above a rule | `pane::folding`, `pane::Fold` |
 | Tabs | a bar of tabs with the shown tab marked | `kit::tab_bar`, `kit::tab`, `kit::tab_label` |
 | Dragged file | a file on a node, dragged from one page onto another | `drag::NodeFile` |

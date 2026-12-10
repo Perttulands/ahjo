@@ -22,6 +22,9 @@ use ahjo_testkit::tmux::{stubbed_path, write_script};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+mod toy_files;
+use toy_files::{Asked, press_link, toy_files};
+
 const AREAS: &[Listing] = &[
     sessions::LISTING,
     ahjo_scheduled::LISTING,
@@ -189,10 +192,15 @@ fn open<'a>(
     let settings = ahjo_testkit::fresh_dir("operations-app").join("app.json");
     cx.executor().allow_parking();
     cx.update(ahjo_app_shell::prepare);
+    cx.update(|cx| {
+        if !cx.has_global::<Asked>() {
+            cx.set_global(Asked::default())
+        }
+    });
     let url = url.to_string();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
         ahjo_app_shell::start(
-            &[ahjo_scheduled_app::build],
+            &[ahjo_scheduled_app::build, toy_files],
             Some(url),
             Some(settings),
             window,
@@ -291,8 +299,22 @@ fn operations_shows_timers_beside_prompts(cx: &mut TestAppContext) {
         "the system's timers, unread, are said"
     );
 
-    // The timer's card says what its service runs.
+    // The timer's card says what its service runs, its program a link
+    // that opens it in Files on the timer's node.
     inspect_timer(cx);
+    let asked = cx.update(|_, cx| cx.global::<Asked>().clone());
+    press_link(cx, "timer-command-0", &asked);
+    assert_eq!(
+        asked.last().unwrap(),
+        ahjo_app_kit::Ask::OpenPath {
+            node: ahjo_core::NodeId(running.id.clone()),
+            path: "/usr/local/bin/backup".into(),
+            beside: true,
+        }
+    );
+    until(cx, "the panel beside the week", |cx| {
+        cx.debug_bounds("panel-right").is_some()
+    });
 
     // Its menu only opens it: the host owns its schedule, so nothing
     // here edits, sends, pauses or deletes it.

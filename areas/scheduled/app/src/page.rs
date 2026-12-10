@@ -1165,13 +1165,32 @@ impl ScheduledPage {
     }
 
     /// Opens `path` on `node` in Files in the window's panel, beside the
-    /// week: a path in a prompt, a send's result or a timer's command. A
-    /// refusal (no Files in this app) is said on the status line.
-    pub(crate) fn open_path(&mut self, node: &str, path: &str, cx: &mut Context<Self>) {
-        let ask = ahjo_app_kit::Ask::OpenPath {
-            node: ahjo_core::NodeId(node.to_string()),
-            path: path.to_string(),
-            beside: true,
+    /// week, at its line and column when it names them: a path in a
+    /// prompt, a send's result or a timer's command. A refusal (no Files
+    /// in this app) is said on the status line.
+    pub(crate) fn open_path(
+        &mut self,
+        node: &str,
+        path: &ahjo_app_kit::text::paths::Found,
+        cx: &mut Context<Self>,
+    ) {
+        let node = ahjo_core::NodeId(node.to_string());
+        let ask = match (path.line, path.column) {
+            (Some(line), column) => ahjo_app_kit::Ask::Reveal {
+                what: "path".into(),
+                id: path.path.clone(),
+                node: Some(node),
+                part: Some(match column {
+                    Some(column) => format!("{line}:{column}"),
+                    None => line.to_string(),
+                }),
+                beside: true,
+            },
+            (None, _) => ahjo_app_kit::Ask::OpenPath {
+                node,
+                path: path.path.clone(),
+                beside: true,
+            },
         };
         if let Err(e) = self.host.ask(ask, cx) {
             self.host.report(Status::failure(e.message), cx);

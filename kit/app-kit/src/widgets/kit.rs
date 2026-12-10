@@ -325,26 +325,33 @@ pub fn link(
         .child(crate::pointer::watch())
 }
 
-/// Running text with some of its words as links ([`link`]'s kind, inside
-/// the prose rather than beside it): `links` are byte ranges of `text`,
-/// drawn in `ink` and underlined, and a click on one gives its index to
-/// `on_click`. The text wraps as prose does. A page finds its links by
-/// their shape, such as [`crate::text::paths::absolute`].
+/// Running text with some of its words as links, drawn as [`link`]
+/// draws one, in the running text rather than beside it: in `colour`,
+/// lit and underlined under the pointer, which shows a hand. `links` are
+/// byte ranges of `text`; a click on one gives its index to `on_click`.
+/// The text wraps as prose does. A page finds its links by their shape,
+/// such as [`crate::text::paths::find`].
 pub fn linked_text(
+    t: &Theme,
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     links: Vec<std::ops::Range<usize>>,
-    ink: Hsla,
+    colour: Hsla,
     on_click: impl Fn(usize, &mut gpui::Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
+    let id: ElementId = id.into();
     let text: SharedString = text.into();
+    let name = id.to_string();
+    let lit = HOVERED.with_borrow(|h| h.as_ref().filter(|(n, _)| *n == name).map(|(_, i)| *i));
     let styles = links
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(i, r)| {
+            let on = lit == Some(i);
             let style = gpui::HighlightStyle {
-                color: Some(ink),
-                underline: Some(gpui::UnderlineStyle {
-                    color: Some(ink),
+                color: Some(if on { t.text } else { colour }),
+                underline: on.then_some(gpui::UnderlineStyle {
+                    color: Some(t.text),
                     thickness: px(1.),
                     wavy: false,
                 }),
@@ -357,9 +364,30 @@ pub fn linked_text(
     if links.is_empty() {
         return styled.into_any_element();
     }
+    let ranges = links.clone();
     gpui::InteractiveText::new(id, styled)
         .on_click(links, on_click)
+        .on_hover(move |at, _, window, _| {
+            let now = at.and_then(|at| ranges.iter().position(|r| r.contains(&at)));
+            let was =
+                HOVERED.with_borrow(|h| h.as_ref().filter(|(n, _)| *n == name).map(|(_, i)| *i));
+            if now != was {
+                HOVERED.with_borrow_mut(|h| {
+                    *h = match now {
+                        Some(i) => Some((name.clone(), i)),
+                        None => h.take().filter(|(n, _)| *n != name),
+                    }
+                });
+                window.refresh();
+            }
+        })
         .into_any_element()
+}
+
+thread_local! {
+    /// The link of a [`linked_text`] under the pointer, by the text's id:
+    /// one at a time.
+    static HOVERED: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The one close control: a small drawn ×, saying "Close" and the keys
@@ -645,6 +673,64 @@ mod tests {
             div()
                 .child(device_label(&t, "landmass", "wsl").debug_selector(|| "device-label".into()))
         }
+    }
+
+    /// Two paths in a line of prose, each a link, the words between not.
+    struct Prose(std::rc::Rc<std::cell::RefCell<Vec<usize>>>);
+
+    impl Render for Prose {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::default();
+            let text = "/srv/a then /srv/b";
+            let links = crate::text::paths::find(text)
+                .into_iter()
+                .map(|f| f.range)
+                .collect();
+            let clicked = self.0.clone();
+            // In a row, the text is as wide as its words.
+            div()
+                .flex()
+                .child(div().debug_selector(|| "prose".into()).child(linked_text(
+                    &t,
+                    "prose",
+                    text,
+                    links,
+                    t.accent,
+                    move |n, _, _| clicked.borrow_mut().push(n),
+                )))
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_on_linked_text_names_the_link_it_lands_on(cx: &mut gpui::TestAppContext) {
+        let clicked = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = clicked.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Prose(seen));
+        let prose = cx.debug_bounds("prose").expect("drawn");
+        // On the line, near its top: the box stretches below the text.
+        let y = prose.top() + px(5.);
+        let none = gpui::Modifiers::none();
+        for x in [
+            prose.left() + px(2.),
+            prose.center().x,
+            prose.right() - px(2.),
+        ] {
+            // As a hand presses: the pointer comes to it, and the text is
+            // drawn again between the press and the release, which is
+            // when it listens for the release.
+            let at = gpui::point(x, y);
+            cx.simulate_mouse_move(at, None, none);
+            cx.run_until_parked();
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, none);
+            cx.run_until_parked();
+            cx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            *clicked.borrow(),
+            [0, 1],
+            "the first, nothing between, the second"
+        );
     }
 
     #[gpui::test]
