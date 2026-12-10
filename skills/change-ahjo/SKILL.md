@@ -43,7 +43,7 @@ git -C /srv/ahjo fetch origin
 git -C /srv/ahjo worktree add /srv/ahjo-worktrees/<name> -b <name> origin/main
 ```
 
-Run the `AGENTS.md` checks there, one build at a time, through `heavy`. `tmux`
+Run these checks there, one build at a time, through `heavy`. `tmux`
 on `PATH` here is a wrapper that refuses `kill-server`, so give the tests the
 real one, and the app crates the system `pkg-config`. The last line runs the
 source guards in `bin/ahjo/tests` (`layout.rs`: dependencies, kit

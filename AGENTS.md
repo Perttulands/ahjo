@@ -6,8 +6,8 @@ through a native app and the `ahjo` CLI, which also reaches the brain. Ahjo
 Brain and Ahjo Desk are standalone apps. `VISION.md` says what Swarm is for,
 `DESIGN.md` what good looks like in the app, `ARCHITECTURE.md` how it is built
 (its boundaries and Kit), `GLOSSARY.md` what its words mean and `CODING_STANDARDS.md` what a review holds a
-change to. `skills/change-ahjo` says where a change lives, how to build and
-check it, and how it reaches the user's machine.
+change to. Before editing Ahjo, read `skills/change-ahjo/SKILL.md` and create your own
+worktree as it describes. Leave the shared checkout for integration.
 
 ## The user works on this machine while you do
 
@@ -33,11 +33,10 @@ something feels to use:
 ## Owning a piece
 
 You own an outcome, such as a page being good on its journeys, and keep going
-until it is. Fix what you find where it lives, in any directory. Push to main
+until it is. Fix what the assigned outcome requires, wherever the cause lives. Push to main
 when the crates you changed pass the checks; CI runs the whole workspace, and a
 red main is fixed forward by whoever broke it. Tell the other owners only when
-you change a `contract` or `kit/` interface they use. File a bead only for work
-you will not finish yourself.
+you change a `contract` or `kit/` interface they use. File unrelated findings separately.
 
 When the user corrects the work or states a preference in your session rather
 than on the desk, carry it to the brain page it corrects before the task ends
@@ -50,10 +49,8 @@ is good.
 
 ## Checks
 
-Before pushing: `cargo fmt --check`, then `cargo clippy --all-targets -- -D warnings` and
-`AHJO_REQUIRE_TMUX=1 cargo nextest run` for the crates you changed (`-p <crate>`),
-as CI does: every test in a process of its own, many at once
-(`.config/nextest.toml`). If `tmux` on `PATH` is a wrapper that refuses
-`kill-server`, set `AHJO_TMUX` to the real binary. Write a test for behaviour that could break again, not for how
-something looks. A red CI run is never rerun to green: chase a flake by reading the code and
+Before pushing, run the full checklist in `skills/change-ahjo/SKILL.md`
+(Build and check), including the source guards even for a single-crate change.
+Write a test for behaviour that could break again, not for how something looks.
+A red CI run is never rerun to green: chase a flake by reading the code and
 making the test deterministic, whoever's change it surfaced on.
