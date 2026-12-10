@@ -68,7 +68,10 @@ the end, tell the user what you set up and what you left out.
    ends up at `<skills folder>/ahjo/SKILL.md`. For Claude Code that folder
    is `%USERPROFILE%\.claude\skills` on Windows and `~/.claude/skills`
    elsewhere. For Codex it is `%USERPROFILE%\.agents\skills` and
-   `~/.agents/skills`. For any other harness, use the skills folder its
+   `~/.agents/skills`. For Freehand it is `~/.freehand/skills`; Freehand
+   loads a repository's instructions and skills only in a folder trusted
+   in `~/.freehand/config.json` (`projects`), one entry per repository
+   root, and a headless run never asks. For any other harness, use the skills folder its
    documentation names. A harness reads its skills when it starts, so start
    a new session to see the skill.
 5. **MCP, if the user wants it.** An agent with a shell needs only the
