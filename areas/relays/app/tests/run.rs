@@ -925,7 +925,7 @@ fn an_unanswered_start_refuses_close(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("start-dialog").is_some(),
-        "Escape leaves a start that may have run"
+        "Escape must not close the form of a start that may have run"
     );
     lab.start_go.notify_one();
     until(cx, "the run shown, the form gone", |cx| {

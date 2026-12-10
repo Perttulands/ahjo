@@ -453,4 +453,24 @@ fn an_act_targets_the_selected_issue(cx: &mut TestAppContext) {
     until(cx, "the parent picked", |cx| {
         cx.debug_bounds("issue-card-title-Parent title").is_some()
     });
+    // The card's ... hangs from itself and acts on the card's issue.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    let more = cx.debug_bounds("issue-more").expect("the card's more");
+    click(cx, "issue-more");
+    until(cx, "the card's menu", |cx| {
+        cx.debug_bounds("menu-key-Copy id").is_some()
+    });
+    let menu = cx.debug_bounds("popup").expect("in a popup");
+    assert!(
+        (menu.top() - more.bottom()).abs() <= gpui::px(1.)
+            && menu.left() < more.right()
+            && menu.right() > more.left(),
+        "{menu:?} hangs from {more:?}"
+    );
+    cx.simulate_keystrokes("c");
+    until(cx, "C copied the card's id", |cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t.ends_with("fixture-0"))
+    });
 }

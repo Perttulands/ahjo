@@ -97,7 +97,7 @@ impl Spot {
 /// next drawn ([`Opener::when_drawn`]). One not drawn by then is missed,
 /// never opened later unasked.
 #[derive(Clone, Default)]
-pub struct Opener(Rc<RefCell<Option<Waiting>>>);
+pub struct Opener(Rc<RefCell<Option<Waiting>>>, Rc<Cell<u64>>);
 
 /// How long a key's popup waits for its thing to be drawn.
 const DRAWN_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
@@ -108,6 +108,8 @@ type OpenWhenDrawn = Box<dyn FnOnce(Spot, &mut Window, &mut App)>;
 type Missed = Box<dyn FnOnce(&mut App)>;
 
 struct Waiting {
+    /// Which ask it is, so only its own wait can call it missed.
+    ask: u64,
     open: OpenWhenDrawn,
     missed: Missed,
 }
@@ -136,25 +138,34 @@ impl Opener {
     /// it is not drawn within a second (its page went, the window is
     /// minimised), or [`Opener::cancel`] comes first, `missed` runs
     /// instead, to say so.
-    /// Only the last asked waits: an earlier one is missed.
+    /// Only the last asked waits: an earlier one still waiting is
+    /// superseded and dropped, neither opened nor missed.
     pub fn when_drawn(
         &self,
         cx: &mut App,
         open: impl FnOnce(Spot, &mut Window, &mut App) + 'static,
         missed: impl FnOnce(&mut App) + 'static,
     ) {
-        self.cancel(cx);
-        *self.0.borrow_mut() = Some(Waiting {
+        let ask = self.1.get() + 1;
+        self.1.set(ask);
+        let superseded = self.0.borrow_mut().replace(Waiting {
+            ask,
             open: Box::new(open),
             missed: Box::new(missed),
         });
+        drop(superseded);
         // A thing shown at all is drawn within a frame or two; one not
         // drawn by then (its page went, the window is minimised) is missed.
         let waiting = Rc::downgrade(&self.0);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(DRAWN_WITHIN).await;
             cx.update(|cx| {
-                let left = waiting.upgrade().and_then(|w| w.borrow_mut().take());
+                let Some(waiting) = waiting.upgrade() else {
+                    return;
+                };
+                // Only this ask, if it still waits: a later one has its own.
+                let mine = waiting.borrow().as_ref().is_some_and(|w| w.ask == ask);
+                let left = mine.then(|| waiting.borrow_mut().take()).flatten();
                 if let Some(w) = left {
                     (w.missed)(cx);
                 }
