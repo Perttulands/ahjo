@@ -62,7 +62,7 @@ impl Render for ScheduledPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         self.keys_to_list(window, cx);
-        let ops = self.readings.ops();
+        let ops = self.shown_ops();
         let query = self.fields.search.read(cx).text.clone();
         let shown: BTreeSet<OperationKey> = ops
             .shown(&query, &self.kinds)
@@ -414,9 +414,9 @@ impl ScheduledPage {
         let me = cx.entity().downgrade();
         let moved = me.clone();
         let on_move: calendar::OnMove<(OperationKey, Timestamp)> =
-            std::rc::Rc::new(move |(key, from), to, _, cx| {
+            std::rc::Rc::new(move |(key, from), dropped, window, cx| {
                 let (key, from) = (key.clone(), *from);
-                let _ = moved.update(cx, |page, cx| page.move_send(key, from, to, cx));
+                let _ = moved.update(cx, |page, cx| page.dropped(key, from, dropped, window, cx));
             });
         let on_slot: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, window, cx| {
             let _ = me.update(cx, |page, cx| {
@@ -502,6 +502,23 @@ impl ScheduledPage {
                     d.border_color(alpha(colour, PAST_FILL))
                         .bg(alpha(colour, PAST_FILL))
                 }
+            })
+            // Where the answer pointed at in a move's question would put
+            // it: outlined in dashes, until the answer is made.
+            // Its day and time, named for tests: where it is drawn.
+            .child(div().debug_selector({
+                let s = format!(
+                    "at-{}-{}",
+                    o.key.id,
+                    o.start.to_zoned(local()).strftime("%Y-%m-%dT%H:%M")
+                );
+                move || s
+            }))
+            .when(self.proposed(o), |d| {
+                let s = format!("proposed-{}", o.key.id);
+                d.border_dashed()
+                    .border_color(t.accent)
+                    .child(div().debug_selector(move || s))
             })
             .cursor_pointer()
             .text_size(px(size::SMALL))

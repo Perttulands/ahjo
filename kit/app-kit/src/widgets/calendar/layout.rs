@@ -4,7 +4,7 @@
 //! day (as the hour scale reads), and things that overlap in a day share
 //! its width side by side.
 
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
 
@@ -84,10 +84,10 @@ impl Days {
         (t.hour() as f32 * 3600. + t.minute() as f32 * 60. + t.second() as f32) / DAY
     }
 
-    /// The time at `fraction` down day `day`, rounded down to a whole
-    /// `step` of minutes: what a press on an empty slot means. A time
-    /// that a summer-time change skips comes out as the first after it.
-    pub fn slot(&self, day: usize, fraction: f32, step_minutes: u32) -> Option<Zoned> {
+    /// The wall-clock time at `fraction` down day `day`, rounded down to
+    /// a whole `step` of minutes, not yet read as an instant: the clock
+    /// may skip it or show it twice that day ([`resolve`]).
+    pub fn civil(&self, day: usize, fraction: f32, step_minutes: u32) -> Option<DateTime> {
         if day >= self.count {
             return None;
         }
@@ -95,10 +95,48 @@ impl Days {
         let minutes = (fraction.clamp(0., 1.) * DAY / 60. / step).floor() * step;
         let minutes = (minutes as i64).min(24 * 60 - step as i64);
         let time = Time::new((minutes / 60) as i8, (minutes % 60) as i8, 0, 0).ok()?;
-        self.zone
-            .to_ambiguous_zoned(self.date(day).to_datetime(time))
-            .compatible()
-            .ok()
+        Some(self.date(day).to_datetime(time))
+    }
+
+    /// The time at `fraction` down day `day` ([`Days::civil`]): what a
+    /// press on an empty slot means. A time that a summer-time change
+    /// skips comes out as the first after it.
+    pub fn slot(&self, day: usize, fraction: f32, step_minutes: u32) -> Option<Zoned> {
+        let at = self.civil(day, fraction, step_minutes)?;
+        self.zone.to_ambiguous_zoned(at).compatible().ok()
+    }
+
+    /// Where a wall-clock time stands in the run: its day, and how far
+    /// down it, as [`Days::time_of_day`] reads.
+    pub fn civil_place(&self, at: DateTime) -> Option<(usize, f32)> {
+        let day = self.first.until(at.date()).ok()?.get_days();
+        let t = at.time();
+        (0..self.count as i32).contains(&day).then(|| {
+            let seconds = t.hour() as f32 * 3600. + t.minute() as f32 * 60. + t.second() as f32;
+            (day as usize, seconds / DAY)
+        })
+    }
+}
+
+/// Why a wall-clock time is no one instant in a zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclear {
+    /// The clock skips it that day (summer time begins).
+    Skipped,
+    /// The clock shows it twice that day (summer time ends).
+    Twice,
+}
+
+/// `at` read in `zone` as the one instant it names, or why it names none
+/// or two.
+pub fn resolve(at: DateTime, zone: &TimeZone) -> Result<Zoned, Unclear> {
+    let ambiguous = zone.to_ambiguous_zoned(at);
+    match ambiguous.offset() {
+        jiff::tz::AmbiguousOffset::Gap { .. } => Err(Unclear::Skipped),
+        jiff::tz::AmbiguousOffset::Fold { .. } => Err(Unclear::Twice),
+        jiff::tz::AmbiguousOffset::Unambiguous { .. } => {
+            ambiguous.unambiguous().map_err(|_| Unclear::Skipped)
+        }
     }
 }
 
@@ -360,5 +398,30 @@ mod tests {
             days.slot(0, 1.0, 30).unwrap().time(),
             jiff::civil::time(23, 30, 0, 0)
         );
+    }
+
+    /// A wall-clock time the clock skips or shows twice is no one instant,
+    /// and says which; any other is its instant.
+    #[test]
+    fn a_time_the_clock_skips_or_repeats_is_unclear() {
+        let helsinki = TimeZone::get("Europe/Helsinki").unwrap();
+        let at = |d: &str, t: &str| format!("{d}T{t}").parse::<DateTime>().unwrap();
+        assert_eq!(
+            resolve(at("2026-03-29", "03:30"), &helsinki),
+            Err(Unclear::Skipped)
+        );
+        assert_eq!(
+            resolve(at("2026-10-25", "03:30"), &helsinki),
+            Err(Unclear::Twice)
+        );
+        let ordinary = resolve(at("2026-10-25", "10:00"), &helsinki).unwrap();
+        assert_eq!(ordinary.timestamp().to_string(), "2026-10-25T08:00:00Z");
+        let days = Days::new(jiff::civil::date(2026, 10, 19), 7, helsinki);
+        assert_eq!(
+            days.civil(6, 3.5 / 24., 30),
+            Some(at("2026-10-25", "03:30"))
+        );
+        assert_eq!(days.civil_place(at("2026-10-25", "06:00")), Some((6, 0.25)));
+        assert_eq!(days.civil_place(at("2026-10-26", "06:00")), None);
     }
 }

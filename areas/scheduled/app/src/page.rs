@@ -29,7 +29,7 @@ use gpui::{
 use jiff::{Timestamp, Zoned};
 
 use crate::draft::{DraftId, Editor};
-use crate::form::{Mode, PromptForm, Save, ScheduleForm, describe};
+use crate::form::{Mode, PromptForm, Save, ScheduleForm};
 use crate::ops::{Kind, OperationKey};
 use crate::readings::{Answer, Ask, Readings};
 use crate::state::Scheduled;
@@ -135,7 +135,13 @@ pub struct ScheduledPage {
     /// What the head had no room for, as last drawn.
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
     /// Counts the moves asked, so only the latest one's answer is shown.
-    moves_asked: u64,
+    pub(crate) moves_asked: u64,
+    /// A drop being asked about (Only this send or Every send), and how
+    /// many questions have opened, so a late dismissal leaves a newer one.
+    pub(crate) moving: Option<crate::moving::Moving>,
+    pub(crate) moves_opened: u64,
+    /// The question's keyboard, where its letters are heard.
+    pub(crate) move_focus: FocusHandle,
     /// What each node's scheduled prompts can do, as it said when its
     /// prompts were last read.
     pub(crate) capable: std::collections::HashMap<String, Capable>,
@@ -335,6 +341,9 @@ impl ScheduledPage {
             agenda_to_today: Cell::new(true),
             head_fold: Default::default(),
             moves_asked: 0,
+            moving: None,
+            moves_opened: 0,
+            move_focus: cx.focus_handle(),
             capable: Default::default(),
             editor: Editor::default(),
             editor_popup: None,
@@ -496,7 +505,7 @@ impl ScheduledPage {
 
     /// Runs `C` on `node` and hands its answer, or the words of why it
     /// failed, to `done`.
-    fn call<C: TypedCommand>(
+    pub(crate) fn call<C: TypedCommand>(
         &mut self,
         node: &str,
         input: C,
@@ -513,7 +522,7 @@ impl ScheduledPage {
 
     /// Asks the nodes for the reads the readings need, and hands each
     /// answer back with its stamp.
-    fn ask(&mut self, asks: Vec<Ask>, cx: &mut Context<Self>) {
+    pub(crate) fn ask(&mut self, asks: Vec<Ask>, cx: &mut Context<Self>) {
         for ask in asks {
             match ask {
                 Ask::Prompts(stamp) => {
@@ -986,87 +995,6 @@ impl ScheduledPage {
         }
         self.editor.change(|f| f.toggle(target));
         cx.notify();
-    }
-
-    /// Whether a prompt's send at `start` moves by dragging: it is coming,
-    /// will go out (on, not paused, not held), and its schedule is a preset
-    /// that has a time (not Every or Cron).
-    pub(crate) fn moves(&self, key: &OperationKey, start: Timestamp) -> bool {
-        key.kind == Kind::Prompt
-            && start > Timestamp::now()
-            && self.readings.prompt(&key.node, &key.id).is_some_and(|p| {
-                // Only a send that will go out moves: a save clears a hold,
-                // so dragging a held send would release it. A drag moves the
-                // whole schedule, which would leave its changed sends
-                // behind, so a prompt with them does not move yet.
-                p.live()
-                    && p.held.is_empty()
-                    && p.changed_sends.is_empty()
-                    && ScheduleForm::of(&p.schedule).moved(start, start).is_some()
-            })
-    }
-
-    /// A prompt's send at `from` dropped at `to`: its schedule moves as its
-    /// preset reads ([`ScheduleForm::moved`]) through the node's edit, and
-    /// the prompt is shown. It is drawn where the node puts it; a refused
-    /// move stays put and the status line says why.
-    pub(crate) fn move_send(
-        &mut self,
-        key: OperationKey,
-        from: Timestamp,
-        to: Zoned,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(prompt) = self.readings.prompt(&key.node, &key.id) else {
-            return;
-        };
-        let mut form = PromptForm::edit(&key.node, prompt);
-        let Some(moved) = form.schedule.moved(from, to.timestamp()) else {
-            return;
-        };
-        if moved == form.schedule {
-            return;
-        }
-        form.schedule = moved;
-        if let Some(why) = form.error() {
-            self.host
-                .report(Status::failure(format!("Not moved: {why}")), cx);
-            return;
-        }
-        let Save::Edit(mut edit) = form.save() else {
-            return;
-        };
-        edit.reads = self.reads(&key.node);
-        let when = describe(&form.schedule.schedule());
-        let node = key.node.clone();
-        self.moves_asked += 1;
-        let asked = self.moves_asked;
-        self.call(
-            &node,
-            edit,
-            move |page: &mut Self, answer: Result<ScheduledPromptResult, String>, cx| {
-                // A move dropped again before this answer came is the one
-                // to show; the node's list says where the prompt now is.
-                if asked != page.moves_asked {
-                    page.read(&key.node, cx);
-                    return;
-                }
-                match answer {
-                    Ok(saved) => {
-                        let asks =
-                            page.readings
-                                .put(&key.node, saved.scheduled_prompt, Timestamp::now());
-                        page.host.toast(&format!("Moved: {when}."), cx);
-                        page.ask(asks, cx);
-                    }
-                    Err(e) => page
-                        .host
-                        .report(Status::failure(format!("Not moved: {e}")), cx),
-                }
-                cx.notify();
-            },
-            cx,
-        );
     }
 
     /// Saves the draft ([`Editor::submit`]): saved, its popup closes and

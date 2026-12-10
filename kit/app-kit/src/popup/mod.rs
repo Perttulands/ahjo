@@ -446,6 +446,9 @@ pub fn form(id: impl Into<ElementId>, fields: impl IntoElement, actions: impl In
     form_with_scroll(pane::scroll(id), fields, actions)
 }
 
+/// What an act is told as the pointer comes onto it and leaves.
+type Hover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 /// One of a details card's acts: its words, the letter that runs it
 /// while the card has the keyboard, and what it does. The card's verb
 /// (Edit) stands at the right, the others at the left after "⋯".
@@ -455,6 +458,8 @@ pub struct CardAct {
     key: Option<char>,
     verb: bool,
     waiting: bool,
+    pointed: bool,
+    hover: Option<Hover>,
     run: Run,
 }
 
@@ -471,6 +476,8 @@ impl CardAct {
             key: None,
             verb: false,
             waiting: false,
+            pointed: false,
+            hover: None,
             run: Rc::new(run),
         }
     }
@@ -484,6 +491,20 @@ impl CardAct {
     /// The card's verb: the primary button, at the right.
     pub fn verb(mut self) -> Self {
         self.verb = true;
+        self
+    }
+
+    /// Drawn as the act the keyboard points at, which Enter runs (the
+    /// page keeps which one it is).
+    pub fn pointed(mut self, pointed: bool) -> Self {
+        self.pointed = pointed;
+        self
+    }
+
+    /// Told when the pointer comes onto the act (`true`) and leaves it,
+    /// for a page that shows what the act would do before it is chosen.
+    pub fn on_hover(mut self, hover: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.hover = Some(Rc::new(hover));
         self
     }
 
@@ -515,11 +536,16 @@ impl CardAct {
             )
         };
         let (run, waiting) = (self.run.clone(), self.waiting);
+        let (pointed, hover, accent) = (self.pointed, self.hover.clone(), t.accent);
         // Waiting is said to tests too, as `<id>-waiting`.
         let marked = format!("{id}-waiting");
         b.debug_selector(move || id.to_string())
             .when(waiting, |b| {
                 b.opacity(0.5).child(div().debug_selector(move || marked))
+            })
+            .when(pointed, |b| b.border_color(accent))
+            .when_some(hover, |b, hover| {
+                b.on_hover(move |on, window, cx| hover(*on, window, cx))
             })
             .on_click(move |_, window, cx| {
                 if !waiting {

@@ -88,7 +88,9 @@ impl Render for Week {
                     day_menus.borrow_mut().push(Heard::DayMenu(day.unwrap()))
                 })),
                 on_move: Some(Rc::new(move |key: &&'static str, at, _, _| {
-                    moves.borrow_mut().push(Heard::Moved(key, at))
+                    moves
+                        .borrow_mut()
+                        .push(Heard::Moved(key, at.instant().unwrap()))
                 })),
                 step: 15,
             },

@@ -96,6 +96,40 @@ fn start() -> Option<Served<Fixture>> {
     }))
 }
 
+/// The point at `hour:minute` (plus a minute, inside its step) on the
+/// week's hours, at `x`: where the hour rules put that time.
+fn at_time(
+    cx: &mut VisualTestContext,
+    x: gpui::Pixels,
+    hour: u8,
+    minute: u8,
+) -> gpui::Point<gpui::Pixels> {
+    let rule = |cx: &mut VisualTestContext, h: u8| {
+        let s: &'static str = format!("calendar-rule-{h}").leak();
+        cx.debug_bounds(s).expect("an hour rule").origin.y
+    };
+    let (top, next) = (rule(cx, hour), rule(cx, hour + 1));
+    gpui::point(x, top + (next - top) * ((minute as f32 + 1.) / 60.))
+}
+
+/// A drag with the primary button from `from` to `to`, dropped there.
+fn drag(
+    cx: &mut VisualTestContext,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+) {
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(from.x, from.y + gpui::px(6.)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
 fn cli_call(url: &str, args: &[&str]) -> serde_json::Value {
     let mut args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     args.extend(["--node".into(), url.into(), "--json".into()]);
@@ -858,22 +892,18 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         named(&listed(), "drag-daily")["schedule"]["expression"],
         "0 9 * * *"
     );
-    // Dragged at the new scale, it lands at the time shown under it.
+    // Dragged at the new scale, it lands at the time shown under it. On
+    // a node that does not move one send alone, the question says so and
+    // offers Every send, which moves the schedule.
     let from = cx.debug_bounds(send).unwrap().center();
-    let (ten, eleven) = (
-        cx.debug_bounds("calendar-rule-10").unwrap().origin.y,
-        cx.debug_bounds("calendar-rule-11").unwrap().origin.y,
-    );
-    let to = gpui::point(from.x, (ten + eleven) / 2. + gpui::px(3.));
-    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(
-        gpui::point(from.x, from.y + gpui::px(6.)),
-        gpui::MouseButton::Left,
-        Modifiers::none(),
-    );
-    cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    let to = at_time(cx, from.x, 10, 30);
+    drag(cx, from, to);
+    until(cx, "the question at the drop", |cx| {
+        cx.debug_bounds("move-card").is_some()
+    });
+    assert!(cx.debug_bounds("move-only").is_none());
+    assert!(cx.debug_bounds("move-why").is_some(), "says why not alone");
+    cx.simulate_keystrokes("e");
     until(cx, "the move written", |_| {
         named(&listed(), "drag-daily")["schedule"]["expression"] == "30 10 * * *"
     });
@@ -1099,4 +1129,129 @@ fn a_prompt_with_a_moved_send_reads_as_it_is(cx: &mut TestAppContext) {
         cx.debug_bounds("card-held").is_none(),
         "read as it is, not held"
     );
+}
+
+/// A send of a daily prompt dropped at another time asks Only this send
+/// or Every send at the drop. Pointing at Every send shows the week with
+/// every send moved and writes nothing; Escape puts it back with no
+/// command; Only this send moves that send alone, and the week read again
+/// shows it where it went and the others where they were.
+#[gpui::test]
+fn a_dropped_send_asks_only_this_send_or_every_send(cx: &mut TestAppContext) {
+    let zone = jiff::tz::TimeZone::system();
+    let zone = zone.iana_name().unwrap_or("UTC").to_string();
+    let running = serve(move || async move {
+        let prompts = ahjo_testkit::fresh_dir("scheduled-drop").join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        let config = format!("[scheduled]\ndir = {prompts:?}\nmoves = true\n");
+        let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
+        let node = Node::start(areas, &config).await.expect("a node");
+        let fakes = node.fake_sessions();
+        fakes.add("alpha");
+        let made = node
+            .call(
+                "scheduled_create",
+                json!({ "name": "daily", "prompt": "morning", "sessions": ["alpha"],
+                    "cron": "0 9 * * *", "timezone": zone }),
+            )
+            .await
+            .expect("made");
+        let id = made["scheduled_prompt"]["id"].as_str().unwrap().to_owned();
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: Some(fakes),
+            },
+        )
+    });
+    let id = running.prompt.clone();
+    let shown = |date: jiff::civil::Date, time: &str| -> &'static str {
+        format!("at-{id}-{date}T{time}").leak()
+    };
+    let prompt = || cli_call(&running.url, &["show", &running.prompt])["scheduled_prompt"].clone();
+    let (_shell, cx) = open_page(cx, &running, "drop");
+    // Next week, where every send is still to come: Tuesday's, dropped
+    // at 10:30 on Tuesday.
+    click(cx, "operations-on");
+    let today = jiff::Zoned::now().date();
+    let monday = today
+        .checked_sub(jiff::Span::new().days(today.weekday().to_monday_zero_offset() as i64))
+        .unwrap()
+        .checked_add(jiff::Span::new().days(7))
+        .unwrap();
+    let (tue, wed) = (
+        monday.tomorrow().unwrap(),
+        monday.tomorrow().unwrap().tomorrow().unwrap(),
+    );
+    until(cx, "Tuesday's send", |cx| {
+        cx.debug_bounds(shown(tue, "09:00")).is_some()
+            && cx.debug_bounds("calendar-rule-10").is_some()
+    });
+    let before = prompt();
+    let from = cx.debug_bounds(shown(tue, "09:00")).unwrap().center();
+    let to = at_time(cx, from.x, 10, 30);
+    drag(cx, from, to);
+    until(cx, "the question at the drop", |cx| {
+        cx.debug_bounds("move-only").is_some() && cx.debug_bounds("move-every").is_some()
+    });
+    // The dropped send is shown where it was dropped; the others stay.
+    assert!(cx.debug_bounds(shown(tue, "10:30")).is_some());
+    assert!(cx.debug_bounds(shown(wed, "09:00")).is_some());
+    // Pointing at Every send shows every send moved, and writes nothing.
+    let every = cx.debug_bounds("move-every").unwrap().center();
+    cx.simulate_mouse_move(every, None, Modifiers::none());
+    until(cx, "every send previewed", |cx| {
+        cx.debug_bounds(shown(wed, "10:30")).is_some()
+            && cx.debug_bounds(shown(wed, "09:00")).is_none()
+    });
+    assert_eq!(prompt(), before, "a preview writes nothing");
+    // Off it, the preview goes.
+    let words = cx.debug_bounds("move-words").unwrap().center();
+    cx.simulate_mouse_move(words, None, Modifiers::none());
+    until(cx, "the preview gone", |cx| {
+        cx.debug_bounds(shown(wed, "09:00")).is_some()
+            && cx.debug_bounds(shown(wed, "10:30")).is_none()
+    });
+    // Escape puts it back, and makes no command.
+    cx.simulate_keystrokes("escape");
+    until(cx, "the question gone, the send back", |cx| {
+        cx.debug_bounds("move-card").is_none() && cx.debug_bounds(shown(tue, "09:00")).is_some()
+    });
+    assert!(cx.debug_bounds(shown(tue, "10:30")).is_none());
+    assert_eq!(prompt(), before, "Escape writes nothing");
+    // Dropped again, the keyboard points at Every send and back; O moves
+    // only this send.
+    let from = cx.debug_bounds(shown(tue, "09:00")).unwrap().center();
+    let to = at_time(cx, from.x, 10, 30);
+    drag(cx, from, to);
+    until(cx, "the question again", |cx| {
+        cx.debug_bounds("move-card").is_some()
+    });
+    cx.simulate_keystrokes("tab tab");
+    until(cx, "Tab to Every send previews it", |cx| {
+        cx.debug_bounds(shown(wed, "10:30")).is_some()
+    });
+    cx.simulate_keystrokes("shift-tab");
+    until(cx, "Shift-Tab back to Only this send", |cx| {
+        cx.debug_bounds(shown(wed, "09:00")).is_some()
+    });
+    cx.simulate_keystrokes("o");
+    until(cx, "the send moved alone", |_| {
+        prompt()["changed_sends"]
+            .as_array()
+            .is_some_and(|c| c.len() == 1)
+    });
+    assert_eq!(prompt()["schedule"]["expression"], "0 9 * * *");
+    // The week read again, from the node: Tuesday's at 10:30, the rest at
+    // 09:00.
+    click(cx, "operations-today");
+    click(cx, "operations-on");
+    until(cx, "the week read again", |cx| {
+        cx.debug_bounds(shown(tue, "10:30")).is_some()
+            && cx.debug_bounds(shown(tue, "09:00")).is_none()
+            && cx.debug_bounds(shown(wed, "09:00")).is_some()
+    });
+    assert!(cx.debug_bounds("move-card").is_none());
+    let _ = std::fs::remove_dir_all(settings_dir("drop"));
 }

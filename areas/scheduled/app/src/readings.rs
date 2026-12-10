@@ -487,6 +487,25 @@ impl Readings {
         )
     }
 
+    /// The operations as gathered with `prompt` in place of `node`'s
+    /// prompt of its id: what the week would show were it saved.
+    pub fn gathered_with(&self, node: &str, prompt: &ScheduledPrompt) -> Ops {
+        let mut read = Read::default();
+        for (n, p) in &self.prompts {
+            for each in p.list.iter().flatten() {
+                let swapped = n == node && each.id == prompt.id;
+                read.prompts
+                    .push((n.as_str(), if swapped { prompt } else { each }));
+            }
+        }
+        for (n, t) in &self.timers {
+            for timer in t.list.iter().flatten() {
+                read.timers.push((n.as_str(), timer));
+            }
+        }
+        Ops::gather(&read, ops::Window::new(self.days.clone(), self.now))
+    }
+
     fn gather(&mut self) {
         let mut read = Read::default();
         for (node, p) in &self.prompts {

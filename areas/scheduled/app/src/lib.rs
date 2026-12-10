@@ -27,6 +27,7 @@ mod draft;
 mod editor;
 mod form;
 mod menus;
+mod moving;
 pub mod ops;
 mod page;
 mod readings;

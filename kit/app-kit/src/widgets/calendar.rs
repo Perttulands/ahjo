@@ -23,10 +23,11 @@ use gpui::{
     Pixels, Point, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
     relative, size as sz,
 };
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-pub use layout::{Days, Placed, place};
+pub use layout::{Days, Placed, Unclear, place, resolve};
 
 use crate::popup::OpensPopup;
 use crate::theme::{Theme, alpha, calendar as m, size};
@@ -44,8 +45,32 @@ pub type OnSlot = Rc<dyn Fn(Zoned, Bounds<Pixels>, &mut Window, &mut App)>;
 pub type OnMenu = Rc<dyn Fn(Result<Zoned, String>, crate::popup::Spot, &mut Window, &mut App)>;
 
 /// What a drop of a moved thing on the hours answers: the thing's key,
-/// and the slot it lands on (its start, at the step under the pointer).
-pub type OnMove<K> = Rc<dyn Fn(&K, Zoned, &mut Window, &mut App)>;
+/// and the slot it lands on.
+pub type OnMove<K> = Rc<dyn Fn(&K, Dropped, &mut Window, &mut App)>;
+
+/// The slot a moved thing was dropped on: its start as the hours read it
+/// (the wall-clock time at the step under the pointer, in `zone`), not
+/// yet an instant, and its bounds in the window, for a popup beside it.
+#[derive(Clone, Debug)]
+pub struct Dropped {
+    pub at: DateTime,
+    pub zone: TimeZone,
+    pub bounds: Bounds<Pixels>,
+}
+
+impl Dropped {
+    /// The one instant the slot names, or why it names none or two, in
+    /// words for the page to say.
+    pub fn instant(&self) -> Result<Zoned, String> {
+        resolve(self.at, &self.zone).map_err(|why| {
+            let at = self.at.strftime("%H:%M on %a %-d %b");
+            match why {
+                Unclear::Skipped => format!("the clock skips {at}"),
+                Unclear::Twice => format!("the clock shows {at} twice"),
+            }
+        })
+    }
+}
 
 /// A thing to draw: where it was placed, and the element the page made
 /// for it. The calendar sizes and places the element; the element fills
@@ -114,7 +139,7 @@ pub struct Calendar {
     /// A time of day (a fraction) to bring into view once the room is known.
     reveal: Rc<RefCell<Option<f32>>>,
     /// Where a thing being moved would land, and its length in minutes.
-    landing: Rc<RefCell<Option<(Zoned, u32)>>>,
+    landing: Rc<RefCell<Option<(DateTime, u32)>>>,
     /// The notches the hours are zoomed in by; none fits the day to the room.
     zoom: Rc<Cell<i32>>,
     /// A time of day (a fraction) to keep at a height in the hours' view
@@ -169,13 +194,27 @@ impl Calendar {
     }
 
     /// The slot under a window point, if the point is over the hours: its
-    /// time and its bounds.
+    /// time and its bounds. A time the clock skips comes out as the first
+    /// after it.
     pub fn slot_at(
         &self,
         days: &Days,
         at: Point<Pixels>,
         step: u32,
     ) -> Option<(Zoned, Bounds<Pixels>)> {
+        let (civil, bounds) = self.civil_at(days, at, step)?;
+        let slot = days.zone.to_ambiguous_zoned(civil).compatible().ok()?;
+        Some((slot, bounds))
+    }
+
+    /// The slot under a window point as the hours read it, a wall-clock
+    /// time not yet an instant, and its bounds.
+    fn civil_at(
+        &self,
+        days: &Days,
+        at: Point<Pixels>,
+        step: u32,
+    ) -> Option<(DateTime, Bounds<Pixels>)> {
         let b = self.hours.get()?;
         // The hours scroll under the heads: only what shows of them is a
         // slot, so a drag over the heads lands nowhere and leaves no outline.
@@ -187,13 +226,16 @@ impl Calendar {
         let column = f32::from(b.size.width) / days.count as f32;
         let day = ((f32::from(at.x - b.origin.x)) / column).floor() as usize;
         let height = f32::from(b.size.height);
-        let slot = days.slot(day, f32::from(at.y - b.origin.y) / height, step)?;
-        let top = days.time_of_day(slot.timestamp()) * height;
+        let civil = days.civil(day, f32::from(at.y - b.origin.y) / height, step)?;
+        let (_, top) = days.civil_place(civil)?;
         let bounds = Bounds::new(
-            point(b.origin.x + px(day as f32 * column), b.origin.y + px(top)),
+            point(
+                b.origin.x + px(day as f32 * column),
+                b.origin.y + px(top * height),
+            ),
             sz(px(column), px(height * step as f32 / 1440.)),
         );
-        Some((slot, bounds))
+        Some((civil, bounds))
     }
 
     /// The days, drawn: heads, bands, the hours with their things.
@@ -265,10 +307,10 @@ impl Calendar {
         }
         // The slot a thing being moved would land on, outlined. A slot a
         // popup was opened from is outlined by the popup itself.
-        let landing = self.landing.borrow().clone();
+        let landing = *self.landing.borrow();
         for (start, minutes) in landing.iter() {
-            if let Some(day) = frame.days.day_of(start.timestamp()) {
-                let top = frame.days.time_of_day(start.timestamp()) * day_h;
+            if let Some((day, top)) = frame.days.civil_place(*start) {
+                let top = top * day_h;
                 columns[day].push(
                     div()
                         .absolute()
@@ -383,7 +425,7 @@ impl Calendar {
                 d.on_drag_move(move |e: &DragMoveEvent<Moving<K>>, window, cx| {
                     let minutes = e.drag(cx).minutes;
                     let landing = moving
-                        .slot_at(&move_days, e.event.position, step)
+                        .civil_at(&move_days, e.event.position, step)
                         .map(|(at, _)| (at, minutes));
                     if *moving.landing.borrow() != landing {
                         *moving.landing.borrow_mut() = landing;
@@ -393,8 +435,9 @@ impl Calendar {
                 .on_drop(move |m: &Moving<K>, window, cx| {
                     dropped.landing.borrow_mut().take();
                     let at = window.mouse_position();
-                    if let Some((slot, _)) = dropped.slot_at(&drop_days, at, step) {
-                        on_move(&m.key, slot, window, cx);
+                    if let Some((at, bounds)) = dropped.civil_at(&drop_days, at, step) {
+                        let zone = drop_days.zone.clone();
+                        on_move(&m.key, Dropped { at, zone, bounds }, window, cx);
                     }
                     window.refresh();
                 })
