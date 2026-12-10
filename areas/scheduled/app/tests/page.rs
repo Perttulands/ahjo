@@ -5,7 +5,7 @@
 //! unless `AHJO_REQUIRE_TMUX=1`.
 #![cfg(unix)]
 
-use ahjo_testkit::app::{Served, Started, click, serve, until};
+use ahjo_testkit::app::{Served, Started, click, right_click, serve, until};
 
 use ahjo_app_kit::Host;
 use ahjo_app_kit::link::client::LinkState;
@@ -165,6 +165,118 @@ fn listed(url: &str) -> Vec<serde_json::Value> {
         .as_array()
         .unwrap()
         .clone()
+}
+
+/// A secondary press offers the acts of what it lands on, by pointer or
+/// by letter: on a prompt's band its acts, opening nothing under it; on a
+/// day's head and on an empty time, a new prompt there.
+#[gpui::test]
+fn a_secondary_press_offers_the_acts_of_what_it_is_on(cx: &mut TestAppContext) {
+    let Some(running) = start() else {
+        assert!(
+            std::env::var_os("AHJO_REQUIRE_TMUX").is_none(),
+            "AHJO_REQUIRE_TMUX is set but tmux did not start"
+        );
+        return;
+    };
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let (shell, cx) = open_page(cx, &running, "menus");
+    publish_sessions(&shell, &running.id, cx);
+    let band = leak(format!("band-{}", running.prompt));
+    until(cx, "the prompt's band", |cx| {
+        cx.debug_bounds(band).is_some()
+    });
+
+    // On the band: the prompt's acts, and nothing opened under the menu.
+    right_click(cx, band);
+    until(cx, "the prompt's menu", |cx| {
+        cx.debug_bounds("menu-label-Edit").is_some()
+    });
+    assert!(cx.debug_bounds("scheduled-prompt").is_none(), "no editor");
+    assert!(cx.debug_bounds("card-title-nudge").is_none(), "no card");
+    // P is its Pause.
+    cx.simulate_keystrokes("p");
+    until(cx, "paused on the node", |_| {
+        listed(&running.url)
+            .iter()
+            .any(|p| p["id"] == running.prompt.as_str() && p["paused"] == true)
+    });
+    assert!(
+        cx.debug_bounds("menu-label-Edit").is_none(),
+        "the menu went"
+    );
+
+    // Next week, so its times are still to come.
+    let today = jiff::Zoned::now()
+        .with_time_zone(jiff::tz::TimeZone::system())
+        .date();
+    let back = i64::from(today.weekday().to_monday_zero_offset());
+    let sunday = today
+        .checked_add(jiff::Span::new().days(13 - back))
+        .unwrap();
+    click(cx, "operations-on");
+    let head = leak(format!("calendar-day-{sunday}"));
+    until(cx, "next Sunday's head", |cx| {
+        cx.debug_bounds(head).is_some()
+    });
+
+    // On a day's head: a new prompt that day, in the morning.
+    right_click(cx, head);
+    until(cx, "the day's menu", |cx| {
+        cx.debug_bounds("menu-label-New prompt this day at 09:00")
+            .is_some()
+    });
+    click(cx, "menu-label-New prompt this day at 09:00");
+    until(cx, "the editor for that day", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    until(cx, "the untouched draft let go", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
+
+    // On an empty time: a new prompt then, once.
+    let week = cx.debug_bounds("operations-calendar").expect("the week");
+    let evening = gpui::point(
+        week.origin.x + week.size.width - gpui::px(20.),
+        week.origin.y + week.size.height - gpui::px(20.),
+    );
+    cx.simulate_mouse_down(evening, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(evening, gpui::MouseButton::Right, Modifiers::none());
+    until(cx, "the time's menu", |cx| {
+        cx.debug_bounds("menu-label-New prompt here").is_some()
+    });
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_none(),
+        "the press itself made nothing"
+    );
+    cx.simulate_keystrokes("n");
+    until(cx, "the editor at that time", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    click(cx, "scheduled-send-to");
+    cx.simulate_input("alpha");
+    let alpha = leak(format!("send-to-{}|:alpha", running.id));
+    until(cx, "alpha found", |cx| cx.debug_bounds(alpha).is_some());
+    click(cx, alpha);
+    click(cx, "scheduled-prompt");
+    cx.simulate_input("echo from the menu");
+    click(cx, "form-save");
+    until(cx, "saved", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
+    let made = listed(&running.url)
+        .into_iter()
+        .find(|p| p["name"] == "echo from the menu")
+        .expect("listed");
+    assert_eq!(made["schedule"]["type"], "once");
+    let at: jiff::Timestamp = made["schedule"]["at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        at.to_zoned(jiff::tz::TimeZone::system()).date(),
+        sunday,
+        "the time pressed"
+    );
+    let _ = std::fs::remove_dir_all(settings_dir("menus"));
 }
 
 /// The editor beside a slot is a popup like any other: a menu opened in

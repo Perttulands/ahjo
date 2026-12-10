@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, DragMoveEvent, ElementId, FontWeight, IntoElement, MouseButton,
+    AnyElement, App, Bounds, Div, DragMoveEvent, ElementId, FontWeight, IntoElement, MouseButton,
     Pixels, Point, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
     relative, size as sz,
 };
@@ -28,6 +28,7 @@ use jiff::{Timestamp, Zoned};
 
 pub use layout::{Days, Placed, place};
 
+use crate::popup::OpensPopup;
 use crate::theme::{Theme, alpha, calendar as m, size};
 use crate::widgets::pane;
 use crate::zoom::{self, Wheel};
@@ -35,6 +36,10 @@ use crate::zoom::{self, Wheel};
 /// What a press on an empty slot answers: the slot's time, and the slot's
 /// bounds in the window (`popup::Spot` beside it).
 pub type OnSlot = Rc<dyn Fn(Zoned, Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// What a secondary press on a day's head answers: the day, and where its
+/// head stands (`popup::Spot` against it).
+pub type OnDay = Rc<dyn Fn(Date, crate::popup::Spot, &mut Window, &mut App)>;
 
 /// What a drop of a moved thing on the hours answers: the thing's key,
 /// and the slot it lands on (its start, at the step under the pointer).
@@ -85,6 +90,12 @@ pub struct Frame<K> {
     pub bands: Vec<Vec<AnyElement>>,
     /// A press on an empty slot, rounded down to `step` minutes.
     pub on_slot: Option<OnSlot>,
+    /// A secondary press on an empty slot, at the same step. A secondary
+    /// press on a thing is the thing's alone: it never reaches the slot
+    /// under it.
+    pub on_slot_menu: Option<OnSlot>,
+    /// A secondary press on a day's head.
+    pub on_day_menu: Option<OnDay>,
     /// A moved thing dropped on the hours, at the same step.
     pub on_move: Option<OnMove<K>>,
     pub step: u32,
@@ -206,12 +217,14 @@ impl Calendar {
             .border_b_1()
             .border_color(t.divider)
             .child(div().w(px(m::GUTTER)).flex_none())
-            .children(
-                frame
-                    .days
-                    .dates()
-                    .map(|date| head(t, date, date == today, date < today)),
-            );
+            .children(frame.days.dates().map(|date| {
+                let menu = frame.on_day_menu.clone();
+                head(t, date, date == today, date < today).when_some(menu, |d, menu| {
+                    d.on_popup(MouseButton::Right, move |spot, window, cx| {
+                        menu(date, spot, window, cx)
+                    })
+                })
+            }));
         let bands = (!frame.bands.iter().all(Vec::is_empty)).then(|| {
             div()
                 .flex()
@@ -329,6 +342,7 @@ impl Calendar {
         let step = frame.step;
         let me = self.clone();
         let on_slot = frame.on_slot.clone();
+        let (menu_at, menu_days) = (self.clone(), days.clone());
         let (moving, dropped) = (self.clone(), self.clone());
         let (move_days, drop_days) = (days.clone(), days.clone());
         let grid = div()
@@ -346,6 +360,13 @@ impl Calendar {
                             on_slot(at, bounds, window, cx);
                         }
                     })
+            })
+            .when_some(frame.on_slot_menu, move |d, menu| {
+                d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    if let Some((at, bounds)) = menu_at.slot_at(&menu_days, e.position, step) {
+                        menu(at, bounds, window, cx);
+                    }
+                })
             })
             .when_some(frame.on_move, move |d, on_move| {
                 d.on_drag_move(move |e: &DragMoveEvent<Moving<K>>, window, cx| {
@@ -415,9 +436,10 @@ impl Calendar {
 
 /// A day's head: its weekday over its date, today in full ink and set
 /// apart by its ground, days gone by stepping back.
-fn head(t: &Theme, date: Date, today: bool, gone: bool) -> impl IntoElement {
+fn head(t: &Theme, date: Date, today: bool, gone: bool) -> Div {
     let ink = if gone { t.dim } else { t.text2 };
     div()
+        .debug_selector(move || format!("calendar-day-{date}"))
         .flex_1()
         .min_w_0()
         .flex()
@@ -483,6 +505,7 @@ fn place_item<K: 'static>(
         .px(px(m::GAP / 2.))
         .pb(px(m::GAP / 2.))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .when_some(moves, |d, moves| {
             let name = moves.name.clone();
             d.on_drag(moves, move |_, _, _, cx| {

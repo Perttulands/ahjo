@@ -1168,7 +1168,6 @@ impl ScheduledPage {
         self.open(PromptForm::duplicate(node, &prompt), spot, window, cx);
     }
 
-    /// Deletes the prompt; the menu that offers it has asked twice.
     /// Says how an act on prompt `id` went: in its card while that is
     /// open on it, else in a toast, or on the status line when it failed.
     /// An answer for one prompt never shows on another's card.
@@ -1186,6 +1185,7 @@ impl ScheduledPage {
         cx.notify();
     }
 
+    /// Deletes the prompt; the menu that offers it has asked twice.
     pub(crate) fn delete(&mut self, node: &str, id: &str, cx: &mut Context<Self>) {
         if self.state.busy {
             return;

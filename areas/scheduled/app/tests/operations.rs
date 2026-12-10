@@ -15,7 +15,7 @@ use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::link::socket::Event;
 use ahjo_app_shell::Shell;
 use ahjo_node_kit::Listing;
-use ahjo_testkit::app::{Served, Started, click, serve, until};
+use ahjo_testkit::app::{Served, Started, click, right_click, serve, until};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::sessions;
 use ahjo_testkit::tmux::{stubbed_path, write_script};
@@ -291,8 +291,25 @@ fn operations_shows_timers_beside_prompts(cx: &mut TestAppContext) {
         "the system's timers, unread, are said"
     );
 
-    // The timer's inspector says what its service runs.
+    // The timer's card says what its service runs.
     inspect_timer(cx);
+
+    // Its menu only opens it: the host owns its schedule, so nothing
+    // here edits, sends, pauses or deletes it.
+    cx.simulate_keystrokes("escape");
+    let timer = timer_shown(cx).unwrap();
+    right_click(cx, timer);
+    until(cx, "the timer's menu", |cx| {
+        cx.debug_bounds("menu-label-Open").is_some()
+    });
+    for act in ["Edit", "Send now", "Pause", "Duplicate", "Delete"] {
+        let label = leak(format!("menu-label-{act}"));
+        assert!(cx.debug_bounds(label).is_none(), "a timer offers no {act}");
+    }
+    cx.simulate_keystrokes("o");
+    until(cx, "O opens its card", |cx| {
+        cx.debug_bounds("timer-command-0").is_some()
+    });
 }
 
 /// The page's clock and the window's activation, for real: a timer always

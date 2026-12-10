@@ -151,6 +151,15 @@ pub fn click(cx: &mut VisualTestContext, selector: &str) {
     cx.simulate_click(at.center(), Modifiers::none());
 }
 
+/// A secondary click (the right button) in the middle of the element drawn
+/// with `selector`, once it holds still: what opens its menu.
+pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
+    let at = held_still(cx, selector).center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
 /// What a person does with the pointer, aimed at an element drawn with a
 /// debug selector.
 pub enum Gesture<'a> {

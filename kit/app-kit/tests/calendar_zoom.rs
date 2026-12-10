@@ -30,6 +30,8 @@ fn zone() -> jiff::tz::TimeZone {
 enum Heard {
     Slot(Zoned),
     Moved(&'static str, Zoned),
+    SlotMenu(Zoned),
+    DayMenu(Date),
 }
 
 /// A week with one thing on Monday at 07:00 for half an hour, which moves.
@@ -43,6 +45,7 @@ impl Render for Week {
         let t = ahjo_app_kit::theme::theme(cx);
         let days = Days::new(first(), 7, zone());
         let (slots, moves) = (self.heard.clone(), self.heard.clone());
+        let (slot_menus, day_menus) = (self.heard.clone(), self.heard.clone());
         let item = Item {
             placed: Placed {
                 key: "standup",
@@ -77,6 +80,12 @@ impl Render for Week {
                 bands: vec![],
                 on_slot: Some(Rc::new(move |at, _, _, _| {
                     slots.borrow_mut().push(Heard::Slot(at))
+                })),
+                on_slot_menu: Some(Rc::new(move |at, _, _, _| {
+                    slot_menus.borrow_mut().push(Heard::SlotMenu(at))
+                })),
+                on_day_menu: Some(Rc::new(move |day, _, _, _| {
+                    day_menus.borrow_mut().push(Heard::DayMenu(day))
                 })),
                 on_move: Some(Rc::new(move |key: &&'static str, at, _, _| {
                     moves.borrow_mut().push(Heard::Moved(key, at))
@@ -210,4 +219,41 @@ fn ctrl_wheel_zooms_the_hours_evenly_about_the_pointer(cx: &mut TestAppContext) 
     ctrl_wheel(cx, pointer, -60.);
     assert_eq!(even_hour(cx), fitted);
     assert_eq!(heard.borrow().len(), 3, "zooming placed nothing");
+}
+
+/// A secondary press answers what is under it alone: a thing is the
+/// thing's (the page's own menu on it), never the slot under it; an empty
+/// slot answers that slot, and a day's head its day.
+#[gpui::test]
+fn a_secondary_press_answers_only_what_it_is_on(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_global(Theme::default()));
+    let heard = Rc::new(RefCell::new(vec![]));
+    let week = Week {
+        calendar: Calendar::new(),
+        heard: heard.clone(),
+    };
+    let (_, cx) = cx.add_window_view(move |_, _| week);
+    cx.simulate_resize(size(px(900.), px(700.)));
+    let right = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let standup = cx.debug_bounds("standup").expect("the thing").center();
+    right(cx, standup);
+    assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+    let empty = at_time(cx, 10, 20.);
+    right(cx, empty);
+    let head = cx
+        .debug_bounds("calendar-day-2026-12-02")
+        .expect("Wednesday's head")
+        .center();
+    right(cx, head);
+    assert_eq!(
+        *heard.borrow(),
+        [
+            Heard::SlotMenu(monday(10, 15)),
+            Heard::DayMenu(date(2026, 12, 2))
+        ]
+    );
 }

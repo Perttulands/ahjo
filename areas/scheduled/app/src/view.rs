@@ -8,14 +8,14 @@
 use std::collections::BTreeSet;
 
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::popup::{OpensPopupOnClick, Spot};
+use ahjo_app_kit::popup::{OpensPopup, OpensPopupOnClick, Spot};
 use ahjo_app_kit::theme::{Theme, alpha, size, theme};
 use ahjo_app_kit::widgets::calendar::{self, Frame, Item, place};
 use ahjo_app_kit::widgets::kit::{self, Kind as Button};
 use ahjo_app_kit::widgets::pane;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, KeyDownEvent, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, Hsla, KeyDownEvent, MouseButton, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -399,6 +399,10 @@ impl ScheduledPage {
                             .child(kind_mark(t, key.kind, colour, true))
                             .child(div().text_color(t.text).child(band.name.clone()))
                             .child(band_counts(t, band))
+                            .on_popup(
+                                MouseButton::Right,
+                                self.opens_menu(key.clone(), Some(Pressed::Day(band.from)), cx),
+                            )
                             .on_popup_click(self.opens_card(key, Some(Pressed::Day(band.from)), cx))
                             .into_any_element()
                     })
@@ -417,6 +421,14 @@ impl ScheduledPage {
                 page.new_at(slot, Spot::thing(bounds), window, cx)
             });
         });
+        let slot_page = cx.entity().downgrade();
+        let on_slot_menu: calendar::OnSlot = std::rc::Rc::new(move |slot, bounds, _, cx| {
+            let _ = slot_page.update(cx, |page, cx| page.slot_menu(slot, Spot::thing(bounds), cx));
+        });
+        let day_page = cx.entity().downgrade();
+        let on_day_menu: calendar::OnDay = std::rc::Rc::new(move |day, spot, _, cx| {
+            let _ = day_page.update(cx, |page, cx| page.day_menu(day, spot, cx));
+        });
         let week = self.calendar.days(
             t,
             Frame {
@@ -426,6 +438,8 @@ impl ScheduledPage {
                 items,
                 bands,
                 on_slot: Some(on_slot),
+                on_slot_menu: Some(on_slot_menu),
+                on_day_menu: Some(on_day_menu),
                 on_move: Some(on_move),
                 step: STEP,
             },
@@ -507,6 +521,10 @@ impl ScheduledPage {
             .when(height >= TWO_LINES, |d| {
                 d.child(div().text_color(t.text2).whitespace_nowrap().child(at))
             })
+            .on_popup(
+                MouseButton::Right,
+                self.opens_menu(key.clone(), Some(Pressed::At(o.start)), cx),
+            )
             .on_popup_click(self.opens_card(key, Some(Pressed::At(o.start)), cx))
     }
 
@@ -562,6 +580,10 @@ impl ScheduledPage {
                         band.name.clone(),
                         band.words.clone(),
                     )
+                    .on_popup(
+                        MouseButton::Right,
+                        self.opens_menu(k.clone(), Some(Pressed::Day(band.from)), cx),
+                    )
                     .on_popup_click(self.opens_card(k, Some(Pressed::Day(band.from)), cx))
                     .into_any_element(),
                 );
@@ -586,6 +608,10 @@ impl ScheduledPage {
                         o.state,
                         name,
                         o.words.clone(),
+                    )
+                    .on_popup(
+                        MouseButton::Right,
+                        self.opens_menu(k.clone(), Some(Pressed::At(o.start)), cx),
                     )
                     .on_popup_click(self.opens_card(k, Some(Pressed::At(o.start)), cx))
                     .into_any_element(),
