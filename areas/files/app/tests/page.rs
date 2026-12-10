@@ -1030,6 +1030,12 @@ fn a_breadcrumb_menu_shows_the_folder_and_opens_what_is_in_it(cx: &mut TestAppCo
             && cx.debug_bounds("menu-label-b.txt").is_some()
             && cx.debug_bounds("menu-label-sub/").is_some()
     });
+    let crumb = cx.debug_bounds("crumb-iris").unwrap();
+    let popup = cx.debug_bounds("popup").unwrap();
+    assert!(
+        (popup.top() - crumb.bottom()).abs() <= gpui::px(1.) && popup.left() < crumb.right(),
+        "{popup:?} hangs from the crumb {crumb:?}"
+    );
     menu(cx, "Show in the list");
     until(cx, "crumb menu closed", |cx| {
         cx.debug_bounds("menu-label-Show in the list").is_none()
@@ -1405,6 +1411,32 @@ fn file_menu_copies_and_downloads_and_the_tree_is_kept(cx: &mut TestAppContext) 
     click(cx, "file-row-read.txt");
     until(cx, "opened", |cx| {
         cx.debug_bounds("file-view-read.txt").is_some()
+    });
+    // The viewer's "..." hangs from itself, and its letters act on the file shown.
+    let more = cx.debug_bounds("files-more").expect("the viewer's more");
+    click(cx, "files-more");
+    until(cx, "the file's menu", |cx| {
+        cx.debug_bounds("menu-key-Copy path").is_some()
+    });
+    let popup = cx.debug_bounds("popup").expect("in a popup");
+    assert!(
+        (popup.top() - more.bottom()).abs() <= gpui::px(1.)
+            && popup.left() < more.right()
+            && popup.right() > more.left(),
+        "{popup:?} hangs from {more:?}"
+    );
+    let outlined = cx
+        .debug_bounds("popup-origin")
+        .expect("what it opened from, outlined");
+    assert!(
+        outlined.contains(&more.center()) && outlined.size.width <= more.size.width + gpui::px(8.),
+        "the \u{2026} is outlined: {outlined:?} on {more:?}"
+    );
+    cx.simulate_keystrokes("c");
+    until(cx, "C copied the shown file's path", |cx| {
+        cx.debug_bounds("popup").is_none()
+            && cx.read_from_clipboard().and_then(|x| x.text())
+                == Some(root.join("folder/read.txt").to_string_lossy().into_owned())
     });
     cx.executor().advance_clock(Duration::from_millis(300));
     until(cx, "tree saved", |_| {

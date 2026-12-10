@@ -2777,9 +2777,9 @@ impl FilesPage {
     }
 
     /// The viewer's "…": how long lines show, then the file's own menu.
-    pub fn file_menu(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    pub fn file_menu(&mut self, cx: &mut Context<Self>) -> Vec<MenuRow> {
         let Some(path) = self.opened.as_ref().map(|o| o.path.clone()) else {
-            return;
+            return vec![];
         };
         self.menu_from = Some(RenameIn::Viewer);
         let me = self.me.clone();
@@ -2799,7 +2799,7 @@ impl FilesPage {
             MenuRow::rule(),
         ];
         rows.extend(self.menu_rows(path, false));
-        self.host.menu(rows, at, cx);
+        rows
     }
 
     pub fn set_wrap(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -2927,15 +2927,9 @@ impl FilesPage {
     }
     /// New, over the list: what can be made in the folder picked, and
     /// nothing done to that folder itself.
-    pub fn new_menu(
-        &mut self,
-        folder: String,
-        at: gpui::Point<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn new_menu(&mut self, folder: String) -> Vec<MenuRow> {
         self.menu_from = None;
-        let rows = self.new_rows(folder);
-        self.host.menu(rows, at, cx);
+        self.new_rows(folder)
     }
 
     pub(crate) fn download_path(&mut self, node: NodeId, path: String, cx: &mut Context<Self>) {

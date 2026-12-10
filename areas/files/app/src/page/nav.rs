@@ -456,7 +456,7 @@ impl FilesPage {
     }
 
     /// A tab's menu.
-    pub fn tab_menu(&mut self, key: Key, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    pub fn tab_menu(&mut self, key: Key) -> Vec<MenuRow> {
         let me = self.me.clone();
         let row =
             |label: &str, f: fn(&mut FilesPage, Key, &mut Window, &mut Context<FilesPage>)| {
@@ -502,7 +502,7 @@ impl FilesPage {
         rows.push(row("Copy path", |_, k, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(k.1))
         }));
-        self.host.menu(rows, at, cx);
+        rows
     }
 
     /// The side hidden, or shown again as it was.

@@ -8,7 +8,7 @@ use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::theme::alpha;
 use ahjo_app_kit::widgets::markdown::{self, Block};
 use ahjo_app_kit::widgets::select;
-use gpui::{Bounds, Pixels, Point, point};
+use gpui::{Bounds, Pixels, point};
 
 /// The find opened over the file: its width, and its top from the page's.
 const PALETTE_W: f32 = 640.;
@@ -215,7 +215,7 @@ impl FilesPage {
 
     /// The path over the file (or place) as steps: each opens its folder's
     /// menu. A long path keeps its root and its nearest folders.
-    pub(super) fn crumbs(&self, folder: &str, t: &Theme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn crumbs(&self, folder: &str, t: &Theme) -> Div {
         let trail = match paths::root_of(&self.tree.roots, folder) {
             Some(root) => paths::crumbs(root, folder),
             None => vec![paths::Crumb {
@@ -267,10 +267,12 @@ impl FilesPage {
                     .hover(|s| s.text_color(t.text).bg(t.raised))
                     .tooltip(kit::tip(format!("{}: what is in it", crumb.path)))
                     .child(crumb.name.clone())
-                    .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
-                        p.crumb_menu(path.clone(), e.position(), cx);
-                        cx.stop_propagation();
-                    })),
+                    .on_popup(
+                        MouseButton::Left,
+                        self.host.menu_from(self.me.clone(), move |p, _, cx| {
+                            p.crumb_menu(path.clone(), cx)
+                        }),
+                    ),
             );
             row = row.child(div().flex_none().text_color(t.dim).child("/"));
         }
@@ -278,7 +280,11 @@ impl FilesPage {
     }
 
     /// A step's menu: the folder itself, then what is in it.
-    fn crumb_menu(&mut self, folder: String, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn crumb_menu(
+        &mut self,
+        folder: String,
+        cx: &mut Context<Self>,
+    ) -> Vec<ahjo_app_kit::menu::MenuRow> {
         use ahjo_app_kit::menu::MenuRow;
         let me = self.me.clone();
         let here = folder.clone();
@@ -333,7 +339,7 @@ impl FilesPage {
                 }
             }
         }
-        self.host.menu(rows, at, cx);
+        rows
     }
 
     /// What changed in the open file, said in the head: lines in and out
@@ -794,7 +800,7 @@ impl FilesPage {
                     .whitespace_nowrap()
                     .child(measure(self.name_room.clone()))
                     .when(!parent.is_empty() && parent != folder, |d| {
-                        d.child(self.crumbs(&parent, t, cx))
+                        d.child(self.crumbs(&parent, t))
                     })
                     .child(
                         div()

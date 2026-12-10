@@ -977,11 +977,12 @@ impl FilesPage {
                     .tooltip(kit::tip(
                         "A file, a folder or an upload, in the folder picked",
                     ))
-                    .on_click(cx.listener(|p, e: &gpui::ClickEvent, _, cx| {
-                        if let Some(folder) = p.tree.folder_here() {
-                            p.new_menu(folder, e.position(), cx);
-                        }
-                    })),
+                    .on_popup(
+                        MouseButton::Left,
+                        self.host.menu_from(self.me.clone(), |p, _, _| {
+                            p.tree.folder_here().map_or(vec![], |f| p.new_menu(f))
+                        }),
+                    ),
             );
         }
         head
@@ -1092,7 +1093,7 @@ impl FilesPage {
                 .child(measure(self.name_room.clone()))
                 .items_center()
                 .when(!folder.is_empty() && folder_fits, |d| {
-                    d.child(self.crumbs(&folder, t, cx))
+                    d.child(self.crumbs(&folder, t))
                 })
                 .child(if self.rename_place() == Some(RenameIn::Viewer) {
                     self.name_field(cx).flex_1().min_w_0().into_any_element()
@@ -1225,8 +1226,10 @@ impl FilesPage {
             pane::act(t, "files-more", "\u{2026}")
                 .debug_selector(|| "files-more".into())
                 .tooltip(kit::tip("Long lines, and the file's menu"))
-                .on_click(
-                    cx.listener(|p, e: &gpui::ClickEvent, _, cx| p.file_menu(e.position(), cx)),
+                .on_popup(
+                    MouseButton::Left,
+                    self.host
+                        .menu_from(self.me.clone(), |p, _, cx| p.file_menu(cx)),
                 ),
         );
         head

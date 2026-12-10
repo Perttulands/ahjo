@@ -64,9 +64,11 @@ impl FilesPage {
                         pane::act(t, "files-open-list", "\u{25be}")
                             .debug_selector(|| "files-open-list".into())
                             .tooltip(kit::tip("Every file open (Ctrl+Tab goes to the last)"))
-                            .on_click(cx.listener(|p, e: &gpui::ClickEvent, _, cx| {
-                                p.open_list(e.position(), cx)
-                            })),
+                            .on_popup(
+                                MouseButton::Left,
+                                self.host
+                                    .menu_from(self.me.clone(), |p, _, _| p.open_list()),
+                            ),
                     ),
             );
         }
@@ -171,12 +173,10 @@ impl FilesPage {
                 MouseButton::Middle,
                 cx.listener(move |p, _, w, cx| p.close_tab(key.clone(), w, cx)),
             )
-            .on_mouse_down(
+            .on_popup(
                 MouseButton::Right,
-                cx.listener(move |p, e: &gpui::MouseDownEvent, _, cx| {
-                    p.tab_menu(menu.clone(), e.position, cx);
-                    cx.stop_propagation();
-                }),
+                self.host
+                    .menu_from(self.me.clone(), move |p, _, _| p.tab_menu(menu.clone())),
             )
             .on_click(cx.listener(move |p, e: &gpui::ClickEvent, w, cx| {
                 if e.click_count() > 1 {
@@ -190,10 +190,9 @@ impl FilesPage {
     }
 
     /// Every open file, in a menu, the one shown checked.
-    fn open_list(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    fn open_list(&mut self) -> Vec<MenuRow> {
         let shown = self.opened.as_ref().map(|o| o.key());
-        let rows = self
-            .tabs
+        self.tabs
             .open
             .iter()
             .map(|tab| {
@@ -211,8 +210,7 @@ impl FilesPage {
                 .hint(paths::shown(&self.tree.roots, &paths::parent(&tab.key.1)))
                 .checked(shown.as_ref() == Some(&tab.key))
             })
-            .collect();
-        self.host.menu(rows, at, cx);
+            .collect()
     }
 
     /// Ctrl+Tab held: the files in the order last shown, the one it is on
