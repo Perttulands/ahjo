@@ -13,6 +13,7 @@ use gpui::{AnyElement, Context, Div, MouseButton, SharedString, Window, div, pre
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::widgets::finder::Choice;
 
+use crate::draft::Said;
 use crate::form::{self, Mode, PromptForm, ScheduleForm, WEEKDAYS};
 use crate::page::ScheduledPage;
 use crate::tokens::*;
@@ -23,10 +24,10 @@ impl ScheduledPage {
     /// it stands beside the time it was opened from.
     pub(crate) fn editor(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx).clone();
-        let Some(form) = self.state.form.clone() else {
+        let Some(form) = self.draft.form().cloned() else {
             return div().into_any_element();
         };
-        let busy = self.state.busy;
+        let busy = self.draft.busy();
         let body = div()
             .p(px(size::PAD))
             .flex()
@@ -66,11 +67,7 @@ impl ScheduledPage {
                     .debug_selector(|| "form-save".into())
                     .tooltip(kit::tip("Ctrl+Enter"))
                     .when(busy, |b| b.opacity(BUSY))
-                    .on_click(cx.listener(|page, _, _, cx| {
-                        if !page.state.busy {
-                            page.save(cx)
-                        }
-                    })),
+                    .on_click(cx.listener(|page, _, _, cx| page.save(cx))),
             );
         popup::form("scheduled-form-fields", body, footer)
             .debug_selector(|| "scheduled-form".into())
@@ -79,8 +76,9 @@ impl ScheduledPage {
             .into_any_element()
     }
 
-    /// The footer's words: what went wrong or what the page has to say,
-    /// else the schedule in words, else what it still needs.
+    /// The footer's words: what the draft has to say (why it was not
+    /// saved, a word about it), else the schedule in words, else what it
+    /// still needs.
     fn read_back(&self, t: &Theme, form: &PromptForm) -> Div {
         let line = |text: String, colour| {
             let selector = format!("scheduled-banner-{text}");
@@ -89,11 +87,10 @@ impl ScheduledPage {
                 .text_color(colour)
                 .child(text)
         };
-        if let Some(e) = &self.state.error {
-            return line(e.clone(), t.error);
-        }
-        if let Some(n) = &self.state.notice {
-            return line(n.clone(), t.text2);
+        match self.draft.draft.as_ref().and_then(|d| d.said.clone()) {
+            Some(Said::Error(e)) => return line(e, t.error),
+            Some(Said::Note(n)) => return line(n, t.text2),
+            None => {}
         }
         match form.schedule.error() {
             Some(why) => line(why.to_string(), t.error),
@@ -217,7 +214,7 @@ impl ScheduledPage {
                     toggle(t, "mode-Once".into(), "Once", s.mode == Mode::Once)
                         .debug_selector(|| "mode-Once".into())
                         .on_click(cx.listener(|page, _, _, cx| {
-                            page.state.change(|f| f.schedule.mode = Mode::Once);
+                            page.draft.change(|f| f.schedule.mode = Mode::Once);
                             cx.notify();
                         })),
                 );
@@ -233,7 +230,7 @@ impl ScheduledPage {
                             .px(px(0.))
                             .tooltip(kit::tip(long))
                             .on_click(cx.listener(move |page, _, _, cx| {
-                                page.state.change(|f| f.schedule.press_day(value));
+                                page.draft.change(|f| f.schedule.press_day(value));
                                 cx.notify();
                             })),
                     );
@@ -312,7 +309,7 @@ fn cadences(page: &ScheduledPage, now: Mode, cx: &mut Context<ScheduledPage>) ->
         let me = me.clone();
         let mut row = MenuRow::new(label, move |_, cx| {
             let _ = me.update(cx, |p, cx| {
-                p.state.change(|f| f.schedule.mode = mode);
+                p.draft.change(|f| f.schedule.mode = mode);
                 cx.notify();
             });
         });
@@ -336,9 +333,8 @@ fn cadences(page: &ScheduledPage, now: Mode, cx: &mut Context<ScheduledPage>) ->
 fn zones(page: &ScheduledPage, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> {
     let me = cx.entity().downgrade();
     let now = page
-        .state
-        .form
-        .as_ref()
+        .draft
+        .form()
         .map(|f| f.schedule.timezone.clone())
         .unwrap_or_default();
     let mut names = vec![form::local_zone()];
@@ -362,7 +358,7 @@ fn zones(page: &ScheduledPage, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> 
                 let z = z.clone();
                 move |_, cx| {
                     let _ = me.update(cx, |p, cx| {
-                        p.state.change(|f| f.schedule.timezone = z.clone());
+                        p.draft.change(|f| f.schedule.timezone = z.clone());
                         cx.notify();
                     });
                 }
@@ -436,7 +432,7 @@ fn unit(
 ) -> gpui::Stateful<Div> {
     toggle(t, format!("unit-{label}"), label, hours == now_hours).on_click(cx.listener(
         move |page, _, _, cx| {
-            page.state.change(|f| f.schedule.every_hours = hours);
+            page.draft.change(|f| f.schedule.every_hours = hours);
             cx.notify();
         },
     ))

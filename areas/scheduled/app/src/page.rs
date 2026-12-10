@@ -27,6 +27,7 @@ use gpui::{
 };
 use jiff::{Timestamp, Zoned};
 
+use crate::draft::{DraftId, Editor};
 use crate::form::{Mode, PromptForm, Save, ScheduleForm, describe};
 use crate::inspector::Inspector;
 use crate::ops::{Kind, OperationKey};
@@ -122,8 +123,9 @@ pub struct ScheduledPage {
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
     /// Counts the moves asked, so only the latest one's answer is shown.
     moves_asked: u64,
-    /// The editor's popup while it is open.
-    pub(crate) editor: Option<PopupId>,
+    /// The editor's one draft, and its popup while it is open.
+    pub(crate) draft: Editor,
+    pub(crate) editor: Option<(DraftId, PopupId)>,
     pub(crate) inspector: Option<Entity<Inspector>>,
     /// What each node gave the page for the week shown, and the
     /// operations gathered from it, which views draw.
@@ -141,9 +143,9 @@ impl Page for ScheduledPage {
 
     /// The form while a prompt is written, else the list.
     fn focus(&self, cx: &App) -> Option<FocusHandle> {
-        Some(match self.state.form {
-            Some(_) => self.fields.prompt.focus_handle(cx),
-            None => self.focus.clone(),
+        Some(match self.draft.is_open() {
+            true => self.fields.prompt.focus_handle(cx),
+            false => self.focus.clone(),
         })
     }
 
@@ -229,7 +231,7 @@ impl ScheduledPage {
             let query = finder.read(cx).query.clone();
             // Ctrl+Enter saves from here too, as from every field.
             cx.subscribe(&query, |page, _, ev: &FieldEvent, cx| {
-                if *ev == FieldEvent::SubmitAlt && !page.state.busy {
+                if *ev == FieldEvent::SubmitAlt {
                     page.save(cx);
                 }
             })
@@ -244,7 +246,7 @@ impl ScheduledPage {
             cx.subscribe_in(&f, window, move |page, f, ev, window, cx| match ev {
                 FieldEvent::Changed => {
                     let text = f.read(cx).text.clone();
-                    page.state.change(|form| match which {
+                    page.draft.change(|form| match which {
                         Field::Prompt => form.prompt = text,
                         Field::Every => form.schedule.every_value = text,
                         Field::Time => form.schedule.time = text,
@@ -256,11 +258,7 @@ impl ScheduledPage {
                 }
                 // Ctrl+Enter saves from any field; Enter does from the
                 // one-line ones.
-                FieldEvent::SubmitAlt | FieldEvent::Submit => {
-                    if !page.state.busy {
-                        page.save(cx)
-                    }
-                }
+                FieldEvent::SubmitAlt | FieldEvent::Submit => page.save(cx),
                 FieldEvent::Tab => page.next_field(which, window, cx),
                 _ => {}
             })
@@ -312,6 +310,7 @@ impl ScheduledPage {
             agenda_to_today: Cell::new(true),
             head_fold: Default::default(),
             moves_asked: 0,
+            draft: Editor::default(),
             editor: None,
             inspector: None,
             readings: Readings::new(this_week(), Timestamp::now()),
@@ -556,7 +555,7 @@ impl ScheduledPage {
 
     /// Fills the fields from the form just opened.
     fn fill(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = &self.state.form else {
+        let Some(f) = self.draft.form() else {
             return;
         };
         let fields = &self.fields;
@@ -574,8 +573,9 @@ impl ScheduledPage {
     }
 
     /// Opens the editor on `form` beside `spot` (outlined while it is
-    /// open), with the keyboard in its prompt. One editor at a time: an
-    /// open one with changes asks first.
+    /// open), with the keyboard in its prompt. One draft at a time: an
+    /// open one saving is kept, and a changed one asks first
+    /// ([`Editor::open`]).
     pub(crate) fn open(
         &mut self,
         form: PromptForm,
@@ -583,15 +583,16 @@ impl ScheduledPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.state.may_leave(now_ms()) {
+        let Some((id, replaced)) = self.draft.open(form, now_ms()) else {
             cx.notify();
             return;
+        };
+        if let Some((old, popup)) = self.editor.take() {
+            debug_assert_eq!(Some(old), replaced);
+            // Its dismissal comes for a draft no longer open: it changes
+            // nothing ([`Editor::closed`]).
+            self.host.close_popup(popup, cx);
         }
-        if let Some(old) = self.editor.take() {
-            // Its dismiss lets its form go.
-            self.host.close_popup(old, cx);
-        }
-        self.state.open(form, now_ms());
         self.fill(cx);
         let view = popup::drawn(
             &cx.entity(),
@@ -599,36 +600,50 @@ impl ScheduledPage {
             cx,
         );
         let (asked, closed) = (cx.entity().downgrade(), cx.entity().downgrade());
-        self.editor = self.host.popup(
+        let popup = self.host.popup(
             Popup::beside(spot, view)
                 .focus(self.fields.prompt.focus_handle(cx))
                 .outside(Outside::Keep)
                 .may_close(move |_, cx| {
                     asked
                         .update(cx, |p, cx| {
-                            let may = !p.state.busy && p.state.may_leave(now_ms());
+                            let may = p.draft.may_leave(now_ms());
                             cx.notify();
                             may
                         })
                         .unwrap_or(true)
                 })
                 .on_dismiss(move |window, cx| {
-                    let _ = closed.update(cx, |p, cx| p.editor_closed(window, cx));
+                    let _ = closed.update(cx, |p, cx| p.editor_closed(id, window, cx));
                 }),
             cx,
         );
+        self.editor = popup.map(|popup| (id, popup));
         field::focus(&self.fields.prompt, window, cx);
         cx.notify();
     }
 
-    /// The editor is gone (saved, Cancel, Escape): its form with it.
-    fn editor_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor = None;
-        self.state.form = None;
-        self.state.dirty = false;
-        self.state.discard_armed = None;
-        window.focus(&self.focus, cx);
+    /// Draft `id`'s popup is gone (saved, Escape, replaced): the draft
+    /// with it, unless a newer one is open.
+    fn editor_closed(&mut self, id: DraftId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some_and(|(open, _)| open == id) {
+            self.editor = None;
+        }
+        self.draft.closed(id);
+        if !self.draft.is_open() {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
+    }
+
+    /// Closes the popup of draft `id`, which is done.
+    fn close_editor(&mut self, id: DraftId, cx: &mut Context<Self>) {
+        if let Some((open, popup)) = self.editor
+            && open == id
+        {
+            self.editor = None;
+            self.host.close_popup(popup, cx);
+        }
     }
 
     /// A press on an empty slot of the week: a new prompt there, sent once
@@ -648,7 +663,7 @@ impl ScheduledPage {
     /// Tab goes on to the form's next field: the prompt, the schedule's
     /// one field, the name, and round again.
     fn next_field(&mut self, from: Field, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &self.state.form else {
+        let Some(form) = self.draft.form() else {
             return;
         };
         let fields = &self.fields;
@@ -691,7 +706,7 @@ impl ScheduledPage {
         ]
         .iter()
         .any(|field| field.read(cx).is_focused(window));
-        if self.state.form.is_none() && held {
+        if !self.draft.is_open() && held {
             window.focus(&self.focus, cx);
         }
     }
@@ -706,7 +721,7 @@ impl ScheduledPage {
     ) {
         // Typed into the search, a letter or an arrow is the search's.
         if event.keystroke.modifiers.modified()
-            || self.state.form.is_some()
+            || self.draft.is_open()
             || self.fields.search.read(cx).is_focused(window)
         {
             return;
@@ -815,33 +830,33 @@ impl ScheduledPage {
     /// its node.
     pub(crate) fn pick(&mut self, node: &str, target: &Target, cx: &mut Context<Self>) {
         let target = target.clone();
-        let Some(form) = &self.state.form else {
+        let Some(form) = self.draft.form() else {
             return;
         };
         if form.node != node {
             if form.id.is_some() {
                 let named = self.node_name(&form.node.clone(), cx);
-                self.state.notice = Some(format!(
+                self.draft.say(format!(
                     "This prompt is kept on {named}; its sessions are there."
                 ));
                 cx.notify();
                 return;
             }
             let moved = !form.targets.is_empty();
-            self.state.change(|f| {
+            self.draft.change(|f| {
                 f.node = node.to_string();
                 f.targets = vec![target];
             });
             if moved {
                 let named = self.node_name(node, cx);
-                self.state.notice = Some(format!(
+                self.draft.say(format!(
                     "A prompt sends into one node's sessions: now {named}."
                 ));
             }
             cx.notify();
             return;
         }
-        self.state.change(|f| f.toggle(target));
+        self.draft.change(|f| f.toggle(target));
         cx.notify();
     }
 
@@ -927,35 +942,26 @@ impl ScheduledPage {
         );
     }
 
+    /// Saves the draft ([`Editor::submit`]): saved, its popup closes and
+    /// the prompt is shown; refused, the draft stays as typed and says
+    /// why. A copy is made first, then edited, so a retry after a refused
+    /// edit edits that copy.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.state.form.clone() else {
-            return;
-        };
-        if let Some(why) = form.error() {
-            self.state.error = Some(why.into());
+        let Some((draft, node, save)) = self.draft.submit() else {
             cx.notify();
             return;
-        }
-        self.state.busy = true;
-        self.state.error = None;
-        let (node, save) = (form.node.clone(), form.save());
-        let notice = if form.id.is_some() {
-            "Prompt updated."
-        } else if form.copy_of.is_some() {
-            "Prompt duplicated, paused."
-        } else {
-            "Prompt scheduled."
+        };
+        let notice = match &save {
+            Save::Edit(_) => "Prompt updated.",
+            Save::Copy(..) => "Prompt duplicated, paused.",
+            Save::Create(_) => "Prompt scheduled.",
         };
         let at = node.clone();
         let done = move |page: &mut Self,
                          answer: Result<ScheduledPromptResult, String>,
                          cx: &mut Context<Self>| {
-            let sc = &mut page.state;
-            sc.busy = false;
             match answer {
                 Ok(saved) => {
-                    sc.selected = Some((at.clone(), saved.scheduled_prompt.id.clone()));
-                    sc.dirty = false;
                     let chosen = OperationKey {
                         node: at.clone(),
                         kind: Kind::Prompt,
@@ -964,15 +970,16 @@ impl ScheduledPage {
                     let asks = page
                         .readings
                         .put(&at, saved.scheduled_prompt, Timestamp::now());
-                    match page.editor.take() {
-                        Some(id) => page.host.close_popup(id, cx),
-                        None => page.state.form = None,
+                    if page.draft.answered(draft, Ok(())) {
+                        page.close_editor(draft, cx);
                     }
                     page.ask(asks, cx);
                     page.choose(chosen, cx);
                     page.state.notice = Some(notice.into());
                 }
-                Err(e) => sc.error = Some(e),
+                Err(e) => {
+                    page.draft.answered(draft, Err(e));
+                }
             }
             cx.notify();
         };
@@ -986,15 +993,9 @@ impl ScheduledPage {
                     copy,
                     move |page, copied, cx| match copied {
                         Ok(copied) => {
-                            // The copy exists now: the form edits it from
-                            // here on, so a retry after a refused edit does
-                            // not make another, and the list shows it.
                             let (id, name) =
                                 (copied.scheduled_prompt.id, copied.scheduled_prompt.name);
-                            if let Some(form) = page.state.form.as_mut() {
-                                form.id = Some(id.clone());
-                                form.copy_of = None;
-                            }
+                            page.draft.copied(draft, &id);
                             page.read(&at, cx);
                             edit.id = id;
                             page.call(
@@ -1123,12 +1124,8 @@ impl ScheduledPage {
                 match answer {
                     Ok(_) => {
                         sc.notice = Some("Prompt deleted.".into());
-                        if sc.form.as_ref().and_then(|f| f.id.as_deref()) == Some(gone.as_str()) {
-                            sc.dirty = false;
-                            match page.editor.take() {
-                                Some(id) => page.host.close_popup(id, cx),
-                                None => page.state.form = None,
-                            }
+                        if let Some(draft) = page.draft.deleted(&gone) {
+                            page.close_editor(draft, cx);
                         }
                         if page.chosen.as_ref().is_some_and(|k| k.id == gone) {
                             page.chosen = None;

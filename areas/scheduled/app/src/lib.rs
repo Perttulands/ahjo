@@ -22,6 +22,7 @@
 //!
 //! The sessions to send to come from the Sessions page's published read model.
 
+mod draft;
 mod editor;
 mod form;
 mod inspector;

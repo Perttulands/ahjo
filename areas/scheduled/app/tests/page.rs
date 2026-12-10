@@ -264,6 +264,24 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
         saved.iter().any(|p| p["name"] == "echo draft kept"),
         "the draft as typed, across the menu (its first line names it): {saved:?}"
     );
+
+    // Saved, the keys are the page's again: N opens a new draft with the
+    // keyboard in it, and a changed draft goes on the second Escape.
+    cx.simulate_keystrokes("n");
+    until(cx, "a new draft from the keyboard", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    cx.simulate_input("echo second");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_some(),
+        "the first Escape only asks"
+    );
+    cx.simulate_keystrokes("escape");
+    until(cx, "the draft let go", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
+    });
     let _ = std::fs::remove_dir_all(settings_dir("editor"));
 }
 
