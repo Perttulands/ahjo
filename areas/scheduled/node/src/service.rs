@@ -22,11 +22,14 @@
 //! The node sends them as they go ([`schedule::next_effective`]): its
 //! `next_send` is where it is in the schedule, every send that goes from
 //! there on still to come. The send due is named (the time its schedule
-//! gives it and the time it goes) before anything moves `next_send`, and a
-//! moved one is named in its write-ahead and its record. After a scheduled
-//! send `next_send` moves past now, so a node that was down sends its
-//! earliest missed send once and the rest are passed over, said in the
-//! audit. A manual send leaves `next_send` where it was. A change is let
+//! gives it and the time it goes) before anything moves `next_send`; a
+//! moved or late one is named in its audit, not in the prompt's fields, so
+//! a file without changes reads on any older node. After a scheduled send
+//! `next_send` moves past now, so a node that was down sends its earliest
+//! missed send once and the rest are passed over. Every path that moves
+//! past unsent sends (a send, an edit, a pause or resume, a scheduler
+//! error) says how many in a `missed` audit entry, and a send whose next
+//! send cannot be worked out holds the prompt. A manual send leaves `next_send` where it was. A change is let
 //! go only once both its times are behind `next_send`'s reckoning, never
 //! by `last_send`. A prompt whose changes do not read is held and refuses
 //! every change but deletion; its cadence or zone cannot be edited while
@@ -541,6 +544,9 @@ impl Scheduled {
         let _claim = self.claim(id)?;
         let mut prompt = self.get_to_change(id)?;
         let now = self.now();
+        // Sends that came due and have not gone are moved past by the
+        // edit; said in its audit.
+        let missed = missed_by(&prompt, now);
         let targets_changed = r.targets.is_some();
         let schedule_changed = r.schedule.is_some();
         let was = schedule::normalize(prompt.schedule.clone()).ok();
@@ -591,6 +597,12 @@ impl Scheduled {
         recompute(&mut prompt, now)?;
         let actor = prompt.updated_by.clone();
         audit(&mut prompt, now, &actor, "updated", "");
+        audit_missed(
+            &mut prompt,
+            now,
+            missed,
+            "came due and were not sent before the edit",
+        );
         self.save(&prompt)?;
         Ok(prompt)
     }
@@ -614,6 +626,7 @@ impl Scheduled {
         let _claim = self.claim(id)?;
         let mut prompt = self.get_to_change(id)?;
         let now = self.now();
+        let missed = missed_by(&prompt, now);
         prompt.paused = true;
         prompt.next_send = None;
         prompt.updated_at = now;
@@ -623,6 +636,12 @@ impl Scheduled {
         }
         let actor = prompt.updated_by.clone();
         audit(&mut prompt, now, &actor, "paused", "");
+        audit_missed(
+            &mut prompt,
+            now,
+            missed,
+            "came due and were not sent before the pause",
+        );
         self.save(&prompt)?;
         Ok(prompt)
     }
@@ -631,6 +650,7 @@ impl Scheduled {
         let _claim = self.claim(id)?;
         let mut prompt = self.get_to_change(id)?;
         let now = self.now();
+        let missed = missed_by(&prompt, now);
         prompt.paused = false;
         prompt.updated_at = now;
         prompt.sending = None;
@@ -641,6 +661,12 @@ impl Scheduled {
         recompute(&mut prompt, now)?;
         let actor = prompt.updated_by.clone();
         audit(&mut prompt, now, &actor, "resumed", "");
+        audit_missed(
+            &mut prompt,
+            now,
+            missed,
+            "came due while it was held and were not sent",
+        );
         self.save(&prompt)?;
         Ok(prompt)
     }
@@ -654,7 +680,7 @@ impl Scheduled {
             return Err(Error::Held(why));
         }
         // A send by hand is no send of the schedule: next_send stays.
-        let send = match self.fire(&mut prompt, "manual", None).await {
+        let send = match self.fire(&mut prompt, "manual").await {
             Ok(send) => send,
             Err(e) => {
                 self.hold(id, format!("{NOT_SENT}: {e}"));
@@ -784,6 +810,7 @@ impl Scheduled {
             return Ok(None);
         };
         let mut send = None;
+        let mut stuck = None;
         match self.prepare(&mut prompt, false).await {
             Err(e) => {
                 prompt.last_status = ERROR.into();
@@ -791,17 +818,19 @@ impl Scheduled {
                 // Not CHROTE: its 30 s tick tries again; this timer would
                 // spin on a time in the past, so the prompt waits for its
                 // next time, or for an edit when its schedule does not read.
+                let missed = missed_by(&prompt, now);
                 if recompute(&mut prompt, now).is_err() {
                     prompt.next_send = None;
                 }
                 audit(&mut prompt, now, "", "scheduler-error", &e.to_string());
+                audit_missed(&mut prompt, now, missed, "came due and were not sent");
             }
             Ok(()) => {
                 if let Err(why) = self.same_sessions(&mut prompt).await {
                     self.hold(id, why);
                     return Ok(None);
                 }
-                let fired = match self.fire(&mut prompt, "scheduled", Some(due)).await {
+                let fired = match self.fire(&mut prompt, "scheduled").await {
                     Ok(fired) => fired,
                     Err(e) => {
                         self.hold(id, format!("{NOT_SENT}: {e}"));
@@ -811,27 +840,28 @@ impl Scheduled {
                 // On from when it finished: what else came due while it
                 // waited is passed over, not sent in a burst.
                 let missed = passed_over(&prompt, due, fired.finished_at);
-                let _ = recompute(&mut prompt, fired.finished_at);
-                prompt.updated_at = now;
-                if missed > 0 {
-                    audit(
-                        &mut prompt,
-                        now,
-                        "",
-                        "missed",
-                        &format!(
-                            "{missed} later {} came due while it waited and {} passed over",
-                            if missed == 1 { "send" } else { "sends" },
-                            if missed == 1 { "was" } else { "were" }
-                        ),
-                    );
+                if let Err(e) = recompute(&mut prompt, fired.finished_at) {
+                    // Its next send cannot be worked out: it is recorded,
+                    // then held, never left on the send just made.
+                    prompt.next_send = None;
+                    stuck = Some(format!(
+                        "it was sent, but its next send could not be worked out: {e}"
+                    ));
                 }
+                prompt.updated_at = now;
+                audit_missed(
+                    &mut prompt,
+                    now,
+                    missed,
+                    "came due while it waited and were passed over",
+                );
+                let said = which(due, fired.started_at);
                 audit(
                     &mut prompt,
                     now,
                     "",
                     "scheduled-send",
-                    &fired.status.clone(),
+                    &format!("{}{said}", fired.status),
                 );
                 send = Some(fired);
             }
@@ -878,6 +908,9 @@ impl Scheduled {
                 format!("{} but its record could not be saved: {e}", sent(&send)),
             );
             return Err(e);
+        }
+        if let Some(why) = stuck {
+            self.hold(id, why);
         }
         Ok(send)
     }
@@ -983,23 +1016,14 @@ impl Scheduled {
     /// session is recorded against that target alone and never holds up
     /// the rest. If the send cannot be written nothing is sent: a send
     /// the node could not remember could be sent again after a restart.
-    /// `due` is the scheduled send this is; a moved one is named in the
-    /// write-ahead and the record. Where the schedule goes next is the
-    /// caller's to say.
-    async fn fire(
-        &self,
-        prompt: &mut ScheduledPrompt,
-        trigger: &str,
-        due: Option<ScheduledSend>,
-    ) -> Result<SendEntry> {
+    /// Where the schedule goes next is the caller's to say.
+    async fn fire(&self, prompt: &mut ScheduledPrompt, trigger: &str) -> Result<SendEntry> {
         let started = self.now();
         let id = new_id("send", started);
-        let due = due.and_then(ScheduledSend::if_moved);
         prompt.sending = Some(Sending {
             send_id: id.clone(),
             trigger: trigger.into(),
             started_at: started,
-            due,
         });
         if let Err(e) = self.store.save(prompt) {
             prompt.sending = None;
@@ -1013,7 +1037,6 @@ impl Scheduled {
             status: String::new(),
             message: String::new(),
             targets: vec![],
-            due,
         };
         let targets = normalize_targets(prompt.targets.clone());
         if targets.is_empty() {
@@ -1146,11 +1169,8 @@ fn unreadable_reason(e: &anyhow::Error) -> String {
 
 /// Why a prompt found mid-send as the node starts is held, not sent again.
 fn unconfirmed(a: &Sending) -> String {
-    let moved = a.due.map_or(String::new(), |d| {
-        format!(" (its {} send, moved to {})", d.nominal, d.effective)
-    });
     format!(
-        "unconfirmed: a {} send{moved} began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the prompt",
+        "unconfirmed: a {} send began at {} and was never recorded, so it may or may not have reached its targets; check the agent before editing or resuming the prompt",
         a.trigger, a.started_at
     )
 }
@@ -1219,6 +1239,45 @@ fn retire(prompt: &mut ScheduledPrompt, after: Timestamp) {
     });
 }
 
+/// A scheduled send's audit words beyond its status: which send of the
+/// schedule it was, where it was moved or went late.
+fn which(due: ScheduledSend, started: Timestamp) -> String {
+    const LATE: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
+    if due.moved() {
+        format!("; its {} send, moved to {}", due.nominal, due.effective)
+    } else if started.duration_since(due.effective) > LATE {
+        format!("; its {} send, late", due.nominal)
+    } else {
+        String::new()
+    }
+}
+
+/// Audits `n` sends that went unsent, `how` saying why.
+fn audit_missed(prompt: &mut ScheduledPrompt, now: Timestamp, n: usize, how: &str) {
+    if n == 0 {
+        return;
+    }
+    let how = match n {
+        1 => how.replace("were", "was"),
+        _ => how.to_string(),
+    };
+    let sends = if n == 1 { "send" } else { "sends" };
+    audit(prompt, now, "", "missed", &format!("{n} {sends} {how}"));
+}
+
+/// How many of a live prompt's sends have come due by `now` and not gone:
+/// what moving it on to now, without sending, passes over.
+fn missed_by(prompt: &ScheduledPrompt, now: Timestamp) -> usize {
+    let due = match prompt.live() {
+        true => prompt.next_scheduled_send(now).ok().flatten(),
+        false => None,
+    };
+    match due.filter(|d| d.effective <= now) {
+        Some(due) => 1 + passed_over(prompt, due, now),
+        None => 0,
+    }
+}
+
 /// How many sends went by after `due` and by `until` without being sent:
 /// the ones a node that was down, or a send that waited, passes over.
 fn passed_over(prompt: &ScheduledPrompt, due: ScheduledSend, until: Timestamp) -> usize {
@@ -1227,18 +1286,17 @@ fn passed_over(prompt: &ScheduledPrompt, due: ScheduledSend, until: Timestamp) -
         return 0;
     };
     let (Ok(from), Ok(until)) = (
-        due.effective
-            .checked_add(jiff::SignedDuration::from_nanos(1)),
+        Ok::<_, jiff::Error>(due.effective),
         until.checked_add(jiff::SignedDuration::from_nanos(1)),
     ) else {
         return 0;
     };
-    // A window that starts between whole seconds reads from the second
-    // before it, so the send due itself is counted out by time.
+    // The due send is counted out by identity, so a send sharing its
+    // instant (which a check refuses) would still be counted as missed.
     schedule::effective_between(&prompt.schedule, &changes, None, from, until, MOST)
         .0
         .iter()
-        .filter(|send| send.effective > due.effective)
+        .filter(|send| **send != due && send.effective >= due.effective)
         .count()
 }
 

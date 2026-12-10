@@ -152,8 +152,7 @@ pub fn sends_between(
 /// One scheduled send: the time its schedule gives it (`nominal`, which
 /// with the prompt's id names the send, at full precision) and the time it
 /// goes (`effective`), the same unless a [`SendChange`] moved it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScheduledSend {
     pub nominal: Timestamp,
     pub effective: Timestamp,
@@ -171,12 +170,6 @@ impl ScheduledSend {
     /// Whether a change moved it from its own time.
     pub fn moved(&self) -> bool {
         self.nominal != self.effective
-    }
-
-    /// Itself where it was moved, for a record that names a moved send
-    /// and leaves an unchanged one as before.
-    pub fn if_moved(self) -> Option<ScheduledSend> {
-        self.moved().then_some(self)
     }
 }
 
