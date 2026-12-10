@@ -139,7 +139,8 @@ fn unnumbered_menu(rows: &[&str]) -> Option<Menu> {
 /// options carry no numbers, or `None` if the row is no such footer.
 /// Antigravity marks it `>` over `↑/↓ Navigate · enter Confirm`; Claude
 /// Code 2.1.337 marks its folder-trust question's `❯` over `Enter to
-/// confirm · Esc to cancel` (ahjo-iclt). A row that starts with a mark is
+/// confirm · Esc to cancel` (ahjo-iclt), and Freehand its menus' `❯` over
+/// `↑↓ move · enter select · esc cancel`. A row that starts with a mark is
 /// a composer's, never a footer.
 fn unnumbered_footer(row: &str) -> Option<&'static [char]> {
     let row = row.trim_start();
@@ -149,7 +150,9 @@ fn unnumbered_footer(row: &str) -> Option<&'static [char]> {
     let row = row.to_lowercase();
     if row.contains("navigate") && row.contains("enter confirm") {
         Some(&['>'])
-    } else if row.contains("enter to confirm") && row.contains("esc to cancel") {
+    } else if row.contains("enter to confirm") && row.contains("esc to cancel")
+        || row.contains("enter select") && row.contains("esc cancel")
+    {
         Some(&['❯', '›'])
     } else {
         None
@@ -368,6 +371,26 @@ mod tests {
             fixture("codex-update-wide.txt").as_deref(),
             Some("Update available · 0.170.0 → 0.171.0")
         );
+    }
+
+    #[test]
+    fn freehand_asks() {
+        // Its trust question (Freehand 0.1.5), as `capture-pane -p` shows it.
+        let rows = [
+            " Do you trust the files in this folder?",
+            " /work",
+            " Either way, commands run with your permissions: Freehand has no sandbox.",
+            "",
+            " ❯ Yes, I trust this folder  its AGENTS.md and project skills are loaded",
+            "   No                        its AGENTS.md and project skills are left out",
+            "",
+            " ↑↓ move · enter select · esc cancel",
+        ];
+        assert_eq!(
+            waiting(rows).as_deref(),
+            Some("Do you trust the files in this folder?")
+        );
+        assert_eq!(menu_keys(rows, 2), Some(b"\x1b[B\r".to_vec()));
     }
 
     #[test]

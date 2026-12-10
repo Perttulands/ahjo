@@ -134,7 +134,9 @@ pub(super) fn replaced(
             let held = antigravity_held(&roots.antigravity, pid);
             Ok((!held.is_empty()).then(|| !held.contains(session)))
         }
-        Harness::Pi | Harness::Grok => Ok(None),
+        // `/new` or `/resume` in the pane starts or opens another session
+        // folder; nothing ties the pane's process to its folder.
+        Harness::Pi | Harness::Grok | Harness::Freehand => Ok(None),
     }
 }
 

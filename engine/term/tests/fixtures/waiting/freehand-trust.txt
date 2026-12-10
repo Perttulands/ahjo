@@ -1,0 +1,40 @@
+[1m Do you trust the files in this folder?[0m
+[38;5;247m /work[39m
+[38;5;247m Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code you do not trust.[39m
+
+[38;5;141m[48;5;235m ❯ [1mYes, I trust this folder[0m[38;5;141m[48;5;235m  its AGENTS.md and project skills are loaded  [39m
+[49m   No                      [38;5;247m  its AGENTS.md and project skills are left out[39m
+
+[38;5;247m ↑↓ move · enter select · esc cancel[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

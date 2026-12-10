@@ -1240,3 +1240,81 @@ async fn a_send_names_its_agent_only_to_an_agent_and_only_in_words() {
     assert!(!screen.contains("[from"), "a shell is no agent: {screen}");
     h.node.stop().await;
 }
+
+/// A Python stand-in for Freehand: its composer, and a running turn once a
+/// line comes in. Run through its `#!` line, it shows as `python3` in tmux,
+/// as Freehand does.
+const FREEHAND: &str = r#"#!/usr/bin/python3
+import sys, time
+rule = "─" * 60
+def draw(working):
+    sys.stdout.write("\033[2J\033[H")
+    if working:
+        sys.stdout.write("● Working (3s · esc to interrupt)\n\n")
+    sys.stdout.write(rule + "\n")
+    hint = "Write to the model; it reads this before its next step" if working else "Ask anything · / commands · @ files"
+    sys.stdout.write("› " + hint + "\n" + rule + "\n")
+    sys.stdout.write("  gpt-6-luna · high   " + ("enter queues a message" if working else "? for shortcuts") + "\n")
+    sys.stdout.flush()
+draw(False)
+for line in sys.stdin:
+    draw(True)
+time.sleep(600)
+"#;
+
+/// A pane running Freehand is a Freehand session: Python by tmux's name,
+/// Freehand by its own, idle at its composer and working once sent to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_freehand_session_is_known_through_its_python() {
+    let Some(h) = Agents::start("agent-freehand").await else {
+        return;
+    };
+    let fake = h.tmux.dir().canonicalize().unwrap().join("freehand");
+    write_script(&fake, FREEHAND);
+    // Started as a user would start it, not through the launcher.
+    h.tmux.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "fh",
+        "-x",
+        "100",
+        "-y",
+        "30",
+        &fake.to_string_lossy(),
+    ]);
+    let deadline = Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+    while listed(&h, "fh").await["harness"] != "freehand" {
+        assert!(Instant::now() < deadline, "the harness is never known");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        h.tmux
+            .display("fh", "#{pane_current_command}")
+            .starts_with("python"),
+        "tmux names the interpreter"
+    );
+    let idle = h
+        .call("session_show", json!({ "session": "fh" }))
+        .await
+        .unwrap();
+    assert_eq!(idle["state"], "idle", "{idle}");
+    h.call(
+        "session_send",
+        json!({ "session": "fh", "text": "Map the glossary." }),
+    )
+    .await
+    .unwrap();
+    eventually("the turn shows", || {
+        session_text(h.node.sessions().as_ref(), "fh")?
+            .contains("esc to interrupt")
+            .then_some(())
+    })
+    .await;
+    let working = h
+        .call("session_show", json!({ "session": "fh" }))
+        .await
+        .unwrap();
+    assert_eq!(working["state"], "working", "{working}");
+    h.node.stop().await;
+}

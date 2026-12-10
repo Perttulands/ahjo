@@ -23,3 +23,9 @@ comes from:
   - `antigravity-fresh.txt`: a new conversation, the composer holding its grey `Auto mode: …` placeholder.
   - `antigravity-working.txt`: mid-turn, running a command, `esc to cancel` in the footer.
   - `antigravity-trust.txt`: the folder-trust question at start.
+- **Captured from Freehand 0.1.5** with `capture-pane -p -e` at 120x40, 2026-12-10 (ahjo-d7we.2), the scratch folder shortened to `/work`:
+  - `freehand-trust.txt`: the folder-trust question at start, `❯ Yes, I trust this folder` chosen.
+  - `freehand-idle.txt`: the composer between its rules after one turn, its grey `Ask anything` placeholder, the user's message quoted in history.
+  - `freehand-typed.txt`: a message typed into the composer, not yet sent.
+  - `freehand-thinking.txt`: mid-turn, `● Writing… · esc to interrupt` over the composer and `enter queues a message` in the footer.
+  - `freehand-working.txt`: mid-turn, a running command's row hanging under the status.

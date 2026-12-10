@@ -247,11 +247,11 @@ impl Hub {
                 "-p",
                 "-t",
                 &target,
-                "#{pane_current_command}",
+                "#{pane_pid} #{pane_current_command}",
             ])
             .await
             .with_context(|| format!("the program in %{local}"))?;
-        Ok(command.trim().to_owned())
+        Ok(ahjo_term::engine::pid_program(command.trim()))
     }
 
     /// The pane an unattended send or read goes to (CHROTE's rule): the

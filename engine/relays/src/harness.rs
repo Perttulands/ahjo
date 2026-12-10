@@ -1,5 +1,5 @@
-//! The harnesses a seat can run, the efforts each accepts, and the Codex and
-//! Grok models this host knows.
+//! The harnesses a seat can run, the efforts each accepts, and the Codex,
+//! Grok and Freehand models this host knows.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ struct HarnessOptions {
     id: Harness,
     /// What the CLI's effort flag accepts: `claude --effort`, Codex's
     /// `model_reasoning_effort`, Pi's thinking level, Grok's and
-    /// Antigravity's `--effort`.
+    /// Antigravity's and Freehand's `--effort`.
     efforts: &'static [Effort],
 }
 
@@ -54,6 +54,17 @@ const HARNESSES: &[HarnessOptions] = &[
         id: Harness::Antigravity,
         efforts: ANTIGRAVITY_EFFORTS,
     },
+    // `freehand --effort` also takes `none`, thinking off, which no seat asks for.
+    HarnessOptions {
+        id: Harness::Freehand,
+        efforts: &[
+            Effort::Low,
+            Effort::Medium,
+            Effort::High,
+            Effort::Xhigh,
+            Effort::Max,
+        ],
+    },
 ];
 
 /// What `agy --effort` accepts for Gemini 4 Hydrogen; `max` it refuses.
@@ -79,6 +90,7 @@ pub fn harness_word(id: &str) -> &str {
         "pi" => "Pi",
         "grok-build" => "Grok",
         "antigravity" => "Antigravity",
+        "freehand" => "Freehand",
         other => other,
     }
 }
@@ -138,12 +150,22 @@ fn effort_policy_text() -> String {
 }
 
 /// What this host knows about harness models: the efforts each Codex model
-/// accepts, from the Codex CLI's model cache, and each Grok model's
-/// `reasoning_efforts`, from Grok's cache.
+/// accepts, from the Codex CLI's model cache, each Grok model's
+/// `reasoning_efforts`, from Grok's cache, and the models Freehand lists,
+/// from its own cache.
 #[derive(Debug, Default)]
 pub struct Harnesses {
     codex_models: Vec<CodexModel>,
     grok_models: Vec<GrokModel>,
+    freehand_models: Vec<String>,
+}
+
+/// Freehand's `models.json`: what `freehand models` last fetched for the
+/// sign-in, each model with whether it is listed or hidden.
+#[derive(Deserialize)]
+struct FreehandCache {
+    #[serde(default)]
+    models: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -267,6 +289,17 @@ impl Harnesses {
             grok_models: grok_home()
                 .and_then(|home| read_grok_cache(&home))
                 .unwrap_or_default(),
+            freehand_models: freehand_home()
+                .and_then(|home| read_freehand_cache(&home))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Reads the model cache in a Freehand home directory.
+    pub fn from_freehand_home(home: &Path) -> Harnesses {
+        Harnesses {
+            freehand_models: read_freehand_cache(home).unwrap_or_default(),
+            ..Harnesses::default()
         }
     }
 
@@ -328,6 +361,14 @@ impl Harnesses {
             ]),
             // `agy models` asks the network; the base name takes `--effort`.
             "antigravity" => named(&["gemini-4-hydrogen"]),
+            "freehand" => self
+                .freehand_models
+                .iter()
+                .map(|id| HarnessModel {
+                    id: id.clone(),
+                    efforts: vec![],
+                })
+                .collect(),
             "openai-codex" => self
                 .codex_models
                 .iter()
@@ -445,12 +486,12 @@ impl Harnesses {
     }
 
     /// The models a harness is known to offer here, when that can be known:
-    /// Claude's names, and Codex's or Grok's cached list. Claude also takes
+    /// Claude's names, and Codex's, Grok's or Freehand's cached list. Claude also takes
     /// a full `claude-…` id. An empty model means the harness default.
     fn offered(&self, harness: &str) -> Option<Vec<String>> {
         let ids: Vec<String> = self.models(harness).into_iter().map(|m| m.id).collect();
         match harness {
-            "openai-codex" | "grok-build" if !ids.is_empty() => Some(ids),
+            "openai-codex" | "grok-build" | "freehand" if !ids.is_empty() => Some(ids),
             "claude-code" => Some(ids),
             _ => None,
         }
@@ -504,6 +545,28 @@ fn read_grok_cache(home: &Path) -> Option<Vec<GrokModel>> {
     serde_json::from_slice::<GrokCache>(&raw)
         .ok()
         .map(|cache| cache.models.0)
+}
+
+/// The models Freehand lists, in its cache's order; hidden ones left out.
+fn read_freehand_cache(home: &Path) -> Option<Vec<String>> {
+    let raw = std::fs::read(home.join("models.json")).ok()?;
+    let cache = serde_json::from_slice::<FreehandCache>(&raw).ok()?;
+    Some(
+        cache
+            .models
+            .into_iter()
+            .filter(|(id, model)| !id.is_empty() && model["visibility"] != "hide")
+            .map(|(id, _)| id)
+            .collect(),
+    )
+}
+
+/// `$FREEHAND_HOME`, or `~/.freehand`.
+pub(crate) fn freehand_home() -> Option<PathBuf> {
+    match std::env::var_os("FREEHAND_HOME") {
+        Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
+        _ => Some(crate::store::home_dir()?.join(".freehand")),
+    }
 }
 
 fn codex_home() -> Option<PathBuf> {
@@ -659,6 +722,41 @@ mod tests {
     }
 
     #[test]
+    fn freehand_offers_the_models_its_cache_lists() {
+        let home = std::env::temp_dir().join(format!("ahjo-d7we-freehand-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("models.json"),
+            r#"{"fetched":1.0,"models":{"gpt-6-luna":{"visibility":"list"},"gpt-reserve":{"visibility":"hide"},"gpt-6.1-terra":{"context_window":500000}}}"#,
+        )
+        .unwrap();
+        let harnesses = Harnesses::from_freehand_home(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        let mut ids: Vec<_> = harnesses
+            .models("freehand")
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["gpt-6-luna", "gpt-6.1-terra"]);
+        assert_eq!(
+            harnesses.check_offered("seat", "freehand", "gpt-6-luna", "medium"),
+            Ok(())
+        );
+        assert!(
+            harnesses
+                .check_offered("seat", "freehand", "gpt-reserve", "medium")
+                .is_err()
+        );
+        assert!(harnesses.check("seat", "freehand", "", "ultra").is_err());
+        // Without a sign-in there is no cache, and any model is Freehand's to refuse.
+        assert_eq!(
+            Harnesses::default().check_offered("seat", "freehand", "anything", "low"),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn a_known_grok_model_narrows_the_efforts() {
         let home = std::env::temp_dir().join(format!("ahjo-7en-grok-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
@@ -732,8 +830,8 @@ mod tokens;
 mod transcript;
 
 pub use adapter::{
-    Antigravity, Claude, Codex, Grok, HarnessAdapter, Keys, Launch, Pi, Pointer, SeatBinding,
-    Shell, TokenUsage, TranscriptRoots, Turn, TurnState,
+    Antigravity, Claude, Codex, Freehand, Grok, HarnessAdapter, Keys, Launch, Pi, Pointer,
+    SeatBinding, Shell, TokenUsage, TranscriptRoots, Turn, TurnState,
 };
 
 pub use conversation::codex_threads;

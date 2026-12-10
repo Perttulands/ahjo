@@ -50,6 +50,7 @@ pub fn harness_name(harness: &str) -> String {
         "pi" => "Pi".into(),
         "grok-build" | "grok" => "Grok".into(),
         "antigravity" | "agy" => "Antigravity".into(),
+        "freehand" => "Freehand".into(),
         "" => "no harness".into(),
         other => other.into(),
     }

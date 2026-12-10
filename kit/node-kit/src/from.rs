@@ -213,9 +213,13 @@ impl Session {
         let said = String::from_utf8(output.stdout).ok()?;
         let mut fields = said.trim_end().splitn(3, '\t');
         let (name, id, command) = (fields.next()?, fields.next()?, fields.next()?);
-        let harness = harness(command)?;
+        // Freehand runs as `python` and its commands under their own
+        // names; each of them has its session folder in the environment.
+        let freehand = var("FREEHAND_SESSION").filter(|dir| !dir.is_empty());
+        let harness = harness(command).or(freehand.as_ref().map(|_| FREEHAND))?;
         let (model, effort) = match harness {
             CLAUDE_CODE => (claude_model(var), var("CLAUDE_EFFORT")),
+            FREEHAND => freehand.map_or((None, None), |dir| freehand_settings(Path::new(&dir))),
             _ => (None, None),
         };
         Some(Session {
@@ -229,6 +233,23 @@ impl Session {
 }
 
 const CLAUDE_CODE: &str = "claude-code";
+const FREEHAND: &str = "freehand";
+
+/// The model and effort of a Freehand session now: its `config.json`,
+/// which `/model` and `/effort` rewrite.
+fn freehand_settings(dir: &Path) -> (Option<String>, Option<String>) {
+    let config: serde_json::Value = std::fs::read(dir.join("config.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let field = |key: &str| {
+        config[key]
+            .as_str()
+            .filter(|v| !v.trim().is_empty())
+            .map(str::to_owned)
+    };
+    (field("model"), field("reasoning_effort"))
+}
 
 /// The harnesses Ahjo tells apart by the program a pane runs, each with
 /// its name in `session list`: the program's name holds `claude` or
@@ -239,6 +260,7 @@ const HARNESSES: &[(&str, &str)] = &[
     ("pi", "pi"),
     ("grok", "grok-build"),
     ("agy", "antigravity"),
+    ("freehand", FREEHAND),
     ("antigravity", "antigravity"),
 ];
 
@@ -376,6 +398,24 @@ mod tests {
             "[from srv-lead ($190) · openai-codex · a  b]",
             "a field cannot end or break the line"
         );
+    }
+
+    #[test]
+    fn a_freehand_session_names_its_model_and_effort() {
+        let dir = std::env::temp_dir().join(format!("ahjo-from-freehand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"provider":"openai-responses","model":"gpt-6-luna","reasoning_effort":"high"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            freehand_settings(&dir),
+            (Some("gpt-6-luna".into()), Some("high".into()))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(freehand_settings(&dir), (None, None));
+        assert_eq!(harness("freehand"), Some("freehand"));
     }
 
     #[tokio::test]

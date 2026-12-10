@@ -66,6 +66,15 @@ pub const TOOLS: &[Tool] = &[
         skills: Some("agents"),
     },
     Tool {
+        id: "freehand",
+        name: "Freehand",
+        command: "freehand",
+        credentials: ".freehand/auth.json",
+        settings: &[".freehand/config.json", ".freehand/AGENTS.md"],
+        // `~/.freehand/skills`, which is none of the shared folders.
+        skills: None,
+    },
+    Tool {
         id: "gh",
         name: "GitHub CLI",
         command: "gh",

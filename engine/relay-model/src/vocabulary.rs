@@ -164,6 +164,7 @@ relay_enum! {
         Pi => "pi",
         GrokBuild => "grok-build",
         Antigravity => "antigravity",
+        Freehand => "freehand",
     }
 }
 

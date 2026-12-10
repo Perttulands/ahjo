@@ -195,6 +195,7 @@ pub fn running(s: &Session) -> Running<'_> {
         Some("codex") => Running::Harness("codex"),
         Some("grok") => Running::Harness("grok"),
         Some("agy") => Running::Harness("agy"),
+        Some("freehand") => Running::Harness("freehand"),
         Some(c) => Running::Command(c),
     }
 }

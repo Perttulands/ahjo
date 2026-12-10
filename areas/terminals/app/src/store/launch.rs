@@ -84,6 +84,7 @@ pub fn harness_label(id: &str) -> String {
         "pi" => "Pi".into(),
         "grok-build" | "grok" => "Grok Build".into(),
         "antigravity" | "agy" => "Antigravity".into(),
+        "freehand" => "Freehand".into(),
         other => {
             let mut c = other.chars();
             c.next()

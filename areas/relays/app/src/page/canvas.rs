@@ -2205,6 +2205,8 @@ const GROK: &str = "M18.54 30.58L34.496 18.786C35.278 18.206 36.396 18.432 36.77
 /// Antigravity's arch, drawn for this mark.
 const ANTIGRAVITY: &str =
     "M1 21C5 21 6.5 3 12 3s7 18 11 18h-5.5c-1.9 0-2.9-10-5.5-10s-3.6 10-5.5 10z";
+/// A freehand stroke, drawn for Freehand's mark.
+const FREEHAND: &str = "M2 19.5C4.6 12 7.2 4 10.6 4c3.2 0 1.6 11.5 4.3 11.5C17.4 15.5 18.6 7 22 7v3c-1.6 0-2.7 8.5-7.1 8.5-4.4 0-3.4-11.5-4.3-11.5C8.9 7 6.9 13.4 4.9 20.5z";
 thread_local! { static MARKS: std::cell::RefCell<std::collections::HashMap<String, std::sync::Arc<gpui::Image>>> = std::cell::RefCell::new(std::collections::HashMap::new()); }
 pub(super) fn harness_mark(
     harness: &str,
@@ -2231,6 +2233,19 @@ pub(super) fn harness_mark(
             let c = gpui::Rgba::from(text);
             (
                 ANTIGRAVITY,
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    (c.r * 255.).round() as u8,
+                    (c.g * 255.).round() as u8,
+                    (c.b * 255.).round() as u8
+                ),
+                "0 0 24 24",
+            )
+        }
+        "freehand" => {
+            let c = gpui::Rgba::from(text);
+            (
+                FREEHAND,
                 format!(
                     "#{:02x}{:02x}{:02x}",
                     (c.r * 255.).round() as u8,

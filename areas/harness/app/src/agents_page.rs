@@ -90,7 +90,7 @@ impl AgentsPage {
             harness: cx.new(|cx| {
                 TextField::new(
                     cx,
-                    "claude-code, openai-codex, pi, grok-build, or antigravity",
+                    "claude-code, openai-codex, pi, grok-build, antigravity, or freehand",
                 )
             }),
             model: cx.new(|cx| TextField::new(cx, "Harness default")),

@@ -314,6 +314,7 @@ async fn relay_command_schemas_and_cli_help_match_the_document_surface() {
                 "pi",
                 "grok-build",
                 "antigravity",
+                "freehand",
             ],
         ),
         (

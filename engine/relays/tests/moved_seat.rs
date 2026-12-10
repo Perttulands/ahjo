@@ -138,6 +138,7 @@ async fn a_correction_is_followed_after_the_agent_changed_folder() {
             pi: server.dir().join("pi-sessions"),
             grok: server.dir().join("grok-sessions"),
             antigravity: server.dir().join("antigravity"),
+            freehand: server.dir().join("freehand-sessions"),
         },
     );
     let executor = Box::new(SeatExecutor::new(

@@ -8,6 +8,7 @@ pub enum Harness {
     Pi,
     Grok,
     Antigravity,
+    Freehand,
 }
 
 fn lines(screen: &Screen) -> Vec<String> {
@@ -49,7 +50,7 @@ fn prompt_row(harness: Harness, rows: &[String]) -> Option<usize> {
     let glyph = match harness {
         Harness::Claude => '❯',
         Harness::Codex => '›',
-        Harness::Pi | Harness::Grok | Harness::Antigravity => return None,
+        Harness::Pi | Harness::Grok | Harness::Antigravity | Harness::Freehand => return None,
     };
     let prompt = |i: usize| rows[i].trim_start().starts_with(glyph);
     if harness == Harness::Claude {
@@ -122,6 +123,9 @@ pub fn working(harness: Harness, screen: &Screen) -> bool {
             .iter()
             .any(|line| working_line(Harness::Antigravity, line));
     }
+    if harness == Harness::Freehand {
+        return freehand_working(&rows);
+    }
     let editor = prompt_row(harness, &rows);
     let status = editor.and_then(|row| status_above(&rows, row)).or_else(|| {
         rows.iter()
@@ -165,6 +169,8 @@ fn working_line(harness: Harness, line: &str) -> bool {
         }
         Harness::Grok => line.contains("Waiting for response") || line.contains("Ctrl+c:cancel"),
         Harness::Antigravity => line.starts_with("esc to cancel"),
+        // `● Thinking…  1s · esc to interrupt`, the status over the composer.
+        Harness::Freehand => line.starts_with('●') && line.contains("esc to interrupt"),
     }
 }
 fn plain_rule(line: &str) -> bool {
@@ -271,6 +277,51 @@ fn antigravity_editor(rows: &[String]) -> Option<(usize, usize)> {
     .then_some((top, last_rule))
 }
 
+/// Freehand's composer: a `›` row right under a rule, its wrapped rows
+/// under it, closed by the last rule on screen; only the footer is below.
+/// History draws a user's message with the same `›`, but never between
+/// rules. Returns the `›` row and the closing rule.
+fn freehand_editor(rows: &[String]) -> Option<(usize, usize)> {
+    let close = rows.iter().rposition(|line| plain_rule(line))?;
+    let open = rows[..close].iter().rposition(|line| plain_rule(line))?;
+    (open + 1 < close && rows[open + 1].starts_with('›')).then_some((open + 1, close))
+}
+
+/// Freehand runs a turn while its footer says Enter queues a message, or
+/// its status a few rows over the composer (a running command's rows may
+/// hang under it) says Esc interrupts.
+fn freehand_working(rows: &[String]) -> bool {
+    let Some((top, close)) = freehand_editor(rows) else {
+        return false;
+    };
+    rows[close + 1..]
+        .iter()
+        .any(|line| line.contains("enter queues a message"))
+        || rows[top.saturating_sub(7)..top]
+            .iter()
+            .any(|line| working_line(Harness::Freehand, line))
+}
+
+/// What Freehand's composer shows while empty: idle, and during a turn.
+const FREEHAND_PLACEHOLDERS: &[&str] = &[
+    "Ask anything · / commands · @ files",
+    "Write to the model; it reads this before its next step",
+];
+
+/// The composer's text, its placeholder not counted.
+fn freehand_input(rows: &[String]) -> Option<String> {
+    let (top, close) = freehand_editor(rows)?;
+    let first = rows[top].strip_prefix('›')?;
+    if FREEHAND_PLACEHOLDERS.contains(&first.trim()) && top + 1 == close {
+        return Some(String::new());
+    }
+    let mut text = first.to_owned();
+    for line in &rows[top + 1..close] {
+        text.push_str(line);
+    }
+    Some(rendered(&text))
+}
+
 /// The composer's text. Its placeholder (`Auto mode: …`) is drawn in grey,
 /// colour 8, and is not text.
 fn antigravity_input(screen: &Screen, rows: &[String]) -> Option<String> {
@@ -301,6 +352,9 @@ pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     if harness == Harness::Antigravity {
         return antigravity_input(screen, &rows);
     }
+    if harness == Harness::Freehand {
+        return freehand_input(&rows);
+    }
     if harness == Harness::Pi {
         let bottom = rows.iter().rposition(|line| plain_rule(line))?;
         let top = (0..bottom).rev().find(|&i| {
@@ -319,7 +373,7 @@ pub fn input(harness: Harness, screen: &Screen) -> Option<String> {
     let glyph = match harness {
         Harness::Claude => "❯",
         Harness::Codex => "›",
-        Harness::Pi | Harness::Grok | Harness::Antigravity => unreachable!(),
+        Harness::Pi | Harness::Grok | Harness::Antigravity | Harness::Freehand => unreachable!(),
     };
     for top in (0..=cursor).rev() {
         let row = &screen.rows[top];
@@ -354,8 +408,10 @@ pub fn input_clear(harness: Harness, screen: &Screen) -> bool {
     if !ready(harness, screen) || input(harness, screen).as_deref() != Some("") {
         return false;
     }
-    matches!(harness, Harness::Pi | Harness::Grok | Harness::Antigravity)
-        || screen.cursor.column == 2
+    matches!(
+        harness,
+        Harness::Pi | Harness::Grok | Harness::Antigravity | Harness::Freehand
+    ) || screen.cursor.column == 2
 }
 /// Whether a ready input is visible, even when it contains user text.
 pub fn ready(harness: Harness, screen: &Screen) -> bool {
@@ -368,6 +424,9 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
     }
     if harness == Harness::Antigravity {
         return antigravity_editor(&rows).is_some() && !working(harness, screen);
+    }
+    if harness == Harness::Freehand {
+        return freehand_editor(&rows).is_some() && !freehand_working(&rows);
     }
     let Some(prompt) = prompt_row(harness, &rows) else {
         return false;
@@ -395,7 +454,7 @@ pub fn ready(harness: Harness, screen: &Screen) -> bool {
         Harness::Claude => !["Quick safety check", "Yes, I trust this folder"]
             .iter()
             .any(|s| area.contains(s)),
-        Harness::Pi | Harness::Grok | Harness::Antigravity => unreachable!(),
+        Harness::Pi | Harness::Grok | Harness::Antigravity | Harness::Freehand => unreachable!(),
     }
 }
 /// Recognizes a first-use dialog. The caller must also ensure that no brief
@@ -435,6 +494,11 @@ pub fn trust_dialog(harness: Harness, screen: &Screen) -> bool {
         Harness::Antigravity => {
             antigravity_editor(&rows).is_none()
                 && text.contains("Do you trust the contents of this project?")
+                && text.contains("Yes, I trust this folder")
+        }
+        Harness::Freehand => {
+            freehand_editor(&rows).is_none()
+                && text.contains("Do you trust the files in this folder?")
                 && text.contains("Yes, I trust this folder")
         }
         Harness::Pi => false,
@@ -654,6 +718,39 @@ mod tests {
         let pi = screen("The manual quotes escape to cancel.\n────────\n\n────────\n/work");
         assert!(!working(Harness::Pi, &pi));
         assert!(ready(Harness::Pi, &pi));
+    }
+
+    #[test]
+    fn freehand_is_ready_at_its_composer_and_working_while_a_turn_runs() {
+        // Freehand 0.1.5, captured with `capture-pane -p -e` at 120x40.
+        let idle = fixture("freehand-idle.txt");
+        assert!(ready(Harness::Freehand, &idle));
+        assert!(!working(Harness::Freehand, &idle));
+        // The grey `Ask anything` placeholder is not user text; the user's
+        // message quoted in history (` › Run sleep 8 …`) is not the composer.
+        assert_eq!(input(Harness::Freehand, &idle).as_deref(), Some(""));
+        assert!(input_clear(Harness::Freehand, &idle));
+        assert!(!trust_dialog(Harness::Freehand, &idle));
+        let typed = fixture("freehand-typed.txt");
+        assert!(ready(Harness::Freehand, &typed));
+        assert_eq!(
+            input(Harness::Freehand, &typed),
+            Some(rendered(
+                "Run sleep 8 with bash, then reply with the first line of BRIEF.md and the line TUI-DONE."
+            ))
+        );
+        assert!(!input_clear(Harness::Freehand, &typed));
+        // Thinking, and running a command whose row hangs under the status.
+        for name in ["freehand-thinking.txt", "freehand-working.txt"] {
+            let busy = fixture(name);
+            assert!(working(Harness::Freehand, &busy), "{name}");
+            assert!(!ready(Harness::Freehand, &busy), "{name}");
+            assert!(!input_clear(Harness::Freehand, &busy), "{name}");
+        }
+        let trust = fixture("freehand-trust.txt");
+        assert!(trust_dialog(Harness::Freehand, &trust));
+        assert!(!ready(Harness::Freehand, &trust));
+        assert_eq!(input(Harness::Freehand, &trust), None);
     }
 
     #[test]

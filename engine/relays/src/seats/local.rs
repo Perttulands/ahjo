@@ -1,6 +1,6 @@
 //! Local ownership of agent seats through the terminal engine.
 use crate::{
-    Antigravity, Claude, Codex, Dispatch, Grok, HarnessAdapter, Pi, SeatBinding, SeatId,
+    Antigravity, Claude, Codex, Dispatch, Freehand, Grok, HarnessAdapter, Pi, SeatBinding, SeatId,
     SeatRecords, Shell, TranscriptRoots,
 };
 use ahjo_term::{SessionSpec, Sessions, waiting::harness::Harness};
@@ -481,6 +481,7 @@ pub(crate) fn adapter(name: &str) -> Result<(Harness, Arc<dyn HarnessAdapter>), 
         "pi" => Ok((Harness::Pi, Arc::new(Pi))),
         "grok-build" => Ok((Harness::Grok, Arc::new(Grok))),
         "antigravity" => Ok((Harness::Antigravity, Arc::new(Antigravity))),
+        "freehand" => Ok((Harness::Freehand, Arc::new(Freehand))),
         _ => Err(format!("unknown harness {name:?}")),
     }
 }

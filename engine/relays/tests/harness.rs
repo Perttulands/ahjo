@@ -1,6 +1,6 @@
 use ahjo_relay_engine::{
-    Antigravity, Claude, Codex, Grok, HarnessAdapter, Pi, Pointer, SeatBinding, Shell, TokenUsage,
-    TranscriptRoots, TurnState,
+    Antigravity, Claude, Codex, Freehand, Grok, HarnessAdapter, Pi, Pointer, SeatBinding, Shell,
+    TokenUsage, TranscriptRoots, TurnState,
 };
 use std::{
     fs,
@@ -776,6 +776,7 @@ fn launch_quotes_both_shells_and_trusts_only_this_launch() {
             &Pi,
             &Grok,
             &Antigravity,
+            &Freehand,
         ] {
             let cmd = adapter
                 .launch(&binding, Path::new("/work/a'b"), shell, &roots)
@@ -1209,4 +1210,166 @@ fn transcript_discovery_skips_files_older_than_the_dispatch() {
         TurnState::Completed { .. }
     ));
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// Freehand's sessions folder with the recorded session in it, its journal
+/// cut to the first `rows` rows, and `meta.json` saying `status`.
+fn freehand_root(name: &str, rows: usize, status: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("ahjo-d7we-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let dir = root.join("20261210-103532-235ca9");
+    fs::create_dir_all(dir.join("log")).unwrap();
+    fs::create_dir_all(dir.join(".state")).unwrap();
+    for file in ["session.json", "config.json"] {
+        fs::copy(fixture(&format!("real/freehand/{file}")), dir.join(file)).unwrap();
+    }
+    let recorded = fs::read_to_string(fixture("real/freehand/journal.jsonl")).unwrap();
+    let text: String = recorded
+        .lines()
+        .take(rows)
+        .map(|row| format!("{row}\n"))
+        .collect();
+    let path = dir.join("log/journal.jsonl");
+    fs::write(&path, text).unwrap();
+    fs::write(
+        dir.join(".state/meta.json"),
+        format!(r#"{{"status":"{status}"}}"#),
+    )
+    .unwrap();
+    (root, path)
+}
+
+fn freehand_pointer() -> Pointer {
+    Pointer {
+        text: ANTIGRAVITY_BRIEF.into(),
+        cwd: "/work".into(),
+        binding: Some(SeatBinding {
+            model: "gpt-6-luna".into(),
+            effort: "low".into(),
+        }),
+        ..Pointer::default()
+    }
+}
+
+#[test]
+fn freehand_turn_ends_at_a_reply_without_commands_once_the_session_is_idle() {
+    let (root, path) = freehand_root("turn", 7, "idle");
+    let roots = TranscriptRoots {
+        freehand: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    let pointer = freehand_pointer();
+    let turn = Freehand.turn(&roots, &pointer, "run_d7we").unwrap();
+    assert!(turn.consumed);
+    assert_eq!(turn.session_id, "20261210-103532-235ca9");
+    assert_eq!(
+        (turn.model.as_str(), turn.effort.as_str()),
+        ("gpt-6-luna", "low")
+    );
+    assert_eq!(turn.transcript.as_deref(), Some(path.as_path()));
+    let TurnState::Completed { text } = &turn.state else {
+        panic!("not completed: {:?}", turn.state);
+    };
+    assert!(text.ends_with("<<<AHJO-DONE run-id=run_d7we status=ok>>>"));
+    assert_eq!(
+        Freehand.turn(&roots, &pointer, "run_other").unwrap().state,
+        TurnState::EndedWithoutSentinel
+    );
+    // The two model responses after the brief; their input counts the cache.
+    let pinned = Pointer {
+        transcript: Some(path),
+        ..pointer.clone()
+    };
+    let usage = Freehand.tokens_since(&pinned).unwrap();
+    assert_eq!((usage.cache_read, usage.cache_write), (1152, 0));
+    assert_eq!(usage.input, 1297 + 1441 - 1152);
+    // A seat set to another effort did not run this turn.
+    let high = Pointer {
+        binding: Some(SeatBinding {
+            model: "gpt-6-luna".into(),
+            effort: "high".into(),
+        }),
+        ..pointer.clone()
+    };
+    assert!(Freehand.turn(&roots, &high, "run_d7we").is_err());
+    // A session of another folder is not read.
+    let elsewhere = Pointer {
+        cwd: "/elsewhere".into(),
+        ..pointer
+    };
+    assert!(
+        !Freehand
+            .turn(&roots, &elsewhere, "run_d7we")
+            .unwrap()
+            .consumed
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn freehand_turn_waits_through_commands_and_a_running_session() {
+    let pointer = freehand_pointer();
+    // The reply before the command, the command not yet answered.
+    let (root, _) = freehand_root("midturn", 4, "running");
+    let roots = TranscriptRoots {
+        freehand: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    let turn = Freehand.turn(&roots, &pointer, "run_d7we").unwrap();
+    assert!(turn.consumed);
+    assert_eq!(turn.state, TurnState::Pending);
+    fs::remove_dir_all(root).unwrap();
+    // The last reply is written, but the session still runs: a command may follow.
+    let (root, _) = freehand_root("running", 7, "running");
+    let roots = TranscriptRoots {
+        freehand: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    assert_eq!(
+        Freehand.turn(&roots, &pointer, "run_d7we").unwrap().state,
+        TurnState::Pending
+    );
+    fs::remove_dir_all(root).unwrap();
+    // `/model` during the turn shows in the next response.
+    let (root, path) = freehand_root("switched", 7, "running");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str(
+        r#"{"ts": 1796891760.0, "turn": 3, "kind": "model_call", "model": "gpt-6-astra", "request_model": "gpt-6-astra", "input_tokens": 10, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 1}"#,
+    );
+    text.push('\n');
+    // A queued message keeps the turn going.
+    let lines: Vec<&str> = text.lines().collect();
+    let mut queued = lines[..4].join("\n");
+    queued.push_str(
+        "\n{\"ts\": 1796891745.0, \"turn\": 1, \"kind\": \"user\", \"text\": \"also\", \"queued\": true}\n",
+    );
+    queued.push_str(&lines[4..].join("\n"));
+    queued.push('\n');
+    fs::write(&path, &queued).unwrap();
+    let roots = TranscriptRoots {
+        freehand: root.clone(),
+        ..TranscriptRoots::default()
+    };
+    assert!(Freehand.turn(&roots, &pointer, "run_d7we").is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn freehand_trusts_the_seat_folder_with_yes_chosen() {
+    let rows = [
+        " Do you trust the files in this folder?",
+        " /work",
+        "",
+        " ❯ Yes, I trust this folder  its AGENTS.md and project skills are loaded",
+        "   No                      its AGENTS.md and project skills are left out",
+        "",
+        " ↑↓ move · enter select · esc cancel",
+    ];
+    assert_eq!(
+        Freehand
+            .trust_dialog(&plain_screen(&rows))
+            .map(|k| k.0)
+            .as_deref(),
+        Some("Enter")
+    );
 }

@@ -102,7 +102,7 @@ const BUSY_READ: Duration = Duration::from_secs(5);
 /// evaluation per session every second, idle or not. An option set by hand
 /// (`mouse`, `window-size`) shows at the next of those. The folder is last:
 /// it may hold spaces.
-const FACTS_FORMAT: &str = "#{session_windows} #{session_attached} #{window-size} #{mouse} #{pane_current_command} #{pane_current_path}";
+const FACTS_FORMAT: &str = "#{session_windows} #{session_attached} #{window-size} #{mouse} #{pane_pid} #{pane_current_command} #{pane_current_path}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -327,7 +327,7 @@ pub struct Facts {
 impl Facts {
     /// Parses a value of [`FACTS_FORMAT`].
     fn parse(value: &str) -> Option<Facts> {
-        let mut fields = value.splitn(6, ' ');
+        let mut fields = value.splitn(7, ' ');
         let windows = fields.next()?.parse().ok()?;
         let attached: u32 = fields.next()?.parse().ok()?;
         let pinned = fields.next()? == "manual";
@@ -338,7 +338,10 @@ impl Facts {
             foreign_clients: attached.saturating_sub(1),
             pinned,
             mouse,
-            command: fields.next().unwrap_or_default().to_owned(),
+            command: program(
+                fields.next().unwrap_or_default(),
+                fields.next().unwrap_or_default(),
+            ),
             path: fields.next().unwrap_or_default().to_owned(),
         })
     }
@@ -1154,7 +1157,7 @@ struct Discovery {
 /// Read all unopened sessions with a fixed number of tmux commands.
 async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
     let pane_format = format!(
-        "#{{session_id}}\t#{{pane_id}} #{{pane_width}} #{{pane_height}} {ACTIVITY_FORMAT}\t#{{pane_current_command}}"
+        "#{{session_id}}\t#{{pane_id}} #{{pane_width}} #{{pane_height}} {ACTIVITY_FORMAT}\t#{{pane_pid}} #{{pane_current_command}}"
     );
     let fact_format = format!("#{{session_id}}\t{FACTS_FORMAT}");
     let pane_args = ["list-panes", "-a", "-F", &pane_format];
@@ -1200,7 +1203,7 @@ async fn discover_all(backend: &dyn Backend) -> Option<Discovery> {
         ) else {
             continue;
         };
-        let command = command.to_string();
+        let command = pid_program(command);
         let Some(activity) = starting_output(&fields.collect::<Vec<_>>().join(" ")) else {
             continue;
         };
@@ -1497,7 +1500,47 @@ fn leave_output(session: &str, wrote: SystemTime) -> Option<[String; 2]> {
     ])
 }
 
-const LIST_PANES_FORMAT: &str = "#{pane_id} #{pane_width} #{pane_height}\t#{pane_current_command}";
+const LIST_PANES_FORMAT: &str =
+    "#{pane_id} #{pane_width} #{pane_height}\t#{pane_pid} #{pane_current_command}";
+
+/// A pane's program from `<pane_pid> <pane_current_command>`.
+pub fn pid_program(value: &str) -> String {
+    let (pid, command) = value.split_once(' ').unwrap_or(("", value));
+    program(pid, command)
+}
+
+/// What a pane runs, as tmux names it, except that a Python program run
+/// through its script (Freehand) goes by the script's name: tmux names
+/// the interpreter, the kernel the script. `pane_pid` is the pane's first
+/// process; the foreground group of its terminal is the program.
+pub fn program(pane_pid: &str, command: &str) -> String {
+    #[cfg(target_os = "linux")]
+    if command.starts_with("python")
+        && let Some(name) = foreground_name(pane_pid)
+        && !name.starts_with("python")
+    {
+        return name;
+    }
+    let _ = pane_pid;
+    command.to_owned()
+}
+
+#[cfg(target_os = "linux")]
+fn foreground_name(pane_pid: &str) -> Option<String> {
+    let pid: u32 = pane_pid.parse().ok()?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // After `(comm)`: state, ppid, pgrp, session, tty_nr, tpgid.
+    let tpgid: i64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(5)?
+        .parse()
+        .ok()?;
+    let comm =
+        std::fs::read_to_string(format!("/proc/{}/comm", u32::try_from(tpgid).ok()?)).ok()?;
+    Some(comm.trim().to_owned()).filter(|name| !name.is_empty())
+}
 
 /// Whether `after` shows text none of the screens `before` did. A redraw for a new size
 /// shows the same text laid out again: lines wrapped at other places, rules
@@ -2262,7 +2305,7 @@ fn on_reply(
                         id,
                         cols,
                         rows,
-                        command: command.to_owned(),
+                        command: pid_program(command),
                     })
                 })
                 .collect();
@@ -2488,7 +2531,7 @@ mod tests {
 
     #[test]
     fn facts_read_the_command_and_a_folder_with_spaces() {
-        let f = Facts::parse("2 3 manual 1 claude /srv/my app").unwrap();
+        let f = Facts::parse("2 3 manual 1 4242 claude /srv/my app").unwrap();
         assert_eq!(
             (f.windows, f.foreign_clients, f.pinned, f.mouse),
             (2, 2, true, true)

@@ -1,6 +1,6 @@
 use super::{
     adapter::{Pointer, TokenUsage},
-    transcript::{antigravity_said, pointer_matches, records, s, text},
+    transcript::{antigravity_said, freehand_pointer, pointer_matches, records, s, text},
 };
 use ahjo_term::waiting::harness::Harness;
 use serde_json::Value;
@@ -196,6 +196,28 @@ fn antigravity(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
     }
     Ok(total)
 }
+/// Each model response's usage; `input_tokens` holds the cached read and
+/// the cache write too.
+fn freehand(path: &Path, pointer: &str) -> io::Result<TokenUsage> {
+    let mut total = TokenUsage::default();
+    let mut counting = false;
+    for row in records(path)? {
+        if freehand_pointer(&row, pointer) {
+            counting = true;
+            total = TokenUsage::default();
+        } else if counting && s(&row, "kind") == "model_call" {
+            let cache_read = num(&row, "cached_tokens");
+            let cache_write = num(&row, "cache_write_tokens");
+            total.add(TokenUsage {
+                input: (num(&row, "input_tokens") - cache_read - cache_write).max(0),
+                cache_write,
+                cache_read,
+                output: num(&row, "output_tokens"),
+            });
+        }
+    }
+    Ok(total)
+}
 pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
     let path = pointer.transcript.as_ref().ok_or_else(|| {
         io::Error::new(
@@ -209,5 +231,6 @@ pub(super) fn read(h: Harness, pointer: &Pointer) -> io::Result<TokenUsage> {
         Harness::Pi => pi(path, &pointer.text),
         Harness::Grok => grok(path, &pointer.text),
         Harness::Antigravity => antigravity(path, &pointer.text),
+        Harness::Freehand => freehand(path, &pointer.text),
     }
 }

@@ -35,6 +35,10 @@ pub struct TranscriptRoots {
     /// Antigravity's own folder, `~/.gemini/antigravity-cli`: its
     /// transcripts are under `brain/`, its folder records under `cache/`.
     pub antigravity: PathBuf,
+    /// Freehand's sessions, `$FREEHAND_HOME/sessions`: one folder each,
+    /// its `session.json` naming the folder it runs in, its record in
+    /// `log/journal.jsonl`.
+    pub freehand: PathBuf,
 }
 impl TranscriptRoots {
     /// Native transcript locations, respecting the harnesses' environment overrides.
@@ -62,6 +66,9 @@ impl TranscriptRoots {
             pi: pi.join("sessions"),
             grok: grok.join("sessions"),
             antigravity: home.join(".gemini/antigravity-cli"),
+            freehand: super::freehand_home()
+                .unwrap_or_else(|| home.join(".freehand"))
+                .join("sessions"),
         }
     }
 }
@@ -164,6 +171,7 @@ pub struct Codex;
 pub struct Pi;
 pub struct Grok;
 pub struct Antigravity;
+pub struct Freehand;
 macro_rules! adapter {
     ($name:ident, $kind:expr) => {
         impl HarnessAdapter for $name {
@@ -245,3 +253,4 @@ adapter!(Codex, Harness::Codex);
 adapter!(Pi, Harness::Pi);
 adapter!(Grok, Harness::Grok);
 adapter!(Antigravity, Harness::Antigravity);
+adapter!(Freehand, Harness::Freehand);

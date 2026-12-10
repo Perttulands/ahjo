@@ -232,6 +232,7 @@ pub enum SessionHarness {
     Pi,
     GrokBuild,
     Antigravity,
+    Freehand,
     None,
 }
 

@@ -87,6 +87,7 @@ fn kind_of(command: &str) -> Option<Harness> {
         "pi" => Some(Harness::Pi),
         "grok-build" => Some(Harness::Grok),
         "antigravity" => Some(Harness::Antigravity),
+        "freehand" => Some(Harness::Freehand),
         _ => None,
     }
 }
@@ -180,6 +181,7 @@ pub(crate) async fn session_state(ctx: &Ctx, info: &SessionInfo) -> (SessionHarn
         Some(Harness::Pi) => SessionHarness::Pi,
         Some(Harness::Grok) => SessionHarness::GrokBuild,
         Some(Harness::Antigravity) => SessionHarness::Antigravity,
+        Some(Harness::Freehand) => SessionHarness::Freehand,
         None => SessionHarness::None,
     };
     (harness, state)

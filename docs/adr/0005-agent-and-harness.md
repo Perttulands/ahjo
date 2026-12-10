@@ -15,7 +15,7 @@ in the node's folder, made and improved with `ahjo agent
 list|show|create|edit|delete`, and seats name a saved agent. The command noun
 stays `agent`: it is the word an agent guesses, every verb under it works on
 saved agents, and its help says so. A **harness** is the program an agent runs in (Claude Code, Codex, Pi,
-Grok Build, Antigravity) and what shapes it in a folder: instruction files,
+Grok Build, Antigravity, Freehand) and what shapes it in a folder: instruction files,
 skills, hooks and settings. That is the harness area (`areas/harness`,
 `ahjo harness`, the Harness tab).
 `GLOSSARY.md` holds these words.
@@ -62,3 +62,15 @@ it has done (ahjo-biq, section 5); the shared glossary keeps note for the
 brain. The node's upgrade rewrites every saved agent file once, from
 schema 1 (`notes`) to schema 2 (`track_record`), and a run's frozen copy of a
 schema 1 file is read the same way (ahjo-biq.38.3).
+
+## Amended 2026-12-10: Freehand
+
+Freehand (`freehand`, Microsoft's open-source harness, signed in to the
+ChatGPT plan) became a harness on desk AH90 (ahjo-d7we). Ahjo reads a
+Freehand turn from the session's own journal,
+`~/.freehand/sessions/<id>/log/journal.jsonl`, never from `transcript.json`,
+which the model may rewrite. A turn ends at a reply with no command after it
+once the session's `.state/meta.json` no longer says it runs; a model change
+shows in the next response, an effort change in the session's `config.json`.
+tmux names the program `python`, so the node takes a pane's foreground
+process name from `/proc` when tmux names a Python interpreter.
