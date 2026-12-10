@@ -1755,12 +1755,15 @@ async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_c
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     let dir = scratch.join("node");
+    // Each notice runs its own notify process, and two can run at once, so
+    // each is kept whole in a file of its own, put in place once written.
     let notices = scratch.join("notices");
+    std::fs::create_dir_all(&notices).unwrap();
     let notify = scratch.join("notify");
     std::fs::write(
         &notify,
         format!(
-            "#!/bin/sh\ncat >> '{0}'\necho >> '{0}'\n",
+            "#!/bin/sh\nt=$(mktemp '{0}/.notice.XXXXXX')\ncat > \"$t\"\nmv \"$t\" \"$t.json\"\n",
             notices.display()
         ),
     )
@@ -1784,29 +1787,37 @@ async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_c
         json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": { "name": name, "arguments": {} } })
     };
-    // The subjects told so far, once the notices due have come.
+    // The subjects told so far, once the notices due have come, sorted:
+    // notices told at once run at once, in no promised order.
     let told = |count: usize| {
         let notices = notices.clone();
         async move {
+            let written = || -> Vec<std::path::PathBuf> {
+                std::fs::read_dir(&notices)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "json"))
+                    .collect()
+            };
             for _ in 0..100 {
-                let text = std::fs::read_to_string(&notices).unwrap_or_default();
-                if text.lines().filter(|l| !l.trim().is_empty()).count() >= count {
+                if written().len() >= count {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
             // Long enough for a wrong further notice to have come.
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            std::fs::read_to_string(&notices)
-                .unwrap_or_default()
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(|l| {
-                    let notice: Value = serde_json::from_str(l).unwrap();
+            let mut subjects: Vec<String> = written()
+                .iter()
+                .map(|p| {
+                    let notice: Value =
+                        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
                     assert_eq!(notice["kind"], "connector_write", "{notice}");
                     notice["subject"].as_str().unwrap().to_owned()
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            subjects.sort();
+            subjects
         }
     };
 
@@ -1841,8 +1852,8 @@ async fn the_connectors_door_records_each_change_and_tells_only_alerts_and_new_c
         told(3).await,
         [
             "Ahjo: a new client is using the door connector",
-            "Ahjo: the door connector ran clock_wind",
             "Ahjo: a new client is using the door connector",
+            "Ahjo: the door connector ran clock_wind",
         ]
     );
     // Every call through the door is recorded, reads too, each saying
