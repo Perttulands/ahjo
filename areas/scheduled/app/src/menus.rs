@@ -19,6 +19,16 @@ use crate::page::{Act, Pressed, ScheduledPage};
 const DAY_AT: Time = time(9, 0, 0, 0);
 
 impl ScheduledPage {
+    /// `row`, refused while the node has not answered the last act: a
+    /// prompt changes one answer at a time.
+    pub(crate) fn waits(&self, row: MenuRow) -> MenuRow {
+        if self.state.busy {
+            row.refused("Waiting for the node's answer")
+        } else {
+            row
+        }
+    }
+
     /// What a press on a New does: a new prompt beside it.
     pub(crate) fn opens_new(
         &self,
@@ -86,13 +96,7 @@ impl ScheduledPage {
                 });
             }
         };
-        let busy = |row: MenuRow| {
-            if self.state.busy {
-                row.refused("Waiting for the node's answer")
-            } else {
-                row
-            }
-        };
+        let busy = |row: MenuRow| self.waits(row);
         let (pause, word) = if prompt.paused {
             (Act::Resume, "Resume")
         } else {
@@ -108,11 +112,11 @@ impl ScheduledPage {
         };
         vec![
             open,
-            MenuRow::new("Edit", on(ScheduledPage::edit)).key("e"),
+            busy(MenuRow::new("Edit", on(ScheduledPage::edit)).key("e")),
             busy(MenuRow::new("Send now", act(Act::Send)).key("n")),
             busy(MenuRow::new(word, act(pause)).key("p")),
             MenuRow::rule(),
-            MenuRow::new("Duplicate", on(ScheduledPage::duplicate)).key("d"),
+            busy(MenuRow::new("Duplicate", on(ScheduledPage::duplicate)).key("d")),
             busy(delete),
         ]
     }

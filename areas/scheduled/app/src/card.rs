@@ -232,7 +232,10 @@ impl ScheduledPage {
             CardAct::new(format!("prompt-pause-{}", prompt.paused), word, act(pause))
                 .key('p')
                 .waiting(busy),
-            CardAct::new("prompt-edit", "Edit", edit).key('e').verb(),
+            CardAct::new("prompt-edit", "Edit", edit)
+                .key('e')
+                .verb()
+                .waiting(busy),
         ];
         (Some(more), acts)
     }
@@ -261,7 +264,7 @@ impl ScheduledPage {
             let _ = page.update(cx, |p, cx| p.delete(&del_node, &del, cx));
         })
         .danger();
-        vec![duplicate, delete]
+        vec![self.waits(duplicate), self.waits(delete)]
     }
 
     fn prompt_body(
