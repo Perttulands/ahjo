@@ -158,7 +158,18 @@ fn effort_policy_text() -> String {
 pub struct Harnesses {
     codex_models: Vec<CodexModel>,
     grok_models: Vec<GrokModel>,
-    freehand_models: Vec<String>,
+    freehand_models: FreehandModels,
+}
+
+/// What Freehand's model cache says. Missing (no sign-in yet) leaves the
+/// model to Freehand; a cache that is there but lists no plan model is a
+/// fault to report, not a reason to accept any model.
+#[derive(Debug, Default)]
+enum FreehandModels {
+    #[default]
+    Missing,
+    Listed(Vec<String>),
+    Unusable(String),
 }
 
 /// Freehand's `models.json`: what `freehand models` last fetched for the
@@ -291,7 +302,7 @@ impl Harnesses {
                 .and_then(|home| read_grok_cache(&home))
                 .unwrap_or_default(),
             freehand_models: freehand_home()
-                .and_then(|home| read_freehand_cache(&home))
+                .map(|home| read_freehand_cache(&home))
                 .unwrap_or_default(),
         }
     }
@@ -299,7 +310,7 @@ impl Harnesses {
     /// Reads the model cache in a Freehand home directory.
     pub fn from_freehand_home(home: &Path) -> Harnesses {
         Harnesses {
-            freehand_models: read_freehand_cache(home).unwrap_or_default(),
+            freehand_models: read_freehand_cache(home),
             ..Harnesses::default()
         }
     }
@@ -362,14 +373,16 @@ impl Harnesses {
             ]),
             // `agy models` asks the network; the base name takes `--effort`.
             "antigravity" => named(&["gemini-4-hydrogen"]),
-            "freehand" => self
-                .freehand_models
-                .iter()
-                .map(|id| HarnessModel {
-                    id: id.clone(),
-                    efforts: vec![],
-                })
-                .collect(),
+            "freehand" => match &self.freehand_models {
+                FreehandModels::Listed(ids) => ids
+                    .iter()
+                    .map(|id| HarnessModel {
+                        id: id.clone(),
+                        efforts: vec![],
+                    })
+                    .collect(),
+                FreehandModels::Missing | FreehandModels::Unusable(_) => vec![],
+            },
             "openai-codex" => self
                 .codex_models
                 .iter()
@@ -467,6 +480,12 @@ impl Harnesses {
         effort: &str,
     ) -> Result<(), crate::Error> {
         self.check(subject, harness, model, effort)?;
+        if let ("freehand", FreehandModels::Unusable(problem)) = (harness, &self.freehand_models) {
+            return Err(crate::Error::new(
+                "invalid_contract",
+                format!("{subject} cannot be checked against Freehand's models: {problem}"),
+            ));
+        }
         match self.offered(harness) {
             Some(offered)
                 if !model.is_empty()
@@ -551,18 +570,42 @@ fn read_grok_cache(home: &Path) -> Option<Vec<GrokModel>> {
 /// The ChatGPT plan models Freehand lists, in its cache's order. Only the
 /// plan's entries carry `visibility`; models another connection lists
 /// (OpenRouter's hundreds) do not, and Ahjo launches Freehand on the plan
-/// alone, so they are left out with the hidden ones.
-fn read_freehand_cache(home: &Path) -> Option<Vec<String>> {
-    let raw = std::fs::read(home.join("models.json")).ok()?;
-    let cache = serde_json::from_slice::<FreehandCache>(&raw).ok()?;
-    Some(
-        cache
-            .models
-            .into_iter()
-            .filter(|(id, model)| !id.is_empty() && model["visibility"] == "list")
-            .map(|(id, _)| id)
-            .collect(),
-    )
+/// alone, so they are left out with the hidden ones. A cache that lists
+/// none of the plan's models is unusable: Freehand has changed its format,
+/// or the sign-in is gone.
+fn read_freehand_cache(home: &Path) -> FreehandModels {
+    let path = home.join("models.json");
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return FreehandModels::Missing;
+        }
+        Err(error) => {
+            return FreehandModels::Unusable(format!("{} cannot be read: {error}", path.display()));
+        }
+    };
+    let cache = match serde_json::from_slice::<FreehandCache>(&raw) {
+        Ok(cache) => cache,
+        Err(error) => {
+            return FreehandModels::Unusable(format!(
+                "{} is not its model cache: {error}",
+                path.display()
+            ));
+        }
+    };
+    let ids: Vec<String> = cache
+        .models
+        .into_iter()
+        .filter(|(id, model)| !id.is_empty() && model["visibility"] == "list")
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return FreehandModels::Unusable(format!(
+            "{} lists no ChatGPT plan model (none marked \"visibility\": \"list\"); run `freehand status` and `freehand models`",
+            path.display()
+        ));
+    }
+    FreehandModels::Listed(ids)
 }
 
 /// `$FREEHAND_HOME`, or `~/.freehand`.
@@ -768,6 +811,26 @@ mod tests {
             Harnesses::default().check_offered("seat", "freehand", "anything", "low"),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_freehand_cache_without_plan_models_is_reported_not_ignored() {
+        let home = std::env::temp_dir().join(format!("ahjo-d7we-unusable-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let refusal = |cache: &str| {
+            std::fs::write(home.join("models.json"), cache).unwrap();
+            Harnesses::from_freehand_home(&home)
+                .check_offered("seat", "freehand", "gpt-6-luna", "medium")
+                .unwrap_err()
+                .to_string()
+        };
+        // Only another connection's models, as when Freehand stops marking the plan's.
+        let empty =
+            refusal(r#"{"fetched":1.0,"models":{"openai/gpt-6-luna":{"context_window":500000}}}"#);
+        let malformed = refusal("not json");
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(empty.contains("lists no ChatGPT plan model"), "{empty}");
+        assert!(malformed.contains("is not its model cache"), "{malformed}");
     }
 
     #[test]
