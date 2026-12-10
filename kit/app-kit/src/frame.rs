@@ -903,6 +903,12 @@ pub fn stack(
         }
     }
     let surfaces: Vec<Surface> = frame.read(cx).stack.iter().cloned().collect();
+    if cover == Cover::Window {
+        popup::follow::keep(surfaces.iter().filter_map(|s| match s {
+            Surface::Popup(p) => Some(p.popup.spot),
+            Surface::Layer(_) => None,
+        }));
+    }
     let mut out = vec![];
     for (depth, s) in surfaces.into_iter().enumerate() {
         match s {
@@ -934,7 +940,7 @@ pub fn stack(
             .stack
             .iter()
             .filter_map(|s| match s {
-                Surface::Popup(p) => p.popup.spot.outlined(),
+                Surface::Popup(p) => popup::follow::now(p.popup.spot).outlined(),
                 Surface::Layer(_) => None,
             })
             .collect();
@@ -1084,10 +1090,12 @@ pub fn card_tallest(cover: Cover, room: Pixels) -> Pixels {
 fn render_popup(
     frame: &Entity<AppFrame>,
     depth: usize,
-    open: Open,
+    mut open: Open,
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
+    // Where its thing stands now, the page under it laid out again.
+    open.popup.spot = popup::follow::now(open.popup.spot);
     let id = open.id();
     let content = match &open.popup.content {
         Content::Menu(menu) => render_menu(frame, depth, menu, &[], cx),

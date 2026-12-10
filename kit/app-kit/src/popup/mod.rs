@@ -19,6 +19,7 @@
 //!   after (`settle`).
 
 pub(crate) mod draw;
+pub(crate) mod follow;
 
 use crate::chords::Run;
 use crate::menu::Menu;
@@ -43,6 +44,10 @@ pub struct Spot {
     thing: Option<Bounds<Pixels>>,
     /// Where along the thing it was pressed, or the bare point.
     at: Point<Pixels>,
+    /// The thing as the kit knows it from one frame to the next, when it
+    /// opened from one ([`OpensPopup`], [`Opener`]): the popup moves with
+    /// it as the page lays it out again ([`follow`]).
+    follows: Option<u64>,
 }
 
 impl Spot {
@@ -52,6 +57,7 @@ impl Spot {
         Spot {
             thing: Some(thing),
             at,
+            follows: None,
         }
     }
 
@@ -61,17 +67,30 @@ impl Spot {
         Spot {
             thing: Some(thing),
             at: thing.origin,
+            follows: None,
         }
     }
 
     /// The point itself, with nothing to outline.
     pub fn point(at: Point<Pixels>) -> Self {
-        Spot { thing: None, at }
+        Spot {
+            thing: None,
+            at,
+            follows: None,
+        }
     }
 
     /// The thing to outline, if the popup came from one.
     pub fn outlined(&self) -> Option<Bounds<Pixels>> {
         self.thing
+    }
+
+    /// The same spot, moving with the thing [`follow::key`] names.
+    pub(crate) fn following(self, key: u64) -> Self {
+        Spot {
+            follows: Some(key),
+            ..self
+        }
     }
 
     /// Where it was pressed (a thing opened by a key: its corner), for
@@ -112,9 +131,10 @@ impl Opener {
         let waiting = self.0.clone();
         canvas(
             move |bounds, window, cx| {
+                let key = follow::drawn(bounds, window, cx);
                 if let Some(w) = waiting.borrow_mut().take() {
                     window.defer(cx, move |window, cx| {
-                        (w.open)(Spot::thing(bounds), window, cx)
+                        (w.open)(Spot::thing(bounds).following(key), window, cx)
                     });
                 }
             },
@@ -185,16 +205,21 @@ pub trait OpensPopup: InteractiveElement + ParentElement + Sized {
         button: MouseButton,
         open: impl Fn(Spot, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let drawn = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let drawn = Rc::new(Cell::new(None::<(Bounds<Pixels>, u64)>));
         let keep = drawn.clone();
         self.child(
-            canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
+            canvas(
+                move |bounds, window, cx| {
+                    keep.set(Some((bounds, follow::drawn(bounds, window, cx))))
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
         )
         .on_mouse_down(button, move |e, window, cx| {
             let spot = match drawn.get() {
-                Some(thing) => Spot::on(thing, e.position),
+                Some((thing, key)) => Spot::on(thing, e.position).following(key),
                 None => Spot::point(e.position),
             };
             open(spot, window, cx)
@@ -209,16 +234,21 @@ impl<E: InteractiveElement + ParentElement> OpensPopup for E {}
 /// moves. As [`OpensPopup::on_popup`], the popup stands flush against it.
 pub trait OpensPopupOnClick: StatefulInteractiveElement + ParentElement + Sized {
     fn on_popup_click(self, open: impl Fn(Spot, &mut Window, &mut App) + 'static) -> Self {
-        let drawn = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let drawn = Rc::new(Cell::new(None::<(Bounds<Pixels>, u64)>));
         let keep = drawn.clone();
         self.child(
-            canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
+            canvas(
+                move |bounds, window, cx| {
+                    keep.set(Some((bounds, follow::drawn(bounds, window, cx))))
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
         )
         .on_click(move |e, window, cx| {
             let spot = match drawn.get() {
-                Some(thing) => Spot::on(thing, e.position()),
+                Some((thing, key)) => Spot::on(thing, e.position()).following(key),
                 None => Spot::point(e.position()),
             };
             open(spot, window, cx)

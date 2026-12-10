@@ -14,7 +14,9 @@ use ahjo_node_kit::{Listing, cli};
 use ahjo_terminals_contract::{Session, SessionList};
 use ahjo_testkit::node::Node;
 use ahjo_testkit::tmux::{Server, eventually, session_text};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Entity, IntoElement, Modifiers, ParentElement, TestAppContext, VisualTestContext,
+};
 use serde_json::json;
 
 const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
@@ -1506,8 +1508,24 @@ fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
 #[derive(Clone, Default)]
 struct Asked(std::sync::Arc<std::sync::Mutex<Vec<ahjo_app_kit::Ask>>>);
 impl gpui::Global for Asked {}
-/// Stands in for Files: it answers an ask to open a path and keeps it.
-struct ToyFiles(Asked);
+/// Stands in for Files: it answers an ask to open a path and keeps it,
+/// and one beside opens a panel, as Files does.
+struct ToyFiles(Host, Asked);
+struct Opened;
+impl gpui::Render for Opened {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div().child("Opened file")
+    }
+}
+impl ahjo_app_kit::panel::PanelView for Opened {
+    fn head(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> gpui::AnyElement {
+        gpui::div().child("Opened file").into_any_element()
+    }
+}
 impl gpui::Render for ToyFiles {
     fn render(
         &mut self,
@@ -1526,18 +1544,25 @@ impl ahjo_app_kit::Page for ToyFiles {
         ask: ahjo_app_kit::Ask,
         _: &'static str,
         _: &mut gpui::Window,
-        _: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) {
-        self.0.0.lock().unwrap().push(ask);
+        if ask.beside() {
+            let view = cx.new(|_| Opened);
+            self.0
+                .show_panel(ahjo_app_kit::panel::Panel::new("file", view), cx);
+        }
+        self.1.0.lock().unwrap().push(ask);
     }
 }
 fn toy_files(host: Host, window: &mut gpui::Window, cx: &mut gpui::App) -> ahjo_app_kit::Mounted {
     let asked = cx.global::<Asked>().clone();
-    ahjo_app_kit::mount(host, window, cx, |_, _, _| ToyFiles(asked))
+    ahjo_app_kit::mount(host, window, cx, |host, _, _| ToyFiles(host, asked))
 }
 
 /// A path in a prompt's words is a link in its card: pressed, Files is
-/// asked to open it beside the week, on the prompt's node.
+/// asked to open it beside the week, on the prompt's node. The panel
+/// opening narrows the week, and the card moves with the send it came
+/// from (ahjo-fcwk.23).
 #[gpui::test]
 fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
     let running = serve(move || async move {
@@ -1608,5 +1633,22 @@ fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
             path: "/srv/ops/report.md".into(),
             beside: true,
         }
+    );
+    until(cx, "the panel beside the week", |cx| {
+        cx.debug_bounds("panel-right").is_some()
+    });
+    until(cx, "the card by its send where it went", |cx| {
+        let (Some(send), Some(outline)) = (cx.debug_bounds(send), cx.debug_bounds("popup-origin"))
+        else {
+            return false;
+        };
+        send.contains(&outline.center())
+    });
+    let (send, was) = (cx.debug_bounds(send).unwrap(), words);
+    let words = cx.debug_bounds("prompt-text").unwrap();
+    assert_ne!(words.origin, was.origin, "the card moved with its send");
+    assert!(
+        send.size.width < was.size.width * 2.,
+        "the week narrowed: {send:?}"
     );
 }
