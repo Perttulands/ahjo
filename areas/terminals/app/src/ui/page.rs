@@ -1095,7 +1095,7 @@ impl Terminals {
         let focus = match &s {
             Surface::Overview => self.focus.clone(),
             Surface::Peek => self.peek_focus.clone(),
-            Surface::Tidy => self.focus.clone(),
+            Surface::Tidy => self.tidy_focus(cx),
             Surface::RenameTab(i) => {
                 self.name_in_field(Naming::Tab(*i), cx);
                 self.name_edit.focus_handle(cx)

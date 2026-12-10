@@ -1,53 +1,66 @@
 //! The one quiet offer to tidy up, at the top of the Sessions rail: ended
 //! sessions still in windows, and sessions quiet a day or more. Its button
 //! opens the list: the sessions that can end, selected, and those kept,
-//! each with why; a click takes one out or puts it in, Ctrl+click and
-//! Shift+click as in the rail, and one button ends what is selected. Who
-//! sends to a session (scheduled prompts, running relays) is read from its
+//! each with why. A click takes one out or puts it in, Shift+click selects
+//! a range, the arrows move the list's cursor and Space flips the row it is
+//! on; Kill, or Enter, asks before it kills what is selected. Who sends to
+//! a session (scheduled prompts, running relays' seats) is read from every
 //! node when the list opens, not before. Waved away, the offer stays quiet
 //! until something new joins (`store::tidy`).
 
 use super::page::{Act, Terminals, now_ms};
 use super::surface::{Surface, TIDY};
-use crate::store::selection::Pick;
 use crate::store::sessions::{Key, ago};
-use crate::store::tidy::{self, Row, Sender, Senders, Tidy};
+use crate::store::tidy::{self, Row, Scheduled, Seat, Senders, Tidy};
 use crate::store::workspace::{Binding, TileState};
 use crate::theme::{size, theme};
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::{self, OpensPopup, Spot};
+use ahjo_app_kit::widgets::cursor::Step;
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::pane;
+use ahjo_app_kit::widgets::pick::{Highlight, Pick, Rows};
 use ahjo_core::NodeId;
-use ahjo_relays_contract::run_commands::RunList;
+use ahjo_relays_contract::run_commands::{RunList, RunShow};
 use ahjo_scheduled_contract::commands::{ListedPrompt, ScheduledList};
-use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, Window, div, prelude::*, px,
+};
 
-/// The list while it is open: who sends to sessions, as read when it
-/// opened, and what is selected.
+/// The list while it is open.
 #[derive(Default)]
 pub struct TidyList {
     /// Which opening this is: a read answers only the opening that asked.
     pub opening: u64,
     /// Reads still on their way.
     pub reads: usize,
+    /// Who sends to sessions, as read for this opening.
     pub senders: Senders,
-    /// Reads that failed, in words: the sessions they would name are not
-    /// known to be kept, so nothing starts selected.
+    /// Reads that failed, in words, said at the list's head; their
+    /// nodes' sessions are kept as not read.
     pub failed: Vec<String>,
-    pub pick: Pick,
-}
-
-/// Which list a read fills.
-#[derive(Clone, Copy)]
-enum Read {
-    Scheduled,
-    Relays,
+    pub selection: tidy::Selection,
+    /// The keyboard's row.
+    pub lit: Highlight<String>,
+    /// The list's keyboard, made when it first opens.
+    pub focus: Option<FocusHandle>,
+    /// Where Enter's confirm opens: against Kill, as next drawn.
+    pub kill: popup::Opener,
 }
 
 impl Terminals {
-    /// What could be cleared now, with who sends to sessions as last read.
+    /// What the offer counts: sessions only live work keeps, before who
+    /// sends to them is read.
     pub fn tidy(&self) -> Tidy {
+        self.tidy_with(None)
+    }
+
+    /// The list: with who sends to sessions, once read.
+    fn tidy_listed(&self) -> Tidy {
+        self.tidy_with(Some(&self.tidy_list.senders))
+    }
+
+    fn tidy_with(&self, senders: Option<&Senders>) -> Tidy {
         let ended = |k: &Key| {
             matches!(
                 self.fleet.tile(Some(&Binding {
@@ -57,152 +70,256 @@ impl Terminals {
                 TileState::Ended(_)
             ) && !self.restarting.contains(k)
         };
+        let harnesses = |node: &str| -> Vec<String> {
+            (self.fleet.get(node))
+                .and_then(|c| c.launcher.as_ref())
+                .map(|l| l.harnesses.iter().map(|h| h.command.clone()).collect())
+                .unwrap_or_default()
+        };
         tidy::find(
             &self.settings.workspace,
             ended,
             &self.fleet.all,
             now_ms(),
-            &self.tidy_list.senders,
+            harnesses,
+            senders,
         )
     }
 
-    /// Opens the list, and reads from each node of a quiet session which
-    /// scheduled prompts and running relays send to its sessions.
+    /// Opens the list, and reads from every node which scheduled prompts
+    /// send to its sessions and which running relays have seats, on any
+    /// node.
     pub fn open_tidy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut nodes: Vec<String> = (self.tidy().rows.iter())
-            .map(|r| r.key.node.clone())
-            .collect();
-        nodes.sort();
-        nodes.dedup();
+        let nodes: Vec<String> = (self.host.nodes(cx).into_iter()).map(|n| n.id.0).collect();
         let opening = self.tidy_list.opening + 1;
+        let focus = (self.tidy_list.focus.take()).unwrap_or_else(|| cx.focus_handle());
         self.tidy_list = TidyList {
             opening,
             reads: 2 * nodes.len(),
+            focus: Some(focus),
             ..Default::default()
         };
         for node in nodes {
-            let scheduled = self.host.call(
-                NodeId(node.clone()),
-                ScheduledList {
-                    full: None,
-                    reads: None,
-                },
-                cx,
-            );
-            let relays = self.host.call(
-                NodeId(node.clone()),
-                RunList {
-                    relay: None,
-                    from: Some(now_ms()),
-                    until: None,
-                },
-                cx,
-            );
-            let on = node.clone();
-            cx.spawn(async move |page, cx| {
-                let answer = scheduled.await.map(|listed| {
-                    (listed.scheduled_prompts.into_iter())
-                        .filter_map(|l| match l {
-                            ListedPrompt::Summary(s) if !s.paused && s.next_send.is_some() => {
-                                Some(s)
-                            }
-                            _ => None,
-                        })
-                        .flat_map(|s| {
-                            let on = on.clone();
-                            let name = s.name.clone();
-                            (s.sessions.into_iter()).map(move |session| Sender {
-                                node: on.clone(),
-                                session,
-                                name: name.clone(),
-                            })
-                        })
-                        .collect()
-                });
-                let _ = page.update(cx, |p, cx| {
-                    p.tidy_read(opening, Read::Scheduled, &on, answer, cx)
-                });
-            })
-            .detach();
-            cx.spawn(async move |page, cx| {
-                let answer = relays.await.map(|listed| {
-                    (listed.runs.into_iter().filter(|r| !r.r#final))
-                        .flat_map(|r| {
-                            let on = node.clone();
-                            (r.sessions.into_iter()).map(move |s| Sender {
-                                node: on.clone(),
-                                session: s.session_name,
-                                name: r.relay_slug.clone(),
-                            })
-                        })
-                        .collect()
-                });
-                let _ = page.update(cx, |p, cx| {
-                    p.tidy_read(opening, Read::Relays, &node, answer, cx)
-                });
-            })
-            .detach();
+            self.read_scheduled(opening, node.clone(), cx);
+            self.read_relays(opening, node, cx);
         }
         if self.tidy_list.reads == 0 {
-            self.tidy_list.pick = self.tidy().opening_pick();
+            self.tidy_list.selection = self.tidy_listed().opening();
         }
         self.open(Surface::Tidy, window, cx);
     }
 
-    /// One read came back for `opening`; once all have, the list opens
-    /// with what can end selected, or nothing when a read failed. A read
-    /// for an earlier opening is dropped.
-    fn tidy_read(
+    fn read_scheduled(&mut self, opening: u64, node: String, cx: &mut Context<Self>) {
+        let read = ScheduledList {
+            full: None,
+            reads: None,
+        };
+        let task = self.host.call(NodeId(node.clone()), read, cx);
+        cx.spawn(async move |page, cx| {
+            let answer = task.await;
+            let _ = page.update(cx, |p, cx| {
+                if opening != p.tidy_list.opening {
+                    return;
+                }
+                match answer {
+                    Ok(listed) => {
+                        let prompts =
+                            (listed.scheduled_prompts.into_iter()).filter_map(|l| match l {
+                                ListedPrompt::Summary(s) if !s.paused && s.next_send.is_some() => {
+                                    Some(s)
+                                }
+                                _ => None,
+                            });
+                        for s in prompts {
+                            for session in s.sessions {
+                                p.tidy_list.senders.scheduled.push(Scheduled {
+                                    node: node.clone(),
+                                    session,
+                                    name: s.name.clone(),
+                                });
+                            }
+                        }
+                    }
+                    // A node's prompts send only to its own sessions.
+                    Err(e) => p.tidy_unread(
+                        &format!("scheduled prompts on {node}: {}", e.message),
+                        Some(&node),
+                    ),
+                }
+                p.tidy_read(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn read_relays(&mut self, opening: u64, node: String, cx: &mut Context<Self>) {
+        let read = RunList {
+            relay: None,
+            from: Some(now_ms()),
+            until: None,
+        };
+        let task = self.host.call(NodeId(node.clone()), read, cx);
+        cx.spawn(async move |page, cx| {
+            let answer = task.await;
+            let _ = page.update(cx, |p, cx| {
+                if opening != p.tidy_list.opening {
+                    return;
+                }
+                match answer {
+                    Ok(listed) => {
+                        for run in listed.runs.into_iter().filter(|r| !r.r#final) {
+                            p.tidy_list.reads += 1;
+                            p.read_seats(opening, node.clone(), run.run_id, run.relay_slug, cx);
+                        }
+                    }
+                    // A relay's seats may be on any node.
+                    Err(e) => p.tidy_unread(&format!("relays on {node}: {}", e.message), None),
+                }
+                p.tidy_read(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn read_seats(
         &mut self,
         opening: u64,
-        read: Read,
-        node: &str,
-        answer: Result<Vec<Sender>, ahjo_core::Error>,
+        node: String,
+        run: String,
+        relay: String,
         cx: &mut Context<Self>,
     ) {
-        let list = &mut self.tidy_list;
-        if opening != list.opening {
-            return;
+        let read = RunShow {
+            run: run.clone(),
+            seats: true,
+            ..Default::default()
+        };
+        let task = self.host.call(NodeId(node.clone()), read, cx);
+        cx.spawn(async move |page, cx| {
+            let answer = task.await;
+            let _ = page.update(cx, |p, cx| {
+                if opening != p.tidy_list.opening {
+                    return;
+                }
+                match answer {
+                    Ok(shown) => {
+                        let seats = shown.seats.unwrap_or_default();
+                        for seat in seats.into_iter().filter(|s| s.available) {
+                            p.tidy_list.senders.seats.push(Seat {
+                                node: seat.node,
+                                session_id: seat.session_id,
+                                relay: relay.clone(),
+                            });
+                        }
+                    }
+                    Err(e) => p.tidy_unread(
+                        &format!("the seats of relay run {run} on {node}: {}", e.message),
+                        None,
+                    ),
+                }
+                p.tidy_read(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A read failed: say so, and keep the sessions of `node`, or of every
+    /// node when the sender may be on any, as not read.
+    fn tidy_unread(&mut self, what: &str, node: Option<&str>) {
+        log::warn!("tidy could not read {what}");
+        self.tidy_list.failed.push(what.to_string());
+        let nodes: Vec<String> = match node {
+            Some(n) => vec![n.to_string()],
+            None => self.fleet.all.iter().map(|s| s.node.clone()).collect(),
+        };
+        for n in nodes {
+            if !self.tidy_list.senders.unread.contains(&n) {
+                self.tidy_list.senders.unread.push(n);
+            }
         }
-        match (read, answer) {
-            (Read::Scheduled, Ok(s)) => list.senders.scheduled.extend(s),
-            (Read::Relays, Ok(s)) => list.senders.relays.extend(s),
-            (Read::Scheduled, Err(e)) => {
-                (list.failed).push(format!("scheduled prompts on {node}: {}", e.message))
-            }
-            (Read::Relays, Err(e)) => list.failed.push(format!("relays on {node}: {}", e.message)),
-        }
-        list.reads = list.reads.saturating_sub(1);
-        if list.reads == 0 {
-            for f in &list.failed {
-                log::warn!("tidy could not read {f}");
-            }
-            if list.failed.is_empty() {
-                self.tidy_list.pick = self.tidy().opening_pick();
-            }
+    }
+
+    /// One read came back; once all have, the list selects what can end.
+    fn tidy_read(&mut self, cx: &mut Context<Self>) {
+        self.tidy_list.reads = self.tidy_list.reads.saturating_sub(1);
+        if self.tidy_list.reads == 0 {
+            self.tidy_list.selection = self.tidy_listed().opening();
         }
         cx.notify();
     }
 
-    /// Asks, beside the button pressed at `at`, before killing the
-    /// selected sessions.
+    /// A click, Shift+click or Space on row `key`.
+    fn tidy_click(&mut self, key: &str, range: bool, cx: &mut Context<Self>) {
+        if self.tidy_list.reads > 0 {
+            return;
+        }
+        let tidy = self.tidy_listed();
+        tidy.click(&mut self.tidy_list.selection, key, range);
+        cx.notify();
+    }
+
+    /// The list's keys: the arrows, Page Up and Down, Home and End move
+    /// its cursor, Space flips the row it is on (Shift+Space a range), and
+    /// Enter asks to kill what is selected.
+    fn tidy_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let order = self.tidy_listed().selectable();
+        let key = e.keystroke.key.as_str();
+        let shift = e.keystroke.modifiers.shift;
+        if let Some(step) = Step::of_key(key, 8) {
+            self.tidy_list.lit.step(&order, step);
+        } else if key == "space" {
+            let Some(lit) = self.tidy_list.lit.lit_in(&order).cloned() else {
+                return;
+            };
+            self.tidy_click(&lit, shift, cx);
+        } else if key == "enter" {
+            let (open, missed) = (self.me.clone(), self.me.clone());
+            self.tidy_list.kill.when_drawn(
+                cx,
+                move |spot, _, cx| {
+                    let _ = open.update(cx, |p, cx| p.confirm_tidy(spot, cx));
+                },
+                move |cx| {
+                    let _ = missed.update(cx, |p, cx| {
+                        p.report("No confirm: Kill was not drawn.", true, None);
+                        cx.notify();
+                    });
+                },
+            );
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Asks, beside Kill at `at`, before killing the selected sessions,
+    /// naming them.
     fn confirm_tidy(&mut self, at: Spot, cx: &mut Context<Self>) {
-        let n = self.tidy().to_end(&self.tidy_list.pick).len();
-        if n == 0 {
+        let keys = self.tidy_listed().to_end(&self.tidy_list.selection);
+        if keys.is_empty() || self.tidy_list.reads > 0 {
             return;
         }
         let page = cx.entity().downgrade();
-        let row = MenuRow::new(kill_words(n), move |_, cx| {
+        let row = MenuRow::new(kill_words(keys.len()), move |_, cx| {
             let _ = page.update(cx, |p, cx| p.end_tidy(cx));
-        });
+        })
+        .hint(names(&keys));
         self.host.confirm(at, row, cx);
     }
 
-    /// Kills the selected sessions and closes the list.
+    /// Kills the selected sessions, as they are now, and closes the list.
     pub fn end_tidy(&mut self, cx: &mut Context<Self>) {
-        let keys = self.tidy().to_end(&self.tidy_list.pick);
+        let keys = self.tidy_listed().to_end(&self.tidy_list.selection);
         self.kill_sessions(&keys, true);
         self.host.close_layer(TIDY, cx);
+    }
+
+    /// The list's keyboard, for its layer.
+    pub fn tidy_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        (self.tidy_list.focus)
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
     }
 
     /// The offer, when there is something new to tidy.
@@ -245,19 +362,29 @@ impl Terminals {
         )
     }
 
-    /// The list's card: what can end, what is kept and why, and the button.
+    /// The list's card: what can end, what is kept and why, and Kill.
     pub(super) fn render_tidy_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx).clone();
-        let tidy = self.tidy();
+        let tidy = self.tidy_listed();
         let reading = self.tidy_list.reads > 0;
-        let to_end = if reading {
-            vec![]
+        let n = if reading {
+            0
         } else {
-            tidy.to_end(&self.tidy_list.pick)
+            tidy.to_end(&self.tidy_list.selection).len()
         };
-        let mut body = pane::scroll("tidy-rows").flex_1().pb(px(size::ROW_INSET));
-        let can: Vec<&Row> = tidy.can_end().collect();
-        let kept: Vec<&Row> = tidy.kept().collect();
+        let rows = self.tidy_list.lit.rows(
+            "tidy-rows",
+            cx,
+            cx.listener(|p, pick: &Pick<String>, window, cx| match pick {
+                Pick::Point(k) => {
+                    if p.tidy_list.lit.point(k.clone()) {
+                        cx.notify();
+                    }
+                }
+                Pick::Take(k) | Pick::Act(k) => p.tidy_click(k, window.modifiers().shift, cx),
+            }),
+        );
+        let mut body = rows.scroll().flex_1().pb(px(size::ROW_INSET));
         if reading {
             body = body.child(pane::empty(
                 &t,
@@ -272,23 +399,24 @@ impl Terminals {
                         .py(px(4.))
                         .text_size(px(size::SMALL))
                         .text_color(t.error)
-                        .child(format!("Could not read {f}. Nothing is selected: a session it sends to may be among these.")),
+                        .child(format!("Could not read {f}.")),
                 );
             }
+            let can: Vec<&Row> = tidy.can_end().collect();
+            let kept: Vec<&Row> = tidy.kept().collect();
             if !can.is_empty() {
                 body = body.child(pane::section(&t, "Can end").px(px(size::ROW_PAD)));
-                for r in &can {
-                    body = body.child(self.tidy_row(r, cx));
+                for r in can {
+                    body = body.child(self.tidy_row(&tidy, &rows, r, cx));
                 }
             }
             if !kept.is_empty() {
                 body = body.child(pane::section(&t, "Kept").px(px(size::ROW_PAD)).pt(px(8.)));
-                for r in &kept {
-                    body = body.child(self.tidy_row(r, cx));
+                for r in kept {
+                    body = body.child(self.tidy_row(&tidy, &rows, r, cx));
                 }
             }
         }
-        let n = to_end.len();
         let mut foot = div()
             .flex_none()
             .flex()
@@ -316,62 +444,69 @@ impl Terminals {
             );
         }
         foot = foot.child(div().flex_1());
-        let mut end = kit::button(&t, "tidy-end", kill_words(n), Kind::Primary)
-            .debug_selector(|| "tidy-end".into());
+        let mut kill = kit::button(&t, "tidy-end", kill_words(n), Kind::Primary)
+            .debug_selector(|| "tidy-end".into())
+            .child(self.tidy_list.kill.track());
         if n == 0 {
-            end = end.opacity(ahjo_app_kit::theme::fade::IDLE);
+            kill = kill.opacity(ahjo_app_kit::theme::fade::IDLE);
         } else {
-            end = end.on_popup(
+            kill = kill.on_popup(
                 MouseButton::Left,
                 popup::to_page(cx.entity().downgrade(), |p, at, _, cx| {
                     p.confirm_tidy(at, cx)
                 }),
             );
         }
-        foot = foot.child(end);
+        let focus = self.tidy_focus(cx);
         div()
             .id("tidy-list")
             .debug_selector(|| "tidy-list".into())
-            .w(px(460.))
+            .track_focus(&focus)
+            .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| p.tidy_key(e, cx)))
+            .w(px(480.))
             .max_h(px(560.))
             .flex()
             .flex_col()
             .child(pane::head(&t).child(pane::title(&t, "Quiet a day or more")))
             .child(body)
-            .child(foot)
+            .child(foot.child(kill))
             .into_any_element()
     }
 
-    fn tidy_row(&self, r: &Row, cx: &mut Context<Self>) -> AnyElement {
+    fn tidy_row(
+        &self,
+        tidy: &Tidy,
+        rows: &Rows<String>,
+        r: &Row,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = theme(cx).clone();
         let text = r.key.text();
-        let selected = self.tidy_list.pick.has(&text);
+        let selected = tidy.selected(r, &self.tidy_list.selection);
+        let lit = rows.is_lit(&text);
         let why = match &r.keep {
             Some(k) => k.words(),
             None => format!("quiet {}", ago(r.quiet)),
         };
         let id = format!("tidy-row-{text}");
-        let mut row = pane::row(&t, gpui::ElementId::Name(id.clone().into()), false)
-            .debug_selector(move || id.clone())
-            .when(selected, |d| d.bg(t.accent_light()).text_color(t.text))
-            .child(pane::cell(r.key.name.clone()))
-            .child(pane::meta(&t, why, None));
-        if r.may_end() {
-            row = row.on_click(cx.listener(move |s, e: &gpui::ClickEvent, _, cx| {
-                let tidy = s.tidy();
-                tidy.click(&mut s.tidy_list.pick, &text, e.modifiers().shift);
-                cx.notify();
-            }));
+        let row = if r.may_end() {
+            pane::pick_row(&t, rows, text)
         } else {
-            row = row.cursor_default();
-        }
-        row.into_any_element()
+            pane::row(&t, gpui::ElementId::Name(id.clone().into()), false).cursor_default()
+        };
+        row.debug_selector(move || id.clone())
+            .when(selected && !lit, |d| d.bg(t.accent_light()))
+            .when(selected, |d| d.text_color(t.text))
+            .child(
+                div()
+                    .w(px(12.))
+                    .flex_none()
+                    .when(selected, |d| d.child("✓")),
+            )
+            .child(pane::cell(r.key.name.clone()))
+            .child(pane::meta(&t, why, None))
+            .into_any_element()
     }
-}
-
-fn names(keys: &[Key]) -> String {
-    let names: Vec<&str> = keys.iter().map(|k| k.name.as_str()).collect();
-    names.join(", ")
 }
 
 /// The kill button's words, for `n` selected sessions.
@@ -380,5 +515,14 @@ fn kill_words(n: usize) -> String {
         0 => "Kill sessions".to_string(),
         1 => "Kill 1 session".to_string(),
         n => format!("Kill {n} sessions"),
+    }
+}
+
+/// The sessions, by name: the first five, and how many more.
+fn names(keys: &[Key]) -> String {
+    let shown: Vec<&str> = keys.iter().take(5).map(|k| k.name.as_str()).collect();
+    match keys.len().saturating_sub(5) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
     }
 }
