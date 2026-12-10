@@ -37,6 +37,17 @@ pub const CONFLICT: &str = "conflict";
 /// The node's own failure: a file that cannot be written.
 pub const INTERNAL: &str = "internal";
 
+/// Refused because the caller does not say it reads a prompt's changed
+/// sends ([`CHANGED_SENDS`]) and this one has some: [`UPDATE_AHJO`].
+pub const UPDATE_REQUIRED: &str = "update_required";
+/// Refused because this node does not move single sends now.
+pub const MOVES_OFF: &str = "moves_off";
+/// What a caller that does not read changed sends is told of a prompt
+/// that has them, as its `held` and as an [`UPDATE_REQUIRED`] refusal.
+pub const UPDATE_AHJO: &str =
+    "its sends were moved on this node; update Ahjo to read or change this schedule";
+/// What a caller names in `reads` to be given a prompt's changed sends.
+pub const CHANGED_SENDS: &str = "changed_sends";
 pub const SUCCESS: &str = "success";
 /// How a send refused because its prompt is held begins; why follows the
 /// colon, as the prompt's `held` says it.

@@ -1044,3 +1044,59 @@ fn acts_wait_for_the_nodes_answer_to_the_last(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(settings_dir("waits"));
 }
+
+/// On a node that moves sends, the page says it reads changed sends, so a
+/// prompt with a moved send is shown as it is, not held with words to
+/// update Ahjo, and its next send is where it was moved to.
+#[gpui::test]
+fn a_prompt_with_a_moved_send_reads_as_it_is(cx: &mut TestAppContext) {
+    let running = serve(move || async move {
+        let prompts = ahjo_testkit::fresh_dir("scheduled-moved").join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        let config = format!("[scheduled]\ndir = {prompts:?}\nmoves = true\n");
+        let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
+        let node = Node::start(areas, &config).await.expect("a node");
+        let fakes = node.fake_sessions();
+        fakes.add("alpha");
+        let made = node
+            .call(
+                "scheduled_create",
+                json!({ "name": "daily", "prompt": "morning", "sessions": ["alpha"],
+                    "cron": "0 10 * * *", "timezone": "UTC" }),
+            )
+            .await
+            .expect("made");
+        let p = &made["scheduled_prompt"];
+        let id = p["id"].as_str().expect("its id").to_owned();
+        // Its next send, an hour later.
+        let next: jiff::Timestamp = p["next_send"].as_str().unwrap().parse().unwrap();
+        node.call(
+            "scheduled_move_send",
+            json!({ "id": id, "nominal": next, "effective": next,
+                "updated_at": p["updated_at"],
+                "to": next + jiff::SignedDuration::from_hours(1) }),
+        )
+        .await
+        .expect("moved");
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: Some(fakes),
+            },
+        )
+    });
+    let (_shell, cx) = open_page(cx, &running, "moved");
+    // Next week, where its sends are all still to come.
+    click(cx, "operations-on");
+    let send: &'static str = format!("occurrence-{}-Coming", running.prompt).leak();
+    until(cx, "one of its sends", |cx| cx.debug_bounds(send).is_some());
+    click(cx, send);
+    until(cx, "its card", |cx| {
+        cx.debug_bounds("prompt-send").is_some()
+    });
+    assert!(
+        cx.debug_bounds("card-held").is_none(),
+        "read as it is, not held"
+    );
+}

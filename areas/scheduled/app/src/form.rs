@@ -4,6 +4,7 @@
 //! in.
 
 use ahjo_scheduled_contract::commands::{ScheduledCopy, ScheduledCreate, ScheduledEdit};
+use ahjo_scheduled_contract::schedule::{daily_or_weekly, monthly};
 use ahjo_scheduled_contract::{Schedule, ScheduledPrompt, Target, schedule};
 use jiff::Timestamp;
 
@@ -152,48 +153,9 @@ fn sort_days(days: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `M H D * *`: a day of each month at a time.
-fn monthly(expression: &str) -> Option<(u32, u32, u8)> {
-    let f: Vec<&str> = expression.split(' ').collect();
-    let num = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
-    if f.len() != 5 || f[3] != "*" || f[4] != "*" || !num(f[0]) || !num(f[1]) || !num(f[2]) {
-        return None;
-    }
-    let (m, h, d): (u32, u32, u8) = (f[0].parse().ok()?, f[1].parse().ok()?, f[2].parse().ok()?);
-    (h <= 23 && m <= 59 && (1..=31).contains(&d)).then_some((h, m, d))
-}
-
 /// Mon to Fri, the Weekdays preset's days.
 fn is_weekdays(days: &[u8]) -> bool {
     days.len() == 5 && (1..=5).all(|d| days.contains(&d))
-}
-
-/// `M H * * *` and `M H * * days`, CHROTE's daily and weekly shapes.
-fn daily_or_weekly(expression: &str) -> Option<(u32, u32, Option<Vec<u8>>)> {
-    let f: Vec<&str> = expression.split(' ').collect();
-    if f.len() != 5 || f[2] != "*" || f[3] != "*" {
-        return None;
-    }
-    let num = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
-    if !num(f[0]) || !num(f[1]) {
-        return None;
-    }
-    let (m, h) = (f[0].parse().ok()?, f[1].parse().ok()?);
-    if f[4] == "*" {
-        return Some((h, m, None));
-    }
-    // Days as a list (`1,3`) or ranges (`1-5`), or both.
-    let mut days = vec![];
-    for d in f[4].split(',') {
-        match d.as_bytes() {
-            [c @ b'0'..=b'7'] => days.push(c - b'0'),
-            [a @ b'0'..=b'7', b'-', b @ b'0'..=b'7'] if a <= b => {
-                days.extend((a - b'0')..=(b - b'0'))
-            }
-            _ => return None,
-        }
-    }
-    Some((h, m, Some(days)))
 }
 
 impl ScheduleForm {
@@ -775,6 +737,8 @@ impl PromptForm {
             at: at.clone(),
             timezone: timezone.clone(),
             by: by.clone(),
+            // The page says what it reads on the node it saves to.
+            reads: None,
         };
         match (&self.id, &self.copy_of) {
             (Some(id), _) => Save::Edit(edit(id)),

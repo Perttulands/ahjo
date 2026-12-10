@@ -13,6 +13,9 @@ use crate::{Schedule, ScheduledPrompt, SendEntry};
 pub struct ScheduledList {
     /// Each prompt in full, as `scheduled show` gives it, instead of its summary.
     pub full: Option<bool>,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Show a scheduled prompt in full, with its recent sends and audit.
@@ -21,6 +24,9 @@ pub struct ScheduledList {
 pub struct ScheduledShow {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Schedule a prompt into sessions, every N minutes, on a cron or once.
@@ -77,6 +83,9 @@ pub struct ScheduledEdit {
     pub timezone: Option<String>,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Duplicate a scheduled prompt and start the copy paused.
@@ -99,6 +108,9 @@ pub struct ScheduledPause {
     pub id: String,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Resume a paused or held scheduled prompt.
@@ -109,6 +121,9 @@ pub struct ScheduledResume {
     pub id: String,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Send a scheduled prompt now, whatever its schedule.
@@ -119,6 +134,9 @@ pub struct ScheduledSend {
     pub id: String,
     /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
     pub by: Option<String>,
+    /// What the caller reads beyond the first scheduled prompt: changed_sends. Without it, a prompt with moved sends comes without them, held with "update Ahjo", and is not changed. The command line and MCP read them always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// Delete a scheduled prompt.
@@ -127,6 +145,44 @@ pub struct ScheduledSend {
 pub struct ScheduledDelete {
     /// The scheduled prompt’s id, or its name if unique.
     pub id: String,
+}
+
+/// What this node's scheduled prompts can do now: whether one send can
+/// be moved, and what a caller may say it reads.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduledCapabilities {}
+
+/// Move one send of a scheduled prompt to another time; its other sends
+/// keep theirs. Refused unless the node moves sends ([`ScheduledCapable`])
+/// and the prompt still stands as the caller saw it.
+///
+/// Example: ahjo scheduled move-send nudge --nominal 2026-12-14T08:00:00Z --effective 2026-12-14T08:00:00Z --updated-at 2026-12-10T09:12:00Z --to 2026-12-14T13:00:00Z
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduledMoveSend {
+    /// The scheduled prompt’s id, or its name if unique.
+    pub id: String,
+    /// The send's own time, as its schedule gives it: which send.
+    pub nominal: Timestamp,
+    /// When the send goes now, as the caller saw it: its own time, or where it was moved.
+    pub effective: Timestamp,
+    /// The prompt's updated_at as the caller saw it; refused if it has changed since.
+    pub updated_at: Timestamp,
+    /// When it goes instead; its own time puts it back.
+    pub to: Timestamp,
+    /// Who the prompt's audit names for this change: user, or agent:<name>. Defaults to agent:ahjo.
+    pub by: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct ScheduledCapable {
+    #[schemars(with = "String")]
+    pub node: NodeId,
+    /// Whether a single send can be moved here now ([`ScheduledMoveSend`]).
+    pub moves: bool,
+    /// What a caller may name in `reads`.
+    pub reads: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -192,4 +248,6 @@ ahjo_core::typed_commands! {
     ScheduledResume => "scheduled_resume", ScheduledPromptResult;
     ScheduledSend => "scheduled_send", ScheduledSent;
     ScheduledDelete => "scheduled_delete", ScheduledDeleted;
+    ScheduledCapabilities => "scheduled_list_capabilities", ScheduledCapable;
+    ScheduledMoveSend => "scheduled_move_send", ScheduledPromptResult;
 }

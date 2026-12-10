@@ -37,6 +37,8 @@ async fn mcp_lists_derived_scheduled_schemas_and_returns_the_structured_result()
         ("resume", "scheduled_prompt"),
         ("send", "send"),
         ("delete", "deleted"),
+        ("list_capabilities", "moves"),
+        ("move_send", "scheduled_prompt"),
     ];
     assert_eq!(tools.len(), expected.len());
     for (verb, output_field) in expected {
@@ -467,4 +469,80 @@ async fn scheduled_finds_the_sessions_wherever_they_are_listed_and_says_when_non
     };
     assert!(error.contains("starting scheduled"), "{error}");
     assert!(error.contains("no area on this node provides"), "{error}");
+}
+
+/// With `[scheduled] moves = true`, a send moved through the app's path
+/// is read in full over MCP, as the command line and a connector call,
+/// without saying so; the app's path, not saying it reads changed sends,
+/// is given the prompt held with words to update.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_reads_a_moved_send_and_an_app_that_does_not_is_told_to_update() {
+    let node = Node::start(AREAS, "[scheduled]\nmoves = true\n")
+        .await
+        .unwrap();
+    node.fake_sessions().add("alpha");
+    let client = NodeClient::new(Some(&node.url())).unwrap();
+    let app = |name: &str, args: Value| {
+        let path = format!("/api/call/{name}");
+        let client = &client;
+        async move { client.request(Method::POST, &path, Some(args), None).await }
+    };
+    let (caps, _) = app("scheduled_list_capabilities", json!({})).await.unwrap();
+    assert_eq!(caps["moves"], json!(true));
+    let made = node
+        .call(
+            "scheduled_create",
+            json!({ "name": "daily", "prompt": "morning", "sessions": ["alpha"],
+                "cron": "0 10 * * *", "timezone": "UTC" }),
+        )
+        .await
+        .unwrap();
+    let p = &made["scheduled_prompt"];
+    let id = p["id"].as_str().unwrap().to_string();
+    // The send after the next, so none comes due while the test runs.
+    let next: jiff::Timestamp = p["next_send"].as_str().unwrap().parse().unwrap();
+    let nominal = next + jiff::SignedDuration::from_hours(24);
+    let to = nominal + jiff::SignedDuration::from_hours(1);
+    let (moved, _) = app(
+        "scheduled_move_send",
+        json!({ "id": id, "nominal": nominal, "effective": nominal,
+            "updated_at": p["updated_at"], "to": to, "by": "user" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        moved["scheduled_prompt"]["changed_sends"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let shown = node
+        .call("scheduled_show", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(
+        shown["scheduled_prompt"]["changed_sends"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (old, _) = app("scheduled_show", json!({ "id": id })).await.unwrap();
+    assert!(old["scheduled_prompt"].get("changed_sends").is_none());
+    assert_eq!(
+        old["scheduled_prompt"]["held"],
+        json!(ahjo_scheduled_contract::UPDATE_AHJO)
+    );
+    let refused = app("scheduled_pause", json!({ "id": id }))
+        .await
+        .unwrap_err();
+    let refused = refused.downcast_ref::<ahjo_node_kit::NodeError>().unwrap();
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.code, ahjo_scheduled_contract::UPDATE_REQUIRED);
+    node.call("scheduled_pause", json!({ "id": id }))
+        .await
+        .unwrap();
+    node.stop().await;
 }

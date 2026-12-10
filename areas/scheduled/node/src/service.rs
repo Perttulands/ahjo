@@ -45,7 +45,7 @@ use ahjo_node_kit::events::Log;
 use ahjo_scheduled_contract::{
     AuditEntry, BAD_REQUEST, CONFLICT, ERROR, INTERNAL, NOT_FOUND, PARTIAL, SUBMIT_KEY_DISPATCHED,
     SUCCESS, Schedule, ScheduledPrompt, SendEntry, Sending, TARGET_NOT_FOUND, Target, TargetSend,
-    normalize_targets, tied_session,
+    UPDATE_AHJO, UPDATE_REQUIRED, normalize_targets, tied_session,
 };
 use ahjo_term::Sessions;
 use anyhow::Context;
@@ -104,6 +104,11 @@ pub enum Error {
     Conflict(String),
     /// The prompt is held and nothing was sent: why, in full.
     Held(String),
+    /// The prompt changed since the caller saw it: how.
+    Stale(String),
+    /// The caller does not read the prompt's changed sends
+    /// ([`reading`]); nothing was done.
+    UpdateRequired,
     Internal(anyhow::Error),
 }
 
@@ -115,8 +120,16 @@ impl std::fmt::Display for Error {
             Error::TargetNotFound(m) => write!(f, "scheduled prompt target not found: {m}"),
             Error::Conflict(id) => write!(f, "scheduled prompt is already being modified: {id}"),
             Error::Held(why) => write!(f, "{}: {why}", ahjo_scheduled_contract::HELD),
+            Error::Stale(how) => f.write_str(how),
+            Error::UpdateRequired => f.write_str(UPDATE_AHJO),
             Error::Internal(e) => write!(f, "{e:#}"),
         }
+    }
+}
+
+impl From<schedule::Invalid> for Error {
+    fn from(i: schedule::Invalid) -> Error {
+        Error::Invalid(i.into())
     }
 }
 
@@ -138,7 +151,8 @@ impl From<Error> for ahjo_core::Error {
             Error::NotFound => NOT_FOUND,
             Error::Invalid(_) => BAD_REQUEST,
             Error::TargetNotFound(_) => TARGET_NOT_FOUND,
-            Error::Conflict(_) | Error::Held(_) => CONFLICT,
+            Error::Conflict(_) | Error::Held(_) | Error::Stale(_) => CONFLICT,
+            Error::UpdateRequired => UPDATE_REQUIRED,
             Error::Internal(_) => INTERNAL,
         };
         ahjo_core::Error::new(code, e.to_string())
@@ -146,6 +160,48 @@ impl From<Error> for ahjo_core::Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+tokio::task_local! {
+    /// Whether the caller being served reads a prompt's changed sends.
+    static READS_CHANGES: bool;
+}
+
+/// Runs `work` for a caller that does (`true`) or does not read a
+/// prompt's changed sends. One that does not is refused every change and
+/// send by hand of a prompt that has some ([`Error::UpdateRequired`]),
+/// before anything is done; the node itself, outside any such call, reads
+/// them.
+pub async fn reading<F: std::future::Future>(reads_changes: bool, work: F) -> F::Output {
+    READS_CHANGES.scope(reads_changes, work).await
+}
+
+fn reads_changes() -> bool {
+    READS_CHANGES.try_with(|reads| *reads).unwrap_or(true)
+}
+
+/// A prompt as a caller that does not read changed sends is given it: one
+/// with none as it is; one with some without them, no next send claimed,
+/// and held with [`UPDATE_AHJO`], so nothing it shows is a false forecast.
+pub fn for_reader(prompt: &mut ScheduledPrompt) {
+    if !reads_changes() && !prompt.changed_sends.is_empty() {
+        prompt.changed_sends.clear();
+        prompt.next_send = None;
+        prompt.held = UPDATE_AHJO.into();
+    }
+}
+
+/// One send moved, as the caller asks it ([`Scheduled::move_send`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Move {
+    /// Which send: its own time.
+    pub nominal: Timestamp,
+    /// When it goes as the caller saw it.
+    pub effective: Timestamp,
+    /// The prompt's `updated_at` as the caller saw it.
+    pub updated_at: Timestamp,
+    /// When it goes instead.
+    pub to: Timestamp,
+}
 
 /// Checks targets and pastes prompts into them.
 pub trait Runner: Send + Sync {
@@ -298,6 +354,9 @@ impl Scheduled {
     /// while its changed sends do not read ([`changes_held`]).
     fn get_to_change(&self, id: &str) -> Result<ScheduledPrompt> {
         let prompt = self.get_prompt(id)?;
+        if !prompt.changed_sends.is_empty() && !reads_changes() {
+            return Err(Error::UpdateRequired);
+        }
         match changes_held(&prompt) {
             Some(why) => Err(Error::Held(why)),
             None => Ok(prompt),
@@ -667,6 +726,72 @@ impl Scheduled {
             missed,
             "came due while it was held and were not sent",
         );
+        self.save(&prompt)?;
+        Ok(prompt)
+    }
+
+    /// Moves one send of a live cron prompt (v1: a preset in a named zone,
+    /// [`schedule::movable`]) as the caller asks, if the prompt still
+    /// stands as the caller saw it: one change, audited, saved and the
+    /// timer told. Its next send is worked out again from where the node
+    /// stands, so a send moved earlier than the next one goes.
+    pub fn move_send(&self, id: &str, m: Move, actor: &str) -> Result<ScheduledPrompt> {
+        let _claim = self.claim(id)?;
+        let mut prompt = self.get_to_change(id)?;
+        let now = self.now();
+        if prompt.updated_at != m.updated_at {
+            return Err(Error::Stale(format!(
+                "{id} was changed at {} since it was read at {}; read it again",
+                prompt.updated_at, m.updated_at
+            )));
+        }
+        if !prompt.live() {
+            return Err(Invalid::new("a paused prompt's sends cannot be moved").into());
+        }
+        if let Some(why) = self.held.lock().unwrap().get(id) {
+            return Err(Error::Held(why.clone()));
+        }
+        if let Some(sending) = &prompt.sending {
+            return Err(Error::Held(unconfirmed(sending)));
+        }
+        schedule::movable(&prompt.schedule)?;
+        let mut changes = prompt.send_changes()?;
+        let stands = match changes.get(m.nominal) {
+            Some(schedule::SendChange::MoveTo(at)) => at,
+            Some(schedule::SendChange::Skip) => {
+                return Err(Invalid::new(format!("the send at {} is skipped", m.nominal)).into());
+            }
+            None => m.nominal,
+        };
+        if stands != m.effective {
+            return Err(Error::Stale(format!(
+                "the send at {} goes at {stands}, not {} as read; read it again",
+                m.nominal, m.effective
+            )));
+        }
+        changes.set(
+            &prompt.schedule,
+            m.nominal,
+            schedule::SendChange::MoveTo(m.to),
+            now,
+        )?;
+        prompt.changed_sends = changes
+            .iter()
+            .map(|(nominal, change)| ahjo_scheduled_contract::ChangedSend { nominal, change })
+            .collect();
+        // From where the node stands: a send come due and not gone stays
+        // next; one moved before the stored next send is not left behind.
+        prompt.next_send = prompt.next_scheduled_send(now)?.map(|send| send.effective);
+        prompt.updated_at = now;
+        if !actor.trim().is_empty() {
+            prompt.updated_by = actor.trim().to_string();
+        }
+        let said = match m.to == m.nominal {
+            true => format!("its {} send put back", m.nominal),
+            false => format!("its {} send moved to {}", m.nominal, m.to),
+        };
+        let actor = prompt.updated_by.clone();
+        audit(&mut prompt, now, &actor, "moved", &said);
         self.save(&prompt)?;
         Ok(prompt)
     }

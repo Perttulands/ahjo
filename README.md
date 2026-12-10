@@ -97,7 +97,8 @@ the end, tell the user what you set up and what you left out.
      "Bash(ahjo harness:*)", "Bash(ahjo agent create:*)",
      "Bash(ahjo agent edit:*)", "Bash(ahjo scheduled create:*)",
      "Bash(ahjo scheduled edit:*)", "Bash(ahjo scheduled send:*)",
-     "Bash(ahjo scheduled resume:*)", "Bash(ahjo service:*)",
+     "Bash(ahjo scheduled resume:*)", "Bash(ahjo scheduled move-send:*)",
+     "Bash(ahjo service:*)",
      "Bash(ahjo relay run:*)", "Bash(ahjo run:*)", "Bash(ahjo brain send:*)"
    ]
    ```
@@ -109,7 +110,7 @@ the end, tell the user what you set up and what you left out.
    ```python
    prefix_rule(pattern=["ahjo", "session", ["send", "send-keys", "launch", "reply"]], decision="prompt")
    prefix_rule(pattern=["ahjo", "file", ["write", "move", "delete", "copy"]], decision="prompt")
-   prefix_rule(pattern=["ahjo", "scheduled", ["create", "edit", "send", "resume"]], decision="prompt")
+   prefix_rule(pattern=["ahjo", "scheduled", ["create", "edit", "send", "resume", "move-send"]], decision="prompt")
    prefix_rule(pattern=["ahjo", "agent", ["create", "edit"]], decision="prompt")
    prefix_rule(pattern=["ahjo", "relay", "run"], decision="prompt")
    prefix_rule(pattern=["ahjo", "brain", "send"], decision="prompt")

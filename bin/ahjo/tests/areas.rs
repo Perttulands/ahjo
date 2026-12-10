@@ -594,6 +594,10 @@ const VERBS: &[&str] = &[
     "list_folders",
     "list_windows",
     "send_keys",
+    // One send of a scheduled prompt moved, the rest left (scheduled_move_send).
+    "move_send",
+    // What a node's area can do now (scheduled_list_capabilities).
+    "list_capabilities",
     "edit_mouse",
     "mark_seen",
     "read_snapshot",

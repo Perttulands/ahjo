@@ -313,7 +313,10 @@ impl ScheduledPage {
             lines = lines.child(pane::line(
                 t,
                 "Held back",
-                div().text_color(t.needs).child(prompt.held.clone()),
+                div()
+                    .debug_selector(|| "card-held".into())
+                    .text_color(t.needs)
+                    .child(prompt.held.clone()),
             ));
         }
         let sends: Vec<AnyElement> = prompt

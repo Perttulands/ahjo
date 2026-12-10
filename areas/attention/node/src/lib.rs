@@ -79,7 +79,11 @@ async fn show(
         ),
         ask(
             &commands,
-            ahjo_scheduled_contract::commands::ScheduledList { full: Some(true) }
+            // Built with this node, so it reads what the node writes.
+            ahjo_scheduled_contract::commands::ScheduledList {
+                full: Some(true),
+                reads: Some(vec![ahjo_scheduled_contract::CHANGED_SENDS.into()]),
+            }
         ),
         every_open_issue(&commands),
     );

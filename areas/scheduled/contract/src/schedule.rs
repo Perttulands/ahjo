@@ -475,6 +475,80 @@ pub fn once(s: &Schedule) -> Option<Timestamp> {
         .flatten()
 }
 
+/// A monthly preset's cron, `m h d * *`: its hour, minute and day.
+pub fn monthly(expression: &str) -> Option<(u32, u32, u8)> {
+    let f: Vec<&str> = expression.split(' ').collect();
+    let num = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if f.len() != 5 || f[3] != "*" || f[4] != "*" || !num(f[0]) || !num(f[1]) || !num(f[2]) {
+        return None;
+    }
+    let (m, h, d): (u32, u32, u8) = (f[0].parse().ok()?, f[1].parse().ok()?, f[2].parse().ok()?);
+    (h <= 23 && m <= 59 && (1..=31).contains(&d)).then_some((h, m, d))
+}
+
+/// A daily, weekday or weekly preset's cron, `m h * * days`: its hour,
+/// minute and days (cron values, 7 as well as 0 for Sunday), none for
+/// every day.
+pub fn daily_or_weekly(expression: &str) -> Option<(u32, u32, Option<Vec<u8>>)> {
+    let f: Vec<&str> = expression.split(' ').collect();
+    if f.len() != 5 || f[2] != "*" || f[3] != "*" {
+        return None;
+    }
+    let num = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !num(f[0]) || !num(f[1]) {
+        return None;
+    }
+    let (m, h): (u32, u32) = (f[0].parse().ok()?, f[1].parse().ok()?);
+    if h > 23 || m > 59 {
+        return None;
+    }
+    if f[4] == "*" {
+        return Some((h, m, None));
+    }
+    // Days as a list (`1,3`) or ranges (`1-5`), or both.
+    let mut days = vec![];
+    for d in f[4].split(',') {
+        match d.as_bytes() {
+            [c @ b'0'..=b'7'] => days.push(c - b'0'),
+            [a @ b'0'..=b'7', b'-', b @ b'0'..=b'7'] if a <= b => {
+                days.extend((a - b'0')..=(b - b'0'))
+            }
+            _ => return None,
+        }
+    }
+    Some((h, m, Some(days)))
+}
+
+/// Whether one send of the schedule may be moved (v1): a daily, weekday,
+/// weekly or monthly preset in a named zone. Refused, saying why, for a
+/// once (edited directly), an interval, a cron no preset says, and a zone
+/// left to the node's own.
+pub fn movable(s: &Schedule) -> Result<(), Invalid> {
+    if !s.kind.trim().eq_ignore_ascii_case("cron") {
+        return Err(Invalid::new(
+            "only a daily, weekday, weekly or monthly schedule's single sends can be moved",
+        ));
+    }
+    let zone = s.timezone.trim();
+    if zone.is_empty() || zone.eq_ignore_ascii_case("local") {
+        return Err(Invalid::new(
+            "a schedule on the node's own time zone cannot have a send moved; name its zone first",
+        ));
+    }
+    zone_named(zone)?;
+    let expression = s.expression.trim();
+    if monthly(expression).is_none() && daily_or_weekly(expression).is_none() {
+        return Err(Invalid::new(
+            "only a daily, weekday, weekly or monthly schedule's single sends can be moved",
+        ));
+    }
+    Ok(())
+}
+
+fn zone_named(name: &str) -> Result<TimeZone, Invalid> {
+    ahjo_core::zone::named(name).ok_or_else(|| Invalid::new(format!("invalid timezone {name:?}")))
+}
+
 /// Whether a schedule sends once and its time is not after `now`: it will
 /// never send on its own again.
 pub fn passed(s: &Schedule, now: Timestamp) -> bool {

@@ -47,6 +47,8 @@ scheduled_pause sets
 scheduled_resume sets
 scheduled_send writes
 scheduled_delete destroys
+scheduled_list_capabilities reads
+scheduled_move_send sets
 host_show reads
 service_list reads
 service_show reads

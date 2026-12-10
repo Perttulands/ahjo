@@ -672,9 +672,15 @@ struct Api {
 }
 
 fn commands_on(s: Arc<Scheduled>, fake: Arc<Fake>, dir: PathBuf) -> Api {
+    commands_moving(s, fake, dir, false)
+}
+
+/// The commands of a node whose `[scheduled] moves` is `moves`.
+fn commands_moving(s: Arc<Scheduled>, fake: Arc<Fake>, dir: PathBuf, moves: bool) -> Api {
     let ctx = Arc::new(crate::commands::Ctx {
         node: ahjo_core::NodeId("n1".into()),
         scheduled: s,
+        moves,
     });
     Api {
         commands: crate::commands::commands(&ctx),
@@ -1390,14 +1396,14 @@ async fn pause_resume_and_edits_keep_changes_still_to_come() {
     let a = commands_on(s.clone(), fake.clone(), dir.clone());
     a.ok(
         "scheduled_edit",
-        json!({"id": "tsk_p", "prompt": "other words"}),
+        json!({"id": "tsk_p", "reads": [READS], "prompt": "other words"}),
     )
     .await;
     assert_eq!(s.get("tsk_p").unwrap().changed_sends.len(), 1);
     let refused = a
         .call(
             "scheduled_edit",
-            json!({"id": "tsk_p", "cron": "0 11 * * *", "timezone": "UTC"}),
+            json!({"id": "tsk_p", "reads": [READS], "cron": "0 11 * * *", "timezone": "UTC"}),
         )
         .await
         .unwrap_err();
@@ -1478,10 +1484,13 @@ async fn changes_that_do_not_read_hold_the_prompt() {
     assert!(held.contains("do not read"), "{held}");
     let a = commands_on(s.clone(), fake.clone(), dir.clone());
     for (name, args) in [
-        ("scheduled_edit", json!({"id": "tsk_u", "prompt": "other"})),
-        ("scheduled_pause", json!({"id": "tsk_u"})),
-        ("scheduled_resume", json!({"id": "tsk_u"})),
-        ("scheduled_send", json!({"id": "tsk_u"})),
+        (
+            "scheduled_edit",
+            json!({"id": "tsk_u", "reads": [READS], "prompt": "other"}),
+        ),
+        ("scheduled_pause", json!({"id": "tsk_u", "reads": [READS]})),
+        ("scheduled_resume", json!({"id": "tsk_u", "reads": [READS]})),
+        ("scheduled_send", json!({"id": "tsk_u", "reads": [READS]})),
     ] {
         let refused = a.call(name, args).await.unwrap_err();
         assert_eq!(refused.code, CONFLICT, "{name}: {refused}");
@@ -1500,4 +1509,401 @@ async fn changes_that_do_not_read_hold_the_prompt() {
     a.ok("scheduled_delete", json!({"id": "tsk_u"})).await;
     assert!(!file.exists());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// O8: moving one send, gated per node, and callers that do not read
+// changed sends.
+
+const READS: &str = "changed_sends";
+
+/// A daily 10:00 UTC prompt, next sending Wednesday, on a node whose
+/// moves are `moves`, at Tuesday noon.
+fn daily(name: &str, moves: bool) -> (Api, Arc<Scheduled>, Arc<Mutex<Timestamp>>) {
+    let dir = scratch(name);
+    let now = Arc::new(Mutex::new(at("2026-12-08T12:00:00Z")));
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&dir, fake.clone(), now.clone()));
+    s.store
+        .save(&changed(
+            "tsk_d",
+            "0 10 * * *",
+            "2026-12-09T10:00:00Z",
+            json!([]),
+        ))
+        .unwrap();
+    s.prime().unwrap();
+    (commands_moving(s.clone(), fake, dir, moves), s, now)
+}
+
+/// The move of `nominal`'s send, as last seen at `effective`, to `to`.
+fn move_of(id: &str, nominal: &str, effective: &str, updated_at: &str, to: &str) -> Value {
+    json!({"id": id, "nominal": nominal, "effective": effective,
+        "updated_at": updated_at, "to": to, "by": "user"})
+}
+
+const SEEN: &str = "2026-06-27T13:00:00Z";
+
+/// Moves are off by default and a node that does not move refuses the
+/// command itself, changing nothing; it says what it reads either way.
+#[tokio::test]
+async fn a_node_with_moves_off_says_so_and_refuses_a_move() {
+    let (a, _, _) = daily("move-off", false);
+    let caps = a.ok("scheduled_list_capabilities", json!({})).await;
+    assert_eq!(caps["moves"], json!(false));
+    assert_eq!(caps["reads"], json!([READS]));
+    let before = std::fs::read(a.dir.join("tsk_d.json")).unwrap();
+    let refused = a
+        .call(
+            "scheduled_move_send",
+            move_of(
+                "tsk_d",
+                "2026-12-10T10:00:00Z",
+                "2026-12-10T10:00:00Z",
+                SEEN,
+                "2026-12-10T15:00:00Z",
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.code,
+        ahjo_scheduled_contract::MOVES_OFF,
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(a.dir.join("tsk_d.json")).unwrap(), before);
+    assert_eq!(
+        crate::commands::failure_status(&refused).map(|s| s.as_u16()),
+        Some(403)
+    );
+    assert!(!crate::Section::default().moves, "off unless turned on");
+    std::fs::remove_dir_all(&a.dir).unwrap();
+}
+
+/// A send moved before the next one pulls the next send back; a reader
+/// that reads changed sends sees what the runner then sends, and a node
+/// restarted with moves off still sends the committed move, once.
+#[tokio::test]
+async fn a_moved_send_goes_as_read_even_once_moves_are_off() {
+    let (a, _, now) = daily("move-go", true);
+    let caps = a.ok("scheduled_list_capabilities", json!({})).await;
+    assert_eq!(caps["moves"], json!(true));
+    // Thursday's send to Wednesday 08:00, before Wednesday's own.
+    let moved = a
+        .ok(
+            "scheduled_move_send",
+            move_of(
+                "tsk_d",
+                "2026-12-10T10:00:00Z",
+                "2026-12-10T10:00:00Z",
+                SEEN,
+                "2026-12-09T08:00:00Z",
+            ),
+        )
+        .await;
+    let p = &moved["scheduled_prompt"];
+    assert_eq!(p["next_send"], json!("2026-12-09T08:00:00Z"), "pulled back");
+    assert_eq!(
+        p["changed_sends"],
+        json!([{"nominal": "2026-12-10T10:00:00Z", "change": {"move_to": "2026-12-09T08:00:00Z"}}])
+    );
+    let said = p["audit"].as_array().unwrap().last().unwrap();
+    assert_eq!(said["action"], json!("moved"));
+    assert_eq!(said["actor"], json!("user"));
+    let shown = a
+        .ok("scheduled_show", json!({"id": "tsk_d", "reads": [READS]}))
+        .await;
+    assert_eq!(
+        shown["scheduled_prompt"]["next_send"],
+        json!("2026-12-09T08:00:00Z")
+    );
+    let listed = a
+        .ok("scheduled_list", json!({"full": true, "reads": [READS]}))
+        .await;
+    assert_eq!(
+        listed["scheduled_prompts"][0]["changed_sends"],
+        p["changed_sends"]
+    );
+
+    // Restarted, with moves off.
+    let fake = Arc::new(Fake::default().allow(&["ops"]));
+    let s = Arc::new(service(&a.dir, fake.clone(), now.clone()));
+    s.prime().unwrap();
+    let off = commands_moving(s.clone(), fake.clone(), a.dir.clone(), false);
+    assert_eq!(next_wake(&s, "tsk_d"), Some(at("2026-12-09T08:00:00Z")));
+    assert_eq!(at_time(&s, &now, "2026-12-09T08:00:00Z").await, 1, "moved");
+    assert_eq!(
+        at_time(&s, &now, "2026-12-09T10:00:00Z").await,
+        1,
+        "Wednesday's own"
+    );
+    assert_eq!(
+        at_time(&s, &now, "2026-12-10T10:00:00Z").await,
+        0,
+        "Thursday went early"
+    );
+    assert_eq!(next_wake(&s, "tsk_d"), Some(at("2026-12-11T10:00:00Z")));
+    assert_eq!(fake.sends(), 2);
+    let refused = off
+        .call(
+            "scheduled_move_send",
+            move_of(
+                "tsk_d",
+                "2026-12-12T10:00:00Z",
+                "2026-12-12T10:00:00Z",
+                SEEN,
+                "2026-12-12T15:00:00Z",
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ahjo_scheduled_contract::MOVES_OFF);
+    std::fs::remove_dir_all(&a.dir).unwrap();
+}
+
+/// A caller that does not say it reads changed sends (an app from before
+/// them) is given a prompt that has some without them, held with words
+/// to update and no next send claimed, so an older decoder reads it; a
+/// prompt without them reads as before; changing or sending the first is
+/// refused before anything is done.
+#[tokio::test]
+async fn a_caller_that_does_not_read_changed_sends_is_told_to_update_and_changes_nothing() {
+    let (a, s, _) = daily("move-old-reader", true);
+    s.store
+        .save(&changed(
+            "tsk_e",
+            "0 9 * * *",
+            "2026-12-09T09:00:00Z",
+            json!([]),
+        ))
+        .unwrap();
+    a.ok(
+        "scheduled_move_send",
+        move_of(
+            "tsk_d",
+            "2026-12-10T10:00:00Z",
+            "2026-12-10T10:00:00Z",
+            SEEN,
+            "2026-12-10T15:00:00Z",
+        ),
+    )
+    .await;
+    let file = a.dir.join("tsk_d.json");
+    let before = std::fs::read(&file).unwrap();
+
+    let listed = a.ok("scheduled_list", json!({"full": true})).await;
+    let prompts = listed["scheduled_prompts"].as_array().unwrap();
+    let moved = prompts.iter().find(|p| p["id"] == "tsk_d").unwrap();
+    assert!(moved.get("changed_sends").is_none(), "{moved}");
+    assert_eq!(moved["next_send"], Value::Null);
+    assert_eq!(moved["held"], json!(ahjo_scheduled_contract::UPDATE_AHJO));
+    let plain = prompts.iter().find(|p| p["id"] == "tsk_e").unwrap();
+    assert_eq!(plain["next_send"], json!("2026-12-09T09:00:00Z"));
+    assert!(plain.get("held").is_none(), "not held: {plain}");
+    let shown = a.ok("scheduled_show", json!({"id": "tsk_d"})).await;
+    assert!(shown["scheduled_prompt"].get("changed_sends").is_none());
+
+    for (name, args) in [
+        ("scheduled_send", json!({"id": "tsk_d"})),
+        ("scheduled_pause", json!({"id": "tsk_d"})),
+        ("scheduled_resume", json!({"id": "tsk_d"})),
+        (
+            "scheduled_edit",
+            json!({"id": "tsk_d", "prompt": "other words"}),
+        ),
+    ] {
+        let refused = a.call(name, args).await.unwrap_err();
+        assert_eq!(
+            refused.code,
+            ahjo_scheduled_contract::UPDATE_REQUIRED,
+            "{name}"
+        );
+        assert!(refused.message.contains("update Ahjo"), "{name}: {refused}");
+    }
+    assert_eq!(a.fake.sends(), 0, "nothing sent");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing changed");
+    // The unaffected prompt changes as before.
+    a.ok("scheduled_pause", json!({"id": "tsk_e"})).await;
+    // A read the node does not know is refused, not ignored.
+    let refused = a
+        .call(
+            "scheduled_show",
+            json!({"id": "tsk_d", "reads": ["colours"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, BAD_REQUEST);
+    // Saying it reads them, it is given them and may change it.
+    let shown = a
+        .ok("scheduled_show", json!({"id": "tsk_d", "reads": [READS]}))
+        .await;
+    assert_eq!(
+        shown["scheduled_prompt"]["changed_sends"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    a.ok("scheduled_pause", json!({"id": "tsk_d", "reads": [READS]}))
+        .await;
+    std::fs::remove_dir_all(&a.dir).unwrap();
+}
+
+/// A move made on a prompt that changed since it was read, on a send
+/// that moved since, twice, while another change holds the prompt, onto
+/// another send's time, past the most changes, into the past or on a
+/// schedule v1 does not move, is refused and changes nothing.
+#[tokio::test]
+async fn stale_duplicate_concurrent_colliding_and_excessive_moves_are_refused() {
+    let (a, s, _) = daily("move-refused", true);
+    let file = a.dir.join("tsk_d.json");
+    let refuse = |args: Value, code: &'static str| {
+        let a = &a;
+        let file = file.clone();
+        async move {
+            let before = std::fs::read(&file).unwrap();
+            let refused = a
+                .call("scheduled_move_send", args.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, code, "{args}: {refused}");
+            assert_eq!(std::fs::read(&file).unwrap(), before, "{args}");
+            refused
+        }
+    };
+    let thu = "2026-12-10T10:00:00Z";
+    // Read before a change it did not see.
+    let stale = refuse(
+        move_of(
+            "tsk_d",
+            thu,
+            thu,
+            "2026-06-27T12:00:00Z",
+            "2026-12-10T15:00:00Z",
+        ),
+        CONFLICT,
+    )
+    .await;
+    assert!(stale.message.contains("read it again"), "{stale}");
+    // Moved once; the same move again finds it changed.
+    let first = a
+        .ok(
+            "scheduled_move_send",
+            move_of("tsk_d", thu, thu, SEEN, "2026-12-10T15:00:00Z"),
+        )
+        .await;
+    let seen = first["scheduled_prompt"]["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    refuse(
+        move_of("tsk_d", thu, thu, SEEN, "2026-12-10T15:00:00Z"),
+        CONFLICT,
+    )
+    .await;
+    // Where the send stands is not where it was read.
+    refuse(
+        move_of("tsk_d", thu, thu, &seen, "2026-12-10T16:00:00Z"),
+        CONFLICT,
+    )
+    .await;
+    // Another change under way.
+    {
+        let _claim = s.claim("tsk_d").unwrap();
+        refuse(
+            move_of(
+                "tsk_d",
+                thu,
+                "2026-12-10T15:00:00Z",
+                &seen,
+                "2026-12-10T16:00:00Z",
+            ),
+            CONFLICT,
+        )
+        .await;
+    }
+    // Onto Friday's own send, or onto where Thursday's now goes.
+    let fri = "2026-12-11T10:00:00Z";
+    refuse(
+        move_of("tsk_d", thu, "2026-12-10T15:00:00Z", &seen, fri),
+        BAD_REQUEST,
+    )
+    .await;
+    refuse(
+        move_of("tsk_d", fri, fri, &seen, "2026-12-10T15:00:00Z"),
+        BAD_REQUEST,
+    )
+    .await;
+    // Into the past, or a send whose time has gone.
+    refuse(
+        move_of("tsk_d", fri, fri, &seen, "2026-12-08T11:00:00Z"),
+        BAD_REQUEST,
+    )
+    .await;
+    refuse(
+        move_of(
+            "tsk_d",
+            "2026-12-08T10:00:00Z",
+            "2026-12-08T10:00:00Z",
+            &seen,
+            "2026-12-08T15:00:00Z",
+        ),
+        BAD_REQUEST,
+    )
+    .await;
+    // At most MOST_CHANGES at once.
+    let mut seen = seen;
+    let mut day = at("2026-12-11T10:00:00Z");
+    for _ in 1..schedule::MOST_CHANGES {
+        let (nominal, to) = (
+            day.to_string(),
+            (day + jiff::SignedDuration::from_hours(1)).to_string(),
+        );
+        let moved = a
+            .ok(
+                "scheduled_move_send",
+                move_of("tsk_d", &nominal, &nominal, &seen, &to),
+            )
+            .await;
+        seen = moved["scheduled_prompt"]["updated_at"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        day += jiff::SignedDuration::from_hours(24);
+    }
+    let (nominal, to) = (
+        day.to_string(),
+        (day + jiff::SignedDuration::from_hours(1)).to_string(),
+    );
+    refuse(
+        move_of("tsk_d", &nominal, &nominal, &seen, &to),
+        BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        s.get("tsk_d").unwrap().changed_sends.len(),
+        schedule::MOST_CHANGES
+    );
+
+    // Schedules v1 does not move: an interval, a raw cron, the node's own
+    // zone, and a paused prompt.
+    let interval = persisted("tsk_i", 60, Some("2026-12-08T13:00:00Z"));
+    let raw = changed("tsk_r", "*/5 * * * *", "2026-12-08T12:05:00Z", json!([]));
+    let mut local = changed("tsk_l", "0 10 * * *", "2026-12-09T10:00:00Z", json!([]));
+    local.schedule.timezone = "Local".into();
+    let mut paused = changed("tsk_p", "0 10 * * *", "2026-12-09T10:00:00Z", json!([]));
+    paused.paused = true;
+    for p in [interval, raw, local, paused] {
+        let id = p.id.clone();
+        s.store.save(&p).unwrap();
+        let wed = "2026-12-09T10:00:00Z";
+        let refused = a
+            .call(
+                "scheduled_move_send",
+                move_of(&id, wed, wed, SEEN, "2026-12-09T15:00:00Z"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, BAD_REQUEST, "{id}: {refused}");
+    }
+    std::fs::remove_dir_all(&a.dir).unwrap();
 }

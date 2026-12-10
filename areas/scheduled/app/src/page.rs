@@ -17,10 +17,10 @@ use ahjo_app_kit::{Host, Page};
 use ahjo_core::NodeId;
 use ahjo_core::TypedCommand;
 use ahjo_scheduled_contract::commands::{
-    ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult, ScheduledResume,
-    ScheduledSend,
+    ScheduledCapabilities, ScheduledDelete, ScheduledList, ScheduledPause, ScheduledPromptResult,
+    ScheduledResume, ScheduledSend,
 };
-use ahjo_scheduled_contract::{CHANGED, ScheduledPrompt, SendEntry, Target, WATCH};
+use ahjo_scheduled_contract::{CHANGED, CHANGED_SENDS, ScheduledPrompt, SendEntry, Target, WATCH};
 use ahjo_terminals_contract::SessionList;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
@@ -93,6 +93,17 @@ impl Session {
     }
 }
 
+/// What a node's scheduled prompts can do, as it said
+/// (`scheduled_list_capabilities`). A node too old to say does neither: no
+/// send is moved there and nothing it would not know is sent to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Capable {
+    /// A single send can be moved there now.
+    pub moves: bool,
+    /// It gives a prompt's changed sends to a caller that says it reads them.
+    pub reads_changes: bool,
+}
+
 pub struct ScheduledPage {
     pub(crate) host: Host,
     pub(crate) state: Scheduled,
@@ -125,6 +136,9 @@ pub struct ScheduledPage {
     pub(crate) head_fold: ahjo_app_kit::widgets::pane::Fold<crate::view::HeadAct>,
     /// Counts the moves asked, so only the latest one's answer is shown.
     moves_asked: u64,
+    /// What each node's scheduled prompts can do, as it said when its
+    /// prompts were last read.
+    pub(crate) capable: std::collections::HashMap<String, Capable>,
     /// The editor's one draft.
     pub(crate) editor: Editor,
     /// The editor's popup while it is open, and the draft it is for.
@@ -321,6 +335,7 @@ impl ScheduledPage {
             agenda_to_today: Cell::new(true),
             head_fold: Default::default(),
             moves_asked: 0,
+            capable: Default::default(),
             editor: Editor::default(),
             editor_popup: None,
             card: None,
@@ -503,8 +518,27 @@ impl ScheduledPage {
             match ask {
                 Ask::Prompts(stamp) => {
                     let node = NodeId(stamp.node().to_string());
-                    let asked = self.host.call(node, ScheduledList { full: Some(true) }, cx);
+                    let capable = self.host.call(node.clone(), ScheduledCapabilities {}, cx);
                     cx.spawn(async move |this, cx| {
+                        // Asked each time its prompts are read, so a node
+                        // turned on or off, or updated, is seen.
+                        let capable = match capable.await {
+                            Ok(said) => Capable {
+                                moves: said.moves,
+                                reads_changes: said.reads.iter().any(|r| r == CHANGED_SENDS),
+                            },
+                            Err(_) => Capable::default(),
+                        };
+                        let Ok(asked) = this.update(cx, |page, cx| {
+                            page.capable.insert(node.as_str().to_string(), capable);
+                            let list = ScheduledList {
+                                full: Some(true),
+                                reads: reads(capable),
+                            };
+                            page.host.call(node, list, cx)
+                        }) else {
+                            return;
+                        };
                         let answer = asked.await.map_err(|e| e.message);
                         let _ = this.update(cx, |page, cx| {
                             page.finish(&stamp, Answer::Prompts(answer), cx)
@@ -543,6 +577,11 @@ impl ScheduledPage {
         }
         self.ask(asks, cx);
         cx.notify();
+    }
+
+    /// What to say the page reads on `node`: changed sends, where it knows them.
+    pub(crate) fn reads(&self, node: &str) -> Option<Vec<String>> {
+        reads(self.capable.get(node).copied().unwrap_or_default())
     }
 
     fn selected_prompt(&self) -> Option<ScheduledPrompt> {
@@ -984,9 +1023,10 @@ impl ScheduledPage {
                 .report(Status::failure(format!("Not moved: {why}")), cx);
             return;
         }
-        let Save::Edit(edit) = form.save() else {
+        let Save::Edit(mut edit) = form.save() else {
             return;
         };
+        edit.reads = self.reads(&key.node);
         let when = describe(&form.schedule.schedule());
         let node = key.node.clone();
         self.moves_asked += 1;
@@ -1059,7 +1099,10 @@ impl ScheduledPage {
         };
         match save {
             Save::Create(create) => self.call(&node, create, done, cx),
-            Save::Edit(edit) => self.call(&node, edit, done, cx),
+            Save::Edit(mut edit) => {
+                edit.reads = self.reads(&node);
+                self.call(&node, edit, done, cx)
+            }
             Save::Copy(copy, mut edit) => {
                 let at = node.clone();
                 self.call(
@@ -1072,6 +1115,7 @@ impl ScheduledPage {
                             page.editor.copied(draft, &id);
                             page.read(&at, cx);
                             edit.id = id;
+                            edit.reads = page.reads(&at);
                             page.call(
                                 &at,
                                 edit,
@@ -1133,13 +1177,14 @@ impl ScheduledPage {
             page.say(&on, said, cx);
         };
         let (id, by) = (prompt.id.clone(), Some(USER.to_string()));
+        let reads = self.reads(node);
         let prompt_only = |answer: Result<ScheduledPromptResult, String>| {
             answer.map(|done| (done.scheduled_prompt, None))
         };
         match act {
             Act::Send => self.call(
                 node,
-                ScheduledSend { id, by },
+                ScheduledSend { id, by, reads },
                 move |page, answer, cx| {
                     done(
                         page,
@@ -1151,13 +1196,13 @@ impl ScheduledPage {
             ),
             Act::Pause => self.call(
                 node,
-                ScheduledPause { id, by },
+                ScheduledPause { id, by, reads },
                 move |page, answer, cx| done(page, prompt_only(answer), cx),
                 cx,
             ),
             Act::Resume => self.call(
                 node,
-                ScheduledResume { id, by },
+                ScheduledResume { id, by, reads },
                 move |page, answer, cx| done(page, prompt_only(answer), cx),
                 cx,
             ),
@@ -1260,4 +1305,12 @@ pub(crate) fn this_week() -> Days {
 /// How far through its day now is.
 fn now_fraction() -> f32 {
     this_week().time_of_day(Timestamp::now())
+}
+
+/// `reads` for a node that can do `capable`: changed sends where it gives
+/// them, nothing (which every node knows) where not.
+fn reads(capable: Capable) -> Option<Vec<String>> {
+    capable
+        .reads_changes
+        .then(|| vec![CHANGED_SENDS.to_string()])
 }

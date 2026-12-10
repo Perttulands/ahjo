@@ -1,26 +1,29 @@
 //! The scheduled commands, each an MCP tool and an `ahjo scheduled <verb>`:
 //! list, show, create, edit, copy, pause, resume, send and delete, as the
 //! Scheduled view lists, makes, edits, pauses, resumes, sends and deletes
-//! them.
+//! them; capabilities and move-send, for moving one send where the node
+//! allows it.
 
 use std::sync::Arc;
 
 use ahjo_core::{Error, NodeId, TypedCommand};
+use ahjo_node_kit::mcp::Transport;
 use ahjo_node_kit::{Command, Effect};
 use ahjo_scheduled_contract::commands::{
-    ListedPrompt, ScheduledCopy, ScheduledCreate, ScheduledDelete, ScheduledDeleted, ScheduledEdit,
-    ScheduledList, ScheduledListed, ScheduledPause, ScheduledPromptResult, ScheduledResume,
-    ScheduledSend, ScheduledSent, ScheduledShow, ScheduledSummary,
+    ListedPrompt, ScheduledCapabilities, ScheduledCapable, ScheduledCopy, ScheduledCreate,
+    ScheduledDelete, ScheduledDeleted, ScheduledEdit, ScheduledList, ScheduledListed,
+    ScheduledMoveSend, ScheduledPause, ScheduledPromptResult, ScheduledResume, ScheduledSend,
+    ScheduledSent, ScheduledShow, ScheduledSummary,
 };
 use ahjo_scheduled_contract::{
-    BAD_REQUEST, CONFLICT, INTERNAL, NOT_FOUND, Schedule, TARGET_NOT_FOUND, Target, actor_from,
-    valid_actor,
+    BAD_REQUEST, CHANGED_SENDS, CONFLICT, INTERNAL, MOVES_OFF, NOT_FOUND, Schedule,
+    TARGET_NOT_FOUND, Target, UPDATE_REQUIRED, actor_from, valid_actor,
 };
 use axum::http::StatusCode;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 
-use crate::service::{Create, Patch, Scheduled};
+use crate::service::{Create, Move, Patch, Scheduled, for_reader, reading};
 
 /// Who a call says made its change, in the one actor convention: `user`,
 /// or `agent:<name>`, and `agent:ahjo` when it names nobody. A name that
@@ -43,6 +46,8 @@ fn actor(by: Option<String>) -> Result<String, Error> {
 pub(crate) struct Ctx {
     pub node: NodeId,
     pub scheduled: Arc<Scheduled>,
+    /// Whether single sends may be moved here (`[scheduled] moves`).
+    pub moves: bool,
 }
 
 /// The command `C` names, run by `call`, so its name, request and answer
@@ -64,7 +69,8 @@ pub(crate) fn failure_status(error: &Error) -> Option<StatusCode> {
     Some(match error.code.as_str() {
         NOT_FOUND => StatusCode::NOT_FOUND,
         BAD_REQUEST | TARGET_NOT_FOUND => StatusCode::BAD_REQUEST,
-        CONFLICT => StatusCode::CONFLICT,
+        CONFLICT | UPDATE_REQUIRED => StatusCode::CONFLICT,
+        MOVES_OFF => StatusCode::FORBIDDEN,
         INTERNAL => StatusCode::INTERNAL_SERVER_ERROR,
         _ => return None,
     })
@@ -73,49 +79,72 @@ pub(crate) fn failure_status(error: &Error) -> Option<StatusCode> {
 /// Every scheduled command.
 pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
     vec![
-        command(ctx, Effect::Reads, list),
+        command(ctx, Effect::Reads, |ctx, args: ScheduledList| async move {
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, list(ctx, args.full.unwrap_or_default())).await
+        }),
         command(ctx, Effect::Reads, |ctx, args: ScheduledShow| async move {
-            let mut prompts = [ctx.scheduled.get(&prompt_id(&ctx, &args.id)?)?];
-            ctx.scheduled.with_replaced(&mut prompts).await;
-            let [scheduled_prompt] = prompts;
-            Ok(ScheduledPromptResult {
-                node: ctx.node.clone(),
-                scheduled_prompt,
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, async move {
+                let mut prompts = [ctx.scheduled.get(&prompt_id(&ctx, &args.id)?)?];
+                ctx.scheduled.with_replaced(&mut prompts).await;
+                let [mut scheduled_prompt] = prompts;
+                for_reader(&mut scheduled_prompt);
+                Ok(ScheduledPromptResult {
+                    node: ctx.node.clone(),
+                    scheduled_prompt,
+                })
             })
+            .await
         }),
         command(ctx, Effect::Writes, create),
-        command(ctx, Effect::Sets, edit),
+        command(ctx, Effect::Sets, |ctx, args: ScheduledEdit| async move {
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, edit(ctx, args)).await
+        }),
         command(ctx, Effect::Writes, copy),
         command(ctx, Effect::Sets, |ctx, args: ScheduledPause| async move {
-            let by = actor(args.by)?;
-            let prompt = ctx.scheduled.pause(&prompt_id(&ctx, &args.id)?, &by)?;
-            Ok(ScheduledPromptResult {
-                node: ctx.node.clone(),
-                scheduled_prompt: prompt,
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, async move {
+                let by = actor(args.by)?;
+                let prompt = ctx.scheduled.pause(&prompt_id(&ctx, &args.id)?, &by)?;
+                Ok(ScheduledPromptResult {
+                    node: ctx.node.clone(),
+                    scheduled_prompt: prompt,
+                })
             })
+            .await
         }),
         command(ctx, Effect::Sets, |ctx, args: ScheduledResume| async move {
-            let by = actor(args.by)?;
-            let prompt = ctx
-                .scheduled
-                .resume(&prompt_id(&ctx, &args.id)?, &by)
-                .await?;
-            Ok(ScheduledPromptResult {
-                node: ctx.node.clone(),
-                scheduled_prompt: prompt,
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, async move {
+                let by = actor(args.by)?;
+                let prompt = ctx
+                    .scheduled
+                    .resume(&prompt_id(&ctx, &args.id)?, &by)
+                    .await?;
+                Ok(ScheduledPromptResult {
+                    node: ctx.node.clone(),
+                    scheduled_prompt: prompt,
+                })
             })
+            .await
         }),
         command(ctx, Effect::Writes, |ctx, args: ScheduledSend| async move {
-            let by = actor(args.by)?;
-            let (prompt, send) = ctx
-                .scheduled
-                .send_now(&prompt_id(&ctx, &args.id)?, &by)
-                .await?;
-            Ok(ScheduledSent {
-                scheduled_prompt: prompt,
-                send,
-                node: ctx.node.clone(),
+            let reads = reads_changes(args.reads.as_deref())?;
+            reading(reads, async move {
+                let by = actor(args.by)?;
+                let (prompt, send) = ctx
+                    .scheduled
+                    .send_now(&prompt_id(&ctx, &args.id)?, &by)
+                    .await?;
+                Ok(ScheduledSent {
+                    scheduled_prompt: prompt,
+                    send,
+                    node: ctx.node.clone(),
+                })
             })
+            .await
         }),
         command(
             ctx,
@@ -129,13 +158,26 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
                 })
             },
         ),
+        command(
+            ctx,
+            Effect::Reads,
+            |ctx, _: ScheduledCapabilities| async move {
+                Ok(ScheduledCapable {
+                    node: ctx.node.clone(),
+                    moves: ctx.moves,
+                    reads: vec![CHANGED_SENDS.into()],
+                })
+            },
+        ),
+        command(ctx, Effect::Sets, move_send),
     ]
 }
 
-async fn list(ctx: Arc<Ctx>, args: ScheduledList) -> Result<ScheduledListed, Error> {
+async fn list(ctx: Arc<Ctx>, full: bool) -> Result<ScheduledListed, Error> {
     let mut prompts = ctx.scheduled.list()?;
-    if args.full.unwrap_or_default() {
+    if full {
         ctx.scheduled.with_replaced(&mut prompts).await;
+        prompts.iter_mut().for_each(for_reader);
         return Ok(ScheduledListed {
             node: ctx.node.clone(),
             scheduled_prompts: prompts
@@ -170,6 +212,45 @@ async fn list(ctx: Arc<Ctx>, args: ScheduledList) -> Result<ScheduledListed, Err
     Ok(ScheduledListed {
         node: ctx.node.clone(),
         scheduled_prompts: prompts,
+    })
+}
+
+/// Whether the caller reads a prompt's changed sends: it names them in
+/// `reads`, or it calls over MCP (the command line, a connector), whose
+/// answer is read as JSON whole, never decoded against an older contract.
+/// A read this node does not know is refused, not ignored.
+fn reads_changes(reads: Option<&[String]>) -> Result<bool, Error> {
+    let reads = reads.unwrap_or_default();
+    if let Some(unknown) = reads.iter().find(|r| *r != CHANGED_SENDS) {
+        return Err(Error::new(
+            BAD_REQUEST,
+            format!("this node does not know the read {unknown:?}; it reads {CHANGED_SENDS}"),
+        ));
+    }
+    Ok(!reads.is_empty() || ahjo_node_kit::mcp::transport() == Some(Transport::Mcp))
+}
+
+/// Moves one send, only where this node moves sends; checked before
+/// anything else, on every path.
+async fn move_send(ctx: Arc<Ctx>, args: ScheduledMoveSend) -> Result<ScheduledPromptResult, Error> {
+    if !ctx.moves {
+        return Err(Error::new(
+            MOVES_OFF,
+            "this node does not move single sends; [scheduled] moves = true in its config turns them on",
+        ));
+    }
+    let by = actor(args.by)?;
+    let id = prompt_id(&ctx, &args.id)?;
+    let m = Move {
+        nominal: args.nominal,
+        effective: args.effective,
+        updated_at: args.updated_at,
+        to: args.to,
+    };
+    let prompt = reading(true, async { ctx.scheduled.move_send(&id, m, &by) }).await?;
+    Ok(ScheduledPromptResult {
+        node: ctx.node.clone(),
+        scheduled_prompt: prompt,
     })
 }
 

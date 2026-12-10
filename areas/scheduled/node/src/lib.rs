@@ -24,6 +24,7 @@
 //! ```toml
 //! [scheduled]
 //! dir = "scheduled-prompts"   # the prompts' folder; this name in the config folder if absent
+//! moves = false               # whether one send may be moved (scheduled_move_send)
 //! ```
 
 mod commands;
@@ -66,6 +67,10 @@ struct Section {
     /// The prompts' folder. Set it only where this node's scheduler should
     /// fire them.
     dir: Option<PathBuf>,
+    /// Whether a single send may be moved here. Off until every app and
+    /// node that reads this node's prompts reads changed sends; turning it
+    /// off stops new moves, not the moved sends still to go.
+    moves: bool,
 }
 
 struct ScheduledArea {
@@ -85,7 +90,7 @@ pub fn build(setup: &Setup) -> Result<Built> {
             setup.dir.join(store::FOLDER)
         }
     };
-    let (node, events) = (setup.node.id.clone(), setup.events.clone());
+    let (node, events, moves) = (setup.node.id.clone(), setup.events.clone(), section.moves);
     Built::then(move |provided| {
         let sessions = provided
             .get::<dyn Sessions>()
@@ -108,7 +113,11 @@ pub fn build(setup: &Setup) -> Result<Built> {
             }
         }));
         Ok(Arc::new(ScheduledArea {
-            ctx: Arc::new(Ctx { node, scheduled }),
+            ctx: Arc::new(Ctx {
+                node,
+                scheduled,
+                moves,
+            }),
             running: Mutex::new(running),
         }) as Arc<dyn Area>)
     })
