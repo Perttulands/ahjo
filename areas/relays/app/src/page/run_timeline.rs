@@ -9,6 +9,7 @@
 use super::run::sentence;
 use super::*;
 use crate::store::timeline::{self, Scale};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::theme::Theme;
 use ahjo_relays_contract::{
     MarkKind, Relay, RunTimeline, SpanEnd, SpanKind, TimelineMark, TimelineSpan, TurnWait,
@@ -507,16 +508,18 @@ impl RelaysPage {
                 .hover(move |s| s.bg(colour.opacity(FILL * 2.)).border_color(colour))
         };
         let step = relay.steps.iter().any(|s| s.id == card);
-        bar.cursor_pointer()
-            .on_click(cx.listener(move |page, _, window, cx| {
+        bar.cursor_pointer().on_popup_click(popup::to_page(
+            cx.entity().downgrade(),
+            move |page, spot, _, cx| {
                 if let Some((title, text)) = &told {
                     page.open_reader(title.clone(), text.clone(), String::new(), cx);
                 } else if several && step {
-                    page.show_step_attempt(&card, Some(attempt), window, cx);
+                    page.show_step_attempt(&card, Some(attempt), spot, cx);
                 } else {
                     page.open_run_card(&card, cx);
                 }
-            }))
+            },
+        ))
     }
 
     /// One moment as a dot with its word beside it: a verdict, a problem,
@@ -647,10 +650,11 @@ impl RelaysPage {
                 .left(relative(x))
                 .ml(px(-(size::DOT + 2.) / 2.))
         };
-        Some(moment.cursor_pointer().on_click(cx.listener(
-            move |page, _, window, cx| match &open {
+        Some(moment.cursor_pointer().on_popup_click(popup::to_page(
+            cx.entity().downgrade(),
+            move |page, spot, _, cx| match &open {
                 Open::Attempt(step, attempt) => {
-                    page.show_step_attempt(step, Some(*attempt), window, cx)
+                    page.show_step_attempt(step, Some(*attempt), spot, cx)
                 }
                 Open::Read((title, text)) => {
                     page.open_reader(title.clone(), text.clone(), String::new(), cx)

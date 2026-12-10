@@ -3,6 +3,7 @@ use super::*;
 use crate::store::gate_art;
 use crate::store::run_state::CardState;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::widgets::boundary;
 use ahjo_relays_contract::{
     Effort, EndOutcome, Formation, GateKind, LayoutCard, Relay, SeatSettings, UserChannel,
@@ -986,14 +987,16 @@ impl RelaysPage {
                     }))
                     .relative()
                     .child("▶")
-                    // Noted as pressed, so the start form stands beside it.
-                    .child(ahjo_app_kit::pointer::watch())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |page, _, window, cx| {
-                        cx.stop_propagation();
-                        page.run.start_at = Some(Spot::here(window, cx));
-                        page.prepare_card_run(&card_id, cx);
-                    })),
+                    // The start form stands beside it.
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |page, spot, _, cx| {
+                            cx.stop_propagation();
+                            page.run.start_at = Some(spot);
+                            page.prepare_card_run(&card_id, cx);
+                        },
+                    )),
             )
         } else if card.kind == board::Kind::Input {
             // In a run the ▶ is where the run came in; the card's click
@@ -1362,7 +1365,8 @@ impl RelaysPage {
             })
         })
         .collect();
-        self.host.menu(rows, at, cx);
+        // Where it was pressed: on the board, that is where the card goes.
+        self.host.menu_on(rows, Spot::point(at), cx);
     }
 }
 

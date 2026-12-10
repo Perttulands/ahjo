@@ -5,6 +5,7 @@ use super::run::sentence;
 use super::*;
 use crate::store::{run_state, words};
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::theme::Theme;
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_app_kit::{Host, ask::Ask};
@@ -13,7 +14,7 @@ use ahjo_relays_contract::{
     ResumeMode,
     run_commands::{RunLand, RunResume},
 };
-use gpui::{ClickEvent, SharedString, rgb};
+use gpui::{SharedString, rgb};
 
 const STATE_W: f32 = 72.;
 const STEP_ACTS_W: f32 = 150.;
@@ -206,7 +207,10 @@ impl RelaysPage {
                 pane::act(t, "run-abort", "Stop")
                     .debug_selector(|| "run-abort".into())
                     .tooltip(kit::tip("Stop the run; its seats close"))
-                    .on_click(cx.listener(|page, _, window, cx| page.open_stop(window, cx))),
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        |page, spot, _, cx| page.open_stop(spot, cx),
+                    )),
             );
         }
         if let Some(value) = primary_output(run) {
@@ -215,10 +219,12 @@ impl RelaysPage {
             head = head.child(
                 pane::act(t, "run-next", "Start next")
                     .debug_selector(|| "run-next".into())
-                    .on_click(cx.listener(move |page, e: &ClickEvent, _, cx| {
-                        let rows = page.next_menu(&node, &value, &folder, cx);
-                        page.host.menu(rows, e.position(), cx);
-                    })),
+                    .on_popup_click(
+                        self.host
+                            .menu_from(cx.entity().downgrade(), move |page, _, cx| {
+                                page.next_menu(&node, &value, &folder, cx)
+                            }),
+                    ),
             );
         }
         if self.state.relay.is_some()
@@ -234,10 +240,13 @@ impl RelaysPage {
                 pane::act(t, "run-again", "Run again")
                     .debug_selector(|| "run-again".into())
                     .tooltip(kit::tip("Start this relay again with the same inputs"))
-                    .on_click(cx.listener(move |p, _, window, cx| {
-                        p.run.start_at = Some(Spot::here(window, cx));
-                        p.run_again(&card, &inputs, cx)
-                    })),
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |p, spot, _, cx| {
+                            p.run.start_at = Some(spot);
+                            p.run_again(&card, &inputs, cx)
+                        },
+                    )),
             );
         }
         if !run.repository.is_empty() {
@@ -811,9 +820,10 @@ impl RelaysPage {
                     )
                     .debug_selector(move || selector.clone())
                     .tooltip(kit::tip("What each attempt made"))
-                    .on_click(cx.listener(move |page, _, window, cx| {
-                        page.show_step_attempts(&step_id, window, cx)
-                    })),
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |page, spot, _, cx| page.show_step_attempt(&step_id, None, spot, cx),
+                    )),
                 );
             }
             if let Some(brief) = evidence
@@ -1375,10 +1385,11 @@ impl RelaysPage {
                             "Compare attempts",
                         )
                         .debug_selector(|| "gate-compare".into())
-                        .on_click(cx.listener(
-                            move |page, _, window, cx| {
+                        .on_popup_click(popup::to_page(
+                            cx.entity().downgrade(),
+                            move |page, spot, _, cx| {
                                 page.run.pending_attempt = Some((step.clone(), true, None));
-                                page.run.attempts_from = Some(Spot::here(window, cx));
+                                page.run.attempts_from = Some(spot);
                                 page.attempts(cx);
                             },
                         )),

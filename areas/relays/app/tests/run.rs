@@ -404,13 +404,17 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     });
     // It stands beside Stop, over or under it, not in the window's middle.
     let abort = cx.debug_bounds("run-abort").unwrap();
-    let form = cx.debug_bounds("stop-run").unwrap();
+    let form = cx.debug_bounds("popup").unwrap();
     assert!(
-        (form.top() >= abort.bottom() && form.top() - abort.bottom() < px(16.))
+        // Flush, give or take the half pixel a frame rounds to.
+        (form.top() >= abort.bottom() - px(1.) && form.top() - abort.bottom() < px(16.))
             || (form.bottom() <= abort.top() && abort.top() - form.bottom() < px(16.)),
         "{form:?} beside {abort:?}"
     );
-    assert!(form.left() <= abort.right() && form.right() >= abort.left());
+    assert!(
+        form.left() <= abort.right() && form.right() >= abort.left(),
+        "{form:?} over {abort:?}"
+    );
     click(cx, "stop-reason");
     cx.simulate_input("Checking the stop dialog");
     click(cx, "stop-keep");

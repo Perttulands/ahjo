@@ -2,6 +2,7 @@
 //! lately, then the relays to set off.
 use super::*;
 use crate::store::{navigator as model, words};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::text::fuzzy;
 use ahjo_app_kit::theme::Theme;
 use ahjo_app_kit::widgets::pane;
@@ -221,7 +222,10 @@ impl RelaysPage {
             pane::act(t, "new-relay", "New")
                 .debug_selector(|| "new-relay".into())
                 .tooltip(kit::tip("Define a new relay"))
-                .on_click(cx.listener(|p, _, window, cx| p.open_relay_create(window, cx))),
+                .on_popup_click(popup::to_page(
+                    cx.entity().downgrade(),
+                    |p, spot, window, cx| p.open_relay_create(spot, window, cx),
+                )),
         );
         let mut rows = div().flex().flex_col();
         let reading = self.state.nodes.values().all(|feed| feed.relays.is_none());

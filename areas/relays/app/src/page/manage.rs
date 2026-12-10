@@ -63,8 +63,12 @@ impl RelaysPage {
             && form.steps.read(cx).text.trim().is_empty()))
         .then(|| "New relay".into())
     }
-    pub(super) fn open_relay_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = Spot::here(window, cx);
+    pub(super) fn open_relay_create(
+        &mut self,
+        at: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.unsaved(cx).is_some() {
             self.state.error = Some("Save or discard the current draft first.".into());
             cx.notify();

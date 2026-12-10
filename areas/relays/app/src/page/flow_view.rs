@@ -2,6 +2,7 @@
 //! read top to bottom, in the panel beside the board.
 use super::*;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::theme::Theme;
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_relays_contract::{ON_RELAY, Relay};
@@ -260,8 +261,8 @@ impl RelaysPage {
                             .size_full(),
                     ),
                 )
-                .on_click(cx.listener(|p, _, window, cx| {
-                    p.run.start_at = Some(Spot::here(window, cx));
+                .on_popup_click(popup::to_page(cx.entity().downgrade(), |p, spot, _, cx| {
+                    p.run.start_at = Some(spot);
                     p.prepare_run(cx)
                 }))
                 .into_any_element()
@@ -363,77 +364,80 @@ impl RelaysPage {
                     .tooltip(kit::tip(
                         "Add a gate, a limit or an end, comment on the relay, rename or delete it",
                     ))
-                    .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
-                        let page = cx.entity().downgrade();
-                        let add = |label: &'static str, kind: board::Kind| {
-                            let page = page.clone();
-                            MenuRow::new(label, move |_, cx| {
-                                let _ = page.update(cx, |p, cx| p.add_card(kind, cx));
-                            })
-                        };
-                        let mut rows: Vec<MenuRow> = Vec::new();
-                        rows.extend([
-                            add("Add gate", board::Kind::Gate),
-                            add("Add limit", board::Kind::Limit),
-                            add("Add end", board::Kind::End),
-                        ]);
-                        let arrange = page.clone();
-                        rows.push(MenuRow::new("Arrange", move |_, cx| {
-                            let _ = arrange.update(cx, |p, cx| p.arrange(cx));
-                        }));
-                        let words = page.clone();
-                        let flow_words = p.flow_words;
-                        rows.push(MenuRow::new(
-                            if flow_words {
-                                "Show activity"
-                            } else {
-                                "Show Flow"
-                            },
-                            move |_, cx| {
-                                let _ = words.update(cx, |p, cx| {
-                                    p.flow_words = !flow_words;
-                                    // Shown if hidden; otherwise the panel
-                                    // keeps following the window's room.
-                                    if !flow_shown {
-                                        p.flow_open = Some(true);
-                                    }
-                                    cx.notify();
-                                });
-                            },
-                        ));
-                        let reply = page.clone();
-                        rows.push(MenuRow::new("Comment on the relay", move |window, cx| {
-                            let _ = reply.update(cx, |p, cx| p.write_relay_comment(window, cx));
-                        }));
-                        if failed {
-                            let page = page.clone();
-                            rows.push(MenuRow::new("Check again", move |_, cx| {
-                                let _ = page.update(cx, |p, cx| {
-                                    p.validation.clear();
-                                    p.sync_validation(cx);
-                                    cx.notify();
-                                });
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |p, at, _, cx| {
+                            let page = cx.entity().downgrade();
+                            let add = |label: &'static str, kind: board::Kind| {
+                                let page = page.clone();
+                                MenuRow::new(label, move |_, cx| {
+                                    let _ = page.update(cx, |p, cx| p.add_card(kind, cx));
+                                })
+                            };
+                            let mut rows: Vec<MenuRow> = Vec::new();
+                            rows.extend([
+                                add("Add gate", board::Kind::Gate),
+                                add("Add limit", board::Kind::Limit),
+                                add("Add end", board::Kind::End),
+                            ]);
+                            let arrange = page.clone();
+                            rows.push(MenuRow::new("Arrange", move |_, cx| {
+                                let _ = arrange.update(cx, |p, cx| p.arrange(cx));
                             }));
-                        }
-                        let rename = page.clone();
-                        rows.push(MenuRow::new("Rename…", move |window, cx| {
-                            let _ = rename.update(cx, |p, cx| p.open_relay_rename(window, cx));
-                        }));
-                        let for_folded = page.clone();
-                        let at = Spot::at(e.position(), cx);
-                        rows.push(MenuRow::new("Delete…", move |window, cx| {
-                            let _ = page.update(cx, |p, cx| p.open_relay_archive(at, window, cx));
-                        }));
-                        // First, together, what the head had no room for.
-                        let folded = |act: HeadAct| {
-                            let page = for_folded.clone();
-                            MenuRow::new(act.label(), move |_, cx| {
-                                let _ = page.update(cx, |p, cx| act.run(p, cx));
-                            })
-                        };
-                        let rows = fold.menu(folded, rows);
-                        p.host.menu(rows, e.position(), cx);
-                    })),
+                            let words = page.clone();
+                            let flow_words = p.flow_words;
+                            rows.push(MenuRow::new(
+                                if flow_words {
+                                    "Show activity"
+                                } else {
+                                    "Show Flow"
+                                },
+                                move |_, cx| {
+                                    let _ = words.update(cx, |p, cx| {
+                                        p.flow_words = !flow_words;
+                                        // Shown if hidden; otherwise the panel
+                                        // keeps following the window's room.
+                                        if !flow_shown {
+                                            p.flow_open = Some(true);
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            ));
+                            let reply = page.clone();
+                            rows.push(MenuRow::new("Comment on the relay", move |window, cx| {
+                                let _ = reply.update(cx, |p, cx| p.write_relay_comment(window, cx));
+                            }));
+                            if failed {
+                                let page = page.clone();
+                                rows.push(MenuRow::new("Check again", move |_, cx| {
+                                    let _ = page.update(cx, |p, cx| {
+                                        p.validation.clear();
+                                        p.sync_validation(cx);
+                                        cx.notify();
+                                    });
+                                }));
+                            }
+                            let rename = page.clone();
+                            rows.push(MenuRow::new("Rename…", move |window, cx| {
+                                let _ = rename.update(cx, |p, cx| p.open_relay_rename(window, cx));
+                            }));
+                            let for_folded = page.clone();
+                            rows.push(MenuRow::new("Delete…", move |window, cx| {
+                                let _ =
+                                    page.update(cx, |p, cx| p.open_relay_archive(at, window, cx));
+                            }));
+                            // First, together, what the head had no room for.
+                            let folded = |act: HeadAct| {
+                                let page = for_folded.clone();
+                                MenuRow::new(act.label(), move |_, cx| {
+                                    let _ = page.update(cx, |p, cx| act.run(p, cx));
+                                })
+                            };
+                            let rows = fold.menu(folded, rows);
+                            p.host.menu_on(rows, at, cx);
+                        },
+                    )),
             )
     }
 

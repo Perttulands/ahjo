@@ -152,8 +152,6 @@ pub struct FilesPage {
     pub naming: Option<Naming>,
     /// Where the name being renamed is edited.
     pub naming_in: Option<RenameIn>,
-    /// What the menu open now was opened from.
-    menu_from: Option<RenameIn>,
     /// A new file's or folder's name.
     pub name_field: Entity<TextField>,
     /// A name renamed where it is shown.
@@ -712,7 +710,6 @@ impl FilesPage {
             drafts: HashMap::new(),
             naming: None,
             naming_in: None,
-            menu_from: None,
             name_field,
             name_edit: name_edit.clone(),
             confirm_discard: false,
@@ -2771,17 +2768,15 @@ impl FilesPage {
         from: Option<Pick>,
         cx: &mut Context<Self>,
     ) {
-        self.menu_from = from.map(RenameIn::Line);
-        let rows = self.menu_rows(path, folder);
+        let rows = self.menu_rows(path, folder, from.map(RenameIn::Line));
         self.host.menu_on(rows, spot, cx);
     }
 
     /// The viewer's "…": how long lines show, then the file's own menu.
-    pub fn file_menu(&mut self, cx: &mut Context<Self>) -> Vec<MenuRow> {
+    pub fn file_menu(&self, cx: &mut Context<Self>) -> Vec<MenuRow> {
         let Some(path) = self.opened.as_ref().map(|o| o.path.clone()) else {
             return vec![];
         };
-        self.menu_from = Some(RenameIn::Viewer);
         let me = self.me.clone();
         let wraps = self.code.read(cx).wraps();
         let mut rows = vec![
@@ -2798,7 +2793,7 @@ impl FilesPage {
             .key("w"),
             MenuRow::rule(),
         ];
-        rows.extend(self.menu_rows(path, false));
+        rows.extend(self.menu_rows(path, false, Some(RenameIn::Viewer)));
         rows
     }
 
@@ -2811,7 +2806,8 @@ impl FilesPage {
         cx.notify();
     }
 
-    fn menu_rows(&self, path: String, folder: bool) -> Vec<MenuRow> {
+    /// A file's or folder's rows; its Rename edits the name `rename_in`.
+    fn menu_rows(&self, path: String, folder: bool, rename_in: Option<RenameIn>) -> Vec<MenuRow> {
         let me = self.me.clone();
         let node = self.node();
         let root = self.tree.roots.iter().any(|r| r.path == path);
@@ -2878,13 +2874,14 @@ impl FilesPage {
             rows.extend(self.new_rows(here));
             if !root {
                 rows.push(
-                    MenuRow::new(
-                        "Rename",
-                        with(|p, path, w, cx| {
-                            let from = p.menu_from.clone();
-                            p.start_rename_in(path, from, w, cx)
-                        }),
-                    )
+                    MenuRow::new("Rename", {
+                        let (me, path) = (me.clone(), path.clone());
+                        move |w, cx| {
+                            let _ = me.update(cx, |p, cx| {
+                                p.start_rename_in(path.clone(), rename_in.clone(), w, cx)
+                            });
+                        }
+                    })
                     .key("r"),
                 );
                 rows.push(
@@ -2927,8 +2924,7 @@ impl FilesPage {
     }
     /// New, over the list: what can be made in the folder picked, and
     /// nothing done to that folder itself.
-    pub fn new_menu(&mut self, folder: String) -> Vec<MenuRow> {
-        self.menu_from = None;
+    pub fn new_menu(&self, folder: String) -> Vec<MenuRow> {
         self.new_rows(folder)
     }
 

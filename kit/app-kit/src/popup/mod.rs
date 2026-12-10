@@ -228,6 +228,18 @@ pub trait OpensPopupOnClick: StatefulInteractiveElement + ParentElement + Sized 
 
 impl<E: StatefulInteractiveElement + ParentElement> OpensPopupOnClick for E {}
 
+/// What a page does when a popup is asked of it from a thing
+/// ([`OpensPopup::on_popup`], [`OpensPopupOnClick::on_popup_click`]):
+/// `open` runs on the page with where it was asked, while the page lives.
+pub fn to_page<T: 'static>(
+    page: WeakEntity<T>,
+    open: impl Fn(&mut T, Spot, &mut Window, &mut Context<T>) + 'static,
+) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+    move |spot, window, cx| {
+        let _ = page.update(cx, |p, cx| open(p, spot, window, cx));
+    }
+}
+
 /// What a press outside an open popup does. Either way it reaches nothing
 /// under the popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

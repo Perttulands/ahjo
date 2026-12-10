@@ -716,14 +716,14 @@ impl RelaysPage {
     }
     /// Stop pressed: its confirmation beside it, the keyboard in its
     /// reason.
-    pub(super) fn open_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_stop(&mut self, at: Spot, cx: &mut Context<Self>) {
         self.run
             .stop_reason
             .update(cx, |field, cx| field.set("", false, cx));
         let view = popup::drawn(&cx.entity(), |p: &mut Self, _, cx| p.stop_form(cx), cx);
         let page = cx.entity().downgrade();
         self.run.stop_popup = self.host.popup(
-            Popup::beside(Spot::here(window, cx), view)
+            Popup::beside(at, view)
                 .focus(self.run.stop_reason.read(cx).focus_handle(cx))
                 .on_dismiss(move |_, cx| {
                     let _ = page.update(cx, |p, _| p.run.stop_popup = None);
@@ -1136,24 +1136,16 @@ impl RelaysPage {
     }
     /// The steps table's tries open the step's attempts window, as a
     /// gate's Compare does; retain the run/node identity across the read.
-    pub(super) fn show_step_attempts(
-        &mut self,
-        step: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_step_attempt(step, None, window, cx);
-    }
     /// The step's attempts window with `attempt` chosen in it.
     pub(super) fn show_step_attempt(
         &mut self,
         step: &str,
         attempt: Option<i64>,
-        window: &mut Window,
+        from: Spot,
         cx: &mut Context<Self>,
     ) {
         self.run.pending_attempt = Some((step.to_owned(), false, attempt));
-        self.run.attempts_from = Some(Spot::here(window, cx));
+        self.run.attempts_from = Some(from);
         self.attempts(cx);
     }
     /// Where an input's value can come from besides typing: a file picked

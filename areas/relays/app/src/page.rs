@@ -22,7 +22,7 @@ mod step_columns;
 mod text_panel;
 mod validation;
 use crate::store::{Frame, Store, canvas as board, undo};
-use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick, Outside, Popup, PopupId, Spot};
 use ahjo_app_kit::{
     Host, Page,
     theme::{size, theme},
@@ -1543,18 +1543,21 @@ impl RelaysPage {
                         if runnable { Kind::Primary } else { Kind::Quiet },
                     )
                     .debug_selector(|| "input-start".into())
-                    .on_click(cx.listener(move |p, _, window, cx| {
-                        p.run.start_at = Some(Spot::here(window, cx));
-                        p.prepare_card_run(&id, cx)
-                    })),
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |p, spot, _, cx| {
+                            p.run.start_at = Some(spot);
+                            p.prepare_card_run(&id, cx)
+                        },
+                    )),
                 ))
             })
             .when(matches!(ed.kind, EditKind::Step), |d| {
                 let id = ed.id.clone();
                 d.child(left(
-                    kit::button(&t, "run-step", "Run this step", Kind::Quiet).on_click(
-                        cx.listener(move |p, _, window, cx| {
-                            p.run.start_at = Some(Spot::here(window, cx));
+                    kit::button(&t, "run-step", "Run this step", Kind::Quiet).on_popup_click(
+                        popup::to_page(cx.entity().downgrade(), move |p, spot, _, cx| {
+                            p.run.start_at = Some(spot);
                             p.prepare_step_run(id.clone(), cx)
                         }),
                     ),
@@ -2448,9 +2451,10 @@ impl Render for RelaysPage {
                         "No relays yet. A relay is steps that agents carry out, one after another.",
                         Some(
                             kit::button(&t, "landing-new-relay", "New relay", Kind::Primary)
-                                .on_click(
-                                    cx.listener(|p, _, window, cx| p.open_relay_create(window, cx)),
-                                )
+                                .on_popup_click(popup::to_page(
+                                    cx.entity().downgrade(),
+                                    |p, spot, window, cx| p.open_relay_create(spot, window, cx),
+                                ))
                                 .into_any_element(),
                         ),
                     )

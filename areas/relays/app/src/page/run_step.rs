@@ -8,6 +8,7 @@ use crate::store::run_state::{self, CardState};
 use crate::store::seats::{self, Seat, State};
 use crate::store::{attempts, words};
 use ahjo_app_kit::frame::Status;
+use ahjo_app_kit::popup::{self, OpensPopupOnClick};
 use ahjo_app_kit::{
     Ask,
     theme::{FAMILY, Theme},
@@ -444,11 +445,14 @@ impl RelaysPage {
                 pane::act(t, "run-step-compare", "Compare")
                     .debug_selector(|| "run-step-compare".into())
                     .tooltip(kit::tip("Two attempts side by side"))
-                    .on_click(cx.listener(move |page, _, window, cx| {
-                        page.run.pending_attempt = Some((step_id.clone(), true, None));
-                        page.run.attempts_from = Some(Spot::here(window, cx));
-                        page.attempts(cx);
-                    })),
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        move |page, spot, _, cx| {
+                            page.run.pending_attempt = Some((step_id.clone(), true, None));
+                            page.run.attempts_from = Some(spot);
+                            page.attempts(cx);
+                        },
+                    )),
             );
         }
         log = log.child(head);
