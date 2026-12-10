@@ -106,6 +106,13 @@ machine, so that anyone can see how it is used and where it falls short.
 
 ## What belongs to Host
 
+- **Resources, not the work.** Host makes compute available, coordinates
+  competing needs for it, protects the machine and measures use, for
+  single jobs and for services that keep running alike. The work belongs
+  to the system doing it: media-gen owns media generation, and Host does
+  not need to know how it is done. Host records the project, session, kind
+  of workload, the resources asked for and used, timing and outcome; it
+  does not keep command arguments or private content.
 - **Deciding when a job may run** belongs to Host. It is the one place that
   admits work to the processor, memory and graphics card, for every agent
   and service, including media-gen.
