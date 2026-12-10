@@ -111,6 +111,72 @@ impl Terminals {
         }
     }
 
+    /// A quick shell (Ctrl+Shift+T, desk AH105): a shell with no form, in
+    /// the focused session's folder on its node (else in the home folder
+    /// here), named `shell` or the next free `shell-N`, beside the focused
+    /// window once it starts. Its tile's × takes it out like any other.
+    pub fn quick_shell(&mut self) {
+        let focused = self
+            .focused_key()
+            .and_then(|k| self.fleet.session(&k).cloned());
+        let node = match &focused {
+            Some(s) => s.node.clone(),
+            None => match self.fleet.here_id() {
+                Some(here) => here.to_string(),
+                None => {
+                    self.report("No shell: this device's node is not linked", true, None);
+                    return;
+                }
+            },
+        };
+        let Some(c) = self.fleet.get(&node) else {
+            self.report(&format!("No shell: {node} is away"), true, None);
+            return;
+        };
+        let Some(conf) = c.launcher.as_ref() else {
+            let why = "the node has not said what it can launch yet";
+            self.report(&format!("No shell: {why}"), true, None);
+            return;
+        };
+        let Some(shell) = conf
+            .harnesses
+            .iter()
+            .find(|h| h.command.is_empty())
+            .cloned()
+        else {
+            self.report("No shell: the node lists none", true, None);
+            return;
+        };
+        let taken: Vec<&str> = (c.sessions.iter())
+            .filter(|s| s.user.as_deref().unwrap_or("").is_empty())
+            .map(|s| s.name.as_str())
+            .collect();
+        let name = if taken.contains(&"shell") {
+            session_copy::next_name("shell", &taken)
+        } else {
+            "shell".to_string()
+        };
+        let folder = (focused.and_then(|s| s.cwd)).unwrap_or_else(|| "~".to_string());
+        let launch = ahjo_terminals_contract::Launch {
+            harness: shell.id.clone(),
+            folder: folder.clone(),
+            name: name.clone(),
+            flags: String::new(),
+            user: String::new(),
+            install_completion_hooks: false,
+            size: self.launch_grids.borrow()[self.settings.workspace.focus],
+        };
+        match self.fleet.launch_on(&node, launch.clone(), None) {
+            Some(id) => {
+                let tab = self.settings.workspace.active;
+                self.report(&format!("Starting {name} in {folder}…"), false, None);
+                self.track_launch(&node, id, launch, None, tab);
+                self.place_when_started(&node, id);
+            }
+            None => self.report(&format!("No shell: {node} is away"), true, None),
+        }
+    }
+
     /// Starts a session another page asked for (`Ask::Launch`): on `node`,
     /// in `folder`, as `name` or the next free name in its family, with the
     /// harness last launched (else the node's first) and its kept flags.

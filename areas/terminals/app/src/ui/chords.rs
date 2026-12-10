@@ -18,6 +18,7 @@ pub enum Action {
     RemoveWindow,
     SearchSessions,
     Launcher,
+    QuickShell,
     Sessions,
     Send,
     Overview,
@@ -69,6 +70,7 @@ fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
         )
         .ctrl_shift("p"),
         chord("Launcher in the focused window", Action::Launcher).ctrl_shift("n"),
+        chord("Quick shell beside the focused window", Action::QuickShell).ctrl_shift("t"),
         chord("Sessions panel", Action::Sessions).ctrl_shift("s"),
         chord("Send from the focused session", Action::Send).ctrl_shift("enter"),
         chord("Overview of every session", Action::Overview).ctrl_shift("m"),
@@ -164,6 +166,10 @@ impl Terminals {
             Action::View(key) => {
                 self.view_key(key, cx);
                 return;
+            }
+            Action::QuickShell => {
+                self.host.show(cx);
+                self.quick_shell();
             }
             Action::Launcher => {
                 self.host.show(cx);

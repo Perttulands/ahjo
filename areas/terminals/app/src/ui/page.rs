@@ -203,6 +203,9 @@ pub struct PendingLaunch {
     /// A launcher's launch: its folder joins the recent ones once it
     /// started, so a folder that failed is not offered again.
     pub remember_folder: bool,
+    /// A quick shell's launch: once started it goes where Attach puts a
+    /// session, beside the focused window.
+    pub place: bool,
 }
 
 /// How many launched-in folders a node keeps.
@@ -817,6 +820,7 @@ impl Terminals {
                     tab,
                     status_revision,
                     remember_folder,
+                    place,
                 }) = self.launches.remove(&(node.to_string(), id))
                 else {
                     return;
@@ -861,6 +865,8 @@ impl Terminals {
                             };
                             self.settings.workspace.bind_in(tab, w, key, None);
                             self.save(cx);
+                        } else if place {
+                            self.place(key.clone(), window, cx);
                         }
                         match started.warning {
                             Some(warning) => {
@@ -1045,8 +1051,16 @@ impl Terminals {
                 tab,
                 status_revision: self.status_revision,
                 remember_folder: false,
+                place: false,
             },
         );
+    }
+
+    /// The launch `id` on `node` is a quick shell: see [`PendingLaunch::place`].
+    pub(super) fn place_when_started(&mut self, node: &str, id: u32) {
+        if let Some(p) = self.launches.get_mut(&(node.to_string(), id)) {
+            p.place = true;
+        }
     }
 
     /// The launch `id` on `node` came from a launcher: see

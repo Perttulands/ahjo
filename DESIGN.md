@@ -201,7 +201,8 @@ before it is sent.
   every session. Arrange sessions the way the user likes, and keep that
   arrangement. A session the user kills in Swarm leaves every window with
   it; one that ends on its own stays in its window as ended, so the user
-  sees that it ended.
+  sees that it ended. Ctrl+Shift+T opens a shell, with no form, beside the
+  focused window in its session's folder, for running a command.
 - **Files**: read and change what agents wrote, beside the session that wrote
   it. Editing works at least as well as in a good editor.
 - **Harness**: what shapes an agent started in a folder: its instructions and

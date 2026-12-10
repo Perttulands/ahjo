@@ -1749,6 +1749,68 @@ fn restart_recovers_the_launched_harness_and_folder(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(settings.parent().unwrap());
 }
 
+/// Ctrl+Shift+T opens a shell with no form in the focused session's
+/// folder, named shell and then shell-2, each in a window beside the
+/// focused one (desk AH105).
+#[gpui::test]
+fn ctrl_shift_t_opens_a_shell_beside_in_the_focused_folder(cx: &mut TestAppContext) {
+    let Some(running) = start("terminals-quick-shell") else {
+        return;
+    };
+    let (_shell, cx, settings) = open_with_alpha(&running, "quick-shell", cx);
+    let folder = settings.parent().unwrap().to_path_buf();
+    tmux(
+        &running,
+        &[
+            "send-keys",
+            "-t",
+            "alpha",
+            &format!("cd '{}'", folder.display()),
+            "Enter",
+        ],
+    );
+    let page = PAGE.with(|p| p.borrow().clone()).unwrap();
+    let want = folder.display().to_string();
+    until(cx, "alpha in the folder", |cx| {
+        page.read_with(cx, |p, _| {
+            p.fleet
+                .all
+                .iter()
+                .any(|s| s.name == "alpha" && s.cwd.as_deref() == Some(want.as_str()))
+        })
+    });
+    let windows = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| {
+            let ws = &p.settings.workspace;
+            ws.windows()
+                .iter()
+                .map(|w| w.shown().map(|b| b.key.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let path = |name: &str| {
+        tmux(
+            &running,
+            &["display-message", "-p", "-t", name, "#{pane_current_path}"],
+        )
+    };
+    cx.simulate_keystrokes("ctrl-shift-t");
+    until(cx, "shell beside alpha", |cx| {
+        windows(cx).contains(&Some("shell".to_string()))
+    });
+    assert!(
+        windows(cx).contains(&Some("alpha".to_string())),
+        "alpha keeps its window"
+    );
+    until(cx, "shell in alpha's folder", |_| path("shell") == want);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    until(cx, "a second shell", |cx| {
+        windows(cx).contains(&Some("shell-2".to_string()))
+    });
+    assert_eq!(windows(cx).iter().flatten().count(), 3, "{:?}", windows(cx));
+    let _ = std::fs::remove_dir_all(settings.parent().unwrap());
+}
+
 /// A session the user kills in Swarm leaves its window with it; one that
 /// ends on its own stays there as Ended
 /// (`restart_of_external_session_uses_last_folder_and_says_shell`).
