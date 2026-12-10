@@ -1398,7 +1398,8 @@ fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
     };
     let once = banner(format!("Once, {day} at 08:00"));
     until(cx, "Once read back", |cx| cx.debug_bounds(once).is_some());
-    // Daily's and Weekdays' next send comes before Thursday's.
+    // Each next send counted from now, as the read-back counts it: for
+    // Weekly, this week's Thursday until it has gone.
     let next = |cron: &str| {
         let s = ahjo_scheduled_contract::Schedule {
             kind: "cron".into(),
@@ -1422,11 +1423,14 @@ fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
         ),
         (
             "mode-Weekly",
-            format!("Weekly on Thursday at 08:00 · next {day}"),
+            format!("Weekly on Thursday at 08:00 · next {}", next("0 8 * * 4")),
         ),
         (
             "mode-Monthly",
-            format!("Monthly on the {n}{th} at 08:00 · next {day}"),
+            format!(
+                "Monthly on the {n}{th} at 08:00 · next {}",
+                next(&format!("0 8 {n} * *"))
+            ),
         ),
     ] {
         click(cx, choice);

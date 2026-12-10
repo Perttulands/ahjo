@@ -52,6 +52,11 @@ pub struct ScheduleForm {
     pub day_of_month: u8,
     pub cron: String,
     pub timezone: String,
+    /// The choices whose fields are the form's own while the editor is
+    /// open: the one it opened as and each chosen since. Choosing one of
+    /// them again finds its days as they were; the others start from the
+    /// form's day.
+    pub kept: Vec<Mode>,
 }
 
 /// This computer's IANA zone, so nobody types one.
@@ -132,6 +137,7 @@ impl Default for ScheduleForm {
             day_of_month: 1,
             cron: "0 9 * * *".into(),
             timezone: local_zone(),
+            kept: vec![],
         }
     }
 }
@@ -192,17 +198,23 @@ impl ScheduleForm {
         self.date.trim().parse().ok()
     }
 
-    /// One Repeat choice made. Weekly starts on the form's day ("Weekly on
-    /// Thursday") and Monthly on its day of the month ("Monthly on the
-    /// 10th"), unless the form already repeats that way. Cron starts from
-    /// what the form says now when its own text says nothing a preset
-    /// could not, so advanced text is never thrown away.
+    /// One Repeat choice made. The first time while the editor is open,
+    /// Weekly starts on the form's day ("Weekly on Thursday"), Monthly on
+    /// its day of the month ("Monthly on the 10th") and Cron from what the
+    /// form says now; a choice the form opened as or was given before keeps
+    /// its own days and text (`kept`), so trying another choice and coming
+    /// back rewrites nothing.
     pub fn choose(&mut self, mode: Mode) {
         if mode == self.mode {
             return;
         }
         let day = self.day();
+        let own = self.kept.contains(&mode);
+        if !own {
+            self.kept.push(mode);
+        }
         match mode {
+            _ if own => {}
             Mode::Weekly => {
                 if let Some(d) = day {
                     self.weekdays = vec![d.weekday().to_sunday_zero_offset() as u8];
@@ -214,15 +226,8 @@ impl ScheduleForm {
                 }
             }
             Mode::Cron => {
-                let plain = ScheduleForm::of(&Schedule {
-                    kind: "cron".into(),
-                    expression: self.cron.clone(),
-                    ..Schedule::default()
-                })
-                .mode
-                    != Mode::Cron;
                 let now = self.schedule();
-                if plain && now.kind == "cron" && self.error().is_none() {
+                if now.kind == "cron" && self.error().is_none() {
                     self.cron = now.expression;
                 }
             }
@@ -240,7 +245,7 @@ impl ScheduleForm {
         match mode {
             Mode::Once => "Does not repeat".into(),
             Mode::Daily => "Every day".into(),
-            Mode::Weekdays => "Monday to Friday".into(),
+            Mode::Weekdays => "Every weekday".into(),
             Mode::Weekly => match chosen.days()[..] {
                 [one] => format!("Weekly on {}", day(one)),
                 ref days => format!(
@@ -427,7 +432,14 @@ impl ScheduleForm {
         }
     }
 
+    /// The form for a schedule, its choice kept as it opened.
     pub fn of(s: &Schedule) -> ScheduleForm {
+        let mut form = ScheduleForm::read(s);
+        form.kept = vec![form.mode];
+        form
+    }
+
+    fn read(s: &Schedule) -> ScheduleForm {
         let base = ScheduleForm::default();
         let timezone = match s.timezone.trim() {
             "" => base.timezone.clone(),
@@ -981,6 +993,55 @@ mod tests {
                 "Does not repeat",
                 "Weekly on Thursday",
                 "Monthly on the 10th"
+            ]
+        );
+    }
+
+    /// Trying another choice and coming back finds the first as it was:
+    /// Weekly's days, and Monthly's day on a paused prompt, which has no
+    /// next send to read a day from.
+    #[test]
+    fn a_choice_tried_and_left_keeps_its_own_days() {
+        let opened = |schedule: &str| -> PromptForm {
+            let prompt: ScheduledPrompt = serde_json::from_str(&format!(
+                r#"{{"id":"tsk_1","name":"n","prompt":"p","targets":[{{"session_name":"ops"}}],
+                "schedule":{schedule},"enabled":true,"paused":true,
+                "created_at":"2026-06-27T14:00:00Z","updated_at":"2026-06-27T14:00:00Z"}}"#
+            ))
+            .unwrap();
+            PromptForm::edit("n", &prompt)
+        };
+        let mut weekly = opened(r#"{"type":"cron","expression":"0 9 * * 1,3,5","timezone":"UTC"}"#);
+        weekly.schedule.choose(Mode::Monthly);
+        weekly.schedule.choose(Mode::Weekly);
+        assert_eq!(weekly.schedule.days(), vec![1, 3, 5]);
+        assert_eq!(weekly.schedule_to_save(), None);
+
+        let mut monthly = opened(r#"{"type":"cron","expression":"0 9 31 * *","timezone":"UTC"}"#);
+        monthly.schedule.choose(Mode::Daily);
+        monthly.schedule.choose(Mode::Monthly);
+        assert_eq!(monthly.schedule.day_of_month, 31);
+        assert_eq!(monthly.schedule_to_save(), None);
+
+        // A choice first made in this editor keeps what it was given too.
+        weekly.schedule.choose(Mode::Monthly);
+        weekly.schedule.day_of_month = 12;
+        weekly.schedule.choose(Mode::Daily);
+        weekly.schedule.choose(Mode::Monthly);
+        assert_eq!(weekly.schedule.day_of_month, 12);
+    }
+
+    #[test]
+    fn ordinals_read_as_words() {
+        let said: Vec<String> = [1, 2, 3, 4, 10, 11, 12, 13, 21, 22, 23, 31]
+            .into_iter()
+            .map(ordinal)
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "1st", "2nd", "3rd", "4th", "10th", "11th", "12th", "13th", "21st", "22nd", "23rd",
+                "31st"
             ]
         );
     }
