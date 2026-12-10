@@ -17,6 +17,7 @@ use crate::views::{button, check_block, chip, number};
 use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::theme::{Theme, alpha, rgb, ty};
 use ahjo_app_kit::widgets::kit::{self, Kind};
+use ahjo_app_kit::widgets::pane;
 use ahjo_app_kit::widgets::select::Selectable;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, MouseButton,
@@ -606,6 +607,7 @@ impl DeskApp {
         });
         let rest = grill.then(|| {
             big(button(t, "rest", "Rest as recommended", Kind::Plain), t)
+                .debug_selector(|| "rest".into())
                 .tooltip(kit::tip(
                     "Every question you left takes the agent's recommendation",
                 ))
@@ -707,7 +709,7 @@ impl DeskApp {
                         t.divider
                     })
                     .bg(t.raised)
-                    .children(self.mark_rows(t, ask, cx))
+                    .children(self.mark_rows(t, ask, window, cx))
                     .child(words)
                     .children(pasted.map(|p| p.px(px(tokens::CARD_PAD_X))))
                     .child(foot),
@@ -771,7 +773,16 @@ impl DeskApp {
     /// His marks, at the head of his answer: each its number as the
     /// picture draws it and his words on it. They are written beside the
     /// mark: a click goes there and opens its note.
-    fn mark_rows(&mut self, t: &Theme, ask: &Ask, cx: &mut Context<Self>) -> Option<Div> {
+    ///
+    /// However many there are, they scroll within [`tokens::marks_h`], so
+    /// the words and the ways to answer under them stay on the window.
+    fn mark_rows(
+        &mut self,
+        t: &Theme,
+        ask: &Ask,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         // Marks on the document's words are on the paper, not listed.
         let mut numbered = self.numbered();
         numbered.retain(|(_, m)| !m.on_text());
@@ -784,9 +795,7 @@ impl DeskApp {
             .flex()
             .flex_col()
             .pt(px(tokens::FOOT_PAD))
-            .pb(px(tokens::FOOT_PAD))
-            .border_b_1()
-            .border_color(t.rule());
+            .pb(px(tokens::FOOT_PAD));
         for (n, m) in numbered {
             let on = self.selected.as_deref() == Some(&m.id);
             let place = m
@@ -850,7 +859,14 @@ impl DeskApp {
                     ),
             );
         }
-        Some(rows)
+        let tall = f32::from(window.viewport_size().height);
+        Some(
+            div().border_b_1().border_color(t.rule()).child(
+                pane::scroll("answer-marks")
+                    .max_h(px(tokens::marks_h(tall)))
+                    .child(rows),
+            ),
+        )
     }
 }
 

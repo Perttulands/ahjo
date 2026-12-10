@@ -251,6 +251,19 @@ pub fn words_lines(tall: f32, read: f32) -> usize {
     ((tall * WORDS_SHARE / (read * 1.5)).floor() as usize).clamp(3, WORDS_LINES)
 }
 
+/// The share of the window's height his marks in the answer may take
+/// before they scroll, so however many he sets, the ways to answer under
+/// them stay in reach (ahjo-ised: 39 pins pushed Send off the window).
+pub const MARKS_SHARE: f32 = 0.2;
+/// The least the marks in the answer show: two rows.
+pub const MARKS_MIN_H: f32 = 72.;
+
+/// How tall his marks in the answer stand before they scroll, in a window
+/// `tall` high.
+pub fn marks_h(tall: f32) -> f32 {
+    (tall * MARKS_SHARE).clamp(MARKS_MIN_H, MARKS_MAX_H)
+}
+
 /// The list's and the answer's widths in a window `wide`: as he dragged
 /// them (`list`, `talk`), else a share of the window; the list none when
 /// it is put away. However they were dragged, the surface keeps

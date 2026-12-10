@@ -115,3 +115,40 @@ fn the_column_follows_the_caret_moved_by_the_keys(cx: &mut gpui::TestAppContext)
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// However many pins he sets, his marks in the answer scroll in their own
+/// place and every way to answer stays on the window, at a desktop's size
+/// and a phone's (ahjo-ised: 39 pins on AH100 left only "Answered
+/// elsewhere" in reach).
+#[gpui::test]
+fn many_pins_leave_every_way_to_answer_in_reach(cx: &mut gpui::TestAppContext) {
+    let mut ask = grill_ask("AH1", 1);
+    ask["media"] = serde_json::json!([{"id": "m1", "path": "slate.png", "caption": ""}]);
+    ask["marks"] = (1..=39)
+        .map(|n| {
+            serde_json::json!({"id": format!("d{n}"), "kind": "pin", "media": "m1",
+                "points": [[0.5, 0.5]], "text": format!("Name {n}, who they are to her")})
+        })
+        .collect();
+    let desk = FakeDesk::start(vec![ask]);
+    let dir = scratch("many-pins");
+    let (_app, cx) = open(&desk, &dir, cx);
+    for (wide, tall) in [(1440., 900.), (390., 844.)] {
+        cx.simulate_resize(gpui::size(gpui::px(wide), gpui::px(tall)));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("answer-mark-d1").is_some(),
+            "the marks are listed in the answer at {wide}×{tall}"
+        );
+        for button in ["send", "rest"] {
+            let b = cx
+                .debug_bounds(button)
+                .unwrap_or_else(|| panic!("{button} is drawn at {wide}×{tall}"));
+            assert!(
+                b.top() >= gpui::px(0.) && b.bottom() <= gpui::px(tall),
+                "{button} is on the window at {wide}×{tall}: {b:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
