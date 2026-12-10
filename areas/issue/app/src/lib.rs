@@ -1291,16 +1291,25 @@ impl Issue {
         }
     }
 
-    pub(crate) fn item_menu(&self, row: usize) -> Vec<ahjo_app_kit::menu::MenuRow> {
+    /// `key`'s item's menu, made from the board as it is when it opens;
+    /// none, saying why, once the item has left the board.
+    pub(crate) fn item_menu(
+        &mut self,
+        key: &RowKey,
+        cx: &mut Context<Self>,
+    ) -> Vec<ahjo_app_kit::menu::MenuRow> {
         use ahjo_app_kit::menu::MenuRow;
+        let Some(row) = self.row_of(key, cx) else {
+            return Vec::new();
+        };
         let r = &self.board.rows[row];
         let id = r.written_id(&self.board);
         let title = format!("{id}: {}", r.title);
         let mut rows = Vec::new();
         if self.board.projects[r.project].checkout.is_some() {
-            let me = self.me.clone();
+            let (me, key) = (self.me.clone(), key.clone());
             rows.push(MenuRow::new("Start a session on it", move |_, cx| {
-                let _ = me.update(cx, |w, cx| w.start_session_for(row, cx));
+                let _ = me.update(cx, |w, cx| w.start_session_on(&key, cx));
             }));
         }
         rows.extend([
@@ -1358,11 +1367,26 @@ impl Issue {
     /// checkout.
     pub fn start_session(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.shown_row() {
-            self.start_session_for(row, cx);
+            let key = RowKey::of(&self.board.rows[row]);
+            self.start_session_on(&key, cx);
         }
     }
-    /// Asks the Sessions page to start a session in a row's checkout.
-    pub fn start_session_for(&mut self, row: usize, cx: &mut Context<Self>) {
+    /// Where `key`'s item is on the board now; none, and the user told,
+    /// once a refresh has taken it off.
+    pub(crate) fn row_of(&self, key: &RowKey, cx: &mut Context<Self>) -> Option<usize> {
+        let row = self.board.position(key);
+        if row.is_none() {
+            self.host
+                .toast(&format!("{} is no longer on the board", key.reference), cx);
+        }
+        row
+    }
+    /// Asks the Sessions page to start a session in the checkout of `key`'s
+    /// item, as the board has it when asked.
+    pub fn start_session_on(&mut self, key: &RowKey, cx: &mut Context<Self>) {
+        let Some(row) = self.row_of(key, cx) else {
+            return;
+        };
         let item = &self.board.rows[row];
         let project = &self.board.projects[item.project];
         let (Some(folder), Some(node)) = (

@@ -4,7 +4,7 @@
 //! same item view stands beside a terminal and in the panel.
 
 use crate::store::issue::timeline::{Range, range_label};
-use crate::store::issue::{Row, Status, Tracker, prose, when};
+use crate::store::issue::{Row, RowKey, Status, Tracker, prose, when};
 use crate::text::Text;
 use crate::tokens::*;
 use crate::words;
@@ -418,6 +418,7 @@ impl Issue {
             return div().into_any_element();
         };
         let r = &self.board.rows[row];
+        let key = RowKey::of(r);
         let selector = format!("issue-row-{}", r.id);
         let project = away.then(|| self.board.projects[r.project].label.clone());
         let quiet = matches!(
@@ -509,7 +510,8 @@ impl Issue {
                 popup::to_page(cx.entity().downgrade(), move |w, spot, window, cx| {
                     window.focus(&w.focus, cx);
                     w.select(row, cx);
-                    w.host.menu_on(w.item_menu(row), spot, cx);
+                    let menu = w.item_menu(&key, cx);
+                    w.host.menu_on(menu, spot, cx);
                 }),
             )
             .into_any_element()
@@ -672,6 +674,7 @@ impl Issue {
                 pane::send(t, "issue-send", &self.host, self.line_of(row))
                     .debug_selector(|| "issue-send".into()),
             );
+        let key = RowKey::of(&self.board.rows[row]);
         head = head.child(
             pane::act(t, "issue-more", "…")
                 .debug_selector(|| "issue-more".into())
@@ -679,7 +682,9 @@ impl Issue {
                 .on_popup(
                     MouseButton::Left,
                     self.host
-                        .menu_from(cx.entity().downgrade(), move |w, _, _| w.item_menu(row)),
+                        .menu_from(cx.entity().downgrade(), move |w, _, cx| {
+                            w.item_menu(&key, cx)
+                        }),
                 ),
         );
         head

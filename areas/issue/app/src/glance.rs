@@ -118,9 +118,10 @@ impl Issue {
                 .find(|o| &o.reference == p || &o.id == p)
                 .map(|o| o.title.clone())
         });
-        let text = match self.text_of(row) {
-            crate::text::Text::Read(t) | crate::text::Text::Reading(Some(t)) => t,
-            _ => String::new(),
+        let (text, unread) = match self.text_of(row) {
+            crate::text::Text::Read(t) | crate::text::Text::Reading(Some(t)) => (t, None),
+            crate::text::Text::Failed(why) => (String::new(), Some(why)),
+            crate::text::Text::Reading(None) => (String::new(), None),
         };
         let gist = text.trim();
         let gist = (!gist.is_empty()).then(|| {
@@ -146,6 +147,12 @@ impl Issue {
                     r.family.children.len().to_string(),
                 ))
             })
+            .children(unread.map(|why| {
+                div()
+                    .debug_selector(|| "issue-glance-text-failed".into())
+                    .text_color(t.error)
+                    .child(format!("Its text did not read: {why}"))
+            }))
             .children(gist.map(|g| {
                 div()
                     .debug_selector(|| "issue-glance-gist".into())
@@ -155,11 +162,12 @@ impl Issue {
 
         let me = self.me.clone();
         let key = self.glance.as_ref()?.key.clone();
+        let open = key.clone();
         let mut acts = vec![
             CardAct::new("issue-glance-open", "Open", move |window, cx| {
                 let _ = me.update(cx, |w, cx| {
                     w.close_glance(cx);
-                    w.panel_item = Some(key.clone());
+                    w.panel_item = Some(open.clone());
                     window.focus(&w.panel_focus, cx);
                     cx.notify();
                 });
@@ -168,12 +176,12 @@ impl Issue {
             .verb(),
         ];
         if self.board.projects[r.project].checkout.is_some() {
-            let me = self.me.clone();
+            let (me, key) = (self.me.clone(), key.clone());
             acts.push(
                 CardAct::new("issue-glance-start", "Start a session", move |_, cx| {
                     let _ = me.update(cx, |w, cx| {
                         w.close_glance(cx);
-                        w.start_session_for(row, cx);
+                        w.start_session_on(&key, cx);
                     });
                 })
                 .key('s'),
@@ -185,13 +193,19 @@ impl Issue {
             })
             .key('c'),
         );
+        let more_key = self.glance.as_ref()?.key.clone();
         let more = pane::act(&t, "issue-glance-more", "…")
             .debug_selector(|| "issue-glance-more".into())
-            .tooltip(kit::tip("Copy its id and title, open it on GitHub"))
+            .tooltip(kit::tip(match r.url {
+                Some(_) => "Copy its id and title, open it on GitHub",
+                None => "Copy its id and title",
+            }))
             .on_popup(
                 MouseButton::Left,
                 self.host
-                    .menu_from(cx.entity().downgrade(), move |w, _, _| w.item_menu(row)),
+                    .menu_from(cx.entity().downgrade(), move |w, _, cx| {
+                        w.item_menu(&more_key, cx)
+                    }),
             )
             .into_any_element();
         Some(
