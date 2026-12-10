@@ -1213,7 +1213,8 @@ fn transcript_discovery_skips_files_older_than_the_dispatch() {
 }
 
 /// Freehand's sessions folder with the recorded session in it, its journal
-/// cut to the first `rows` rows, and `meta.json` saying `status`.
+/// cut to the first `rows` rows, and its `meta.json` saying `status`
+/// (`idle` as recorded, `running` as Freehand writes it during a turn).
 fn freehand_root(name: &str, rows: usize, status: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("ahjo-d7we-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -1231,11 +1232,12 @@ fn freehand_root(name: &str, rows: usize, status: &str) -> (PathBuf, PathBuf) {
         .collect();
     let path = dir.join("log/journal.jsonl");
     fs::write(&path, text).unwrap();
-    fs::write(
-        dir.join(".state/meta.json"),
-        format!(r#"{{"status":"{status}"}}"#),
-    )
-    .unwrap();
+    // The recorded session's own meta.json, with the status asked for.
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(fixture("real/freehand/meta.json")).unwrap())
+            .unwrap();
+    meta["status"] = status.into();
+    fs::write(dir.join(".state/meta.json"), meta.to_string()).unwrap();
     (root, path)
 }
 

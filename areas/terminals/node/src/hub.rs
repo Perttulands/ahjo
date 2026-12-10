@@ -235,7 +235,8 @@ impl Hub {
     }
 
     /// The program in the pane's foreground now, as tmux names it
-    /// (`#{pane_current_command}`), asked at the time rather than read
+    /// (`#{pane_current_command}`) or, for a Python script, as the kernel
+    /// does ([`ahjo_term::engine::program`]), asked at the time rather than read
     /// from the last listing, which lags a program just started.
     pub async fn foreground(&self, pane: PaneId) -> Result<String> {
         let (server, local) = self.pane(pane).context("unknown pane")?;
