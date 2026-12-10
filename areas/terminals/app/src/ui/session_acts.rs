@@ -305,7 +305,7 @@ impl Terminals {
             "delete" if !self.pick_targets().is_empty() => {
                 // From the row the pick grew from.
                 let (row, rows) = (self.pick_row.clone(), self.pick_menu());
-                self.menu_when_drawn(row, rows, Some(0), "the picked row", window, cx);
+                self.menu_when_drawn(row, rows, Some(0), "the picked row", cx);
             }
             _ => return,
         }

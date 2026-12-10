@@ -22,12 +22,16 @@ use std::time::Duration;
 
 /// What one test's relays area answers to: the node's fake sessions, the
 /// step it holds until the test releases it, the frames its channels saw,
-/// and whether reading a run fails.
+/// whether reading a run fails, and a start it holds unanswered until the
+/// test lets it go.
 struct Lab {
     sessions: OnceLock<Arc<FakeSessions>>,
     release: Mutex<Option<mpsc::Receiver<()>>>,
     watches: Mutex<Vec<Vec<u8>>>,
     fail_gate_read: AtomicBool,
+    hold_start: AtomicBool,
+    start_go: tokio::sync::Notify,
+    starts_held: std::sync::atomic::AtomicUsize,
 }
 impl Lab {
     fn new(release: mpsc::Receiver<()>) -> Arc<Lab> {
@@ -36,6 +40,9 @@ impl Lab {
             release: Mutex::new(Some(release)),
             watches: Mutex::default(),
             fail_gate_read: AtomicBool::new(false),
+            hold_start: AtomicBool::new(false),
+            start_go: tokio::sync::Notify::new(),
+            starts_held: Default::default(),
         })
     }
 }
@@ -59,6 +66,21 @@ impl ahjo_node_kit::Area for ObservedArea {
             .commands()
             .into_iter()
             .map(|mut command| {
+                if command.name == "relay_run" {
+                    let original = command.call.clone();
+                    let lab = self.1.clone();
+                    command.call = Arc::new(move |args| {
+                        let (lab, original) = (lab.clone(), original.clone());
+                        Box::pin(async move {
+                            if lab.hold_start.load(Ordering::SeqCst) {
+                                let go = lab.start_go.notified();
+                                lab.starts_held.fetch_add(1, Ordering::SeqCst);
+                                go.await;
+                            }
+                            original(args).await
+                        })
+                    });
+                }
                 if command.name == "run_show" {
                     let original = command.call.clone();
                     let lab = self.1.clone();
@@ -586,6 +608,15 @@ fn starts_a_run_sees_active_step_answers_gate_and_shows_admission_findings(
     until(cx, "start form holding the output", |cx| {
         cx.debug_bounds("run-start").is_some()
     });
+    // Asked for from another run, it stands beside the relay's Start.
+    let start = cx.debug_bounds("prepare-run").expect("the relay's Start");
+    let form = cx.debug_bounds("popup").expect("the start form");
+    assert!(
+        (form.top() - start.bottom()).abs() <= px(1.)
+            && form.left() < start.right()
+            && form.right() > start.left(),
+        "{form:?} beside {start:?}"
+    );
     assert!(
         !shell
             .read_with(cx, |s, cx| s.hub().read(cx).unsaved(cx))
@@ -836,5 +867,69 @@ fn missing_start_inputs_are_visible_and_the_draft_survives(cx: &mut TestAppConte
     let first_event: serde_json::Value =
         serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
     assert_eq!(first_event["data"]["keep_sessions"], true);
+    release.send(()).unwrap();
+}
+
+/// A start whose answer has not come may have started a run: while it is
+/// held, neither Escape nor Cancel closes its form; once it answers, the
+/// run shows.
+#[gpui::test]
+fn an_unanswered_start_refuses_close(cx: &mut TestAppContext) {
+    let (release, receiver) = mpsc::channel();
+    let lab = Lab::new(receiver);
+    let running = start(false, &lab);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        ahjo_app_shell::prepare(cx);
+        cx.set_app_identity("io.ahjo.test", "Ahjo test");
+    });
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_relays_app::build, other],
+            Some(url),
+            None,
+            window,
+            cx,
+        )
+    });
+    shell.update(cx, |s, cx| {
+        Host::new(s.hub())
+            .for_page("test", &[])
+            .ask(
+                Ask::Reveal {
+                    what: "relay".into(),
+                    id: "gated".into(),
+                    node: Some(NodeId(running.id.clone())),
+                    part: None,
+                    beside: false,
+                },
+                cx,
+            )
+            .unwrap();
+    });
+    until(cx, "relay", |cx| cx.debug_bounds("prepare-run").is_some());
+    click(cx, "prepare-run");
+    until(cx, "the start form, with Cancel", |cx| {
+        cx.debug_bounds("run-start").is_some() && cx.debug_bounds("run-cancel").is_some()
+    });
+    click(cx, "run-input-brief");
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    lab.hold_start.store(true, Ordering::SeqCst);
+    click(cx, "run-start");
+    until(cx, "the start held, Cancel gone", |cx| {
+        lab.starts_held.load(Ordering::SeqCst) == 1 && cx.debug_bounds("run-cancel").is_none()
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("start-dialog").is_some(),
+        "Escape leaves a start that may have run"
+    );
+    lab.start_go.notify_one();
+    until(cx, "the run shown, the form gone", |cx| {
+        cx.debug_bounds("start-dialog").is_none() && cx.debug_bounds("run-abort").is_some()
+    });
     release.send(()).unwrap();
 }

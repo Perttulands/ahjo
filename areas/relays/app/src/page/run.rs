@@ -2,6 +2,7 @@
 use super::*;
 use crate::store::run_state;
 
+use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::{ask::Ask, theme::Theme};
 use ahjo_relays_contract::{
     Relay, RunAttempts, RunProjection,
@@ -29,8 +30,8 @@ pub(super) struct RunUi {
     /// What the start form is opened from; none (an ask from another
     /// page) opens it beside the relay's Start.
     pub(super) start_at: Option<Spot>,
-    /// Where the relay's Start was last drawn.
-    pub(super) start_button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The relay's Start, which a start asked for elsewhere opens beside.
+    pub(super) start_button: popup::Opener,
     /// The start form's popup, while it is open.
     pub(super) start_popup: Option<PopupId>,
     pub(super) start_keys_ready: bool,
@@ -666,19 +667,39 @@ impl RelaysPage {
         }
     }
     /// Opens the start form beside what started it, or the relay's
-    /// Start, the keyboard in its first field. A press outside leaves what
-    /// was typed; Escape or Cancel closes it, but not while its start is
-    /// unanswered.
+    /// Start as next drawn, the keyboard in its first field. A press
+    /// outside leaves what was typed; Escape or Cancel closes it, but not
+    /// while its start is unanswered.
     fn open_start(&mut self, cx: &mut Context<Self>) {
         if self.run.start_popup.is_some() {
             return;
         }
-        let spot = self
-            .run
-            .start_at
-            .take()
-            .or_else(|| self.run.start_button.get().map(Spot::thing))
-            .unwrap_or_else(|| Spot::point(gpui::point(px(size::PAD), px(size::TAB_BAR))));
+        if let Some(spot) = self.run.start_at.take() {
+            return self.open_start_at(spot, cx);
+        }
+        let (open, missed) = (cx.entity().downgrade(), cx.entity().downgrade());
+        self.run.start_button.when_drawn(
+            cx,
+            move |spot, _, cx| {
+                let _ = open.update(cx, |p, cx| {
+                    if p.run.start_popup.is_none() {
+                        p.open_start_at(spot, cx)
+                    }
+                });
+            },
+            move |cx| {
+                let _ = missed.update(cx, |p, cx| {
+                    p.run.starting = false;
+                    p.run.fields.clear();
+                    let words = "The start form did not open: the relay's Start was not shown.";
+                    p.host.report(Status::failure(words), cx);
+                    cx.notify();
+                });
+            },
+        );
+        cx.notify();
+    }
+    fn open_start_at(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let view = popup::drawn(&cx.entity(), |p: &mut Self, _, cx| p.run_start_form(cx), cx);
         let (asked, closed) = (cx.entity().downgrade(), cx.entity().downgrade());
         let mut start = Popup::beside(spot, view)
@@ -1134,9 +1155,9 @@ impl RelaysPage {
         })
         .detach();
     }
-    /// The steps table's tries open the step's attempts window, as a
-    /// gate's Compare does; retain the run/node identity across the read.
-    /// The step's attempts window with `attempt` chosen in it.
+    /// The step's attempts window beside `from`, with `attempt` chosen in
+    /// it (none: as a gate's Compare opens it), keeping the run and node
+    /// across the read.
     pub(super) fn show_step_attempt(
         &mut self,
         step: &str,

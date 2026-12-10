@@ -1256,12 +1256,10 @@ impl Terminals {
         rows: Vec<MenuRow>,
         armed: Option<usize>,
         what: &'static str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (open, missed) = (self.me.clone(), self.me.clone());
         opener.when_drawn(
-            window,
             cx,
             move |spot, _, cx| {
                 let _ = open.update(cx, |p, cx| {
@@ -1273,7 +1271,7 @@ impl Terminals {
                     }
                 });
             },
-            move |_, cx| {
+            move |cx| {
                 let _ = missed.update(cx, |p, cx| {
                     p.report(&format!("No menu: {what} was not drawn."), true, None);
                     cx.notify();

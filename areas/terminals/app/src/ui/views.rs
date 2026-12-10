@@ -12,7 +12,7 @@ use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::widgets::kit;
 
-use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, MouseButton, div, prelude::*, px};
 
 /// The chord a view is kept on, as menus show it.
 pub fn view_chord(key: u8) -> String {
@@ -294,7 +294,7 @@ impl Terminals {
 
     /// The focused window's menu, from the keyboard (Ctrl+Shift+E): its session's
     /// with the layout's rows, or the layout's alone.
-    pub fn focused_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focused_menu(&mut self, cx: &mut Context<Self>) {
         let ws = &self.settings.workspace;
         let i = ws.focus;
         let items = match ws.shown(i).map(|b| b.key.clone()) {
@@ -303,6 +303,6 @@ impl Terminals {
         };
         // Hanging from the window's head.
         let head = self.heads[i].clone();
-        self.menu_when_drawn(head, items, None, "the window's head", window, cx);
+        self.menu_when_drawn(head, items, None, "the window's head", cx);
     }
 }

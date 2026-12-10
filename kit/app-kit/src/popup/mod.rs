@@ -105,7 +105,7 @@ const DRAWN_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
 /// What a key's popup does once its thing is drawn.
 type OpenWhenDrawn = Box<dyn FnOnce(Spot, &mut Window, &mut App)>;
 /// What it does when the thing is not.
-type Missed = Box<dyn FnOnce(&mut Window, &mut App)>;
+type Missed = Box<dyn FnOnce(&mut App)>;
 
 struct Waiting {
     open: OpenWhenDrawn,
@@ -139,12 +139,11 @@ impl Opener {
     /// Only the last asked waits: an earlier one is missed.
     pub fn when_drawn(
         &self,
-        window: &mut Window,
         cx: &mut App,
         open: impl FnOnce(Spot, &mut Window, &mut App) + 'static,
-        missed: impl FnOnce(&mut Window, &mut App) + 'static,
+        missed: impl FnOnce(&mut App) + 'static,
     ) {
-        self.cancel(window, cx);
+        self.cancel(cx);
         *self.0.borrow_mut() = Some(Waiting {
             open: Box::new(open),
             missed: Box::new(missed),
@@ -152,26 +151,25 @@ impl Opener {
         // A thing shown at all is drawn within a frame or two; one not
         // drawn by then (its page went, the window is minimised) is missed.
         let waiting = Rc::downgrade(&self.0);
-        window
-            .spawn(cx, async move |cx| {
-                cx.background_executor().timer(DRAWN_WITHIN).await;
-                let _ = cx.update(|window, cx| {
-                    let left = waiting.upgrade().and_then(|w| w.borrow_mut().take());
-                    if let Some(w) = left {
-                        (w.missed)(window, cx);
-                    }
-                });
-            })
-            .detach();
-        window.refresh();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(DRAWN_WITHIN).await;
+            cx.update(|cx| {
+                let left = waiting.upgrade().and_then(|w| w.borrow_mut().take());
+                if let Some(w) = left {
+                    (w.missed)(cx);
+                }
+            });
+        })
+        .detach();
+        cx.refresh_windows();
     }
 
     /// Lets a waiting popup go, saying so (its `missed`): the thing will
     /// not be drawn for it, as when its page is hidden.
-    pub fn cancel(&self, window: &mut Window, cx: &mut App) {
+    pub fn cancel(&self, cx: &mut App) {
         let left = self.0.borrow_mut().take();
         if let Some(w) = left {
-            (w.missed)(window, cx);
+            (w.missed)(cx);
         }
     }
 }

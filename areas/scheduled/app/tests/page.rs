@@ -332,7 +332,10 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
         cx.debug_bounds("operations-on").is_some()
     });
     click(cx, "operations-on");
-    until(cx, "next week", |cx| cx.debug_bounds(next).is_some());
+    // Its range names it before its calendar is drawn.
+    until(cx, "next week drawn", |cx| {
+        cx.debug_bounds(next).is_some() && cx.debug_bounds("operations-calendar").is_some()
+    });
     let week = cx.debug_bounds("operations-calendar").expect("the week");
     cx.simulate_click(week.center(), Modifiers::none());
     until(cx, "the editor beside the slot", |cx| {

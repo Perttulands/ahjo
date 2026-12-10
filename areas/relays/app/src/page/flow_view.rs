@@ -249,18 +249,11 @@ impl RelaysPage {
         // Start only when it can run; until then, how much it still lacks,
         // listed under the board.
         let start = if ready {
-            // Where it stands is kept: a start asked for from another page
-            // opens its form beside it.
-            let at = self.run.start_button.clone();
+            // A start asked for from another page opens its form beside it.
             kit::button(t, "prepare-run", "Start", Kind::Primary)
                 .debug_selector(|| "prepare-run".into())
                 .tooltip(kit::tip("Give it what it asks for and set it off"))
-                .child(
-                    div().absolute().inset_0().child(
-                        gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
-                            .size_full(),
-                    ),
-                )
+                .child(self.run.start_button.track())
                 .on_popup_click(popup::to_page(cx.entity().downgrade(), |p, spot, _, cx| {
                     p.run.start_at = Some(spot);
                     p.prepare_run(cx)

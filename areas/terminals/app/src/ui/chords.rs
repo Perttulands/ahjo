@@ -158,7 +158,7 @@ impl Terminals {
             }
             Action::Menu => {
                 self.host.show(cx);
-                self.focused_menu(window, cx);
+                self.focused_menu(cx);
                 return;
             }
             Action::View(key) => {

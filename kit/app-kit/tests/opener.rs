@@ -33,12 +33,11 @@ fn ask(
 ) {
     let opener = thing.read_with(cx, |t, _| t.opener.clone());
     let (opened, missed) = (heard.clone(), heard.clone());
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         opener.when_drawn(
-            window,
             cx,
             move |_, _, _| opened.borrow_mut().push(Heard::Opened),
-            move |_, _| missed.borrow_mut().push(Heard::Missed),
+            move |_| missed.borrow_mut().push(Heard::Missed),
         )
     });
     cx.run_until_parked();
@@ -77,14 +76,13 @@ fn it_opens_against_a_drawn_thing_and_is_missed_without_one(cx: &mut TestAppCont
     heard.borrow_mut().clear();
     let opener = thing.read_with(cx, |t, _| t.opener.clone());
     let (opened, missed) = (heard.clone(), heard.clone());
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         opener.when_drawn(
-            window,
             cx,
             move |_, _, _| opened.borrow_mut().push(Heard::Opened),
-            move |_, _| missed.borrow_mut().push(Heard::Missed),
+            move |_| missed.borrow_mut().push(Heard::Missed),
         );
-        opener.cancel(window, cx);
+        opener.cancel(cx);
     });
     cx.run_until_parked();
     assert_eq!(*heard.borrow(), [Heard::Missed]);

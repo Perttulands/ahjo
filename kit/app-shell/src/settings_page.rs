@@ -105,10 +105,10 @@ impl Page for SettingsPage {
     const ANSWERS: &'static [Answers] = &[Answers::Reveal("setting")];
 
     /// The fields show what is kept now, and the node's config is read.
-    fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn shown(&mut self, shown: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
         if !shown {
-            self.theme_at.cancel(window, cx);
+            self.theme_at.cancel(cx);
         }
         if !shown && let Some(picker) = self.picker.take() {
             let _ = picker.update(cx, |p, cx| p.close(cx));
@@ -157,12 +157,11 @@ impl Page for SettingsPage {
             // Beside the control, once it is drawn in the group just shown.
             let (page, host) = (cx.entity().downgrade(), self.host.clone());
             self.theme_at.when_drawn(
-                window,
                 cx,
                 move |spot, window, cx| {
                     let _ = page.update(cx, |p, cx| p.picker_open(spot, window, cx));
                 },
-                move |_, cx| {
+                move |cx| {
                     let words = "The theme picker did not open: Settings was not drawn.";
                     host.report(Status::failure(words), cx);
                 },
