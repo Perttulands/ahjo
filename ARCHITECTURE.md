@@ -686,8 +686,9 @@ the real list.
   - **Details cards.** What a thing is and what can be done with it, opened
     by a click on the thing (`OpensPopupOnClick`, so a drag stays a drag), is
     a details card: `popup::card`, a head, a body of named lines and a
-    footer of acts, a key cap (`kit::letter`) beside each act the card's
-    keys reach. It closes on a press outside. Its Edit and Duplicate open
+    footer of acts (`CardAct`), each with its letter (`kit::letter`), which
+    the card itself hears while it has the keyboard. It closes on a press
+    outside. Its Edit and Duplicate open
     the editor where the card stood. Operations shows its prompts and
     timers this way; nothing of it opens in the panel.
   - **In place.** What opens in place stays the page's own, such as a rename in
@@ -845,6 +846,8 @@ means `widgets::pane`.
 | --- | --- | --- |
 | Popup | anything small opened over the page, beside what was clicked: `Host::popup(Popup::beside(spot, view))`, with its `Outside`, `focus` and `may_close` | `popup`, `Host::popup` |
 | Form in a popup | a small form whose fields scroll and whose actions stay in view. A page draws it with `popup::drawn` | `popup::form` |
+| Popup opener | what a popup opens from gives its own bounds as drawn, so the shell outlines it and the popup stands flush against it: on a press (`on_popup`, a button, a row, a right click), or on a click so a drag that starts there opens nothing (`on_popup_click`, a block on a week) | `popup::OpensPopup`, `popup::OpensPopupOnClick` |
+| Details card | a thing's details in a popup beside it: a head, a body that scrolls when the window is short, and its acts under a rule, always in view: a "⋯" for the rarer ones, the others with their letter at their head, the verb at the right. While the card has the keyboard a letter runs its act; an act waiting for an answer is dim and runs nothing | `popup::card`, `popup::CardAct` |
 | Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row when the pointer lights it or on Right, Left or Escape stepping back out (`MenuRow`); its rows are a pick list, so the pointer's motion and the keys move one lit row | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
 | Confirm | a dangerous act asked about before it runs: one armed row beside the button | `Host::confirm` |
 | Layer | a surface across the page or window (Overview, Peek). Set `keeps_escape` when Escape belongs to its content. Its shape says how it stands: it covers its room and draws its own head (`Shape::Cover`, the default); or it is a card the shell draws at the top or middle of the room (`Layer::card`, `middle`, `closes_outside`); or it is an edit in place, such as a rename (`Layer::in_place`). `takes_drops` accepts files dropped anywhere in its room. A card that grows with its content asks `frame::card_tallest` how tall it may grow | `Host::layer`, `frame::Layer`, `frame::Shape` |

@@ -24,11 +24,12 @@ use crate::chords::Run;
 use crate::menu::Menu;
 use crate::pointer;
 use crate::theme::{Theme, size};
-use crate::widgets::pane;
+use crate::widgets::{kit, pane};
 use gpui::{
     Anchor, Anchored, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
-    Entity, FocusHandle, IntoElement, MouseButton, Pixels, Point, Render, Size, Subscription,
-    WeakEntity, WeakFocusHandle, Window, anchored, canvas, div, point, prelude::*, px,
+    Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render,
+    SharedString, Size, Stateful, Subscription, WeakEntity, WeakFocusHandle, Window, anchored,
+    canvas, div, point, prelude::*, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -341,17 +342,100 @@ pub fn form(id: impl Into<ElementId>, fields: impl IntoElement, actions: impl In
     form_with_scroll(pane::scroll(id), fields, actions)
 }
 
+/// One of a details card's acts: its words, the letter that runs it
+/// while the card has the keyboard, and what it does. The card's verb
+/// (Edit) stands at the right, the others at the left after "⋯".
+pub struct CardAct {
+    id: SharedString,
+    label: SharedString,
+    key: Option<char>,
+    verb: bool,
+    waiting: bool,
+    run: Run,
+}
+
+impl CardAct {
+    /// `id` names the act's button, for its element and tests.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        CardAct {
+            id: id.into(),
+            label: label.into(),
+            key: None,
+            verb: false,
+            waiting: false,
+            run: Rc::new(run),
+        }
+    }
+
+    /// The letter that runs it, shown at its head.
+    pub fn key(mut self, letter: char) -> Self {
+        self.key = Some(letter.to_ascii_lowercase());
+        self
+    }
+
+    /// The card's verb: the primary button, at the right.
+    pub fn verb(mut self) -> Self {
+        self.verb = true;
+        self
+    }
+
+    /// Shown dim and doing nothing, while an earlier act is answered.
+    pub fn waiting(mut self, waiting: bool) -> Self {
+        self.waiting = waiting;
+        self
+    }
+
+    fn button(&self, t: &Theme) -> Stateful<Div> {
+        let id = self.id.clone();
+        let cap = self
+            .key
+            .map(|k| kit::letter(t, k.to_ascii_uppercase().to_string()));
+        let b = if self.verb {
+            // On the verb's colour, the cap in the verb's ink.
+            let ink = t.on_accent();
+            kit::button(t, id.clone(), self.label.clone(), kit::Kind::Primary)
+                .gap(px(size::HEAD_GAP))
+                .children(cap.map(|c| c.text_color(ink).border_color(ink.opacity(0.5))))
+        } else {
+            kit::button(t, id.clone(), "", kit::Kind::Quiet).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(size::HEAD_GAP))
+                    .children(cap)
+                    .child(self.label.clone()),
+            )
+        };
+        let (run, waiting) = (self.run.clone(), self.waiting);
+        b.debug_selector(move || id.to_string())
+            .when(waiting, |b| b.opacity(0.5))
+            .on_click(move |_, window, cx| {
+                if !waiting {
+                    run(window, cx)
+                }
+            })
+    }
+}
+
 /// A thing's details in a popup beside it (AH84 Q6): its `head` (what it
 /// is), its `body`, which scrolls when the window is too short for it,
-/// and its `acts`, under a rule and always in view. Only the content is
-/// the page's; the frame and its close control are the shell's, so a card
-/// has none of its own.
+/// and its acts under a rule, always in view: `more` (the "⋯" with the
+/// rarer ones) and `acts`. While the card has the keyboard (`focus`, the
+/// popup's), an act's letter runs it, with no modifier held. Only the
+/// content is the page's; the frame and its close control are the
+/// shell's, so a card has none of its own.
 pub fn card(
     t: &Theme,
     id: impl Into<ElementId>,
+    focus: &FocusHandle,
     head: impl IntoElement,
     body: impl IntoElement,
-    acts: Option<AnyElement>,
+    more: Option<AnyElement>,
+    acts: Vec<CardAct>,
 ) -> Div {
     let fields = div()
         .p(px(size::PAD))
@@ -360,7 +444,13 @@ pub fn card(
         .gap(px(size::HEAD_PAD))
         .child(head)
         .child(body);
-    let acts = acts.map(|acts| {
+    let keyed: Vec<(char, Run)> = acts
+        .iter()
+        .filter(|a| !a.waiting)
+        .filter_map(|a| a.key.map(|k| (k, a.run.clone())))
+        .collect();
+    let footer = (more.is_some() || !acts.is_empty()).then(|| {
+        let (verbs, others): (Vec<_>, Vec<_>) = acts.iter().partition(|a| a.verb);
         div()
             .mx(px(size::PAD))
             .py(px(size::PAD))
@@ -369,9 +459,26 @@ pub fn card(
             .flex()
             .items_center()
             .gap(px(size::HEAD_GAP))
-            .child(acts)
+            .children(more)
+            .children(others.into_iter().map(|a| a.button(t)))
+            .child(div().flex_1())
+            .children(verbs.into_iter().map(|a| a.button(t)))
     });
-    form(id, fields, div().children(acts))
+    form(id, fields, div().children(footer))
+        .track_focus(focus)
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let mut letters = e.keystroke.key.chars();
+            let (Some(letter), None) = (letters.next(), letters.next()) else {
+                return;
+            };
+            if let Some((_, run)) = keyed.iter().find(|(k, _)| *k == letter) {
+                cx.stop_propagation();
+                run(window, cx);
+            }
+        })
 }
 
 /// A form that can reveal a named field on validation failure.

@@ -20,7 +20,7 @@ use gpui::{
 use jiff::{SignedDuration, Timestamp};
 
 use crate::ops::{Band, Kind, Occurrence, OperationKey, Ops, State};
-use crate::page::{Look, STEP, ScheduledPage, local};
+use crate::page::{Look, Pressed, STEP, ScheduledPage, local};
 use crate::tokens::*;
 
 /// The head's acts that give way when it is narrow: each kind shown or
@@ -148,11 +148,14 @@ impl ScheduledPage {
     fn opens_card(
         &self,
         key: OperationKey,
+        pressed: Option<Pressed>,
         cx: &mut Context<Self>,
     ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
         let page = cx.entity().downgrade();
         move |spot, window, cx| {
-            let _ = page.update(cx, |p, cx| p.open_card(key.clone(), spot, window, cx));
+            let _ = page.update(cx, |p, cx| {
+                p.open_card(key.clone(), pressed, spot, window, cx)
+            });
         }
     }
 
@@ -396,7 +399,7 @@ impl ScheduledPage {
                             .child(kind_mark(t, key.kind, colour, true))
                             .child(div().text_color(t.text).child(band.name.clone()))
                             .child(band_counts(t, band))
-                            .on_popup_click(self.opens_card(key, cx))
+                            .on_popup_click(self.opens_card(key, Some(Pressed::Day(band.from)), cx))
                             .into_any_element()
                     })
                     .collect()
@@ -504,7 +507,7 @@ impl ScheduledPage {
             .when(height >= TWO_LINES, |d| {
                 d.child(div().text_color(t.text2).whitespace_nowrap().child(at))
             })
-            .on_popup_click(self.opens_card(key, cx))
+            .on_popup_click(self.opens_card(key, Some(Pressed::At(o.start)), cx))
     }
 
     /// The agenda: the week's days one under another, each its times in
@@ -559,7 +562,7 @@ impl ScheduledPage {
                         band.name.clone(),
                         band.words.clone(),
                     )
-                    .on_popup_click(self.opens_card(k, cx))
+                    .on_popup_click(self.opens_card(k, Some(Pressed::Day(band.from)), cx))
                     .into_any_element(),
                 );
             }
@@ -584,7 +587,7 @@ impl ScheduledPage {
                         name,
                         o.words.clone(),
                     )
-                    .on_popup_click(self.opens_card(k, cx))
+                    .on_popup_click(self.opens_card(k, Some(Pressed::At(o.start)), cx))
                     .into_any_element(),
                 );
             }

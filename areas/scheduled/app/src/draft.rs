@@ -182,7 +182,13 @@ impl Editor {
         false
     }
 
-    /// The prompt `id` is gone: a draft editing it goes too. True when one did.
+    /// What the open draft last said: why it was refused, or a note.
+    pub fn said(&self) -> Option<&Said> {
+        self.draft.as_ref()?.said.as_ref()
+    }
+
+    /// The prompt `id` is gone: a draft editing it goes too. The draft
+    /// that went, if one did.
     pub fn deleted(&mut self, prompt: &str) -> Option<DraftId> {
         let d = self
             .draft

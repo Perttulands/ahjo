@@ -7,23 +7,20 @@
 
 use ahjo_app_kit::Ask;
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::popup::{self, OpensPopup};
+use ahjo_app_kit::popup::{self, CardAct, OpensPopup};
 use ahjo_app_kit::theme::{Theme, size, theme};
 use ahjo_app_kit::widgets::kit::{self, Kind};
 use ahjo_app_kit::widgets::pane::{self, Col};
 use ahjo_core::NodeId;
 use ahjo_host_contract::{HostTimer, HostTimerScope};
 use ahjo_scheduled_contract::{SUCCESS, ScheduledPrompt};
-use gpui::{
-    AnyElement, App, Context, Div, KeyDownEvent, MouseButton, SharedString, Stateful, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, App, Context, Div, MouseButton, SharedString, Window, div, prelude::*, px};
 use jiff::Timestamp;
 
 use crate::editor::{target_key, target_name};
 use crate::form;
 use crate::ops::{Band, Kind as OpKind, OperationKey, Ops, State};
-use crate::page::{Act, ScheduledPage, local};
+use crate::page::{Act, Pressed, ScheduledPage, local};
 use crate::tokens::*;
 use crate::view::{kind_mark, state_colour, state_word};
 
@@ -46,7 +43,7 @@ impl ScheduledPage {
         let t = theme(cx).clone();
         let Some((key, ops)) = self.inspected() else {
             return div()
-                .w(px(EDITOR_W))
+                .w(px(CARD_W))
                 .p(px(size::PAD))
                 .debug_selector(|| "card-gone".into())
                 .text_color(t.text2)
@@ -77,19 +74,20 @@ impl ScheduledPage {
             .child(state_word(op.state));
         // How it stands, when that is news: a send still to come says so
         // under Next.
-        let lines =
-            div()
-                .flex()
-                .flex_col()
-                .when(op.state != State::Coming || !op.status.is_empty(), |d| {
-                    d.child(pane::line(
-                        &t,
-                        "State",
-                        state.when(!op.status.is_empty(), |d| {
-                            d.child(div().text_color(t.text2).child(op.status.clone()))
-                        }),
-                    ))
-                });
+        let lines = div()
+            .flex()
+            .flex_col()
+            .children(self.pressed_line(&t, &ops, &key))
+            .when(op.state != State::Coming || !op.status.is_empty(), |d| {
+                d.child(pane::line(
+                    &t,
+                    "State",
+                    state.when(
+                        !op.status.is_empty() && op.status != state_word(op.state),
+                        |d| d.child(div().text_color(t.text2).child(op.status.clone())),
+                    ),
+                ))
+            });
         let prompt = (key.kind == OpKind::Prompt)
             .then(|| self.readings.prompt(&key.node, &key.id).cloned())
             .flatten();
@@ -113,54 +111,82 @@ impl ScheduledPage {
             .children(self.notices(&t))
             .children(node)
             .child(body);
-        let acts = prompt.map(|p| self.prompt_acts(&t, &key.node, &p, cx).into_any_element());
-        popup::card(&t, "operation-card", head, body, acts)
-            .debug_selector(|| "operation-card".into())
-            .w(px(EDITOR_W))
-            .text_color(t.text)
-            .track_focus(&self.card_focus)
-            .on_key_down(cx.listener(Self::card_key))
-            .into_any_element()
+        let (more, acts) = match &prompt {
+            Some(p) => self.prompt_acts(&t, &key.node, p, cx),
+            None => (None, vec![]),
+        };
+        popup::card(
+            &t,
+            "operation-card",
+            &self.card_focus,
+            head,
+            body,
+            more,
+            acts,
+        )
+        .debug_selector(|| "operation-card".into())
+        .w(px(CARD_W))
+        .text_color(t.text)
+        .into_any_element()
     }
 
-    /// A card's letters: E edits, N sends now, P pauses or resumes.
-    fn card_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if e.keystroke.modifiers.modified() {
-            return;
-        }
-        let Some(key) = self.chosen.clone() else {
-            return;
-        };
-        let Some(prompt) = self.readings.prompt(&key.node, &key.id).cloned() else {
-            return;
-        };
-        match e.keystroke.key.as_str() {
-            "e" => self.edit_from_card(&key.node, &prompt.id, window, cx),
-            "n" => self.card_act(&key.node, &prompt, Act::Send, cx),
-            "p" if prompt.paused => self.card_act(&key.node, &prompt, Act::Resume, cx),
-            "p" => self.card_act(&key.node, &prompt, Act::Pause, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
-
-    fn card_act(&mut self, node: &str, prompt: &ScheduledPrompt, act: Act, cx: &mut Context<Self>) {
-        if !self.state.busy {
-            self.act(node, prompt, act, cx)
+    /// The pressed send's line, or the pressed day's for a band: the card
+    /// is the prompt's or the timer's, opened from one of its times.
+    fn pressed_line(&self, t: &Theme, ops: &Ops, key: &OperationKey) -> Option<Div> {
+        match self.pressed? {
+            Pressed::At(start) => {
+                let o = ops
+                    .occurrences
+                    .iter()
+                    .find(|o| o.key == *key && o.start == start)?;
+                let name = match key.kind {
+                    OpKind::Prompt => "This send",
+                    OpKind::Timer => "This start",
+                };
+                // What happened, or would; its state alone where there are
+                // no words for it.
+                let what = if o.words.is_empty() {
+                    state_word(o.state).to_string()
+                } else {
+                    o.words.clone()
+                };
+                let words = format!("{} · {what}", form::when(Some(o.start)));
+                Some(pane::line(
+                    t,
+                    name,
+                    div()
+                        .debug_selector(|| "card-pressed".into())
+                        .whitespace_normal()
+                        .text_color(state_colour(t, o.state))
+                        .child(words),
+                ))
+            }
+            Pressed::Day(from) => {
+                let band = ops.bands_on(from).find(|b| b.key == *key)?;
+                let day = from.to_zoned(local()).strftime("%a %-d %b").to_string();
+                Some(pane::line(
+                    t,
+                    "This day",
+                    div()
+                        .debug_selector(|| "card-pressed".into())
+                        .whitespace_normal()
+                        .child(format!("{day} · {}", band.words)),
+                ))
+            }
         }
     }
 
     /// A prompt's acts at the foot of its card: the rarer ones behind
-    /// "⋯", Send now, Pause or Resume, and Edit, the card's verb.
+    /// "⋯", then Send now (N), Pause or Resume (P), and Edit (E), the
+    /// card's verb. The card runs each by its letter too.
     fn prompt_acts(
         &self,
         t: &Theme,
         node: &str,
         prompt: &ScheduledPrompt,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Option<AnyElement>, Vec<CardAct>) {
         let busy = self.state.busy;
-        let paused = prompt.paused;
         let me = cx.entity().downgrade();
         let more = {
             let (me, node, prompt) = (me.clone(), node.to_string(), prompt.clone());
@@ -173,55 +199,41 @@ impl ScheduledPage {
                         page.host.menu_on(rows, spot, cx);
                     });
                 })
+                .into_any_element()
         };
-        let send = {
-            let (node, prompt) = (node.to_string(), prompt.clone());
-            keyed(t, "prompt-send", "N", "Send now")
-                .debug_selector(|| "prompt-send".into())
-                .when(busy, |b| b.opacity(BUSY))
-                .on_click(
-                    cx.listener(move |page, _, _, cx| page.card_act(&node, &prompt, Act::Send, cx)),
-                )
+        let act = |act: Act| {
+            let (me, node, prompt) = (me.clone(), node.to_string(), prompt.clone());
+            move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |page, cx| {
+                    if !page.state.busy {
+                        page.act(&node, &prompt, act, cx)
+                    }
+                });
+            }
         };
-        let pause = {
-            let (node, prompt) = (node.to_string(), prompt.clone());
-            keyed(
-                t,
-                "prompt-pause",
-                "P",
-                if paused { "Resume" } else { "Pause" },
-            )
-            .debug_selector(move || format!("prompt-pause-{paused}"))
-            .when(busy, |b| b.opacity(BUSY))
-            .on_click(cx.listener(move |page, _, _, cx| {
-                let act = if prompt.paused {
-                    Act::Resume
-                } else {
-                    Act::Pause
-                };
-                page.card_act(&node, &prompt, act, cx)
-            }))
+        let (pause, word) = if prompt.paused {
+            (Act::Resume, "Resume")
+        } else {
+            (Act::Pause, "Pause")
         };
         let edit = {
-            let (node, id) = (node.to_string(), prompt.id.clone());
-            kit::button(t, "prompt-edit", "Edit", Kind::Primary)
-                .debug_selector(|| "prompt-edit".into())
-                .gap(px(size::HEAD_GAP))
-                .child(kit::letter(t, "E"))
-                .on_click(cx.listener(move |page, _, window, cx| {
-                    page.edit_from_card(&node, &id, window, cx)
-                }))
+            let (me, node, id) = (me.clone(), node.to_string(), prompt.id.clone());
+            move |window: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |page, cx| {
+                    page.open_where_card_stood(&node, &id, ScheduledPage::edit, window, cx)
+                });
+            }
         };
-        div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .gap(px(size::HEAD_GAP))
-            .child(more)
-            .child(send)
-            .child(pause)
-            .child(div().flex_1())
-            .child(edit)
+        let acts = vec![
+            CardAct::new("prompt-send", "Send now", act(Act::Send))
+                .key('n')
+                .waiting(busy),
+            CardAct::new(format!("prompt-pause-{}", prompt.paused), word, act(pause))
+                .key('p')
+                .waiting(busy),
+            CardAct::new("prompt-edit", "Edit", edit).key('e').verb(),
+        ];
+        (Some(more), acts)
     }
 
     /// What the "⋯" offers: the acts a prompt needs now and then.
@@ -238,7 +250,7 @@ impl ScheduledPage {
             let page = page.clone();
             move |window, cx| {
                 let _ = page.update(cx, |p, cx| {
-                    p.duplicate_from_card(&dup_node, &dup, window, cx)
+                    p.open_where_card_stood(&dup_node, &dup, ScheduledPage::duplicate, window, cx)
                 });
             }
         })
@@ -601,16 +613,4 @@ fn history(t: &Theme, title: &str, empty: &str, rows: Vec<AnyElement>) -> Div {
     } else {
         section.child(pane::table(t, &TIMES, rows))
     }
-}
-
-/// An act with its letter at its head, as a menu's rows have theirs.
-fn keyed(t: &Theme, id: &'static str, key: &'static str, label: &'static str) -> Stateful<Div> {
-    kit::button(t, id, "", Kind::Quiet).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(size::HEAD_GAP))
-            .child(kit::letter(t, key))
-            .child(label),
-    )
 }

@@ -217,26 +217,21 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
     // Escape closes the cadences' menu only; typing goes on in the draft.
     click(cx, "scheduled-more");
     until(cx, "the cadences", |cx| {
-        cx.debug_bounds("menu-row-0").is_some()
+        cx.debug_bounds("menu-label-Cron").is_some()
     });
     cx.simulate_keystrokes("escape");
     until(cx, "the menu gone", |cx| {
-        cx.debug_bounds("menu-row-0").is_none()
+        cx.debug_bounds("menu-label-Cron").is_none()
     });
     cx.simulate_input(" kept");
 
-    // Escape on the changed draft is refused: the editor says why and
-    // keeps it.
-    cx.simulate_keystrokes("escape");
-    until(cx, "the editor says why it stays", |cx| {
-        cx.debug_bounds(
-            "scheduled-banner-This prompt has unsaved changes. Do the same once more to discard them.",
-        )
-        .is_some()
-    });
+    // The × on the changed draft asks first, as Escape does (below): the
+    // editor keeps it and says why.
+    click(cx, "popup-close");
+    cx.run_until_parked();
     assert!(
         cx.debug_bounds("scheduled-prompt").is_some(),
-        "it stays open"
+        "the ×: it stays open"
     );
 
     // A window too short and narrow for the editor: its verb is still in
@@ -244,6 +239,11 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
     cx.simulate_resize(gpui::size(gpui::px(480.), gpui::px(300.)));
     cx.run_until_parked();
     let window = cx.update(|window, _| window.viewport_size());
+    // Drawn again as it is, nothing moves: it stands where it will stay.
+    let drawn = cx.debug_bounds("scheduled-form");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("scheduled-form"), drawn, "no jump");
     let verb = cx.debug_bounds("form-save").expect("the verb drawn");
     let form = cx.debug_bounds("scheduled-form").expect("the form drawn");
     let close = cx.debug_bounds("popup-close").expect("the popup's ×");
@@ -255,7 +255,20 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
         form.right() <= close.left(),
         "the form {form:?} gives way to the room beside the × {close:?}"
     );
-    click(cx, "form-save");
+    // Its fields scroll under the verb, which stays where it is.
+    let field = cx.debug_bounds("scheduled-prompt").expect("the prompt");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: field.center(),
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., -3.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = cx.debug_bounds("scheduled-prompt").expect("the prompt");
+    assert!(scrolled.top() < field.top(), "{field:?} to {scrolled:?}");
+    assert_eq!(cx.debug_bounds("form-save"), Some(verb), "the verb stays");
+    // Ctrl+Enter is the verb, wherever the keyboard is in the form.
+    click(cx, "scheduled-prompt");
+    cx.simulate_keystrokes("ctrl-enter");
     until(cx, "the editor closed by its save", |cx| {
         cx.debug_bounds("scheduled-prompt").is_none()
     });
@@ -312,18 +325,14 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         cx.debug_bounds("prompt-send").is_some() && cx.debug_bounds("card-title-nudge").is_some()
     });
     click(cx, "prompt-pause-false");
-    until(cx, "paused notice", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt paused.").is_some()
-    });
     until(cx, "Resume offered", |cx| {
         cx.debug_bounds("prompt-pause-true").is_some()
     });
     click(cx, "prompt-pause-true");
     until(cx, "resumed from the card", |cx| {
-        cx.debug_bounds("scheduled-banner-Prompt resumed.")
-            .is_some()
-            && cx.debug_bounds("prompt-pause-false").is_some()
+        cx.debug_bounds("prompt-pause-false").is_some()
     });
+    assert!(cx.debug_bounds("card-pressed").is_some(), "the day pressed");
     cli_call(&running.url, &["pause", prompt]);
     until(cx, "CLI pause on the open page", |cx| {
         cx.debug_bounds("prompt-pause-true").is_some()
@@ -346,6 +355,37 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     ));
     until(cx, "CLI copy on the open page", |cx| {
         cx.debug_bounds(copy).is_some()
+    });
+    // A card whose prompt is deleted elsewhere says so and offers no act:
+    // its letters reach nothing, least of all the prompt beside it.
+    cx.simulate_keystrokes("escape");
+    click(cx, copy);
+    until(cx, "the copy's card", |cx| {
+        cx.debug_bounds("prompt-send").is_some()
+    });
+    cli_call(
+        &running.url,
+        &["delete", copied["scheduled_prompt"]["id"].as_str().unwrap()],
+    );
+    until(cx, "the card says it is gone", |cx| {
+        cx.debug_bounds("card-gone").is_some()
+    });
+    assert!(cx.debug_bounds("prompt-send").is_none());
+    cx.simulate_keystrokes("n p");
+    cx.run_until_parked();
+    let original = listed(&running.url)
+        .into_iter()
+        .find(|p| p["id"] == prompt.as_str())
+        .expect("the prompt");
+    assert_eq!(original["paused"], false, "P paused nothing");
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_none(),
+        "N made nothing"
+    );
+    cx.simulate_keystrokes("escape");
+    click(cx, band);
+    until(cx, "the prompt's card again", |cx| {
+        cx.debug_bounds("card-title-CLI edited prompt").is_some()
     });
 
     // Escape puts the card away.
@@ -399,8 +439,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("echo once-42");
     click(cx, "form-save");
     until(cx, "the once prompt saved", |cx| {
-        cx.debug_bounds("toast-Prompt scheduled.").is_some()
-            && cx.debug_bounds("scheduled-prompt").is_none()
+        cx.debug_bounds("scheduled-prompt").is_none()
     });
     let listed = || listed(&running.url);
     let named = |prompts: &[serde_json::Value], name: &str| {
@@ -456,13 +495,12 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     // Every waits behind the "⋯".
     click(cx, "scheduled-more");
     until(cx, "the cadences", |cx| {
-        cx.debug_bounds("menu-row-1").is_some()
+        cx.debug_bounds("menu-label-Every…").is_some()
     });
-    click(cx, "menu-row-1");
+    click(cx, "menu-label-Every…");
     click(cx, "form-save");
-    until(cx, "the created prompt notice", |cx| {
-        cx.debug_bounds("toast-Prompt scheduled.").is_some()
-            && cx.debug_bounds("scheduled-prompt").is_none()
+    until(cx, "the prompt created", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_none()
     });
     let created = named(&listed(), "echo journey-42");
     assert_eq!(created["schedule"]["type"], "interval");
@@ -477,10 +515,8 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     };
     open_card(cx, "echo journey-42");
     click(cx, "prompt-send");
-    until(cx, "send delivery shown, and in its history", |cx| {
-        cx.debug_bounds("scheduled-banner-Sent to 2 sessions.")
-            .is_some()
-            && cx.debug_bounds("prompt-history-0-success").is_some()
+    until(cx, "the send in its history", |cx| {
+        cx.debug_bounds("prompt-history-0-success").is_some()
     });
     // E is the card's Edit.
     cx.simulate_keystrokes("e");
@@ -493,16 +529,15 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("echo journey-42 edited");
     click(cx, "form-save");
     until(cx, "updated prompt", |cx| {
-        cx.debug_bounds("toast-Prompt updated.").is_some()
-            && cx.debug_bounds("scheduled-prompt").is_none()
+        cx.debug_bounds("scheduled-prompt").is_none()
     });
     // Duplicate and Delete wait in the card's "…" menu.
     open_card(cx, "echo journey-42 edited");
     click(cx, "prompt-more");
     until(cx, "the prompt's menu", |cx| {
-        cx.debug_bounds("menu-row-0").is_some()
+        cx.debug_bounds("menu-label-Duplicate").is_some()
     });
-    click(cx, "menu-row-0");
+    click(cx, "menu-label-Duplicate");
     until(cx, "the copy's editor", |cx| {
         cx.debug_bounds("scheduled-more").is_some()
     });
@@ -514,9 +549,9 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     );
     click(cx, "scheduled-more");
     until(cx, "the cadences", |cx| {
-        cx.debug_bounds("menu-row-3").is_some()
+        cx.debug_bounds("menu-label-Cron").is_some()
     });
-    click(cx, "menu-row-3");
+    click(cx, "menu-label-Cron");
     until(cx, "cron field", |cx| {
         cx.debug_bounds("scheduled-cron").is_some()
     });
@@ -525,8 +560,7 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_input("0 9 * * 1");
     click(cx, "form-save");
     until(cx, "the copy saved", |cx| {
-        cx.debug_bounds("toast-Prompt duplicated, paused.")
-            .is_some()
+        cx.debug_bounds("scheduled-prompt").is_none()
     });
     let prompts = listed();
     let cron = named(&prompts, "echo journey-42 edited (copy)");
@@ -574,16 +608,16 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
     click(cx, "prompt-more");
     until(cx, "the prompt's menu", |cx| {
-        cx.debug_bounds("menu-row-1").is_some()
+        cx.debug_bounds("menu-label-Delete").is_some()
     });
     // The first click on Delete only asks; the prompt stays.
-    click(cx, "menu-row-1");
+    click(cx, "menu-label-Delete");
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("menu-row-1").is_some(),
+        cx.debug_bounds("menu-label-Delete").is_some(),
         "the menu asks again"
     );
-    click(cx, "menu-row-1");
+    click(cx, "menu-label-Delete");
     until(cx, "prompt deleted, its card gone", |cx| {
         cx.debug_bounds("card-title-echo journey-42 edited (copy)")
             .is_none()
@@ -681,13 +715,9 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
-    until(cx, "the move said", |cx| {
-        cx.debug_bounds("toast-Moved: Daily at 10:30.").is_some()
+    until(cx, "the move written", |_| {
+        named(&listed(), "drag-daily")["schedule"]["expression"] == "30 10 * * *"
     });
-    assert_eq!(
-        named(&listed(), "drag-daily")["schedule"]["expression"],
-        "30 10 * * *"
-    );
     click(cx, "operations-today");
 
     // The keyboard alone. N opens a new prompt with the caret already in
@@ -698,12 +728,11 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
     });
     cx.simulate_input("typed without a click");
     cx.simulate_keystrokes("escape");
-    until(cx, "Esc asks before discarding what was typed", |cx| {
-        cx.debug_bounds(
-            "scheduled-banner-This prompt has unsaved changes. Do the same once more to discard them.",
-        )
-        .is_some()
-    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("scheduled-prompt").is_some(),
+        "Esc asks before discarding what was typed"
+    );
     cx.simulate_keystrokes("escape");
     until(cx, "Esc again leaves the editor", |cx| {
         cx.debug_bounds("scheduled-prompt").is_none()

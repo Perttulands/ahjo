@@ -24,10 +24,10 @@ impl ScheduledPage {
     /// it stands beside the time it was opened from.
     pub(crate) fn editor(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx).clone();
-        let Some(form) = self.draft.form().cloned() else {
+        let Some(form) = self.editor.form().cloned() else {
             return div().into_any_element();
         };
-        let busy = self.draft.busy();
+        let busy = self.editor.busy();
         let body = div()
             .p(px(size::PAD))
             .flex()
@@ -87,7 +87,7 @@ impl ScheduledPage {
                 .text_color(colour)
                 .child(text)
         };
-        match self.draft.draft.as_ref().and_then(|d| d.said.clone()) {
+        match self.editor.said().cloned() {
             Some(Said::Error(e)) => return line(e, t.error),
             Some(Said::Note(n)) => return line(n, t.text2),
             None => {}
@@ -214,7 +214,7 @@ impl ScheduledPage {
                     toggle(t, "mode-Once".into(), "Once", s.mode == Mode::Once)
                         .debug_selector(|| "mode-Once".into())
                         .on_click(cx.listener(|page, _, _, cx| {
-                            page.draft.change(|f| f.schedule.mode = Mode::Once);
+                            page.editor.change(|f| f.schedule.mode = Mode::Once);
                             cx.notify();
                         })),
                 );
@@ -230,7 +230,7 @@ impl ScheduledPage {
                             .px(px(0.))
                             .tooltip(kit::tip(long))
                             .on_click(cx.listener(move |page, _, _, cx| {
-                                page.draft.change(|f| f.schedule.press_day(value));
+                                page.editor.change(|f| f.schedule.press_day(value));
                                 cx.notify();
                             })),
                     );
@@ -309,7 +309,7 @@ fn cadences(page: &ScheduledPage, now: Mode, cx: &mut Context<ScheduledPage>) ->
         let me = me.clone();
         let mut row = MenuRow::new(label, move |_, cx| {
             let _ = me.update(cx, |p, cx| {
-                p.draft.change(|f| f.schedule.mode = mode);
+                p.editor.change(|f| f.schedule.mode = mode);
                 cx.notify();
             });
         });
@@ -333,7 +333,7 @@ fn cadences(page: &ScheduledPage, now: Mode, cx: &mut Context<ScheduledPage>) ->
 fn zones(page: &ScheduledPage, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> {
     let me = cx.entity().downgrade();
     let now = page
-        .draft
+        .editor
         .form()
         .map(|f| f.schedule.timezone.clone())
         .unwrap_or_default();
@@ -358,7 +358,7 @@ fn zones(page: &ScheduledPage, cx: &mut Context<ScheduledPage>) -> Vec<MenuRow> 
                 let z = z.clone();
                 move |_, cx| {
                     let _ = me.update(cx, |p, cx| {
-                        p.draft.change(|f| f.schedule.timezone = z.clone());
+                        p.editor.change(|f| f.schedule.timezone = z.clone());
                         cx.notify();
                     });
                 }
@@ -432,7 +432,7 @@ fn unit(
 ) -> gpui::Stateful<Div> {
     toggle(t, format!("unit-{label}"), label, hours == now_hours).on_click(cx.listener(
         move |page, _, _, cx| {
-            page.draft.change(|f| f.schedule.every_hours = hours);
+            page.editor.change(|f| f.schedule.every_hours = hours);
             cx.notify();
         },
     ))

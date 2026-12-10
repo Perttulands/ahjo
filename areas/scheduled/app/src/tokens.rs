@@ -5,6 +5,8 @@
 pub const BUSY: f32 = 0.5;
 /// The editor: its width beside the slot, and its fields'.
 pub const EDITOR_W: f32 = 472.;
+/// A details card's width: the editor's, so Edit opens where it stood.
+pub const CARD_W: f32 = EDITOR_W;
 /// Between a details card's parts: what it says, its lines, its sends.
 pub const CARD_GAP: f32 = 16.;
 /// Between the editor's parts: the prompt, who, when.
