@@ -707,8 +707,8 @@ the real list.
     editor, since the panel stays for editing. A row of the Issue
     panel's tree opens its item's card beside it, and Open reads the
     item in the panel; a Bead id pressed in a terminal opens straight in
-    the panel, since that is reading, and the Issues page keeps its
-    detail beside its list.
+    the panel, since that is reading. A page whose detail already stands
+    beside its list (Issues, Host) keeps it there and needs no card.
   - **In place.** What opens in place stays the page's own, such as a rename in
     a head or a tab, a relay's comment field, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the
