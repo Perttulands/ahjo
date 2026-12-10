@@ -515,8 +515,12 @@ impl CardAct {
             )
         };
         let (run, waiting) = (self.run.clone(), self.waiting);
+        // Waiting is said to tests too, as `<id>-waiting`.
+        let marked = format!("{id}-waiting");
         b.debug_selector(move || id.to_string())
-            .when(waiting, |b| b.opacity(0.5))
+            .when(waiting, |b| {
+                b.opacity(0.5).child(div().debug_selector(move || marked))
+            })
             .on_click(move |_, window, cx| {
                 if !waiting {
                     run(window, cx)
@@ -561,12 +565,20 @@ pub fn card(
             .border_t_1()
             .border_color(t.divider)
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(size::HEAD_GAP))
             .children(more)
             .children(others.into_iter().map(|a| a.button(t)))
-            .child(div().flex_1())
-            .children(verbs.into_iter().map(|a| a.button(t)))
+            // Acts too long for one line wrap inside the card; the verb
+            // keeps to the right of whichever line it lands on.
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .gap(px(size::HEAD_GAP))
+                    .children(verbs.into_iter().map(|a| a.button(t))),
+            )
     });
     form(id, fields, div().children(footer))
         .track_focus(focus)

@@ -32,6 +32,12 @@ struct Lab {
     hold_start: AtomicBool,
     start_go: tokio::sync::Notify,
     starts_held: std::sync::atomic::AtomicUsize,
+    /// A gate's answers asked: held until `answer_go` while
+    /// `hold_answer`, refused while `fail_answer`.
+    answers: std::sync::atomic::AtomicUsize,
+    hold_answer: AtomicBool,
+    fail_answer: AtomicBool,
+    answer_go: tokio::sync::Notify,
 }
 impl Lab {
     fn new(release: mpsc::Receiver<()>) -> Arc<Lab> {
@@ -43,6 +49,10 @@ impl Lab {
             hold_start: AtomicBool::new(false),
             start_go: tokio::sync::Notify::new(),
             starts_held: Default::default(),
+            answers: Default::default(),
+            hold_answer: AtomicBool::new(false),
+            fail_answer: AtomicBool::new(false),
+            answer_go: tokio::sync::Notify::new(),
         })
     }
 }
@@ -76,6 +86,26 @@ impl ahjo_node_kit::Area for ObservedArea {
                                 let go = lab.start_go.notified();
                                 lab.starts_held.fetch_add(1, Ordering::SeqCst);
                                 go.await;
+                            }
+                            original(args).await
+                        })
+                    });
+                }
+                if command.name == "run_approve" || command.name == "run_reject" {
+                    let original = command.call.clone();
+                    let lab = self.1.clone();
+                    command.call = Arc::new(move |args| {
+                        let (lab, original) = (lab.clone(), original.clone());
+                        Box::pin(async move {
+                            lab.answers.fetch_add(1, Ordering::SeqCst);
+                            if lab.hold_answer.load(Ordering::SeqCst) {
+                                lab.answer_go.notified().await;
+                            }
+                            if lab.fail_answer.load(Ordering::SeqCst) {
+                                return Err(ahjo_core::Error::new(
+                                    "test_answer",
+                                    "test answer refused",
+                                ));
                             }
                             original(args).await
                         })
@@ -932,4 +962,92 @@ fn an_unanswered_start_refuses_close(cx: &mut TestAppContext) {
         cx.debug_bounds("start-dialog").is_none() && cx.debug_bounds("run-abort").is_some()
     });
     release.send(()).unwrap();
+}
+
+/// A gate's answer in its details card: dim while it is out, a second
+/// press sends nothing, and what refused it is said in the card.
+#[gpui::test]
+fn a_gate_answer_in_its_card_waits_and_says_what_refused_it(cx: &mut TestAppContext) {
+    let (release, receiver) = mpsc::channel();
+    let lab = Lab::new(receiver);
+    let running = start(false, &lab);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        ahjo_app_shell::prepare(cx);
+        cx.set_app_identity("io.ahjo.test", "Ahjo test");
+    });
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_relays_app::build, other],
+            Some(url),
+            None,
+            window,
+            cx,
+        )
+    });
+    shell.update(cx, |s, cx| {
+        Host::new(s.hub())
+            .for_page("test", &[])
+            .ask(
+                Ask::Reveal {
+                    what: "relay".into(),
+                    id: "gated".into(),
+                    node: Some(NodeId(running.id.clone())),
+                    part: None,
+                    beside: false,
+                },
+                cx,
+            )
+            .unwrap();
+    });
+    until(cx, "relay", |cx| cx.debug_bounds("prepare-run").is_some());
+    click(cx, "prepare-run");
+    until(cx, "the start form", |cx| {
+        cx.debug_bounds("run-start").is_some()
+    });
+    click(cx, "run-input-brief");
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    click(cx, "run-start");
+    release.send(()).unwrap();
+    until(cx, "waiting at the gate", |cx| {
+        cx.debug_bounds("run-sentence-waiting for you at Review")
+            .is_some()
+    });
+    click(cx, "run-graph");
+    until(cx, "the run's board", |cx| {
+        cx.debug_bounds("relay-card-gate_review").is_some()
+    });
+    click(cx, "relay-card-gate_review");
+    until(cx, "the gate's answers on its card", |cx| {
+        cx.debug_bounds("run-details-gate-pass").is_some()
+    });
+    assert!(cx.debug_bounds("run-details-gate-pass-waiting").is_none());
+
+    lab.hold_answer.store(true, Ordering::SeqCst);
+    click(cx, "run-details-gate-pass");
+    until(cx, "the answer out, both dim", |cx| {
+        lab.answers.load(Ordering::SeqCst) == 1
+            && cx.debug_bounds("run-details-gate-pass-waiting").is_some()
+            && cx.debug_bounds("run-details-gate-fail-waiting").is_some()
+    });
+    click(cx, "run-details-gate-fail");
+    cx.run_until_parked();
+    assert_eq!(
+        lab.answers.load(Ordering::SeqCst),
+        1,
+        "a second press sends nothing while the first is out"
+    );
+
+    lab.fail_answer.store(true, Ordering::SeqCst);
+    lab.answer_go.notify_one();
+    until(cx, "the refusal in the card", |cx| {
+        cx.debug_bounds("run-details-error").is_some()
+            && cx.debug_bounds("run-details-gate-pass-waiting").is_none()
+    });
+    assert!(
+        cx.debug_bounds("run-details").is_some(),
+        "the card stays open"
+    );
 }
