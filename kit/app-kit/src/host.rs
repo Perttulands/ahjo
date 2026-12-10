@@ -407,9 +407,18 @@ impl Host {
 
     /// Opens `popup` over the others; the shell places it, closes it and
     /// gives the keyboard back ([`crate::popup`]).
+    /// A page not shown waits to show it ([`AppFrame::open_parked`]),
+    /// unless what it lent stands in the panel, where it may be opened from.
     pub fn popup(&self, popup: Popup, cx: &mut App) -> Option<PopupId> {
         let page = self.page;
-        self.update_frame(cx, |f, cx| f.open_popup(page, popup, cx))
+        let lends = self.read(cx, |h| h.lends(page)).unwrap_or(false);
+        self.update_frame(cx, |f, cx| {
+            if f.is_parked(page) && !lends {
+                f.open_parked(page, popup)
+            } else {
+                f.open_popup(page, popup, cx)
+            }
+        })
     }
 
     /// Closes popup `id`, running its dismiss, and whatever opened above
@@ -441,8 +450,7 @@ impl Host {
     /// Opens a menu on what it came from ([`crate::popup::OpensPopup`]):
     /// that thing outlined, the menu flush against it.
     pub fn menu_on(&self, rows: Vec<MenuRow>, spot: Spot, cx: &mut App) {
-        let page = self.page;
-        self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, false, cx));
+        self.popup(Popup::menu(spot, Menu::new(rows)), cx);
     }
 
     /// Opens a menu at `spot` with its danger row `armed` already: a key
@@ -455,16 +463,17 @@ impl Host {
     /// Opens a menu at `spot` for the keyboard: its first row it can pick
     /// is chosen, so Enter runs it and the arrows move on.
     pub fn menu_keyed(&self, rows: Vec<MenuRow>, spot: Spot, cx: &mut App) {
-        let page = self.page;
-        self.update_frame(cx, |f, cx| f.menu_on(page, rows, spot, true, cx));
+        self.popup(Popup::menu(spot, Menu::new(rows).keyed()), cx);
     }
 
     /// Asks before `row` runs, beside `spot`: its one row, a danger armed
     /// already, runs on a click or Enter; Escape or a press outside lets
     /// it go. Its hint says what is lost.
     pub fn confirm(&self, spot: Spot, row: MenuRow, cx: &mut App) -> Option<PopupId> {
-        let page = self.page;
-        self.update_frame(cx, |f, cx| f.confirm(page, spot, row, cx))
+        self.popup(
+            Popup::menu(spot, Menu::new(vec![row.danger()]).armed(0)),
+            cx,
+        )
     }
 
     /// Opens this page's layer `layer.name` over the others; one of that

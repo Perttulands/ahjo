@@ -1206,3 +1206,77 @@ fn a_pages_popups_stand_only_over_it(cx: &mut TestAppContext) {
     assert_eq!(dismissed.get(), 1);
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }
+
+/// What a hidden page does to its popups holds: one it closes (a save
+/// finishing) is gone when the page comes back, and one it opens (after a
+/// node answer) waits for the page instead of standing over another.
+#[gpui::test]
+fn a_hidden_pages_popups_close_and_open_with_it(cx: &mut TestAppContext) {
+    let heard = Arc::new(Mutex::new(vec![]));
+    let node = fake_node(heard.clone());
+    let settings = settings_path("parked-acts");
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let path = settings.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(PAGES, Some(node), Some(path), window, cx)
+    });
+    until(cx, "Alpha shown", |_| toy_channel(&heard, true) == 1);
+    let host = shell.read_with(cx, |s, _| Host::new(s.hub()).for_page("toy-a", &[]));
+    let dismissed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let form = |name: &'static str, cx: &mut gpui::App| {
+        let note = cx.new(|cx| Note::new(name, cx));
+        let gone = dismissed.clone();
+        Popup::beside(Spot::point(point(px(200.), px(200.))), note)
+            .outside(Outside::Keep)
+            .on_dismiss(move |_, _| gone.set(gone.get() + 1))
+    };
+    let id = cx.update(|_, cx| {
+        let f = form("closed-note", cx);
+        host.popup(f, cx)
+    });
+    let id = id.expect("the frame is there");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("closed-note").is_some());
+
+    let shown = |cx: &mut VisualTestContext, id| {
+        shell.update_in(cx, |s, window, cx| s.show_id(id, window, cx));
+        cx.run_until_parked();
+    };
+    shown(cx, "toy-b");
+    let frame = shell.read_with(cx, |s, cx| s.hub().read(cx).frame.clone());
+    assert!(
+        frame.read_with(cx, |f, _| f.popup(id).is_some()),
+        "parked, still open"
+    );
+    cx.update(|_, cx| {
+        host.close_popup(id, cx);
+        let f = form("opened-note", cx);
+        host.popup(f, cx);
+        let row = MenuRow::new("Late row", |_, _| {});
+        host.menu_on(vec![row], Spot::point(point(px(400.), px(200.))), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(dismissed.get(), 1, "the closed form is dismissed");
+    assert!(cx.debug_bounds("opened-note").is_none(), "not over Beta");
+    assert!(
+        cx.debug_bounds("menu-label-Late row").is_none(),
+        "nor its menu"
+    );
+    assert!(frame.read_with(cx, |f, _| f.popup(id).is_none()));
+
+    shown(cx, "toy-a");
+    assert!(
+        cx.debug_bounds("closed-note").is_none(),
+        "closed stays closed"
+    );
+    assert!(
+        cx.debug_bounds("opened-note").is_some(),
+        "the new form stands"
+    );
+    assert!(
+        cx.debug_bounds("menu-label-Late row").is_none(),
+        "a menu is a moment's"
+    );
+    let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
+}

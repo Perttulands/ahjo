@@ -4137,3 +4137,58 @@ fn a_files_menu_letter_does_that_files_act(cx: &mut TestAppContext) {
     drop(running);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Six tabs of one name: the open list's rows run out of letters and the
+/// rest take digits, so every file there is reached by a key.
+#[gpui::test]
+fn every_open_tab_is_reached_by_a_key_however_alike_their_names(cx: &mut TestAppContext) {
+    let root = ahjo_testkit::fresh_dir("files-alike");
+    for i in 0..6 {
+        let dir = root.join(format!("m{i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.rs"), format!("// {i}\n")).unwrap();
+    }
+    std::fs::write(root.join("top.txt"), "top\n").unwrap();
+    let running = start(root.clone());
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (_, cx) = cx.add_window_view(move |w, cx| {
+        ahjo_app_shell::start(&[observed_files], Some(url), None, w, cx)
+    });
+    tree(cx, "file-row-top.txt");
+    let page = SEARCH_PAGE.with(|p| p.borrow().as_ref().unwrap().clone());
+    let path = |i: usize| {
+        root.join(format!("m{i}"))
+            .join("mod.rs")
+            .display()
+            .to_string()
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| p.opened.as_ref().map(|o| o.path.clone()))
+    };
+    for i in 0..6 {
+        let p = path(i);
+        page.update_in(cx, |page, w, cx| page.open(p.clone(), w, cx));
+        until(cx, "the tab shown", |cx| {
+            shown(cx).as_deref() == Some(p.as_str())
+        });
+    }
+    page.update_in(cx, |page, w, cx| page.open(path(0), w, cx));
+    until(cx, "the first again", |cx| shown(cx) == Some(path(0)));
+    click(cx, "files-open-list");
+    until(cx, "the open list", |cx| {
+        cx.debug_bounds("menu-row-5").is_some()
+    });
+    // Five rows take M O D R S and another a letter of its own name; the
+    // last row, whichever file the tabs put there, takes 1.
+    let last = page.read_with(cx, |p, _| p.tabs.open.last().unwrap().key.1.clone());
+    assert!(
+        last.ends_with("mod.rs"),
+        "a file of another name took a letter of its own"
+    );
+    cx.simulate_keystrokes("1");
+    until(cx, "the last shown", |cx| {
+        shown(cx).as_deref() == Some(last.as_str())
+    });
+}

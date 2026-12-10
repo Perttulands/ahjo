@@ -295,6 +295,8 @@ pub struct AppFrame {
     /// The popups of pages not shown, bottom first, by page: kept as they
     /// were, to stand again when the page is shown.
     parked: HashMap<String, Vec<Surface>>,
+    /// The pages parked now: what they open waits with their parked popups.
+    hidden: std::collections::HashSet<String>,
 }
 
 impl EventEmitter<FrameEvent> for AppFrame {}
@@ -310,6 +312,7 @@ impl Default for AppFrame {
             status_task: None,
             drawn: Rc::default(),
             parked: HashMap::new(),
+            hidden: Default::default(),
         }
     }
 }
@@ -394,21 +397,11 @@ impl AppFrame {
         }
     }
 
-    /// The menu on top of the stack, if a menu is on top.
-    pub fn top_menu(&self) -> Option<&Menu> {
-        match self.stack.top() {
-            Some(Surface::Popup(p)) => match &p.popup.content {
-                Content::Menu(m) => Some(m),
-                Content::View(_) => None,
-            },
-            _ => None,
-        }
-    }
-
     /// Page `owner` is no longer shown: its menus close, and its other
     /// popups (a form, an editor with a draft) leave the window without
     /// being dismissed, until [`AppFrame::unpark`].
     pub fn park(&mut self, owner: &str, cx: &mut Context<Self>) {
+        self.hidden.insert(owner.to_string());
         let mine = format!("{owner}/popup/");
         let theirs = |s: &Surface| matches!(s, Surface::Popup(p) if p.name().starts_with(&mine));
         let menus = self.stack.take(|s| theirs(s) && layers::Layer::passing(s));
@@ -417,7 +410,10 @@ impl AppFrame {
             return;
         }
         if !kept.is_empty() {
-            self.parked.insert(owner.to_string(), kept);
+            self.parked
+                .entry(owner.to_string())
+                .or_default()
+                .extend(kept);
         }
         cx.emit(FrameEvent::Layers {
             closed: menus.into_iter().rev().collect(),
@@ -428,6 +424,7 @@ impl AppFrame {
     /// Page `owner` is shown again: its parked popups stand where they
     /// were, over whatever opened since.
     pub fn unpark(&mut self, owner: &str, cx: &mut Context<Self>) {
+        self.hidden.remove(owner);
         let Some(kept) = self.parked.remove(owner) else {
             return;
         };
@@ -438,34 +435,66 @@ impl AppFrame {
         cx.notify();
     }
 
+    /// Whether page `owner` is parked: not shown, its popups waiting.
+    pub fn is_parked(&self, owner: &str) -> bool {
+        self.hidden.contains(owner)
+    }
+
     /// Opens `popup` over the others, named `<owner>/popup/<n>`.
     pub fn open_popup(&mut self, owner: &str, popup: Popup, cx: &mut Context<Self>) -> PopupId {
-        if let Content::Menu(m) = &popup.content {
-            let unkeyed = m.unkeyed();
-            debug_assert!(
-                unkeyed.is_empty(),
-                "{owner}'s menu has rows without a key: {unkeyed:?}"
-            );
-        }
         let id = PopupId(self.next_popup);
         self.next_popup += 1;
         self.open(Surface::Popup(Open::new(popup, id, owner)), cx);
         id
     }
 
-    /// Closes popup `id` and whatever opened above it, if it is open.
-    pub fn close_popup(&mut self, id: PopupId, cx: &mut Context<Self>) {
-        if let Some(name) = self.popup(id).map(|p| p.name().to_string()) {
-            self.close(&name, cx);
+    /// Opens `popup` for page `owner` while it is parked: it waits with
+    /// the page's other popups and stands when the page is shown. A menu
+    /// is a moment's, and never stands.
+    pub fn open_parked(&mut self, owner: &str, popup: Popup) -> PopupId {
+        let id = PopupId(self.next_popup);
+        self.next_popup += 1;
+        let open = Surface::Popup(Open::new(popup, id, owner));
+        if !layers::Layer::passing(&open) {
+            self.parked.entry(owner.to_string()).or_default().push(open);
         }
+        id
     }
 
-    /// Popup `id`, while it is open.
-    pub fn popup(&self, id: PopupId) -> Option<&Open> {
-        self.stack.iter().find_map(|s| match s {
-            Surface::Popup(p) if p.id() == id => Some(p),
+    /// Closes popup `id` and whatever opened above it, if it is open,
+    /// standing or parked.
+    pub fn close_popup(&mut self, id: PopupId, cx: &mut Context<Self>) {
+        let standing = self.stack.iter().find_map(|s| match s {
+            Surface::Popup(p) if p.id() == id => Some(p.name().to_string()),
             _ => None,
-        })
+        });
+        if let Some(name) = standing {
+            self.close(&name, cx);
+            return;
+        }
+        for kept in self.parked.values_mut() {
+            let at = kept
+                .iter()
+                .position(|s| matches!(s, Surface::Popup(p) if p.id() == id));
+            if let Some(i) = at {
+                let closed = kept.drain(i..).rev().collect();
+                cx.emit(FrameEvent::Layers { closed });
+                cx.notify();
+                break;
+            }
+        }
+        self.parked.retain(|_, kept| !kept.is_empty());
+    }
+
+    /// Popup `id`, while it is open, standing or parked.
+    pub fn popup(&self, id: PopupId) -> Option<&Open> {
+        self.stack
+            .iter()
+            .chain(self.parked.values().flatten())
+            .find_map(|s| match s {
+                Surface::Popup(p) if p.id() == id => Some(p),
+                _ => None,
+            })
     }
 
     /// A menu on what it came from: that thing outlined, the menu flush
@@ -483,20 +512,6 @@ impl AppFrame {
         } else {
             Menu::new(rows)
         };
-        self.open_popup(owner, Popup::menu(spot, menu), cx)
-    }
-
-    /// Asks before `row` runs, beside `spot`: its one row, a danger armed
-    /// already, runs on a click or Enter; Escape or a press outside lets
-    /// it go.
-    pub fn confirm(
-        &mut self,
-        owner: &str,
-        spot: Spot,
-        row: MenuRow,
-        cx: &mut Context<Self>,
-    ) -> PopupId {
-        let menu = Menu::new(vec![row.danger()]).armed(0);
         self.open_popup(owner, Popup::menu(spot, menu), cx)
     }
 
@@ -532,6 +547,7 @@ impl AppFrame {
     pub fn has_open(&self, prefix: &str) -> bool {
         self.stack
             .iter()
+            .chain(self.parked.values().flatten())
             .any(|s| !layers::Layer::passing(s) && layers::Layer::kind(s).starts_with(prefix))
     }
 }

@@ -287,8 +287,12 @@ impl Shell {
         self.hub.update(cx, |h, _| h.set_shown(Some(id)));
         let frame = self.hub.read(cx).frame.clone();
         if let Some(old) = old {
+            // A page whose content stands in the panel keeps its popups:
+            // they may have opened from that content, still in view.
             let gone = self.pages[old].meta.id;
-            frame.update(cx, |f, cx| f.park(gone, cx));
+            if !self.hub.read(cx).lends(gone) {
+                frame.update(cx, |f, cx| f.park(gone, cx));
+            }
             self.pages[old].shown(false, window, cx);
             self.sync_channels(old, cx);
         }

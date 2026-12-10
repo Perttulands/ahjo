@@ -139,9 +139,11 @@ impl MenuRow {
     }
     /// Gives each row that can run a key: first the rows that say which
     /// they prefer ([`MenuRow::key`]), each the first no row before it
-    /// took, then every other row the first letter of its label left free.
-    /// A row that asked for keys all taken goes without, said in the log:
-    /// its menu's maker gives it an alternate.
+    /// took, then every other row the first letter of its label left free,
+    /// then a free digit to any row still without.
+    /// A row that asked for keys all taken is said in the log, for its
+    /// menu's maker to give it an alternate, and takes a letter of its
+    /// label like the rest.
     fn assign_keys(rows: &mut [MenuRow]) {
         let mut taken: Vec<RowKey> = vec![];
         for row in rows.iter_mut() {
@@ -156,16 +158,25 @@ impl MenuRow {
             }
         }
         for row in rows.iter_mut() {
-            if row.inert() || !row.prefer.is_empty() {
+            if row.inert() || row.key.is_some() {
                 continue;
             }
             row.key = (row.label.chars())
                 .filter(|c| c.is_ascii_alphanumeric())
                 .map(|c| RowKey::Letter(c.to_ascii_lowercase()))
                 .find(|k| !taken.contains(k));
+            if let Some(k) = row.key {
+                taken.push(k);
+            }
+        }
+        // Rows whose letters are all taken (six tabs of one name) take the
+        // digits left free, 1 to 9; past those a row is picked by pointer
+        // or arrows only.
+        for row in rows.iter_mut().filter(|r| !r.inert() && r.key.is_none()) {
+            row.key = ('1'..='9').map(RowKey::Letter).find(|k| !taken.contains(k));
             match row.key {
                 Some(k) => taken.push(k),
-                None => log::warn!("menu row {:?}: no letter of it is free", row.label),
+                None => log::warn!("menu row {:?}: no letter or digit is free", row.label),
             }
         }
     }
@@ -654,6 +665,38 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_one_name_take_digits_when_their_letters_run_out() {
+        // Files' open tabs: six mod.rs among others.
+        let mut rows: Vec<MenuRow> = (0..6).map(|_| act("mod.rs")).collect();
+        rows.extend([act("main.rs"), act("Cargo.toml"), act("README.md")]);
+        rows.push(MenuRow::sub(
+            "Close",
+            None,
+            (0..12).map(|_| act("x")).collect(),
+        ));
+        let m = Menu::new(rows);
+        let keys: Vec<_> = m.rows().iter().map(|r| r.row_key()).collect();
+        let l = |c| Some(RowKey::Letter(c));
+        assert_eq!(
+            keys,
+            [
+                l('m'),
+                l('o'),
+                l('d'),
+                l('r'),
+                l('s'),
+                l('1'),
+                l('a'),
+                l('c'),
+                l('e'),
+                l('l')
+            ]
+        );
+        // Twelve x's: X, then nine digits, and two picked by pointer only.
+        assert_eq!(m.unkeyed().len(), 2);
+    }
+
+    #[test]
     fn a_rows_key_picks_it_only_in_the_menu_the_keyboard_is_in() {
         let rows = vec![
             act("Copy path").key("c"),
@@ -710,10 +753,11 @@ mod tests {
             [
                 Some(RowKey::Letter('c')),
                 Some(RowKey::Letter('p')),
-                None,
+                Some(RowKey::Letter('u')),
                 None
             ],
-            "first come keeps its letter; a note takes none"
+            "first come keeps its letter, the second takes one of its \
+             label's; a note takes none"
         );
         assert_eq!(Key::named("delete"), Some(Key::Row(RowKey::Delete)));
         assert_eq!(Key::named("C"), Some(Key::Row(RowKey::Letter('c'))));
