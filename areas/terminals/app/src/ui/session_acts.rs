@@ -9,7 +9,6 @@ use crate::store::selection::{Receipt, Sent};
 use crate::store::sessions::Key;
 use crate::store::{launch, session_copy};
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::popup::Spot;
 use ahjo_core::NodeId;
 use gpui::{Context, KeyDownEvent, Pixels, Point, Window};
 
@@ -304,11 +303,9 @@ impl Terminals {
                 window.focus(&self.term_focus, cx);
             }
             "delete" if !self.pick_targets().is_empty() => {
-                // Where the pointer last was: by the rows just clicked.
-                let at = Spot::point(window.mouse_position());
-                self.menu_at = at;
-                let rows = self.pick_menu();
-                self.host.menu_armed(rows, at, 0, cx);
+                // From the row the pick grew from.
+                let (row, rows) = (self.pick_row.clone(), self.pick_menu());
+                self.menu_when_drawn(row, rows, Some(0), "the picked row", window, cx);
             }
             _ => return,
         }

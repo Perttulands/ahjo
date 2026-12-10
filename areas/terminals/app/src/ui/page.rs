@@ -128,20 +128,12 @@ impl Acts {
         Self(Rc::new(bind))
     }
 
-    /// A row that does `act` when picked, its key its label's first
-    /// letter its siblings left free ([`MenuRow::key`] to choose another).
+    /// A row that does `act` when picked.
     pub fn row(&self, label: impl Into<String>, act: Act) -> MenuRow {
-        let label = label.into();
-        let mut row = MenuRow::note(label.clone()).key(&label);
+        let mut row = MenuRow::note(label);
         row.run = Some((self.0)(act));
         row
     }
-}
-
-/// A row that opens `rows` beside itself, its key its label's first letter
-/// its siblings left free, as [`Acts::row`]'s.
-pub fn sub(label: &str, state: Option<String>, rows: Vec<MenuRow>) -> MenuRow {
-    MenuRow::sub(label, state, rows).key(label)
 }
 
 /// A window reading back: on the pane's live screen, with its lines grown
@@ -343,6 +335,11 @@ pub struct Terminals {
     pub renames: HashMap<(String, u32), (Key, String)>,
     /// Each window of the shown tab as last laid out.
     pub tile_bounds: Rc<RefCell<[Option<Bounds<Pixels>>; MAX_WINDOWS]>>,
+    /// Each window's head, which its menu hangs from when a key asks.
+    pub heads: [popup::Opener; MAX_WINDOWS],
+    /// The pick's anchor row in the rail, which the Delete key's menu
+    /// hangs from.
+    pub pick_row: popup::Opener,
     /// The window a drag is over, and where in it.
     pub drop_at: Option<(usize, super::tiles::Zone)>,
     /// What is being dragged over the windows.
@@ -493,6 +490,8 @@ impl Terminals {
             mice: HashMap::new(),
             renames: HashMap::new(),
             tile_bounds: Rc::default(),
+            heads: Default::default(),
+            pick_row: popup::Opener::default(),
             drop_at: None,
             in_air: None,
             divider: ahjo_app_kit::widgets::drag::Held::new(cx),
@@ -1248,9 +1247,45 @@ impl Terminals {
         self.host.menu_on(rows, at, cx);
     }
 
+    /// A menu a key opens against `opener`'s thing as next drawn
+    /// ([`popup::Opener::when_drawn`]), `armed` on a danger row if asked;
+    /// one whose thing is not drawn says so.
+    pub fn menu_when_drawn(
+        &mut self,
+        opener: popup::Opener,
+        rows: Vec<MenuRow>,
+        armed: Option<usize>,
+        what: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (open, missed) = (self.me.clone(), self.me.clone());
+        opener.when_drawn(
+            window,
+            cx,
+            move |spot, _, cx| {
+                let _ = open.update(cx, |p, cx| {
+                    p.menu_at = spot;
+                    match armed {
+                        Some(row) => p.host.menu_armed(rows, spot, row, cx),
+                        // The keyboard is in the menu from its first row.
+                        None => p.host.menu_keyed(rows, spot, cx),
+                    }
+                });
+            },
+            move |_, cx| {
+                let _ = missed.update(cx, |p, cx| {
+                    p.report(&format!("No menu: {what} was not drawn."), true, None);
+                    cx.notify();
+                });
+            },
+        );
+        cx.notify();
+    }
+
     /// A menu opened by a press, against what was pressed
     /// ([`Host::menu_from`]), kept as where the next popup from it opens.
-    pub fn menu_on_press(
+    pub fn press_opens_menu(
         &self,
         rows: impl Fn(&mut Self, &mut Context<Self>) -> Vec<MenuRow> + 'static,
     ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {

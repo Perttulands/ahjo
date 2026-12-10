@@ -92,12 +92,25 @@ impl Spot {
 
 /// Something a popup opens from by a key or an agent rather than a press
 /// on it (N for a new prompt beside New, a revealed setting beside its
-/// control): the thing gets [`Opener::track`] as a child, and the popup
-/// opens against it as it is next drawn ([`Opener::when_drawn`]).
+/// control, a focused window's menu under its head): the thing gets
+/// [`Opener::track`] as a child, and the popup opens against it as it is
+/// next drawn ([`Opener::when_drawn`]). One not drawn by then is missed,
+/// never opened later unasked.
 #[derive(Clone, Default)]
-pub struct Opener(Rc<RefCell<Option<OnDrawn>>>);
+pub struct Opener(Rc<RefCell<Option<Waiting>>>);
 
-type OnDrawn = Box<dyn FnOnce(Spot, &mut Window, &mut App)>;
+/// How long a key's popup waits for its thing to be drawn.
+const DRAWN_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What a key's popup does once its thing is drawn.
+type OpenWhenDrawn = Box<dyn FnOnce(Spot, &mut Window, &mut App)>;
+/// What it does when the thing is not.
+type Missed = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+struct Waiting {
+    open: OpenWhenDrawn,
+    missed: Missed,
+}
 
 impl Opener {
     /// Goes as a child of the thing: each time it is drawn, a popup
@@ -106,8 +119,10 @@ impl Opener {
         let waiting = self.0.clone();
         canvas(
             move |bounds, window, cx| {
-                if let Some(open) = waiting.borrow_mut().take() {
-                    window.defer(cx, move |window, cx| open(Spot::thing(bounds), window, cx));
+                if let Some(w) = waiting.borrow_mut().take() {
+                    window.defer(cx, move |window, cx| {
+                        (w.open)(Spot::thing(bounds), window, cx)
+                    });
                 }
             },
             |_, _, _, _| {},
@@ -116,11 +131,48 @@ impl Opener {
         .inset_0()
     }
 
-    /// Runs `open` against the thing as it is next drawn, so a thing the
-    /// key just brought into view is where it stands then. Only the last
-    /// asked waits; the caller asks for the draw (`notify`).
-    pub fn when_drawn(&self, open: impl FnOnce(Spot, &mut Window, &mut App) + 'static) {
-        *self.0.borrow_mut() = Some(Box::new(open));
+    /// Runs `open` against the thing as the window next draws it, so a
+    /// thing the key just brought into view is where it stands then. If
+    /// it is not drawn within a second (its page went, the window is
+    /// minimised), or [`Opener::cancel`] comes first, `missed` runs
+    /// instead, to say so.
+    /// Only the last asked waits: an earlier one is missed.
+    pub fn when_drawn(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+        open: impl FnOnce(Spot, &mut Window, &mut App) + 'static,
+        missed: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) {
+        self.cancel(window, cx);
+        *self.0.borrow_mut() = Some(Waiting {
+            open: Box::new(open),
+            missed: Box::new(missed),
+        });
+        // A thing shown at all is drawn within a frame or two; one not
+        // drawn by then (its page went, the window is minimised) is missed.
+        let waiting = Rc::downgrade(&self.0);
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(DRAWN_WITHIN).await;
+                let _ = cx.update(|window, cx| {
+                    let left = waiting.upgrade().and_then(|w| w.borrow_mut().take());
+                    if let Some(w) = left {
+                        (w.missed)(window, cx);
+                    }
+                });
+            })
+            .detach();
+        window.refresh();
+    }
+
+    /// Lets a waiting popup go, saying so (its `missed`): the thing will
+    /// not be drawn for it, as when its page is hidden.
+    pub fn cancel(&self, window: &mut Window, cx: &mut App) {
+        let left = self.0.borrow_mut().take();
+        if let Some(w) = left {
+            (w.missed)(window, cx);
+        }
     }
 }
 

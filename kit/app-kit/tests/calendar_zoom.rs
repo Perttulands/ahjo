@@ -82,10 +82,10 @@ impl Render for Week {
                     slots.borrow_mut().push(Heard::Slot(at))
                 })),
                 on_slot_menu: Some(Rc::new(move |at, _, _, _| {
-                    slot_menus.borrow_mut().push(Heard::SlotMenu(at))
+                    slot_menus.borrow_mut().push(Heard::SlotMenu(at.unwrap()))
                 })),
                 on_day_menu: Some(Rc::new(move |day, _, _, _| {
-                    day_menus.borrow_mut().push(Heard::DayMenu(day))
+                    day_menus.borrow_mut().push(Heard::DayMenu(day.unwrap()))
                 })),
                 on_move: Some(Rc::new(move |key: &&'static str, at, _, _| {
                     moves.borrow_mut().push(Heard::Moved(key, at))

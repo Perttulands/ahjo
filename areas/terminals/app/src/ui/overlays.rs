@@ -95,7 +95,7 @@ impl Terminals {
                     )
                     .on_popup(
                         MouseButton::Right,
-                        self.menu_on_press(move |s, _| s.tab_menu(i)),
+                        self.press_opens_menu(move |s, _| s.tab_menu(i)),
                     ),
             );
         }
@@ -183,16 +183,16 @@ pub(super) fn tab_menu(acts: &Acts, ws: &Workspace, i: usize) -> Vec<MenuRow> {
     let mut items = vec![
         acts.row("Rename tab", Act::RenameTab(i)),
         MenuRow::rule(),
-        crate::ui::page::sub("Windows", Some(n.to_string()), windows),
+        MenuRow::sub("Windows", Some(n.to_string()), windows),
     ];
     // Arranging and views act on the tab on screen.
     if i == ws.active {
-        items.push(crate::ui::page::sub(
+        items.push(MenuRow::sub(
             "Arrange",
             None,
             super::views::arrange_rows(acts),
         ));
-        items.push(crate::ui::page::sub(
+        items.push(MenuRow::sub(
             "Views",
             None,
             super::views::views_menu(acts, ws),

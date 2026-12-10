@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::popup::{OpensPopup, OpensPopupOnClick, Spot};
 use ahjo_app_kit::theme::{Theme, alpha, size, theme};
@@ -424,11 +425,17 @@ impl ScheduledPage {
         });
         let slot_page = cx.entity().downgrade();
         let on_slot_menu: calendar::OnMenu = std::rc::Rc::new(move |slot, spot, _, cx| {
-            let _ = slot_page.update(cx, |page, cx| page.slot_menu(slot, spot, cx));
+            let _ = slot_page.update(cx, |page, cx| match slot {
+                Ok(slot) => page.slot_menu(slot, spot, cx),
+                Err(e) => page.host.report(Status::failure(e), cx),
+            });
         });
         let day_page = cx.entity().downgrade();
         let on_day_menu: calendar::OnMenu = std::rc::Rc::new(move |day, spot, _, cx| {
-            let _ = day_page.update(cx, |page, cx| page.day_menu(day, spot, cx));
+            let _ = day_page.update(cx, |page, cx| match day {
+                Ok(day) => page.day_menu(day, spot, cx),
+                Err(e) => page.host.report(Status::failure(e), cx),
+            });
         });
         let week = self.calendar.days(
             t,

@@ -196,8 +196,6 @@ impl Shell {
                                             let _ = shell.update(cx, |s, cx| s.show(i, window, cx));
                                         })
                                         .checked(s.shown == Some(i))
-                                        // Its name's first letter not taken.
-                                        .key(s.pages[i].meta.title)
                                     })
                                     .collect()
                             }),

@@ -433,10 +433,12 @@ impl Terminals {
         let selector = id.to_string();
         let group = id.clone();
         let inset = size::ROW_INSET;
+        let anchor = self.pick.anchor.as_deref() == Some(key.text().as_str());
         div()
             .id(id.clone())
             .group(group.clone())
             .debug_selector(move || selector)
+            .when(anchor, |d| d.relative().child(self.pick_row.track()))
             .min_h(px(size::ROW))
             .mx(px(inset))
             // The names stand under their group's name.
@@ -589,7 +591,7 @@ impl Terminals {
                     .child("…")
                     .on_popup(
                         MouseButton::Left,
-                        self.menu_on_press(move |sh, _| sh.menu_for(&k1)),
+                        self.press_opens_menu(move |sh, _| sh.menu_for(&k1)),
                     ),
             )
             .on_click(cx.listener(move |sh, e: &gpui::ClickEvent, window, cx| {
@@ -601,7 +603,7 @@ impl Terminals {
             }))
             .on_popup(
                 MouseButton::Right,
-                self.menu_on_press(move |sh, _| sh.menu_for(&k3)),
+                self.press_opens_menu(move |sh, _| sh.menu_for(&k3)),
             )
             .on_drag(
                 Dragged {
@@ -656,7 +658,7 @@ impl Terminals {
             let to = (0..n)
                 .map(|w| acts.row(format!("Window {}", w + 1), Act::Attach(key.clone(), w)))
                 .collect();
-            items.push(crate::ui::page::sub("Attach to window", None, to));
+            items.push(MenuRow::sub("Attach to window", None, to));
         }
         if self.settings.workspace.bound(key).is_some() {
             items.push(acts.row("Unassign", Act::Unassign(key.clone())));

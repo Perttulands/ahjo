@@ -105,7 +105,7 @@ impl Terminals {
                         .debug_selector(|| "tidy-open".into())
                         .on_popup(
                             MouseButton::Left,
-                            self.menu_on_press(move |_, _| menu.clone()),
+                            self.press_opens_menu(move |_, _| menu.clone()),
                         ),
                 )
                 .child(

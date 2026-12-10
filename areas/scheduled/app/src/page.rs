@@ -186,6 +186,9 @@ impl Page for ScheduledPage {
     /// Opened, the page is at today: the week that holds it, now in view
     /// on the hours and today at the agenda's top.
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !shown {
+            self.new_button.cancel(window, cx);
+        }
         let nodes = self.live_nodes(cx);
         let active = window.is_window_active();
         if shown && !self.readings.shown() {
@@ -209,7 +212,11 @@ impl Page for ScheduledPage {
             }
         };
         vec![
-            Chord::on_page("N", "New scheduled prompt", me(|p, _, cx| p.new_prompt(cx))),
+            Chord::on_page(
+                "N",
+                "New scheduled prompt",
+                me(|p, w, cx| p.new_prompt(w, cx)),
+            ),
             Chord::on_page("T", "This week", me(|p, _, cx| p.today(cx))),
             Chord::on_page(
                 "Left",
@@ -792,7 +799,7 @@ impl ScheduledPage {
             return;
         }
         match event.keystroke.key.as_str() {
-            "n" => self.new_prompt(cx),
+            "n" => self.new_prompt(window, cx),
             "t" => self.today(cx),
             "left" => self.step_week(-1, cx),
             "right" => self.step_week(1, cx),
@@ -820,11 +827,19 @@ impl ScheduledPage {
 
     /// New prompt from N: against the head's New, sent once tomorrow at
     /// nine unless another preset is chosen.
-    pub(crate) fn new_prompt(&mut self, cx: &mut Context<Self>) {
-        let page = cx.entity().downgrade();
-        self.new_button.when_drawn(move |spot, window, cx| {
-            let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
-        });
+    pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (page, host) = (cx.entity().downgrade(), self.host.clone());
+        self.new_button.when_drawn(
+            window,
+            cx,
+            move |spot, window, cx| {
+                let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
+            },
+            move |_, cx| {
+                let words = "No new prompt: Operations was not drawn.";
+                host.report(Status::failure(words), cx);
+            },
+        );
         cx.notify();
     }
 

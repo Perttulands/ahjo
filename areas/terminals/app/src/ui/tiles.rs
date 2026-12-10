@@ -981,6 +981,7 @@ impl Terminals {
         }
         let key = shown.map(|b| b.key);
         self.head_frame(t)
+            .child(self.heads[i].track())
             .id(("head", i))
             .debug_selector(move || format!("window-head-{i}"))
             .children(self.passport_here(i, t))
@@ -998,7 +999,7 @@ impl Terminals {
             )
             .on_popup(
                 MouseButton::Right,
-                self.menu_on_press(move |s, _| match &key {
+                self.press_opens_menu(move |s, _| match &key {
                     Some(key) => s.session_menu(i, key),
                     None => super::views::layout_rows(&s.acts(), &s.settings.workspace, i),
                 }),
@@ -1151,7 +1152,7 @@ impl Terminals {
             )
             .on_popup(
                 MouseButton::Right,
-                self.menu_on_press(move |s, _| s.session_menu(i, &k_menu)),
+                self.press_opens_menu(move |s, _| s.session_menu(i, &k_menu)),
             )
             // A tag of this window dropped on this one takes its place.
             .drag_over::<Dragged>({

@@ -38,9 +38,10 @@ use crate::zoom::{self, Wheel};
 pub type OnSlot = Rc<dyn Fn(Zoned, Bounds<Pixels>, &mut Window, &mut App)>;
 
 /// What a secondary press answers, on an empty slot or a day's head: the
-/// slot's time, or the start of the day in the calendar's zone, and where
-/// the press was against what was pressed.
-pub type OnMenu = Rc<dyn Fn(Zoned, crate::popup::Spot, &mut Window, &mut App)>;
+/// slot's time, or the start of the day in the calendar's zone (or why
+/// that day has none there, for the page to say), and where the press
+/// was against what was pressed.
+pub type OnMenu = Rc<dyn Fn(Result<Zoned, String>, crate::popup::Spot, &mut Window, &mut App)>;
 
 /// What a drop of a moved thing on the hours answers: the thing's key,
 /// and the slot it lands on (its start, at the step under the pointer).
@@ -223,10 +224,10 @@ impl Calendar {
                 let zone = frame.days.zone.clone();
                 head(t, date, date == today, date < today).when_some(menu, |d, menu| {
                     d.on_popup(MouseButton::Right, move |spot, window, cx| {
-                        match date.to_zoned(zone.clone()) {
-                            Ok(start) => menu(start, spot, window, cx),
-                            Err(e) => log::error!("day {date} has no start in its zone: {e}"),
-                        }
+                        let start = date
+                            .to_zoned(zone.clone())
+                            .map_err(|e| format!("{date} has no start in {zone:?}: {e}"));
+                        menu(start, spot, window, cx)
                     })
                 })
             }));
@@ -369,7 +370,12 @@ impl Calendar {
             .when_some(frame.on_slot_menu, move |d, menu| {
                 d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
                     if let Some((at, bounds)) = menu_at.slot_at(&menu_days, e.position, step) {
-                        menu(at, crate::popup::Spot::on(bounds, e.position), window, cx);
+                        menu(
+                            Ok(at),
+                            crate::popup::Spot::on(bounds, e.position),
+                            window,
+                            cx,
+                        );
                     }
                 })
             })

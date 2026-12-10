@@ -137,23 +137,34 @@ impl MenuRow {
     pub fn is_rule(&self) -> bool {
         self.run.is_none() && self.sub.is_empty() && self.label.is_empty()
     }
-    /// Gives each row that can run the first key it prefers that no row
-    /// before it took. A row whose keys are all taken goes without, said
-    /// in the log: its menu's maker gives it an alternate.
+    /// Gives each row that can run a key: first the rows that say which
+    /// they prefer ([`MenuRow::key`]), each the first no row before it
+    /// took, then every other row the first letter of its label left free.
+    /// A row that asked for keys all taken goes without, said in the log:
+    /// its menu's maker gives it an alternate.
     fn assign_keys(rows: &mut [MenuRow]) {
         let mut taken: Vec<RowKey> = vec![];
         for row in rows.iter_mut() {
             row.key = None;
-            if row.inert() {
+            if row.inert() || row.prefer.is_empty() {
                 continue;
             }
             row.key = row.prefer.iter().copied().find(|k| !taken.contains(k));
             match row.key {
                 Some(k) => taken.push(k),
-                None if !row.prefer.is_empty() => {
-                    log::warn!("menu row {:?}: its keys are taken", row.label)
-                }
-                None => {}
+                None => log::warn!("menu row {:?}: its keys are taken", row.label),
+            }
+        }
+        for row in rows.iter_mut() {
+            if row.inert() || !row.prefer.is_empty() {
+                continue;
+            }
+            row.key = (row.label.chars())
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| RowKey::Letter(c.to_ascii_lowercase()))
+                .find(|k| !taken.contains(k));
+            if let Some(k) = row.key {
+                taken.push(k);
             }
         }
     }
@@ -608,6 +619,22 @@ mod tests {
         assert_eq!(m.lit(), Some(4));
         m.input(Input::Point(&[], 0));
         assert_eq!(m.lit(), Some(4), "a note lights nothing");
+    }
+
+    #[test]
+    fn a_row_without_keys_takes_its_labels_first_free_letter_after_those_asked_for() {
+        let rows = vec![
+            act("Open"),
+            act("Open to the side"),
+            act("Rename").key("o"),
+            act("Gone").refused("Not here."),
+            MenuRow::note("A note"),
+        ];
+        let m = Menu::new(rows);
+        let keys: Vec<_> = m.rows().iter().map(|r| r.row_key()).collect();
+        let l = |c| Some(RowKey::Letter(c));
+        // Rename asked for O: Open takes P, the next Open E.
+        assert_eq!(keys, [l('p'), l('e'), l('o'), None, None]);
     }
 
     #[test]
