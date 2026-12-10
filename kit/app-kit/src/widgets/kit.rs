@@ -325,6 +325,43 @@ pub fn link(
         .child(crate::pointer::watch())
 }
 
+/// Running text with some of its words as links ([`link`]'s kind, inside
+/// the prose rather than beside it): `links` are byte ranges of `text`,
+/// drawn in `ink` and underlined, and a click on one gives its index to
+/// `on_click`. The text wraps as prose does. A page finds its links by
+/// their shape, such as [`crate::text::paths::absolute`].
+pub fn linked_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    links: Vec<std::ops::Range<usize>>,
+    ink: Hsla,
+    on_click: impl Fn(usize, &mut gpui::Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let text: SharedString = text.into();
+    let styles = links
+        .iter()
+        .map(|r| {
+            let style = gpui::HighlightStyle {
+                color: Some(ink),
+                underline: Some(gpui::UnderlineStyle {
+                    color: Some(ink),
+                    thickness: px(1.),
+                    wavy: false,
+                }),
+                ..Default::default()
+            };
+            (r.clone(), style)
+        })
+        .collect::<Vec<_>>();
+    let styled = gpui::StyledText::new(text).with_highlights(styles);
+    if links.is_empty() {
+        return styled.into_any_element();
+    }
+    gpui::InteractiveText::new(id, styled)
+        .on_click(links, on_click)
+        .into_any_element()
+}
+
 /// The one close control: a small drawn ×, saying "Close" and the keys
 /// that close it too (`keys`, when there are any) on hover. Every surface
 /// that opens shows it (docs/adr/0002): the kit's popups, panel and status

@@ -94,7 +94,7 @@ impl ScheduledPage {
         let body = match (&prompt, key.kind) {
             (Some(prompt), _) => self.prompt_body(&t, &key.node, prompt, lines, cx),
             (None, OpKind::Timer) => match self.readings.timer(&key.node, &key.id).cloned() {
-                Some(timer) => self.timer_body(&t, &key.node, &timer, &ops, &key, lines),
+                Some(timer) => self.timer_body(&t, &timer, &ops, &key, lines, cx),
                 None => div(),
             },
             (None, OpKind::Prompt) => div(),
@@ -344,7 +344,7 @@ impl ScheduledPage {
                     t,
                     form::when(Some(r.started_at)),
                     if ok { State::Done } else { State::Failed },
-                    result,
+                    paths_text(t, format!("prompt-result-{i}"), result, node, cx),
                 )
                 .debug_selector(move || selector)
                 .into_any_element()
@@ -359,7 +359,13 @@ impl ScheduledPage {
                 div()
                     .whitespace_normal()
                     .text_color(t.text)
-                    .child(prompt.prompt.clone()),
+                    .child(paths_text(
+                        t,
+                        "prompt-text",
+                        prompt.prompt.clone(),
+                        node,
+                        cx,
+                    )),
             )
             .child(lines)
             .child(history(t, "Sends, newest first", "Never sent yet.", sends))
@@ -368,12 +374,13 @@ impl ScheduledPage {
     fn timer_body(
         &self,
         t: &Theme,
-        node: &str,
         timer: &HostTimer,
         ops: &Ops,
         key: &OperationKey,
         lines: Div,
+        cx: &mut Context<Self>,
     ) -> Div {
+        let node = key.node.as_str();
         let when = |ms: Option<u64>| {
             form::when(ms.and_then(|ms| Timestamp::from_millisecond(ms as i64).ok()))
         };
@@ -487,7 +494,13 @@ impl ScheduledPage {
                             .debug_selector(move || format!("timer-command-{i}"))
                             .whitespace_normal()
                             .text_color(t.text2)
-                            .child(c.clone())
+                            .child(paths_text(
+                                t,
+                                format!("timer-command-{i}"),
+                                c.clone(),
+                                node,
+                                cx,
+                            ))
                     });
                     d.child(
                         pane::section(t, "What it does")
@@ -559,7 +572,37 @@ impl ScheduledPage {
 }
 
 /// One time it happened: when, and what it came to in its state's colour.
-fn time_row(t: &Theme, when: String, state: State, words: String) -> Div {
+/// `text` with each absolute path in it a link that opens it in Files in
+/// the window's panel, on `node`, where the prompt or timer lives.
+fn paths_text(
+    t: &Theme,
+    id: impl Into<String>,
+    text: String,
+    node: &str,
+    cx: &mut Context<ScheduledPage>,
+) -> AnyElement {
+    let id = id.into();
+    let found = ahjo_app_kit::text::paths::absolute(&text);
+    let paths: Vec<String> = found.iter().map(|r| text[r.clone()].to_string()).collect();
+    let me = cx.entity().downgrade();
+    let node = node.to_string();
+    let open = {
+        let paths = paths.clone();
+        move |n: usize, _: &mut Window, cx: &mut App| {
+            if let Some(path) = paths.get(n) {
+                let _ = me.update(cx, |page, cx| page.open_path(&node, path, cx));
+            }
+        }
+    };
+    let text_id = SharedString::from(format!("{id}-text"));
+    let drawn = kit::linked_text(text_id, text, found, t.accent, open);
+    div()
+        .debug_selector(move || id)
+        .child(drawn)
+        .into_any_element()
+}
+
+fn time_row(t: &Theme, when: String, state: State, words: impl IntoElement) -> Div {
     pane::table_row(
         t,
         &TIMES,

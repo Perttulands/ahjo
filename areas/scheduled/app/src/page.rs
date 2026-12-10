@@ -1164,6 +1164,20 @@ impl ScheduledPage {
         self.open(PromptForm::duplicate(node, &prompt), spot, window, cx);
     }
 
+    /// Opens `path` on `node` in Files in the window's panel, beside the
+    /// week: a path in a prompt, a send's result or a timer's command. A
+    /// refusal (no Files in this app) is said on the status line.
+    pub(crate) fn open_path(&mut self, node: &str, path: &str, cx: &mut Context<Self>) {
+        let ask = ahjo_app_kit::Ask::OpenPath {
+            node: ahjo_core::NodeId(node.to_string()),
+            path: path.to_string(),
+            beside: true,
+        };
+        if let Err(e) = self.host.ask(ask, cx) {
+            self.host.report(Status::failure(e.message), cx);
+        }
+    }
+
     /// Says how an act on prompt `id` went: in its card while that is
     /// open on it, else in a toast, or on the status line when it failed.
     /// An answer for one prompt never shows on another's card.

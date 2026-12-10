@@ -1501,3 +1501,112 @@ fn a_repeat_is_chosen_in_words_from_the_day_pressed(cx: &mut TestAppContext) {
     assert_eq!(kept["prompt"], "look again");
     assert_eq!(kept["schedule"]["expression"], "*/15 9-17 * * 1-5");
 }
+
+/// What the toy Files page was asked to open, in this test's app.
+#[derive(Clone, Default)]
+struct Asked(std::sync::Arc<std::sync::Mutex<Vec<ahjo_app_kit::Ask>>>);
+impl gpui::Global for Asked {}
+/// Stands in for Files: it answers an ask to open a path and keeps it.
+struct ToyFiles(Asked);
+impl gpui::Render for ToyFiles {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+impl ahjo_app_kit::Page for ToyFiles {
+    const ID: &'static str = "toy-files";
+    const TITLE: &'static str = "Files";
+    const ANSWERS: &'static [ahjo_app_kit::ask::Answers] = &[ahjo_app_kit::ask::Answers::OpenPath];
+    fn answer(
+        &mut self,
+        ask: ahjo_app_kit::Ask,
+        _: &'static str,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) {
+        self.0.0.lock().unwrap().push(ask);
+    }
+}
+fn toy_files(host: Host, window: &mut gpui::Window, cx: &mut gpui::App) -> ahjo_app_kit::Mounted {
+    let asked = cx.global::<Asked>().clone();
+    ahjo_app_kit::mount(host, window, cx, |_, _, _| ToyFiles(asked))
+}
+
+/// A path in a prompt's words is a link in its card: pressed, Files is
+/// asked to open it beside the week, on the prompt's node.
+#[gpui::test]
+fn a_path_in_a_prompt_opens_in_files_on_its_node(cx: &mut TestAppContext) {
+    let running = serve(move || async move {
+        let prompts = ahjo_testkit::fresh_dir("scheduled-path").join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        let config = format!("[scheduled]\ndir = {prompts:?}\n");
+        let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
+        let node = Node::start(areas, &config).await.expect("a node");
+        let fakes = node.fake_sessions();
+        fakes.add("alpha");
+        let made = node
+            .call(
+                "scheduled_create",
+                json!({ "name": "report", "prompt": "/srv/ops/report.md: read it, then /tmp/b.",
+                    "sessions": ["alpha"], "cron": "0 10 * * *", "timezone": "UTC" }),
+            )
+            .await
+            .expect("made");
+        let id = made["scheduled_prompt"]["id"].as_str().unwrap().to_owned();
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: Some(fakes),
+            },
+        )
+    });
+    let asked = Asked::default();
+    cx.update(|cx| cx.set_global(asked.clone()));
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let settings = settings_dir("path").join("app.json");
+    std::fs::create_dir_all(settings_dir("path")).expect("a folder");
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(
+            &[ahjo_scheduled_app::build, toy_files],
+            Some(url),
+            Some(settings),
+            window,
+            cx,
+        )
+    });
+    until(cx, "the link to open", |cx| {
+        shell.read_with(cx, |s, cx| {
+            s.hub().read(cx).fleet.here().state == LinkState::Open
+        })
+    });
+    until(cx, "the Operations page to show", |cx| {
+        shell.read_with(cx, |s, _| s.shown_page()) == Some("scheduled")
+    });
+    click(cx, "operations-on");
+    let send: &'static str = format!("occurrence-{}-Coming", running.prompt).leak();
+    until(cx, "one of its sends", |cx| cx.debug_bounds(send).is_some());
+    click(cx, send);
+    until(cx, "its words", |cx| {
+        cx.debug_bounds("prompt-text").is_some()
+    });
+    // The words begin with the path: a press at their start is on it.
+    let words = cx.debug_bounds("prompt-text").unwrap();
+    let on = gpui::point(words.left() + gpui::px(4.), words.top() + gpui::px(4.));
+    cx.simulate_click(on, Modifiers::none());
+    until(cx, "Files asked", |_| !asked.0.lock().unwrap().is_empty());
+    assert_eq!(
+        asked.0.lock().unwrap().last().unwrap(),
+        &ahjo_app_kit::Ask::OpenPath {
+            node: ahjo_core::NodeId(running.id.clone()),
+            path: "/srv/ops/report.md".into(),
+            beside: true,
+        }
+    );
+}
