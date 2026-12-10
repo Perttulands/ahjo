@@ -13,7 +13,9 @@ use ahjo_app_kit::link::client::LinkState;
 use ahjo_host_contract::{
     self as wire, Component, Facts, Gpu, Heavy, LogLine, Point, Reading, ReadingFrame, Service,
     State, Usage,
-    commands::{ServiceList, ServiceLogged, ServiceRead, ServiceRestart, ServicesListed},
+    commands::{
+        ServiceList, ServiceLogged, ServiceRead, ServiceRestart, ServiceStop, ServicesListed,
+    },
 };
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Effect, Listing, Setup};
 use ahjo_testkit::node::Node;
@@ -28,6 +30,8 @@ struct Control {
     recovered: AtomicBool,
     forwards: AtomicUsize,
     restarts: AtomicUsize,
+    /// The units a Stop was asked of, in order.
+    stopped: Mutex<Vec<String>>,
     // One app socket: the test owns the sender and its channel takes the receiver.
     sender: Mutex<Option<UnboundedSender<Vec<u8>>>>,
     receiver: Mutex<Option<UnboundedReceiver<Vec<u8>>>>,
@@ -36,7 +40,12 @@ static CONTROL: OnceLock<Arc<Control>> = OnceLock::new();
 const FAKE: Listing = Listing {
     name: "host",
     kinds: &[wire::HOST..=wire::HOST_EVENT],
-    commands: &["service_list", "service_read", "service_restart"],
+    commands: &[
+        "service_list",
+        "service_read",
+        "service_restart",
+        "service_stop",
+    ],
     build: &build,
 };
 fn build(setup: &Setup) -> anyhow::Result<Built> {
@@ -142,6 +151,18 @@ impl Area for FakeArea {
                         "service_refused",
                         "Restart refused by fake manager",
                     ))
+                }
+            }),
+            Command::for_request::<ServiceStop, _, _>(Effect::Writes, {
+                let control = self.0.clone();
+                move |args| {
+                    control.stopped.lock().unwrap().push(args.id);
+                    async move {
+                        Err(ahjo_core::Error::new(
+                            "service_refused",
+                            "Stop refused by fake manager",
+                        ))
+                    }
                 }
             }),
         ]
@@ -430,6 +451,22 @@ fn host_journeys(cx: &mut TestAppContext) {
     });
     assert!(!shows(cx, start("fixture")));
     assert!(!shows(cx, at(format!("svc-stop-{node}-fixture"))));
+    let more = cx.debug_bounds("svc-more").expect("More");
+    click(cx, "svc-more");
+    until(cx, "Stop under More", |cx| shows(cx, "menu-label-Stop"));
+    let menu = cx.debug_bounds("popup").expect("in a popup");
+    assert!(
+        (menu.top() - more.bottom()).abs() <= gpui::px(1.)
+            && menu.left() < more.right()
+            && menu.right() > more.left(),
+        "{menu:?} hangs from {more:?}"
+    );
+    // Its letter stops the unit named on the page, and no other.
+    cx.simulate_keystrokes("s");
+    until(cx, "Stop asked of the fixture", |cx| {
+        !shows(cx, "menu-label-Stop") && status(&shell, cx) == "Stop refused by fake manager"
+    });
+    assert_eq!(*running.control.stopped.lock().unwrap(), ["fixture"]);
     click(cx, "svc-more");
     until(cx, "Stop under More", |cx| shows(cx, "menu-label-Stop"));
     cx.simulate_keystrokes("escape");

@@ -6,6 +6,7 @@
 use crate::page::{Chosen, HostPage};
 use crate::services_store::{self as services, Change, Group, Log, Service};
 use crate::tokens;
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::{
     hub::now_ms,
     menu::MenuRow,
@@ -72,19 +73,23 @@ impl HostPage {
                 head = head.child(
                     pane::act(t, "svc-more", "…")
                         .debug_selector(|| "svc-more".into())
-                        .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
-                            let me = cx.weak_entity();
-                            let rows = more
-                                .iter()
-                                .map(|&change| {
-                                    let (me, at, id) = (me.clone(), at.clone(), id.clone());
-                                    MenuRow::new(change.label(), move |_, cx| {
-                                        let _ = me.update(cx, |p, cx| p.act(&at, &id, change, cx));
-                                    })
-                                })
-                                .collect();
-                            p.host.menu(rows, e.position(), cx);
-                        })),
+                        .on_popup(
+                            gpui::MouseButton::Left,
+                            self.host
+                                .menu_from(cx.entity().downgrade(), move |_, _, cx| {
+                                    let me = cx.weak_entity();
+                                    more.iter()
+                                        .map(|&change| {
+                                            let (me, at, id) = (me.clone(), at.clone(), id.clone());
+                                            MenuRow::new(change.label(), move |_, cx| {
+                                                let _ = me.update(cx, |p, cx| {
+                                                    p.act(&at, &id, change, cx)
+                                                });
+                                            })
+                                        })
+                                        .collect()
+                                }),
+                        ),
                 );
             }
         }
