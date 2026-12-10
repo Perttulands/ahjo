@@ -59,31 +59,43 @@ pub struct Row {
     pub keep: Option<Keep>,
 }
 
+impl Row {
+    /// Whether the user may select it to end it.
+    pub fn may_end(&self) -> bool {
+        self.keep.as_ref().is_none_or(Keep::may_end)
+    }
+}
+
+/// A scheduled prompt or running relay that sends to a session: the
+/// session's node, the session as the sender names it (`Target::label`)
+/// and the sender's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub node: String,
+    pub session: String,
+    pub name: String,
+}
+
 /// Who sends to sessions: scheduled prompts that will send again and
 /// relays still running, as their nodes listed them when the list opened.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Senders {
-    /// (node, target label as `Target::label`, prompt name).
-    pub scheduled: Vec<(String, String, String)>,
-    /// (node, session name, relay name).
-    pub relays: Vec<(String, String, String)>,
+    pub scheduled: Vec<Sender>,
+    pub relays: Vec<Sender>,
 }
 
 impl Senders {
     fn keep(&self, k: &Key) -> Option<Keep> {
-        let label = if k.user.is_empty() {
-            k.name.clone()
-        } else {
-            format!("{}/{}", k.user, k.name)
-        };
-        if let Some((_, _, name)) =
-            (self.scheduled.iter()).find(|(n, l, _)| *n == k.node && *l == label)
-        {
-            return Some(Keep::Scheduled(name.clone()));
+        let label = ahjo_scheduled_contract::Target {
+            session_name: k.name.clone(),
+            unix_user: k.user.clone(),
         }
-        (self.relays.iter())
-            .find(|(n, s, _)| *n == k.node && k.user.is_empty() && *s == k.name)
-            .map(|(_, _, name)| Keep::Relay(name.clone()))
+        .label();
+        let to = |s: &&Sender| s.node == k.node && s.session == label;
+        if let Some(s) = self.scheduled.iter().find(to) {
+            return Some(Keep::Scheduled(s.name.clone()));
+        }
+        (self.relays.iter().find(to)).map(|s| Keep::Relay(s.name.clone()))
     }
 }
 
@@ -114,8 +126,7 @@ impl Tidy {
     /// The keys of the rows the user may select, as `Key::text`, in the
     /// order drawn: where a Shift+click range runs.
     pub fn selectable(&self) -> Vec<String> {
-        (self.can_end().chain(self.kept()))
-            .filter(|r| r.keep.as_ref().is_none_or(Keep::may_end))
+        (self.rows.iter().filter(|r| r.may_end()))
             .map(|r| r.key.text())
             .collect()
     }
@@ -145,9 +156,8 @@ impl Tidy {
 
     /// The selected rows, in the order drawn, only those that may end.
     pub fn to_end(&self, pick: &Pick) -> Vec<Key> {
-        let shown = self.selectable();
-        (self.can_end().chain(self.kept()))
-            .filter(|r| pick.has(&r.key.text()) && shown.contains(&r.key.text()))
+        (self.rows.iter())
+            .filter(|r| r.may_end() && pick.has(&r.key.text()))
             .map(|r| r.key.clone())
             .collect()
     }
@@ -155,7 +165,7 @@ impl Tidy {
     /// Every key it holds, as `Key::text`, to remember it waved away.
     pub fn texts(&self) -> Vec<String> {
         let mut out: Vec<String> = self.ended.iter().map(Key::text).collect();
-        out.extend(self.can_end().map(|r| r.key.text()));
+        out.extend(self.rows.iter().map(|r| r.key.text()));
         out.sort();
         out
     }
@@ -165,7 +175,9 @@ impl Tidy {
         self.texts().iter().any(|k| !seen.contains(k))
     }
 
-    /// The line that offers it: what there is, in a few words.
+    /// The line that offers it: what there is, in a few words. It counts
+    /// every quiet session, kept or not: who sends to them is read only
+    /// when the list opens.
     pub fn line(&self) -> String {
         let mut parts = vec![];
         match self.ended.len() {
@@ -173,7 +185,7 @@ impl Tidy {
             1 => parts.push("1 ended session".to_string()),
             n => parts.push(format!("{n} ended sessions")),
         }
-        match self.can_end().count() {
+        match self.rows.len() {
             0 => {}
             n => parts.push(format!("{n} quiet over a day")),
         }
@@ -281,6 +293,14 @@ mod tests {
         s
     }
 
+    fn sender(session: &str, name: &str) -> Sender {
+        Sender {
+            node: "n".into(),
+            session: session.into(),
+            name: name.into(),
+        }
+    }
+
     fn key(name: &str) -> Key {
         Key {
             node: "n".into(),
@@ -318,8 +338,8 @@ mod tests {
             asking,
         ];
         let senders = Senders {
-            scheduled: vec![("n".into(), "nightly".into(), "Nightly check".into())],
-            relays: vec![("n".into(), "seat".into(), "daily".into())],
+            scheduled: vec![sender("nightly", "Nightly check")],
+            relays: vec![sender("seat", "daily")],
         };
         let t = find(&ws, |k| k.name == "gone", &sessions, NOW, &senders);
         assert_eq!(t.ended, [key("gone")]);
@@ -345,7 +365,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(t.line(), "1 ended session \u{b7} 3 quiet over a day");
+        assert_eq!(t.line(), "1 ended session \u{b7} 8 quiet over a day");
         // Waved away, it stays quiet until something new joins it.
         let seen = t.texts();
         assert!(!t.news(&seen));
@@ -381,7 +401,7 @@ mod tests {
             working,
         ];
         let senders = Senders {
-            scheduled: vec![("n".into(), "nightly".into(), "Nightly".into())],
+            scheduled: vec![sender("nightly", "Nightly")],
             relays: vec![],
         };
         let t = find(&Workspace::default(), |_| false, &sessions, NOW, &senders);

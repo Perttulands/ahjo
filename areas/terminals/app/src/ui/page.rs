@@ -74,7 +74,6 @@ pub enum Act {
     ClearEnded(Vec<Key>),
     /// Picks these sessions in the rail, and only them.
     OpenTidy,
-    EndTidy,
     /// The offer to tidy up waits until there is more.
     TidyLater,
     Send(Key),
@@ -1422,7 +1421,6 @@ impl Terminals {
                 self.open_tidy(window, cx);
                 return;
             }
-            Act::EndTidy => self.end_tidy(cx),
             Act::TidyLater => self.settings.tidy_seen = self.tidy().texts(),
             Act::CopyPath(k) => {
                 match self.fleet.session(&k).and_then(|s| s.cwd.clone()) {
