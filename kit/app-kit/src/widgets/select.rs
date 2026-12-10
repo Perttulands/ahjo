@@ -405,9 +405,7 @@ fn index(layout: &TextLayout, text: &str, p: Point<Pixels>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{
-        Context, Modifiers, ParentElement, Render, Styled, VisualTestContext, Window, div, hsla,
-    };
+    use gpui::{Context, Modifiers, ParentElement, Render, Styled, VisualTestContext, Window, div};
 
     /// A column that builds three texts and draws only the first and last:
     /// the middle one is dropped, as a parent that leaves out a child does.
@@ -417,7 +415,7 @@ mod tests {
 
     impl Render for Column {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let mark = hsla(0., 0., 0.5, 1.);
+            let mark = crate::theme::Theme::default().selection;
             let mut s = self.select.borrow_mut();
             s.begin();
             let first = s.text("drawn first".into(), vec![], "\n", mark);
