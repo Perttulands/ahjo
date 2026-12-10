@@ -66,9 +66,20 @@ impl RelaysPage {
         }
     }
 
-    /// The open details card's content; None once its card is gone from
-    /// the run shown.
+    /// The open details card's content. Once its card is gone from the
+    /// run shown it closes rather than stand empty.
     fn run_details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drawn = self.details_content(cx);
+        if drawn.is_none() && self.details.is_some() {
+            let page = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = page.update(cx, |p, cx| p.close_run_details(cx));
+            });
+        }
+        drawn
+    }
+
+    fn details_content(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.details.as_ref()?.1.clone();
         let t = theme(cx).clone();
         let relay = self.run_relay()?.clone();
@@ -111,8 +122,21 @@ impl RelaysPage {
             .verb();
             (self.step_details(&t, &relay, &id, cx), vec![act])
         } else {
-            (self.run_facts(&t, &id, cx)?, vec![])
+            (self.run_facts(&t, &id, true, cx)?, self.gate_acts(&id, cx))
         };
+        // What the user's answer met, while the card is open: the page
+        // behind says it too, hidden by the card.
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(TAB_GAP))
+            .children(self.run.error.clone().map(|error| {
+                div()
+                    .debug_selector(|| "run-details-error".into())
+                    .text_color(t.error)
+                    .child(error)
+            }))
+            .child(body);
         Some(
             popup::card(
                 &t,
@@ -128,6 +152,39 @@ impl RelaysPage {
             .text_color(t.text)
             .into_any_element(),
         )
+    }
+
+    /// A gate's answers, as the card's acts: each with the first letter
+    /// of its words the other left free, dim while an answer is out.
+    fn gate_acts(&self, gate: &str, cx: &mut Context<Self>) -> Vec<CardAct> {
+        let Some((seq, answers)) = self.gate_answers(gate) else {
+            return vec![];
+        };
+        let mut taken = vec![];
+        let mut acts = vec![];
+        for (word, verdict) in answers {
+            let key = word
+                .chars()
+                .filter(|c| c.is_ascii_alphabetic())
+                .map(|c| c.to_ascii_lowercase())
+                .find(|c| !taken.contains(c));
+            let page = cx.entity().downgrade();
+            let id = gate.to_owned();
+            let mut act =
+                CardAct::new(format!("run-details-gate-{verdict}"), word, move |_, cx| {
+                    let _ = page.update(cx, |p, cx| p.verdict(&id, seq, verdict, cx));
+                })
+                .waiting(self.run.busy);
+            if let Some(k) = key {
+                taken.push(k);
+                act = act.key(k);
+            }
+            if verdict == "pass" {
+                act = act.verb();
+            }
+            acts.push(act);
+        }
+        acts
     }
 
     /// A step at a glance: who does it and how each stands, the attempt

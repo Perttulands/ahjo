@@ -225,8 +225,13 @@ fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
     // answer; no panel.
     click(cx, "relay-card-gate_review");
     until(cx, "send back on the gate's card", |cx| {
-        has(cx, "run-details") && has(cx, "panel-gate-fail")
+        has(cx, "run-details") && has(cx, "run-details-gate-fail")
     });
+    assert!(
+        has(cx, "run-details-gate-pass"),
+        "both answers are the card's acts"
+    );
+    assert!(!has(cx, "panel-gate-fail"), "and not buttons in its body");
     assert!(!has(cx, "card-panel"));
     // The card reads the plan and takes only the user's answer.
     assert!(has(
@@ -234,7 +239,7 @@ fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
         "run-fact: Goes back to Fix, up to 3 attempts; then the run fails"
     ));
     assert!(!has(cx, "tries-more") && !has(cx, "step-save"));
-    click(cx, "panel-gate-fail");
+    click(cx, "run-details-gate-fail");
     until(cx, "the second attempt", |cx| {
         has(cx, "gate-tries-gate_review: ↺ attempt 2 of 3")
     });
@@ -246,8 +251,10 @@ fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
     until(cx, "what the run was given", |cx| {
         has(cx, "run-given-report: it breaks")
     });
-    cx.simulate_keystrokes("escape");
-    until(cx, "the input's card closed", |cx| !has(cx, "run-details"));
+    click(cx, "popup-close");
+    until(cx, "× closed the input's card", |cx| {
+        !has(cx, "run-details")
+    });
     click(cx, "relay-card-end_done");
     until(cx, "the end's card", |cx| {
         has(cx, "run-fact: Has not ended here")

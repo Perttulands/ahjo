@@ -1591,7 +1591,7 @@ impl RelaysPage {
             })
             .children(
                 matches!(ed.kind, EditKind::Gate)
-                    .then(|| self.gate_run_part(&t, &ed.id, cx))
+                    .then(|| self.gate_run_part(&t, &ed.id, false, cx))
                     .flatten(),
             )
             .child(kit::label(&t, "Title"))
