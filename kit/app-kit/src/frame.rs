@@ -292,6 +292,9 @@ pub struct AppFrame {
     /// Where each surface on the stack was last drawn, by its name: what a
     /// web view under it must not cover.
     drawn: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// The popups of pages not shown, bottom first, by page: kept as they
+    /// were, to stand again when the page is shown.
+    parked: HashMap<String, Vec<Surface>>,
 }
 
 impl EventEmitter<FrameEvent> for AppFrame {}
@@ -306,6 +309,7 @@ impl Default for AppFrame {
             toast_task: None,
             status_task: None,
             drawn: Rc::default(),
+            parked: HashMap::new(),
         }
     }
 }
@@ -388,6 +392,39 @@ impl AppFrame {
             cx.emit(FrameEvent::Layers { closed });
             cx.notify();
         }
+    }
+
+    /// Page `owner` is no longer shown: its menus close, and its other
+    /// popups (a form, an editor with a draft) leave the window without
+    /// being dismissed, until [`AppFrame::unpark`].
+    pub fn park(&mut self, owner: &str, cx: &mut Context<Self>) {
+        let mine = format!("{owner}/popup/");
+        let theirs = |s: &Surface| matches!(s, Surface::Popup(p) if p.name().starts_with(&mine));
+        let menus = self.stack.take(|s| theirs(s) && layers::Layer::passing(s));
+        let kept = self.stack.take(theirs);
+        if menus.is_empty() && kept.is_empty() {
+            return;
+        }
+        if !kept.is_empty() {
+            self.parked.insert(owner.to_string(), kept);
+        }
+        cx.emit(FrameEvent::Layers {
+            closed: menus.into_iter().rev().collect(),
+        });
+        cx.notify();
+    }
+
+    /// Page `owner` is shown again: its parked popups stand where they
+    /// were, over whatever opened since.
+    pub fn unpark(&mut self, owner: &str, cx: &mut Context<Self>) {
+        let Some(kept) = self.parked.remove(owner) else {
+            return;
+        };
+        for s in kept {
+            self.stack.open(s);
+        }
+        cx.emit(FrameEvent::Layers { closed: vec![] });
+        cx.notify();
     }
 
     /// Opens `popup` over the others, named `<owner>/popup/<n>`.

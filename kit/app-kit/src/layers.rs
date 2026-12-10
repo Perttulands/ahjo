@@ -43,6 +43,16 @@ impl<T: Layer> Stack<T> {
         self.0.pop()
     }
 
+    /// Lifts out the layers `which` picks, leaving the rest as they
+    /// stand: nothing above them closes.
+    pub fn take(&mut self, which: impl Fn(&T) -> bool) -> Vec<T> {
+        let (taken, kept) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|s| which(s));
+        self.0 = kept;
+        taken
+    }
+
     pub fn is_open(&self, kind: &str) -> bool {
         self.0.iter().any(|s| s.kind() == kind)
     }

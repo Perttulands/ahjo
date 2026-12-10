@@ -285,13 +285,17 @@ impl Shell {
         let old = self.shown.replace(i);
         let id = self.pages[i].meta.id;
         self.hub.update(cx, |h, _| h.set_shown(Some(id)));
+        let frame = self.hub.read(cx).frame.clone();
         if let Some(old) = old {
+            let gone = self.pages[old].meta.id;
+            frame.update(cx, |f, cx| f.park(gone, cx));
             self.pages[old].shown(false, window, cx);
             self.sync_channels(old, cx);
         }
         self.sync_channels(i, cx);
         self.pages[i].shown(true, window, cx);
         self.refocus(window, cx);
+        frame.update(cx, |f, cx| f.unpark(id, cx));
         cx.notify();
     }
 

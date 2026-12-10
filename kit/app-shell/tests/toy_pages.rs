@@ -12,6 +12,7 @@ use ahjo_app_kit::host::Request;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::link::socket::Tap;
 use ahjo_app_kit::menu::MenuRow;
+use ahjo_app_kit::popup::{Outside, Popup, Spot};
 use ahjo_app_kit::theme::size;
 use ahjo_app_kit::{Answers, Ask, Build, Host, Mounted, Page, Setting, mount};
 use ahjo_app_shell::Shell;
@@ -1147,5 +1148,61 @@ fn the_panel_shows_one_content_beside_the_page_and_never_keeps_the_keys(cx: &mut
         cx.debug_bounds("panel-right").is_none(),
         "nothing to bring back"
     );
+    let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
+}
+
+/// A page's popup stands only over its page: shown another page, its menu
+/// closes and its form leaves the window undismissed, and comes back as
+/// it was when its page shows again.
+#[gpui::test]
+fn a_pages_popups_stand_only_over_it(cx: &mut TestAppContext) {
+    let heard = Arc::new(Mutex::new(vec![]));
+    let node = fake_node(heard.clone());
+    let settings = settings_path("parked");
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let path = settings.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(PAGES, Some(node), Some(path), window, cx)
+    });
+    until(cx, "Alpha shown", |_| toy_channel(&heard, true) == 1);
+    let host = shell.read_with(cx, |s, _| Host::new(s.hub()).for_page("toy-a", &[]));
+    let dismissed = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|_, cx| {
+        let note = cx.new(|cx| Note::new("parked-note", cx));
+        let gone = dismissed.clone();
+        let form = Popup::beside(Spot::point(point(px(200.), px(200.))), note)
+            .outside(Outside::Keep)
+            .on_dismiss(move |_, _| gone.set(gone.get() + 1));
+        host.popup(form, cx);
+        let row = MenuRow::new("Toy row", |_, _| {});
+        host.menu_on(vec![row], Spot::point(point(px(400.), px(200.))), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("parked-note").is_some());
+    assert!(cx.debug_bounds("menu-label-Toy row").is_some());
+
+    let shown = |cx: &mut VisualTestContext, id| {
+        shell.update_in(cx, |s, window, cx| s.show_id(id, window, cx));
+        cx.run_until_parked();
+    };
+    shown(cx, "toy-b");
+    assert!(cx.debug_bounds("parked-note").is_none(), "not over Beta");
+    assert!(
+        cx.debug_bounds("menu-label-Toy row").is_none(),
+        "the menu closed"
+    );
+    assert_eq!(dismissed.get(), 0, "the form was not dismissed");
+
+    shown(cx, "toy-a");
+    assert!(cx.debug_bounds("parked-note").is_some(), "back over Alpha");
+    assert!(
+        cx.debug_bounds("menu-label-Toy row").is_none(),
+        "a menu stays closed"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("parked-note").is_none(), "Escape closes it");
+    assert_eq!(dismissed.get(), 1);
     let _ = std::fs::remove_dir_all(settings.parent().expect("its folder"));
 }
