@@ -165,7 +165,7 @@ fn the_mark_menu_acts_on_the_clicked_mark_in_its_worlds_light(cx: &mut gpui::Tes
     let marks = app.read_with(cx, |a, _| a.marks());
     assert_eq!(marks.len(), 2);
     let (first, second) = (marks[0].id.clone(), marks[1].id.clone());
-    let row: &'static str = format!("mark-{second}").leak();
+    let row: &'static str = format!("answer-mark-{second}").leak();
     let mut drawn = None;
     until(cx, "the second mark listed", |cx| {
         drawn = cx.debug_bounds(row);

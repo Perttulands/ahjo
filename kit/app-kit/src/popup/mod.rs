@@ -22,14 +22,13 @@ pub(crate) mod draw;
 
 use crate::chords::Run;
 use crate::menu::Menu;
-use crate::pointer;
 use crate::theme::{Theme, size};
 use crate::widgets::{kit, pane};
 use gpui::{
     Anchor, Anchored, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
     Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render,
     SharedString, Size, Stateful, Subscription, WeakEntity, WeakFocusHandle, Window, anchored,
-    canvas, div, point, prelude::*, px,
+    canvas, div, point, prelude::*, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -68,20 +67,6 @@ impl Spot {
     /// The point itself, with nothing to outline.
     pub fn point(at: Point<Pixels>) -> Self {
         Spot { thing: None, at }
-    }
-
-    /// The button pressed at `at`, else the point itself. Kept for callers
-    /// not yet giving what they opened from ([`OpensPopup::on_popup`]).
-    pub fn at(at: Point<Pixels>, cx: &App) -> Self {
-        match pointer::pressed_at(at, cx) {
-            Some(bounds) => Self::thing(bounds),
-            None => Self::point(at),
-        }
-    }
-
-    /// Where the pointer is now: the button under it, else the point.
-    pub fn here(window: &Window, cx: &App) -> Self {
-        Self::at(window.mouse_position(), cx)
     }
 
     /// The thing to outline, if the popup came from one.
@@ -434,8 +419,14 @@ pub fn beside(spot: Spot, viewport: Size<Pixels>) -> Anchored {
     let pressed_along =
         spot.at != thing.origin && spot.at.x > thing.left() && spot.at.x < thing.right();
     if pressed_along {
+        // Attached to the thing's height at the press, so with no room
+        // below it turns above the thing rather than over it.
+        let strip = Bounds::new(
+            point(spot.at.x, thing.top()),
+            size(px(0.), thing.size.height),
+        );
         return place
-            .position(point(spot.at.x, thing.bottom()))
+            .attach(strip, Anchor::BottomLeft)
             .anchor(hang(spot.at.x));
     }
     let corner = if leftwards(thing.center().x) {

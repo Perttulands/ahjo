@@ -12,7 +12,7 @@ use ahjo_app_kit::host::Request;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::link::socket::Tap;
 use ahjo_app_kit::menu::MenuRow;
-use ahjo_app_kit::popup::{Outside, Popup, Spot};
+use ahjo_app_kit::popup::{OpensPopupOnClick, Outside, Popup, Spot};
 use ahjo_app_kit::theme::size;
 use ahjo_app_kit::{Answers, Ask, Build, Host, Mounted, Page, Setting, mount};
 use ahjo_app_shell::Shell;
@@ -226,7 +226,7 @@ impl Render for Alpha {
                     .w(px(80.))
                     .h(px(30.))
                     .child("Menu")
-                    .on_click(move |_, _, cx| {
+                    .on_popup_click(move |spot, _, cx| {
                         let me = me.clone();
                         let row = MenuRow::new("Toy row", move |_, cx| {
                             let _ = me.update(cx, |p, cx| {
@@ -234,7 +234,7 @@ impl Render for Alpha {
                                 cx.notify();
                             });
                         });
-                        menu_host.menu(vec![row], point(px(300.), px(300.)), cx);
+                        menu_host.menu_on(vec![row], spot, cx);
                     }),
             )
             .child(

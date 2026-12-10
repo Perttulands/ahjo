@@ -813,7 +813,8 @@ impl DeskApp {
                     .id(SharedString::from(format!("mark-{}", m.id)))
                     .debug_selector({
                         let id = m.id.clone();
-                        move || format!("mark-{id}")
+                        // The answer's list; the conversation's is `mark-{id}`.
+                        move || format!("answer-mark-{id}")
                     })
                     .flex()
                     .items_start()

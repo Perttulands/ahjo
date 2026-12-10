@@ -163,8 +163,9 @@ impl MenuRow {
                 .filter(|c| c.is_ascii_alphanumeric())
                 .map(|c| RowKey::Letter(c.to_ascii_lowercase()))
                 .find(|k| !taken.contains(k));
-            if let Some(k) = row.key {
-                taken.push(k);
+            match row.key {
+                Some(k) => taken.push(k),
+                None => log::warn!("menu row {:?}: no letter of it is free", row.label),
             }
         }
     }
@@ -316,6 +317,21 @@ impl Menu {
             Some(Pick::Stays) => Outcome::Changed,
             Some(Pick::Nothing) | None => Outcome::Ignored,
         }
+    }
+
+    /// The rows that could run but got no key, its sub-menus' included:
+    /// none in a menu assembled well. Tests run real menus through it.
+    pub fn unkeyed(&self) -> Vec<String> {
+        let mut out = vec![];
+        for row in &self.rows {
+            if !row.inert() && row.key.is_none() {
+                out.push(row.label.clone());
+            }
+            if !row.sub.is_empty() {
+                out.extend(Menu::new(row.sub.clone()).unkeyed());
+            }
+        }
+        out
     }
 
     /// Its rows, for drawing.

@@ -643,12 +643,19 @@ the real list.
     thing (a row, a block, a button) gives its own bounds as drawn
     (`OpensPopup::on_popup`); the shell outlines it in the light while the
     popup is open, and the popup stands flush under it, from where it was
-    pressed along it or from the edge on the side with room. A bare point
-    (empty ground) outlines nothing; the popup's corner stands there.
-    `Spot::at` still infers a pressed button for callers not yet giving
-    bounds. One function (`popup::beside`) places it and keeps it inside
-    the window. A popup is never larger than the window, and it stands
-    where it will stay from its first frame, with no fade.
+    pressed along it or from the edge on the side with room, and above it
+    when there is no room below. A bare point (a picture, the paper, tall
+    words, empty ground) outlines nothing; the popup's corner stands there.
+    `Spot::pressed` reads the press point, for rows about what lies under
+    it, such as a link (for a thing opened by a key, the thing's corner).
+    One function (`popup::beside`) places it and keeps it inside the
+    window. A popup is never larger than the window, and it stands where
+    it will stay from its first frame, with no fade. While its thing has
+    a popup open, the thing's tooltip keeps quiet.
+  - **Pages.** A popup belongs to the page that opened it. When another
+    page is shown, its menus close and its other popups leave the window
+    without being dismissed, a draft and all, and stand again when the
+    page is shown (`AppFrame::park`).
   - **Closing.** Escape closes only the top popup. A press outside either
     closes the popup (`Outside::Close`) or leaves it open (`Outside::Keep`, for
     a form holding typed text). Either way, the press reaches nothing under
@@ -844,11 +851,11 @@ means `widgets::pane`.
 
 | Element | Use it for | Where |
 | --- | --- | --- |
-| Popup | anything small opened over the page, beside what was clicked: `Host::popup(Popup::beside(spot, view))`, with its `Outside`, `focus` and `may_close` | `popup`, `Host::popup` |
+| Popup | anything small opened over the page, beside what was clicked: `Host::popup(Popup::beside(spot, view))`, with its `Outside`, `focus` and `may_close`; `Spot::thing`, `Spot::on` (pressed along) or `Spot::point`, and `Spot::pressed` for the press point | `popup`, `Host::popup` |
 | Form in a popup | a small form whose fields scroll and whose actions stay in view. A page draws it with `popup::drawn` | `popup::form` |
 | Popup opener | what a popup opens from gives its own bounds as drawn, so the shell outlines it and the popup stands flush against it: on a press (`on_popup`, a button, a row, a right click), or on a click so a drag that starts there opens nothing (`on_popup_click`, a block on a week); a popup a key or an agent opens stands against the thing it belongs to as next drawn (`Opener`: New for N, the theme's control for a revealed theme, the focused window's head for its menu, the picked row for Delete, a relay's Start for a start asked for elsewhere), and one not drawn within a second is missed and said on the status line, never opened later; `to_page` hands what was pressed to a page's method | `popup::OpensPopup`, `popup::OpensPopupOnClick`, `popup::Opener`, `popup::to_page` |
 | Details card | a thing's details in a popup beside it: a head, a body that scrolls when the window is short, and its acts under a rule, always in view: a "⋯" for the rarer ones, the others with their letter at their head, the verb at the right. While the card has the keyboard a letter runs its act; an act waiting for an answer is dim and runs nothing | `popup::card`, `popup::CardAct` |
-| Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row when the pointer lights it or on Right, Left or Escape stepping back out (`MenuRow`); its rows are a pick list, so the pointer's motion and the keys move one lit row | `Host::menu`, `menu_keyed`, `menu_armed`; `menu` |
+| Menu | a list of acts, with keys, rules, refused rows and submenus that open beside their row when the pointer lights it or on Right, Left or Escape stepping back out (`MenuRow`); its rows are a pick list, so the pointer's motion and the keys move one lit row | `Host::menu_on`, `menu_from`, `menu_keyed`, `menu_armed`; `menu` |
 | Confirm | a dangerous act asked about before it runs: one armed row beside the button | `Host::confirm` |
 | Layer | a surface across the page or window (Overview, Peek). Set `keeps_escape` when Escape belongs to its content. Its shape says how it stands: it covers its room and draws its own head (`Shape::Cover`, the default); or it is a card the shell draws at the top or middle of the room (`Layer::card`, `middle`, `closes_outside`); or it is an edit in place, such as a rename (`Layer::in_place`). `takes_drops` accepts files dropped anywhere in its room. A card that grows with its content asks `frame::card_tallest` how tall it may grow | `Host::layer`, `frame::Layer`, `frame::Shape` |
 | Close control | the small × that every surface that opens shows, with the tip "Close" (ADR 0002). The shell draws it on popups, on layers, on the panel and on the status line. On a layer it sits at a card's top right, or at the top right of a covering layer's room. An edit in place has none. What opens in place in a page (Brain's reading sheet, a find bar, Desk's pen) puts it at its own head, wired to close itself. A toast fades and takes no action, so it has none. A × that removes something without closing a surface is `kit::cross`, with its own tip | `kit::close`, `kit::cross` |

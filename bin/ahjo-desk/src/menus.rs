@@ -56,6 +56,8 @@ impl DeskApp {
         let me = cx.weak_entity();
         move |spot, _, cx| {
             cx.stop_propagation();
+            // Words and the page can be tall: hung from their foot, the
+            // menu would stand far below the press.
             let spot = match target {
                 Target::Words(_) | Target::Page => Spot::point(spot.pressed()),
                 _ => spot,
@@ -166,7 +168,9 @@ impl DeskApp {
             rows.push(MenuRow::rule());
             for tool in [Tool::Look].into_iter().chain(Tool::DRAW) {
                 rows.push(
+                    // Its letter here is its key on the surface.
                     MenuRow::new(tool.name(), act.run(move |app, cx| app.set_tool(tool, cx)))
+                        .key(tool.key())
                         .chord(tool.key())
                         .checked(self.tool == tool),
                 );

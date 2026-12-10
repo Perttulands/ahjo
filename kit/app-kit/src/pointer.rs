@@ -1,11 +1,13 @@
-//! The button the pointer last pressed, so what it opens is not covered
-//! by its own tooltip and a popup it opens stands beside it, clear of its
-//! neighbours (every [`crate::widgets::kit::button`] reports itself here).
+//! What the pointer pressed and what open popups came from, so a thing's
+//! tooltip never covers what it opened (every
+//! [`crate::widgets::kit::button`] reports its press here; the frame says
+//! what each popup it draws came from).
 
 use gpui::{
     App, Bounds, DispatchPhase, Global, HitboxBehavior, MouseButton, MouseDownEvent, Pixels,
-    Window, canvas, div, prelude::*,
+    Window, WindowId, canvas, div, prelude::*,
 };
+use std::collections::HashMap;
 
 /// The button last pressed, while the pointer has not left it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -20,16 +22,36 @@ pub fn pressed(cx: &App) -> Option<Bounds<Pixels>> {
     cx.try_global::<Pressed>().and_then(|p| p.bounds)
 }
 
-/// The bounds of the button last pressed, if `at` (where a popup was
-/// asked for) is on it.
-pub fn pressed_at(at: gpui::Point<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
-    pressed(cx).filter(|b| b.contains(&at))
+/// The things the popups open in each window came from, as last drawn.
+#[derive(Default)]
+struct Opened(HashMap<WindowId, Vec<Bounds<Pixels>>>);
+
+impl Global for Opened {}
+
+/// The frame drew `window`'s popups, opened from `things`.
+pub fn opened_from(window: &Window, things: Vec<Bounds<Pixels>>, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let opened = &mut cx.default_global::<Opened>().0;
+    if things.is_empty() {
+        opened.remove(&id);
+    } else {
+        opened.insert(id, things);
+    }
 }
 
-/// Whether a tooltip shown now would cover what its button just opened:
-/// the pointer pressed a button and has not left it since. A pressed
-/// button the pointer has left is forgotten here.
+/// Whether a tooltip shown now would cover what its thing opened: the
+/// pointer is on a thing an open popup came from, or pressed a button and
+/// has not left it since. A pressed button the pointer has left is
+/// forgotten here.
 pub fn quiet(window: &Window, cx: &mut App) -> bool {
+    let here = window.mouse_position();
+    let over_opened = cx
+        .try_global::<Opened>()
+        .and_then(|o| o.0.get(&window.window_handle().window_id()))
+        .is_some_and(|things| things.iter().any(|b| b.contains(&here)));
+    if over_opened {
+        return true;
+    }
     match pressed(cx) {
         Some(b) if b.contains(&window.mouse_position()) => true,
         Some(_) => {

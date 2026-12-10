@@ -16,7 +16,7 @@ use crate::widgets::kit;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Entity,
     EventEmitter, ExternalPaths, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Task, Window, anchored, canvas, deferred, div, ease_out_quint, prelude::*, px,
+    Task, Window, anchored, canvas, deferred, div, ease_out_quint, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -394,6 +394,17 @@ impl AppFrame {
         }
     }
 
+    /// The menu on top of the stack, if a menu is on top.
+    pub fn top_menu(&self) -> Option<&Menu> {
+        match self.stack.top() {
+            Some(Surface::Popup(p)) => match &p.popup.content {
+                Content::Menu(m) => Some(m),
+                Content::View(_) => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Page `owner` is no longer shown: its menus close, and its other
     /// popups (a form, an editor with a draft) leave the window without
     /// being dismissed, until [`AppFrame::unpark`].
@@ -429,6 +440,13 @@ impl AppFrame {
 
     /// Opens `popup` over the others, named `<owner>/popup/<n>`.
     pub fn open_popup(&mut self, owner: &str, popup: Popup, cx: &mut Context<Self>) -> PopupId {
+        if let Content::Menu(m) = &popup.content {
+            let unkeyed = m.unkeyed();
+            debug_assert!(
+                unkeyed.is_empty(),
+                "{owner}'s menu has rows without a key: {unkeyed:?}"
+            );
+        }
         let id = PopupId(self.next_popup);
         self.next_popup += 1;
         self.open(Surface::Popup(Open::new(popup, id, owner)), cx);
@@ -448,21 +466,6 @@ impl AppFrame {
             Surface::Popup(p) if p.id() == id => Some(p),
             _ => None,
         })
-    }
-
-    /// Opens a menu of `rows` beside `at`: the button pressed there, else
-    /// the point. `keyed` chooses its first row for the keyboard, as when
-    /// a key opened it.
-    pub fn menu(
-        &mut self,
-        owner: &str,
-        rows: Vec<MenuRow>,
-        at: Point<Pixels>,
-        keyed: bool,
-        cx: &mut Context<Self>,
-    ) -> PopupId {
-        let spot = Spot::at(at, cx);
-        self.menu_on(owner, rows, spot, keyed, cx)
     }
 
     /// A menu on what it came from: that thing outlined, the menu flush
@@ -910,6 +913,16 @@ pub fn stack(
         }
     }
     if cover == Cover::Window {
+        let things = frame
+            .read(cx)
+            .stack
+            .iter()
+            .filter_map(|s| match s {
+                Surface::Popup(p) => p.popup.spot.outlined(),
+                Surface::Layer(_) => None,
+            })
+            .collect();
+        crate::pointer::opened_from(window, things, cx);
         out.push(web_views(frame));
     }
     out

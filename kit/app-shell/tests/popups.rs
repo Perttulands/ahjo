@@ -7,7 +7,7 @@
 //! it draws a popup's, closes that layer alone in the same way. A toy page,
 //! made here, with a stand-in terminal.
 
-use ahjo_app_kit::popup::{self, Outside, Popup, PopupId, Spot};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick, Outside, Popup, PopupId, Spot};
 use ahjo_app_kit::{Build, Host, Mounted, Page, mount};
 use ahjo_app_shell::Shell;
 use gpui::{
@@ -25,7 +25,7 @@ struct Form {
 }
 
 impl Render for Form {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let name = self.name;
         let keys = self.keys.clone();
         div()
@@ -39,11 +39,11 @@ impl Render for Form {
                     .id("inner-open")
                     .debug_selector(|| "inner-open".into())
                     .size(px(40.))
-                    .on_click(cx.listener(|_, _, window, cx| {
+                    .on_popup_click(|spot, _, cx| {
                         PAD.with(|p| p.borrow().clone())
                             .expect("Pad")
-                            .update(cx, |p, cx| p.open("inner", Outside::Close, window, cx));
-                    })),
+                            .update(cx, |p, cx| p.open_at(spot, "inner", Outside::Close, cx));
+                    }),
             )
     }
 }
@@ -79,16 +79,6 @@ impl Page for Pad {
 }
 
 impl Pad {
-    fn open(
-        &mut self,
-        name: &'static str,
-        outside: Outside,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_at(Spot::here(window, cx), name, outside, cx)
-    }
-
     /// The form popup on `spot`.
     fn open_on(&mut self, spot: Spot, _: &mut Window, cx: &mut Context<Self>) {
         self.open_at(spot, "form", Outside::Close, cx)
@@ -118,7 +108,7 @@ impl Pad {
 
     /// A form taller than the window, drawn by the page as Relays' New
     /// relay is.
-    fn open_tall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_tall(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let view = popup::drawn(
             &cx.entity(),
             |_: &mut Self, _, _| {
@@ -136,13 +126,12 @@ impl Pad {
             },
             cx,
         );
-        self.host
-            .popup(Popup::beside(Spot::here(window, cx), view), cx);
+        self.host.popup(Popup::beside(spot, view), cx);
     }
 
     /// A popup whose content the page draws, holding the keyboard, as
     /// Relays' attempts are drawn from the run shown.
-    fn open_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_held(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let view = popup::drawn(
             &cx.entity(),
             |p: &mut Self, _, _| {
@@ -156,7 +145,7 @@ impl Pad {
             },
             cx,
         );
-        let popup = Popup::beside(Spot::here(window, cx), view).focus(self.held.clone());
+        let popup = Popup::beside(spot, view).focus(self.held.clone());
         self.host.popup(popup, cx);
     }
 
@@ -180,10 +169,10 @@ fn corner_button(id: &'static str, outside: Outside) -> gpui::Stateful<gpui::Div
         .h(px(28.))
         // Reports its press, as every kit button does.
         .child(ahjo_app_kit::pointer::watch())
-        .on_click(move |_, window, cx| {
+        .on_popup_click(move |spot, _, cx| {
             PAD.with(|p| p.borrow().clone())
                 .expect("Pad")
-                .update(cx, |p, cx| p.open("form", outside, window, cx));
+                .update(cx, |p, cx| p.open_at(spot, "form", outside, cx));
         })
 }
 
@@ -226,7 +215,9 @@ impl Render for Pad {
                     .left(px(400.))
                     .w(px(80.))
                     .h(px(28.))
-                    .on_click(cx.listener(|p, _, window, cx| p.open_tall(window, cx))),
+                    .on_popup_click(popup::to_page(cx.entity().downgrade(), |p, spot, _, cx| {
+                        p.open_tall(spot, cx)
+                    })),
             )
     }
 }
@@ -296,7 +287,7 @@ fn a_popup_stands_flush_against_what_it_came_from_and_on_screen_at_1366(cx: &mut
     let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
 
     // Near the top left: the button outlined, the popup flush under it
-    // from its left edge.
+    // from where it was pressed (its middle, as clicked here).
     let button = drawn(cx, "open-near").unwrap();
     click(cx, "open-near");
     let popup = drawn(cx, "popup").expect("open beside its button");
@@ -305,8 +296,8 @@ fn a_popup_stands_flush_against_what_it_came_from_and_on_screen_at_1366(cx: &mut
         "{popup:?} flush under {button:?}"
     );
     assert!(
-        near(popup.left(), button.left()),
-        "{popup:?} at {button:?}'s left"
+        near(popup.left(), button.center().x),
+        "{popup:?} from the press on {button:?}"
     );
     let outline = drawn(cx, "popup-origin").expect("what it came from, outlined");
     assert!(
@@ -412,7 +403,11 @@ fn escape_closes_the_top_popup_only_and_the_keys_go_back(cx: &mut TestAppContext
 #[gpui::test]
 fn escape_closes_a_popup_whose_focus_is_no_longer_drawn(cx: &mut TestAppContext) {
     let (_, cx, pad) = start(cx);
-    cx.update(|window, cx| pad.update(cx, |p, cx| p.open_held(window, cx)));
+    cx.update(|window, cx| {
+        pad.update(cx, |p, cx| {
+            p.open_held(Spot::point(window.mouse_position()), cx)
+        })
+    });
     assert!(drawn(cx, "held").is_some());
     let held = pad.read_with(cx, |p, _| p.held.clone());
     assert!(
@@ -585,7 +580,7 @@ fn its_close_control_closes_that_popup_only_and_the_keys_go_back(cx: &mut TestAp
         pad.read(cx)
             .host
             .clone()
-            .menu(vec![row], point(px(600.), px(300.)), cx)
+            .menu_on(vec![row], Spot::point(point(px(600.), px(300.))), cx)
     });
     assert!(drawn(cx, "menu-label-Do it").is_some(), "the menu opened");
     assert!(drawn(cx, "popup-close").is_none(), "a menu has no ×");
@@ -703,7 +698,8 @@ fn a_picked_menu_row_can_open_a_form_and_type_there(cx: &mut TestAppContext) {
         let row = {
             let pad = pad.downgrade();
             ahjo_app_kit::menu::MenuRow::new("New", move |window, cx| {
-                let _ = pad.update(cx, |p, cx| p.open("form", Outside::Keep, window, cx));
+                let at = Spot::point(window.mouse_position());
+                let _ = pad.update(cx, |p, cx| p.open_at(at, "form", Outside::Keep, cx));
             })
         };
         cx.update(|_, cx| {
@@ -711,7 +707,7 @@ fn a_picked_menu_row_can_open_a_form_and_type_there(cx: &mut TestAppContext) {
             if by_key {
                 host.menu_keyed(vec![row], Spot::point(point(px(600.), px(300.))), cx)
             } else {
-                host.menu(vec![row], point(px(600.), px(300.)), cx)
+                host.menu_on(vec![row], Spot::point(point(px(600.), px(300.))), cx)
             }
         });
         if by_key {
@@ -748,7 +744,7 @@ fn a_held_key_never_runs_the_destructive_row_it_armed(cx: &mut TestAppContext) {
     };
     cx.update(|_, cx| {
         let host = pad.read(cx).host.clone();
-        host.menu(vec![row], point(px(600.), px(300.)), cx)
+        host.menu_on(vec![row], Spot::point(point(px(600.), px(300.))), cx)
     });
     assert!(drawn(cx, "menu-key-Kill").is_some(), "its key at its head");
     cx.simulate_keystrokes("k");
@@ -798,4 +794,27 @@ fn the_tab_bars_menus_hang_from_their_tabs_and_answer_their_letters(cx: &mut Tes
     cx.simulate_keystrokes("o");
     cx.run_until_parked();
     assert!(!on(cx), "O turned them off");
+}
+
+/// A thing's tooltip keeps quiet while a popup it opened stands: over the
+/// thing, nothing is said; elsewhere, or once it closed, tooltips speak.
+#[gpui::test]
+fn a_tooltip_never_covers_what_its_thing_opened(cx: &mut TestAppContext) {
+    let (_, cx, pad) = start(cx);
+    let thing = Bounds::new(point(px(100.), px(200.)), size(px(120.), px(28.)));
+    let quiet_at = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| ahjo_app_kit::pointer::quiet(window, cx))
+    };
+    let on = point(px(150.), px(214.));
+    assert!(!quiet_at(cx, on), "nothing open yet");
+    pad.update_in(cx, |p, window, cx| {
+        p.open_on(Spot::thing(thing), window, cx)
+    });
+    assert!(drawn(cx, "popup").is_some());
+    assert!(quiet_at(cx, on), "over the thing its popup came from");
+    assert!(!quiet_at(cx, point(px(700.), px(600.))), "elsewhere");
+    cx.simulate_keystrokes("escape");
+    assert!(!quiet_at(cx, on), "once it closed");
 }

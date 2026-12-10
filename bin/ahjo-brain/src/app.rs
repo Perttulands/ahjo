@@ -1818,6 +1818,17 @@ impl BrainApp {
         cx.notify();
     }
 
+    /// The inbox's key, or its row in the folded menu: an open list closes
+    /// at once; a closed one opens beside the actions as next drawn.
+    fn inbox_by_key(&mut self, cx: &mut Context<Self>) {
+        if self.inbox_popup.is_some() {
+            self.close_inbox(cx);
+            cx.notify();
+        } else {
+            self.beside_actions(cx, |me, spot, _, cx| me.toggle_inbox(spot, cx));
+        }
+    }
+
     /// Closes the inbox's list, if it is open.
     fn close_inbox(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.inbox_popup.take() {
@@ -2311,7 +2322,7 @@ impl BrainApp {
             && ks.key == "i"
             && self.editing.is_none()
         {
-            self.beside_actions(cx, |me, spot, _, cx| me.toggle_inbox(spot, cx));
+            self.inbox_by_key(cx);
             cx.stop_propagation();
             return;
         }

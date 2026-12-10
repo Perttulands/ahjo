@@ -1002,9 +1002,7 @@ impl BrainApp {
                 let me = me.clone();
                 let run = move |window: &mut Window, cx: &mut App| {
                     let _ = me.update(cx, |me, cx| match action {
-                        Action::Inbox => {
-                            me.beside_actions(cx, |me, spot, _, cx| me.toggle_inbox(spot, cx))
-                        }
+                        Action::Inbox => me.inbox_by_key(cx),
                         Action::Note => me.catch_note(window, cx),
                         Action::Today => me.day_note(window, cx),
                         Action::Theme => me.beside_actions(cx, |me, spot, window, cx| {

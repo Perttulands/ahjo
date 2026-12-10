@@ -14,9 +14,7 @@ use crate::popup::{Popup, PopupId, Spot};
 use crate::settings::KnownNode;
 use ahjo_core::frame::{Kinds, owns};
 use ahjo_core::{Error, NodeId, TypedCommand};
-use gpui::{
-    AnyView, App, Context, Entity, Pixels, Point, SystemNotification, Task, WeakEntity, Window,
-};
+use gpui::{AnyView, App, Context, Entity, SystemNotification, Task, WeakEntity, Window};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -418,11 +416,6 @@ impl Host {
     /// it; nothing when it is already closed.
     pub fn close_popup(&self, id: PopupId, cx: &mut App) {
         self.update_frame(cx, |f, cx| f.close_popup(id, cx));
-    }
-
-    /// Opens a menu beside `at`: the button pressed there, else the point.
-    pub fn menu(&self, rows: Vec<MenuRow>, at: Point<Pixels>, cx: &mut App) {
-        self.menu_on(rows, Spot::at(at, cx), cx);
     }
 
     /// What a press that opens a menu does ([`crate::popup::OpensPopup`]):
