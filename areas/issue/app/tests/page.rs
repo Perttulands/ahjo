@@ -395,3 +395,62 @@ fn work_column_and_terminal_links_open_cards_and_send(cx: &mut TestAppContext) {
 
     std::fs::remove_dir_all(settings).unwrap();
 }
+
+/// A row's menu acts on that row's issue, not the one picked before: the
+/// right click picks the row, and the menu hangs from it.
+#[gpui::test]
+fn an_act_targets_the_selected_issue(cx: &mut TestAppContext) {
+    let Some(running) = start() else {
+        return;
+    };
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let url = running.url.clone();
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ahjo_app_shell::start(&[toy, ahjo_issue_app::build], Some(url), None, window, cx)
+    });
+    until(cx, "link", |cx| {
+        shell.read_with(cx, |s, cx| {
+            s.hub().read(cx).fleet.here().state == LinkState::Open
+        })
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
+    click(cx, "tab-issue");
+    until(cx, "Issue page", |cx| {
+        cx.debug_bounds("issue-layout").is_some()
+    });
+    cx.simulate_keystrokes("p");
+    cx.simulate_input("fixture");
+    until(cx, "the store to choose", |cx| {
+        cx.debug_bounds("issue-pick-fixture").is_some()
+    });
+    cx.simulate_keystrokes("enter");
+    until(cx, "the store's tree", |cx| {
+        cx.debug_bounds("issue-row-fixture-1").is_some()
+    });
+    // fixture-1 is picked; its parent is right-clicked.
+    click(cx, "issue-row-fixture-1");
+    until(cx, "fixture-1's card", |cx| {
+        cx.debug_bounds("issue-card-title-Read the fixture")
+            .is_some()
+    });
+    let row = cx.debug_bounds("issue-row-fixture-0").unwrap();
+    cx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    until(cx, "the parent's menu", |cx| {
+        cx.debug_bounds("menu-key-Copy id").is_some()
+    });
+    let menu = cx.debug_bounds("popup").expect("in a popup");
+    assert!(
+        (menu.top() - row.bottom()).abs() <= gpui::px(1.),
+        "{menu:?} hangs from {row:?}"
+    );
+    cx.simulate_keystrokes("c");
+    until(cx, "C copied the parent's id", |cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t.ends_with("fixture-0"))
+    });
+    until(cx, "the parent picked", |cx| {
+        cx.debug_bounds("issue-card-title-Parent title").is_some()
+    });
+}

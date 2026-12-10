@@ -10,6 +10,7 @@ use crate::tokens::*;
 use crate::words;
 use crate::{Entry, Issue, Layout, Moved};
 use ahjo_app_kit::hub::now_ms;
+use ahjo_app_kit::popup::{self, OpensPopup};
 use ahjo_app_kit::theme::{FAMILY, Theme, size, theme};
 use ahjo_app_kit::widgets::kit;
 use ahjo_app_kit::widgets::kit::{GripEdge, Phase};
@@ -18,8 +19,8 @@ use ahjo_app_kit::widgets::pane;
 use ahjo_app_kit::widgets::pick::{Pick, Rows};
 use ahjo_app_kit::widgets::select;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Focusable, FontWeight, Hsla, MouseButton, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -502,12 +503,13 @@ impl Issue {
                     w.select(row, cx);
                 }),
             )
-            .on_mouse_down(
+            // The row is picked, then its menu hangs from it.
+            .on_popup(
                 MouseButton::Right,
-                cx.listener(move |w, e: &MouseDownEvent, window, cx| {
+                popup::to_page(cx.entity().downgrade(), move |w, spot, window, cx| {
                     window.focus(&w.focus, cx);
                     w.select(row, cx);
-                    w.host.menu(w.item_menu(row), e.position, cx);
+                    w.host.menu_on(w.item_menu(row), spot, cx);
                 }),
             )
             .into_any_element()
@@ -674,9 +676,11 @@ impl Issue {
             pane::act(t, "issue-more", "…")
                 .debug_selector(|| "issue-more".into())
                 .tooltip(kit::tip("Start a session on it, copy its id"))
-                .on_click(cx.listener(move |w, e: &ClickEvent, _, cx| {
-                    w.host.menu(w.item_menu(row), e.position(), cx)
-                })),
+                .on_popup(
+                    MouseButton::Left,
+                    self.host
+                        .menu_from(cx.entity().downgrade(), move |w, _, _| w.item_menu(row)),
+                ),
         );
         head
     }
