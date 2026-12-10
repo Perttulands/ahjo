@@ -335,6 +335,16 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
     until(cx, "the menu gone", |cx| {
         cx.debug_bounds("menu-label-Cron").is_none()
     });
+    // A zone picked from its menu leaves the draft as typed, and typing
+    // goes on there.
+    click(cx, "scheduled-zone");
+    until(cx, "the zones", |cx| {
+        cx.debug_bounds("menu-label-UTC").is_some()
+    });
+    click(cx, "menu-label-UTC");
+    until(cx, "the zone menu gone", |cx| {
+        cx.debug_bounds("menu-label-UTC").is_none()
+    });
     cx.simulate_input(" kept");
 
     // The × on the changed draft asks first, as Escape does (below): the
@@ -385,17 +395,28 @@ fn the_editor_keeps_its_draft_and_its_verb_in_any_window(cx: &mut TestAppContext
         cx.debug_bounds("scheduled-prompt").is_none()
     });
     let saved = listed(&running.url);
-    assert!(
-        saved.iter().any(|p| p["name"] == "echo draft kept"),
-        "the draft as typed, across the menu (its first line names it): {saved:?}"
-    );
+    let kept = saved
+        .iter()
+        .find(|p| p["name"] == "echo draft kept")
+        .unwrap_or_else(|| {
+            panic!("the draft as typed, across the menus (its first line names it): {saved:?}")
+        });
+    assert_eq!(kept["schedule"]["timezone"], "UTC", "the zone picked");
 
     // Saved, the keys are the page's again: N opens a new draft with the
     // keyboard in it, and a changed draft goes on the second Escape.
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
     cx.simulate_keystrokes("n");
     until(cx, "a new draft from the keyboard", |cx| {
         cx.debug_bounds("scheduled-prompt").is_some()
     });
+    // N opens it against the head's New, not wherever the pointer was.
+    let new = cx.debug_bounds("scheduled-new").expect("New");
+    let form = cx.debug_bounds("scheduled-form").expect("the form");
+    assert!(
+        form.top() >= new.bottom() && form.top() - new.bottom() < gpui::px(24.),
+        "under New {new:?}: {form:?}"
+    );
     cx.simulate_input("echo second");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();

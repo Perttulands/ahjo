@@ -75,7 +75,12 @@ impl Render for ScheduledPage {
             pane::vacant(&t, "Not connected to the node.", None).into_any_element()
         } else if ops.operations.is_empty() && self.readings.problems().is_empty() {
             let new = kit::button(&t, "scheduled-empty-new", "New prompt", Button::Primary)
-                .on_click(cx.listener(|page, _, window, cx| page.new_prompt(window, cx)));
+                .on_popup(MouseButton::Left, {
+                    let page = cx.entity().downgrade();
+                    move |spot, window, cx| {
+                        let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
+                    }
+                });
             pane::vacant(
                 &t,
                 "Nothing runs on its own here yet. Schedule a prompt to send to your \
@@ -256,11 +261,14 @@ impl ScheduledPage {
             .child(
                 kit::button(t, "scheduled-new", "New", Button::Primary)
                     .debug_selector(|| "scheduled-new".into())
+                    .child(self.new_button.track())
                     .tooltip(kit::tip("New prompt (N), or press a time on the week"))
-                    .on_click(cx.listener(|page, e: &gpui::ClickEvent, window, cx| {
-                        let spot = Spot::at(e.position(), cx);
-                        page.new_prompt_at(spot, window, cx)
-                    })),
+                    .on_popup(MouseButton::Left, {
+                        let page = cx.entity().downgrade();
+                        move |spot, window, cx| {
+                            let _ = page.update(cx, |p, cx| p.new_prompt_at(spot, window, cx));
+                        }
+                    }),
             )
             .child(
                 pane::act(t, "operations-more", "…")
@@ -268,32 +276,34 @@ impl ScheduledPage {
                     .tooltip(kit::tip(
                         "Read timers again, and what the head has no room for",
                     ))
-                    .on_click(cx.listener(move |page, e: &gpui::ClickEvent, _, cx| {
-                        let me = cx.entity().downgrade();
-                        let refresh = me.clone();
-                        let rows = vec![MenuRow::new("Refresh", move |_, cx| {
-                            let _ = refresh.update(cx, |p, cx| p.read_all(cx));
-                        })];
-                        // Folded, each kind shows whether it is shown, and
-                        // the looks which one is.
-                        let folded = |act: HeadAct| {
-                            let me = me.clone();
-                            let on = match act {
-                                HeadAct::Kind(kind) => page.kinds.contains(&kind),
-                                HeadAct::Look(l) => page.look == l,
+                    .on_popup(
+                        MouseButton::Left,
+                        self.menu_on_press(cx, move |page, _, cx| {
+                            let me = cx.entity().downgrade();
+                            let refresh = me.clone();
+                            let rows = vec![MenuRow::new("Refresh", move |_, cx| {
+                                let _ = refresh.update(cx, |p, cx| p.read_all(cx));
+                            })];
+                            // Folded, each kind shows whether it is shown, and
+                            // the looks which one is.
+                            let folded = |act: HeadAct| {
+                                let me = me.clone();
+                                let on = match act {
+                                    HeadAct::Kind(kind) => page.kinds.contains(&kind),
+                                    HeadAct::Look(l) => page.look == l,
+                                };
+                                let row = MenuRow::new(act.label(), move |_, cx| {
+                                    let _ = me.update(cx, |p, cx| p.head_act(act, cx));
+                                })
+                                .checked(on);
+                                match act {
+                                    HeadAct::Look(_) => row.chord("A"),
+                                    HeadAct::Kind(_) => row,
+                                }
                             };
-                            let row = MenuRow::new(act.label(), move |_, cx| {
-                                let _ = me.update(cx, |p, cx| p.head_act(act, cx));
-                            })
-                            .checked(on);
-                            match act {
-                                HeadAct::Look(_) => row.chord("A"),
-                                HeadAct::Kind(_) => row,
-                            }
-                        };
-                        let rows = fold.menu(folded, rows);
-                        page.host.menu(rows, e.position(), cx);
-                    })),
+                            fold.menu(folded, rows)
+                        }),
+                    ),
             )
     }
 

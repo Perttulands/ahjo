@@ -18,21 +18,33 @@ use crate::page::{Act, Pressed, ScheduledPage, local};
 const DAY_AT: (i8, i8) = (9, 0);
 
 impl ScheduledPage {
+    /// A menu opened by a press, against what was pressed: its `rows`
+    /// are made as it opens, from the page as it is then.
+    pub(crate) fn menu_on_press(
+        &self,
+        cx: &mut Context<Self>,
+        rows: impl Fn(&mut Self, Spot, &mut Context<Self>) -> Vec<MenuRow> + 'static,
+    ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
+        let page = cx.entity().downgrade();
+        move |spot, _, cx| {
+            let _ = page.update(cx, |p, cx| {
+                let rows = rows(p, spot, cx);
+                p.host.menu_on(rows, spot, cx);
+            });
+        }
+    }
+
     /// What a secondary press on one of `key`'s sends, bands or lines
-    /// does: its menu, against what was pressed.
+    /// does: its menu.
     pub(crate) fn opens_menu(
         &self,
         key: OperationKey,
         pressed: Option<Pressed>,
         cx: &mut Context<Self>,
     ) -> impl Fn(Spot, &mut Window, &mut App) + 'static {
-        let page = cx.entity().downgrade();
-        move |spot, _, cx| {
-            let _ = page.update(cx, |p, cx| {
-                let rows = p.operation_menu(&key, pressed, spot, cx);
-                p.host.menu_on(rows, spot, cx);
-            });
-        }
+        self.menu_on_press(cx, move |p, spot, cx| {
+            p.operation_menu(&key, pressed, spot, cx)
+        })
     }
 
     /// The rows for `key`, whose send, band or line (`pressed`) stands at

@@ -90,6 +90,29 @@ impl Spot {
     }
 }
 
+/// Where something a popup can open from was last drawn, for a popup
+/// opened by a key rather than a press on it (N for a new prompt beside
+/// New, a menu key on a focused tile): the thing gets [`Origin::track`]
+/// as a child, the key's act opens at [`Origin::spot`].
+#[derive(Clone, Default)]
+pub struct Origin(Rc<Cell<Option<Bounds<Pixels>>>>);
+
+impl Origin {
+    /// Records the bounds of the element it is a child of, each frame.
+    pub fn track(&self) -> impl IntoElement {
+        let keep = self.0.clone();
+        canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+    }
+
+    /// On the thing as last drawn, the popup hanging from its middle;
+    /// none before it was drawn.
+    pub fn spot(&self) -> Option<Spot> {
+        self.0.get().map(|b| Spot::on(b, b.center()))
+    }
+}
+
 /// Something a popup opens from, giving its own bounds as drawn: a press of
 /// `button` on it runs `open` with a [`Spot`] on it, so the popup stands
 /// flush against what was pressed and outlines it.

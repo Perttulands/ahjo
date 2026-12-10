@@ -134,6 +134,8 @@ pub struct ScheduledPage {
     pub(crate) card: Option<(PopupId, Spot)>,
     /// Counts the cards opened, so a late dismissal leaves a newer card.
     cards_opened: u64,
+    /// Where the head's New was drawn, which N opens beside.
+    pub(crate) new_button: popup::Origin,
     /// The card's keyboard, where its acts' letters are heard.
     pub(crate) card_focus: FocusHandle,
     /// What each node gave the page for the week shown, and the
@@ -325,6 +327,7 @@ impl ScheduledPage {
             card: None,
             cards_opened: 0,
             card_focus: cx.focus_handle(),
+            new_button: popup::Origin::default(),
             readings: Readings::new(this_week(), Timestamp::now()),
         }
     }
@@ -461,10 +464,10 @@ impl ScheduledPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spot = self
-            .close_card(cx)
-            .unwrap_or_else(|| Spot::here(window, cx));
-        run(self, node, id, spot, window, cx);
+        // Only an open card runs it: it opens where the card stood.
+        if let Some(spot) = self.close_card(cx) {
+            run(self, node, id, spot, window, cx);
+        }
     }
 
     /// A node's device and environment, for words.
@@ -819,10 +822,14 @@ impl ScheduledPage {
             .unwrap_or_default()
     }
 
-    /// New prompt from the head's New or N: beside where the pointer is,
-    /// sent once tomorrow at nine unless another preset is chosen.
+    /// New prompt from N: against the head's New, sent once tomorrow at
+    /// nine unless another preset is chosen.
     pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_prompt_at(Spot::here(window, cx), window, cx);
+        let spot = self
+            .new_button
+            .spot()
+            .unwrap_or_else(|| Spot::point(window.mouse_position()));
+        self.new_prompt_at(spot, window, cx);
     }
 
     /// New prompt beside `spot` (the New pressed).

@@ -189,16 +189,14 @@ impl ScheduledPage {
         let busy = self.state.busy;
         let me = cx.entity().downgrade();
         let more = {
-            let (me, node, prompt) = (me.clone(), node.to_string(), prompt.clone());
+            let (node, prompt) = (node.to_string(), prompt.clone());
             kit::button(t, "prompt-more", "⋯", Kind::Quiet)
                 .debug_selector(|| "prompt-more".into())
                 .tooltip(kit::tip("Duplicate, Delete"))
-                .on_popup(MouseButton::Left, move |spot, _, cx| {
-                    let _ = me.update(cx, |page, cx| {
-                        let rows = page.prompt_menu(&node, &prompt, cx);
-                        page.host.menu_on(rows, spot, cx);
-                    });
-                })
+                .on_popup(
+                    MouseButton::Left,
+                    self.menu_on_press(cx, move |page, _, cx| page.prompt_menu(&node, &prompt, cx)),
+                )
                 .into_any_element()
         };
         let act = |act: Act| {
