@@ -615,7 +615,10 @@ impl BrainApp {
             .when(self.away_from.is_some(), |d| {
                 d.child(div().mr(px(8.)).size(px(7.)).rounded_full().bg(t.error))
             })
-            .on_click(cx.listener(|me, _, window, cx| me.choose_from(window, cx)))
+            .on_popup_click(popup::to_page(
+                cx.entity().downgrade(),
+                |me, spot, _, cx| me.choose_from(spot, cx),
+            ))
             .child(label)
     }
 
@@ -933,58 +936,63 @@ impl BrainApp {
             .right(px(right))
             .flex()
             .gap(px(chrome::CHIP_GAP))
-            .occlude();
+            .occlude()
+            .child(self.actions_at.track());
         if self.actions_folded() {
             return row.child(
                 chip("more")
                     .tooltip(kit::tip("The inbox, notes and the theme"))
-                    .on_click(cx.listener(|me, _, window, cx| me.actions_menu(window, cx)))
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        |me, spot, _, cx| me.actions_menu(spot, cx),
+                    ))
                     .child(mark())
                     .child(MORE),
             );
         }
         let waiting = self.data.as_ref().map_or(0, |d| d.waiting.len());
         for action in self.actions() {
-            row =
-                row.child(match action {
-                    Action::Inbox => chip("inbox")
-                        .when(self.inbox_popup.is_some(), |c| {
-                            c.text_color(t.text).bg(t.raised)
-                        })
-                        .tooltip(kit::tip(
-                            "The notes waiting in the inbox, and where agents filed them (Ctrl+I)",
-                        ))
-                        .on_click(cx.listener(|me, _, window, cx| {
-                            me.toggle_inbox(Spot::here(window, cx), cx)
-                        }))
-                        .child(action.words())
-                        .when(waiting > 0, |c| {
-                            c.child(div().text_color(t.dim).child(waiting.to_string()))
-                        }),
-                    Action::Note => chip("note")
-                        .tooltip(kit::tip(
-                            "A new note, filed in the inbox when you close it (Ctrl+N)",
-                        ))
-                        .on_click(cx.listener(|me, _, window, cx| me.catch_note(window, cx)))
-                        .child(action.words()),
-                    Action::Today => chip("today")
-                        .tooltip(kit::tip("Today's note (Ctrl+D)"))
-                        .on_click(cx.listener(|me, _, window, cx| me.day_note(window, cx)))
-                        .child(action.words()),
-                    Action::Theme => chip("theme")
-                        .tooltip(kit::tip("The theme (Ctrl+T)"))
-                        .on_click(cx.listener(|me, _, window, cx| {
-                            me.pick_theme(Spot::here(window, cx), window, cx)
-                        }))
-                        .child(mark())
-                        .child(t.direction.label()),
-                });
+            row = row.child(match action {
+                Action::Inbox => chip("inbox")
+                    .when(self.inbox_popup.is_some(), |c| {
+                        c.text_color(t.text).bg(t.raised)
+                    })
+                    .tooltip(kit::tip(
+                        "The notes waiting in the inbox, and where agents filed them (Ctrl+I)",
+                    ))
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        |me, spot, _, cx| me.toggle_inbox(spot, cx),
+                    ))
+                    .child(action.words())
+                    .when(waiting > 0, |c| {
+                        c.child(div().text_color(t.dim).child(waiting.to_string()))
+                    }),
+                Action::Note => chip("note")
+                    .tooltip(kit::tip(
+                        "A new note, filed in the inbox when you close it (Ctrl+N)",
+                    ))
+                    .on_click(cx.listener(|me, _, window, cx| me.catch_note(window, cx)))
+                    .child(action.words()),
+                Action::Today => chip("today")
+                    .tooltip(kit::tip("Today's note (Ctrl+D)"))
+                    .on_click(cx.listener(|me, _, window, cx| me.day_note(window, cx)))
+                    .child(action.words()),
+                Action::Theme => chip("theme")
+                    .tooltip(kit::tip("The theme (Ctrl+T)"))
+                    .on_popup_click(popup::to_page(
+                        cx.entity().downgrade(),
+                        |me, spot, window, cx| me.pick_theme(spot, window, cx),
+                    ))
+                    .child(mark())
+                    .child(t.direction.label()),
+            });
         }
         row
     }
 
     /// The folded actions, as a menu beside their chip.
-    pub(super) fn actions_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn actions_menu(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
         let waiting = self.data.as_ref().map_or(0, |d| d.waiting.len());
         let rows = self
@@ -994,10 +1002,14 @@ impl BrainApp {
                 let me = me.clone();
                 let run = move |window: &mut Window, cx: &mut App| {
                     let _ = me.update(cx, |me, cx| match action {
-                        Action::Inbox => me.toggle_inbox(me.actions_spot(), cx),
+                        Action::Inbox => {
+                            me.beside_actions(cx, |me, spot, _, cx| me.toggle_inbox(spot, cx))
+                        }
                         Action::Note => me.catch_note(window, cx),
                         Action::Today => me.day_note(window, cx),
-                        Action::Theme => me.pick_theme(me.actions_spot(), window, cx),
+                        Action::Theme => me.beside_actions(cx, |me, spot, window, cx| {
+                            me.pick_theme(spot, window, cx)
+                        }),
                     });
                 };
                 match action {
@@ -1013,9 +1025,8 @@ impl BrainApp {
                 }
             })
             .collect();
-        let at = window.mouse_position();
         self.frame
-            .update(cx, |f, cx| f.menu(OWNER, rows, at, false, cx));
+            .update(cx, |f, cx| f.menu_on(OWNER, rows, spot, false, cx));
     }
 
     pub(super) fn sheet(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {

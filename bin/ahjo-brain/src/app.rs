@@ -29,7 +29,7 @@ use ahjo_app_kit::Error;
 use ahjo_app_kit::frame::{self, AppFrame, Cover, FrameEvent, Layer, Status};
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::pointer;
-use ahjo_app_kit::popup::{self, Popup, PopupId, Spot};
+use ahjo_app_kit::popup::{self, OpensPopupOnClick, Popup, PopupId, Spot};
 use ahjo_app_kit::settings_file::{self, KeepsSettings, SettingsFile};
 use ahjo_app_kit::theme::{Direction, FAMILY, Theme, alpha, art, size, theme, ty};
 use ahjo_app_kit::widgets::field::{self, FieldEvent, TextField};
@@ -395,6 +395,8 @@ pub struct BrainApp {
     /// has the keyboard in it.
     inbox: Option<usize>,
     inbox_popup: Option<PopupId>,
+    /// The actions row, which a key's inbox or theme opens beside.
+    actions_at: popup::Opener,
     inbox_focus: FocusHandle,
     /// Where the inbox's list is scrolled: its children are the rows and
     /// the labels above the waiting and the filed ones.
@@ -597,6 +599,7 @@ impl BrainApp {
             held: None,
             inbox: None,
             inbox_popup: None,
+            actions_at: popup::Opener::default(),
             inbox_focus: cx.focus_handle(),
             inbox_scroll: gpui::ScrollHandle::new(),
             filed: None,
@@ -794,7 +797,7 @@ impl BrainApp {
 
     /// Opens the list of machines whose brain can be read, beside the
     /// switch: this one, and the others Ahjo Swarm knows.
-    fn choose_from(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_from(&mut self, spot: Spot, cx: &mut Context<Self>) {
         self.others = crate::swarm::nodes();
         let me = cx.entity().downgrade();
         let pick = |remote: Option<Remote>| {
@@ -812,9 +815,29 @@ impl BrainApp {
         if self.others.is_empty() {
             rows.push(MenuRow::note("Ahjo Swarm knows no other machine."));
         }
-        let at = window.mouse_position();
         self.frame
-            .update(cx, |f, cx| f.menu(OWNER, rows, at, false, cx));
+            .update(cx, |f, cx| f.menu_on(OWNER, rows, spot, false, cx));
+    }
+
+    /// Runs `open` beside the actions row as next drawn: what a key or the
+    /// folded menu opens (the inbox, the theme); one not drawn says so.
+    fn beside_actions(
+        &mut self,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, Spot, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let (me, frame) = (cx.entity().downgrade(), self.frame.clone());
+        self.actions_at.when_drawn(
+            cx,
+            move |spot, window, cx| {
+                let _ = me.update(cx, |me, cx| open(me, spot, window, cx));
+            },
+            move |cx| {
+                let words = "Not opened: the actions were not drawn.";
+                frame.update(cx, |f, cx| f.report(Status::failure(words), cx));
+            },
+        );
+        cx.notify();
     }
 
     /// Brings another machine's copy up to date, and reads it again when
@@ -2015,19 +2038,6 @@ impl BrainApp {
         self.sky_width() - chrome::INSET * 3. - self.actions_width(false) < chrome::SEARCH_LEAST
     }
 
-    /// Where the actions stand, for what opens from them by a key.
-    fn actions_spot(&self) -> Spot {
-        let w = self.actions_width(self.actions_folded());
-        let right = self.size.0 - self.sky_width() + chrome::INSET;
-        Spot::thing(Bounds::new(
-            point(
-                px(self.size.0 - right - w),
-                px(chrome::INSET + (search::FIELD_HEIGHT - chrome::SWITCH_HEIGHT) / 2.),
-            ),
-            gpui::size(px(w), px(chrome::SWITCH_HEIGHT)),
-        ))
-    }
-
     /// The search: as wide as it likes, never under the actions beside it,
     /// and narrow beside an orbit.
     fn search_width(&self) -> f32 {
@@ -2301,7 +2311,7 @@ impl BrainApp {
             && ks.key == "i"
             && self.editing.is_none()
         {
-            self.toggle_inbox(self.actions_spot(), cx);
+            self.beside_actions(cx, |me, spot, _, cx| me.toggle_inbox(spot, cx));
             cx.stop_propagation();
             return;
         }
@@ -2350,7 +2360,7 @@ impl BrainApp {
         }
         if m.control || m.platform {
             if ks.key == "t" {
-                self.pick_theme(self.actions_spot(), window, cx);
+                self.beside_actions(cx, |me, spot, window, cx| me.pick_theme(spot, window, cx));
                 cx.stop_propagation();
             }
             if ks.key == "r" {

@@ -212,7 +212,9 @@ fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
         std::fs::write(inbox.join(format!("note-{i:02}.md")), text).unwrap();
     }
     let (app, cx) = open(&dir, 1200., None, cx);
-    app.update(cx, |a, cx| a.toggle_inbox(a.actions_spot(), cx));
+    app.update(cx, |a, cx| {
+        a.beside_actions(cx, |a, spot, _, cx| a.toggle_inbox(spot, cx))
+    });
     shown(cx, "inbox-list");
     cx.run_until_parked();
     let at = |cx: &mut VisualTestContext| {
@@ -249,4 +251,52 @@ fn the_inbox_pages_by_what_it_shows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("home");
     assert_eq!(at(cx).0, Some(0));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The inbox opens from what opened it: the chip pressed, or the actions
+/// row for its key. Open, it shows a note caught after it opened.
+#[gpui::test]
+fn the_inbox_updates_while_open(cx: &mut TestAppContext) {
+    let dir = scratch("inbox-live");
+    let inbox = dir.join("brain").join(front::INBOX);
+    std::fs::create_dir_all(&inbox).unwrap();
+    let note = |i: usize| {
+        let text = format!("---\nsummary: Note {i}\n---\n# Note {i}\n\nCaught.\n");
+        std::fs::write(inbox.join(format!("note-{i}.md")), text).unwrap();
+    };
+    note(0);
+    let (app, cx) = open(&dir, 1400., None, cx);
+    let chip = shown(cx, "inbox");
+    click(cx, "inbox");
+    shown(cx, "inbox-list");
+    let list = shown(cx, "popup");
+    assert!(
+        (list.top() - chip.bottom()).abs() <= px(1.)
+            && list.left() < chip.right()
+            && list.right() > chip.left(),
+        "{list:?} hangs from the chip {chip:?}"
+    );
+    let rows = |cx: &mut VisualTestContext| app.read_with(cx, |a, _| a.inbox_rows().len());
+    until(cx, "the one note", |cx| rows(cx) == 1);
+
+    // A note caught elsewhere, the brain's index moved: the open list
+    // shows it, and stays open.
+    note(1);
+    std::fs::create_dir_all(dir.join("brain/.git")).unwrap();
+    std::fs::write(dir.join("brain/.git/index"), b"moved").unwrap();
+    app.update(cx, |a, cx| a.look_again(cx));
+    until(cx, "both notes listed", |cx| rows(cx) == 2);
+    assert!(bounds(cx, "inbox-list").is_some(), "the list stayed open");
+
+    // Its key toggles it, and opens it beside the actions row.
+    cx.simulate_keystrokes("ctrl-i");
+    gone(cx, "inbox-list");
+    cx.simulate_keystrokes("ctrl-i");
+    shown(cx, "inbox-list");
+    let actions = shown(cx, "actions");
+    let list = shown(cx, "popup");
+    assert!(
+        (list.top() - actions.bottom()).abs() <= px(1.),
+        "{list:?} hangs from the actions {actions:?}"
+    );
 }
