@@ -402,8 +402,10 @@ fn find(
     let candidates: Vec<&Command> = every
         .iter()
         .filter(|c| {
-            args.effect
-                .is_none_or(|e| (e == SearchEffect::Read) == c.effect.reads())
+            !c.unsearched
+                && args
+                    .effect
+                    .is_none_or(|e| (e == SearchEffect::Read) == c.effect.reads())
                 && area.as_deref().is_none_or(|area| noun(c.name) == area)
         })
         .collect();
@@ -786,6 +788,19 @@ mod tests {
                 "Start an agent on a brief.",
             ),
         ]
+    }
+
+    /// A command left unsearched is not found, by its words or its name.
+    #[test]
+    fn an_unsearched_command_is_not_found() {
+        let mut every = every();
+        every.push(
+            command("run_list_capabilities", Effect::Reads, "What runs can do.").unsearched(),
+        );
+        for query in ["run capabilities", "run_list_capabilities"] {
+            let found = search(&every, json!({ "query": query }));
+            assert!(!names(&found).contains(&"run_list_capabilities"), "{found}");
+        }
     }
 
     #[test]

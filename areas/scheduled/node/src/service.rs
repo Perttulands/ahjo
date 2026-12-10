@@ -175,8 +175,17 @@ pub async fn reading<F: std::future::Future>(reads_changes: bool, work: F) -> F:
     READS_CHANGES.scope(reads_changes, work).await
 }
 
+/// Whether the caller reads changed sends: as [`reading`] says, else as
+/// its transport does: closed for the app's `/api`, where an app from
+/// before them may call, open over MCP (JSON read whole) and for the node
+/// itself, outside any call.
 fn reads_changes() -> bool {
-    READS_CHANGES.try_with(|reads| *reads).unwrap_or(true)
+    READS_CHANGES.try_with(|reads| *reads).unwrap_or_else(|_| {
+        !matches!(
+            ahjo_node_kit::mcp::transport(),
+            Some(ahjo_node_kit::mcp::Transport::App)
+        )
+    })
 }
 
 /// A prompt as a caller that does not read changed sends is given it: one
@@ -186,7 +195,11 @@ pub fn for_reader(prompt: &mut ScheduledPrompt) {
     if !reads_changes() && !prompt.changed_sends.is_empty() {
         prompt.changed_sends.clear();
         prompt.next_send = None;
-        prompt.held = UPDATE_AHJO.into();
+        prompt.held = match prompt.held.is_empty() {
+            true => UPDATE_AHJO.into(),
+            // Held for another reason too: both are said.
+            false => format!("{}; {UPDATE_AHJO}", prompt.held),
+        };
     }
 }
 
@@ -755,6 +768,13 @@ impl Scheduled {
             return Err(Error::Held(unconfirmed(sending)));
         }
         schedule::movable(&prompt.schedule)?;
+        if m.to.duration_since(m.nominal).abs() > schedule::FARTHEST_MOVE {
+            return Err(Invalid::new(format!(
+                "a send moves at most {} days from its own time, so the move lets go within that",
+                schedule::FARTHEST_MOVE.as_hours() / 24
+            ))
+            .into());
+        }
         let mut changes = prompt.send_changes()?;
         let stands = match changes.get(m.nominal) {
             Some(schedule::SendChange::MoveTo(at)) => at,
@@ -779,9 +799,15 @@ impl Scheduled {
             .iter()
             .map(|(nominal, change)| ahjo_scheduled_contract::ChangedSend { nominal, change })
             .collect();
-        // From where the node stands: a send come due and not gone stays
-        // next; one moved before the stored next send is not left behind.
-        prompt.next_send = prompt.next_scheduled_send(now)?.map(|send| send.effective);
+        // From the schedule and the changes as they now stand, never from
+        // the cursor alone: a send moved earlier than the next one, or put
+        // back later than where it was moved, goes at its time. A send
+        // come due and not gone stays next (no move can touch it).
+        let overdue = prompt.next_send.filter(|at| *at <= now);
+        prompt.next_send = match overdue {
+            Some(at) => Some(at),
+            None => Some(schedule::next_effective(&prompt.schedule, &changes, now)?.effective),
+        };
         prompt.updated_at = now;
         if !actor.trim().is_empty() {
             prompt.updated_by = actor.trim().to_string();

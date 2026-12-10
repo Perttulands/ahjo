@@ -168,7 +168,9 @@ pub(crate) fn commands(ctx: &Arc<Ctx>) -> Vec<Command> {
                     reads: vec![CHANGED_SENDS.into()],
                 })
             },
-        ),
+        )
+        // The app's question; an agent asks show or move-send.
+        .unsearched(),
         command(ctx, Effect::Sets, move_send),
     ]
 }
@@ -231,12 +233,14 @@ fn reads_changes(reads: Option<&[String]>) -> Result<bool, Error> {
 }
 
 /// Moves one send, only where this node moves sends; checked before
-/// anything else, on every path.
+/// anything else, on every path. Putting a send back at its own time is
+/// let through with moves off, so turning them off never takes away the
+/// undo.
 async fn move_send(ctx: Arc<Ctx>, args: ScheduledMoveSend) -> Result<ScheduledPromptResult, Error> {
-    if !ctx.moves {
+    if !ctx.moves && args.to != args.nominal {
         return Err(Error::new(
             MOVES_OFF,
-            "this node does not move single sends; [scheduled] moves = true in its config turns them on",
+            "this node does not move single sends (only puts one back at its own time); [scheduled] moves = true in its config turns them on",
         ));
     }
     let by = actor(args.by)?;

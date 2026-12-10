@@ -188,6 +188,10 @@ pub enum SendChange {
 /// The most sends of one prompt that may be changed at once.
 pub const MOST_CHANGES: usize = 64;
 
+/// How far a send may be moved from its own time (v1), so every move lets
+/// go within it and a schedule is never held from an edit for longer.
+pub const FARTHEST_MOVE: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 /// A prompt's changed sends, each keyed by its nominal time, checked
 /// against the schedule they change: a cron schedule in a named zone; each
 /// key a send of it; at most [`MOST_CHANGES`]; no two sends going at one

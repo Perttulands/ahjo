@@ -527,7 +527,17 @@ impl ScheduledPage {
                                 moves: said.moves,
                                 reads_changes: said.reads.iter().any(|r| r == CHANGED_SENDS),
                             },
-                            Err(_) => Capable::default(),
+                            // Only a node too old to know the question.
+                            Err(e) if e.code == "unknown_command" => Capable::default(),
+                            // Anything else is said as the read's failure,
+                            // not taken for an old node.
+                            Err(e) => {
+                                let failed = format!("could not ask what it can do: {}", e.message);
+                                let _ = this.update(cx, |page, cx| {
+                                    page.finish(&stamp, Answer::Prompts(Err(failed)), cx)
+                                });
+                                return;
+                            }
                         };
                         let Ok(asked) = this.update(cx, |page, cx| {
                             page.capable.insert(node.as_str().to_string(), capable);

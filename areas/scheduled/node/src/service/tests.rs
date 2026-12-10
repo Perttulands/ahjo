@@ -1850,6 +1850,12 @@ async fn stale_duplicate_concurrent_colliding_and_excessive_moves_are_refused() 
         BAD_REQUEST,
     )
     .await;
+    // Further than FARTHEST_MOVE from its own time.
+    refuse(
+        move_of("tsk_d", fri, fri, &seen, "2026-12-19T10:00:00Z"),
+        BAD_REQUEST,
+    )
+    .await;
     // At most MOST_CHANGES at once.
     let mut seen = seen;
     let mut day = at("2026-12-11T10:00:00Z");
@@ -1906,4 +1912,101 @@ async fn stale_duplicate_concurrent_colliding_and_excessive_moves_are_refused() 
         assert_eq!(refused.code, BAD_REQUEST, "{id}: {refused}");
     }
     std::fs::remove_dir_all(&a.dir).unwrap();
+}
+
+/// A send put back at its own time goes there once, whether it had been
+/// moved earlier or later; the cursor does not keep the moved time.
+#[tokio::test]
+async fn a_send_put_back_goes_once_at_its_own_time_either_way() {
+    let (a, s, now) = daily("move-back", true);
+    let wed = "2026-12-09T10:00:00Z";
+    let put = |nominal: &'static str, from: &'static str, to: &'static str| {
+        let a = &a;
+        let s = s.clone();
+        async move {
+            let seen = s.get("tsk_d").unwrap().updated_at.to_string();
+            a.ok(
+                "scheduled_move_send",
+                move_of("tsk_d", nominal, from, &seen, to),
+            )
+            .await["scheduled_prompt"]
+                .clone()
+        }
+    };
+    // Later, then back.
+    let moved = put(wed, wed, "2026-12-09T12:00:00Z").await;
+    assert_eq!(moved["next_send"], json!("2026-12-09T12:00:00Z"));
+    let back = put(wed, "2026-12-09T12:00:00Z", wed).await;
+    assert_eq!(back["next_send"], json!(wed));
+    assert!(back.get("changed_sends").is_none(), "{back}");
+    assert_eq!(at_time(&s, &now, wed).await, 1);
+    assert_eq!(at_time(&s, &now, "2026-12-09T12:00:00Z").await, 0);
+    // Earlier, then back.
+    let thu = "2026-12-10T10:00:00Z";
+    let moved = put(thu, thu, "2026-12-10T08:00:00Z").await;
+    assert_eq!(moved["next_send"], json!("2026-12-10T08:00:00Z"));
+    let back = put(thu, "2026-12-10T08:00:00Z", thu).await;
+    assert_eq!(back["next_send"], json!(thu));
+    assert_eq!(at_time(&s, &now, "2026-12-10T08:00:00Z").await, 0);
+    assert_eq!(at_time(&s, &now, thu).await, 1);
+    assert_eq!(a.fake.sends(), 2, "each once, at its own time");
+    std::fs::remove_dir_all(&a.dir).unwrap();
+}
+
+/// With moves turned off, a moved send can still be put back (the undo
+/// stays), and nothing else is moved.
+#[tokio::test]
+async fn with_moves_off_a_send_can_still_be_put_back() {
+    let (on, s, _) = daily("move-back-off", true);
+    let thu = "2026-12-10T10:00:00Z";
+    let moved = on
+        .ok(
+            "scheduled_move_send",
+            move_of("tsk_d", thu, thu, SEEN, "2026-12-10T12:00:00Z"),
+        )
+        .await;
+    let seen = moved["scheduled_prompt"]["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let off = commands_moving(s.clone(), on.fake.clone(), on.dir.clone(), false);
+    let fri = "2026-12-11T10:00:00Z";
+    let refused = off
+        .call(
+            "scheduled_move_send",
+            move_of("tsk_d", fri, fri, &seen, "2026-12-11T12:00:00Z"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ahjo_scheduled_contract::MOVES_OFF);
+    off.ok(
+        "scheduled_move_send",
+        move_of("tsk_d", thu, "2026-12-10T12:00:00Z", &seen, thu),
+    )
+    .await;
+    let p = s.get("tsk_d").unwrap();
+    assert!(p.changed_sends.is_empty());
+    assert_eq!(p.next_send, Some(at("2026-12-09T10:00:00Z")));
+    std::fs::remove_dir_all(&on.dir).unwrap();
+}
+
+/// A prompt held for another reason keeps saying it to a caller that
+/// does not read changed sends, beside the words to update.
+#[tokio::test]
+async fn an_older_reader_is_told_every_reason_a_prompt_is_held() {
+    let mut p = changed(
+        "tsk_h",
+        "0 10 * * *",
+        "2026-12-09T10:00:00Z",
+        json!([{"nominal": "2026-12-10T10:00:00Z", "change": {"move_to": "2026-12-10T12:00:00Z"}}]),
+    );
+    p.held = "unconfirmed: a send began".into();
+    reading(false, async { for_reader(&mut p) }).await;
+    assert_eq!(
+        p.held,
+        format!(
+            "unconfirmed: a send began; {}",
+            ahjo_scheduled_contract::UPDATE_AHJO
+        )
+    );
 }

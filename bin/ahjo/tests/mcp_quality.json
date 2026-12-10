@@ -37,8 +37,8 @@
       "queries": 33,
       "recall_at_1": 0.88,
       "recall_at_3": 1.0,
-      "precision_at_3": 0.63,
-      "mean_answer_bytes": 878
+      "precision_at_3": 0.64,
+      "mean_answer_bytes": 874
     }
   }
 }
