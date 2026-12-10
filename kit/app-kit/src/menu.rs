@@ -658,7 +658,7 @@ mod tests {
         let m = Menu::new(vec![
             act("Copy").key("c"),
             act("Copy path").key("cp"),
-            act("Close").key("c"),
+            act("Cut").key("c"),
             MenuRow::note("Says").key("s"),
         ]);
         let keys: Vec<_> = m.rows().iter().map(|r| r.row_key()).collect();
