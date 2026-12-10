@@ -110,6 +110,16 @@ Why: moving the Relays page dropped interactions, which then had to be
 restored (ahjo-7n7.12, e2611364). Schema 6 left the `ahjo` skill still
 teaching schema 5 (ahjo-b7q, 1b3c2eb1).
 
+## What tests are for
+
+Tests exist to make changing the code safe and fast. We test what something
+relies on: a journey the user takes, the agreement between two parts, a
+boundary in the architecture, a bug that came back. A test goes through the way
+a thing is used, not how it is built. A test that fails when the code changes
+shape but not behaviour is a cost, and gets rewritten. When behaviour changes on
+purpose, its test changes with it, and that needs the user only when the user
+decided that behaviour.
+
 ## Regression tests
 
 **A test for a fixed bug reproduces the real order of actions and asserts on
