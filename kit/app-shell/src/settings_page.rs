@@ -12,7 +12,7 @@ use ahjo_app_kit::ask::{Answers, Ask};
 use ahjo_app_kit::frame::Status;
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::page::Meta;
-use ahjo_app_kit::popup::Spot;
+use ahjo_app_kit::popup::{OpensPopup, Origin, Spot};
 use ahjo_app_kit::settings::DEFAULT_NODE;
 use ahjo_app_kit::text::fuzzy;
 use ahjo_app_kit::theme::{Direction, Theme, size, theme};
@@ -26,12 +26,16 @@ use ahjo_core::{
     NodeId,
     commands::{ConfigShow, ConfigShown},
 };
+use gpui::MouseButton;
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, Focusable, SharedString,
     Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// How many frames a reveal waits for the theme's control to be drawn.
+const FRAMES_TO_DRAW: u8 = 4;
 
 /// The page's id, which no other page may take.
 pub const ID: &str = "settings";
@@ -92,6 +96,9 @@ pub struct SettingsPage {
     _fields: Vec<Subscription>,
     /// The theme picker, while it is open.
     picker: Option<WeakEntity<ThemePicker>>,
+    /// Where the theme's control was drawn, which the picker opens beside
+    /// when a key asks for it.
+    theme_at: Origin,
 }
 
 impl Page for SettingsPage {
@@ -147,7 +154,9 @@ impl Page for SettingsPage {
             self.chosen = Group::Page(m.id);
         }
         if id == "theme" {
-            self.picker_open(window, cx);
+            // Beside the control, once it is drawn in the group just shown.
+            self.theme_at = Origin::default();
+            self.picker_when_drawn(FRAMES_TO_DRAW, window, cx);
         } else if let Some(field) = self
             .fields
             .get(&(Owner::App, "node"))
@@ -225,6 +234,7 @@ impl SettingsPage {
             fields,
             _fields: subscriptions,
             picker: None,
+            theme_at: Origin::default(),
         }
     }
 
@@ -236,8 +246,20 @@ impl SettingsPage {
         self.chosen = groups[to].0;
     }
 
-    /// Opens the picker beside the theme's control, the keyboard in it.
-    fn picker_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the picker beside the theme's control as soon as it has been
+    /// drawn, waiting `frames` more at most; then where the pointer is.
+    fn picker_when_drawn(&mut self, frames: u8, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |p, window, cx| match p.theme_at.spot() {
+            Some(spot) => p.picker_open(spot, window, cx),
+            None if frames > 0 => p.picker_when_drawn(frames - 1, window, cx),
+            None => p.picker_open(Spot::point(window.mouse_position()), window, cx),
+        });
+        cx.notify();
+    }
+
+    /// Opens the picker at `spot`, beside the theme's control, the
+    /// keyboard in it.
+    fn picker_open(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_some_and(|p| p.is_upgradable()) {
             return;
         }
@@ -245,7 +267,8 @@ impl SettingsPage {
             return;
         };
         let now = ahjo_app_kit::theme::theme(cx).direction;
-        let spot = Spot::here(window, cx);
+        // It lines up with its control wherever on it the press was.
+        let spot = spot.outlined().map_or(spot, Spot::thing);
         let page = cx.entity().downgrade();
         let picker = theme_picker::open(
             &frame,
@@ -267,8 +290,12 @@ impl SettingsPage {
 
     /// The theme's control: the theme drawn now, which opens the picker.
     fn theme_control(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let page = cx.entity().downgrade();
         theme_picker::button(t, "setting-app-theme")
-            .on_click(cx.listener(|p, _, window, cx| p.picker_open(window, cx)))
+            .child(self.theme_at.track())
+            .on_popup(MouseButton::Left, move |spot, window, cx| {
+                let _ = page.update(cx, |p, cx| p.picker_open(spot, window, cx));
+            })
             .into_any_element()
     }
 

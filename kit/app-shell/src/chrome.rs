@@ -8,12 +8,11 @@ use ahjo_app_kit::hub::{Edge, SideOn};
 use ahjo_app_kit::link::client::LinkState;
 use ahjo_app_kit::menu::MenuRow;
 use ahjo_app_kit::panel::{Act, EdgeColumn};
+use ahjo_app_kit::popup::OpensPopup;
 use ahjo_app_kit::theme::{self, Theme, size, theme};
 use ahjo_app_kit::widgets::{boundary, kit};
 use ahjo_app_kit::zoom::Zoom;
-use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Window, deferred, div, point, prelude::*, px,
-};
+use gpui::{AnyElement, Context, MouseButton, Window, deferred, div, prelude::*, px};
 use std::rc::Rc;
 
 /// The padding of the words at the bar's right end (Keys, a link that is
@@ -185,25 +184,28 @@ impl Shell {
                     .child(kit::tab_label(&shown.map_or(MORE.to_string(), |i| {
                         format!("{}{MORE_MARK}", self.pages[i].meta.title)
                     })))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    .on_popup(MouseButton::Left, {
+                        let me = cx.entity().downgrade();
+                        move |spot, _, cx| {
                             cx.stop_propagation();
-                            let rows = more
-                                .iter()
-                                .map(|&i| {
-                                    let shell = cx.entity().downgrade();
-                                    MenuRow::new(s.pages[i].meta.title, move |window, cx| {
-                                        let _ = shell.update(cx, |s, cx| s.show(i, window, cx));
+                            let _ = me.update(cx, |s, cx| {
+                                let rows = more
+                                    .iter()
+                                    .map(|&i| {
+                                        let shell = cx.entity().downgrade();
+                                        MenuRow::new(s.pages[i].meta.title, move |window, cx| {
+                                            let _ = shell.update(cx, |s, cx| s.show(i, window, cx));
+                                        })
+                                        .checked(s.shown == Some(i))
+                                        // Its name's first letter not taken.
+                                        .key(s.pages[i].meta.title)
                                     })
-                                    .checked(s.shown == Some(i))
-                                })
-                                .collect();
-                            // Under the bar, so the tabs stay in sight.
-                            let at = point(e.position.x, px(size::TAB_BAR));
-                            s.host.menu(rows, at, cx);
-                        }),
-                    ),
+                                    .collect();
+                                // Under the tab, so the tabs stay in sight.
+                                s.host.menu_on(rows, spot, cx);
+                            });
+                        }
+                    }),
             );
         }
         let bar = bar
@@ -241,9 +243,10 @@ impl Shell {
                             s.set_keys(Some(true), cx);
                         }
                     }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    .on_popup(MouseButton::Right, {
+                        let me = cx.entity().downgrade();
+                        move |spot, _, cx| {
+                            let _ = me.update(cx, |s, cx| {
                             let shell = cx.entity().downgrade();
                             let shell2 = shell.clone();
                             let on = s.hub.read(cx).settings.keys;
@@ -251,16 +254,19 @@ impl Shell {
                                 MenuRow::new("Every shortcut", move |window, cx| {
                                     let _ = shell.update(cx, |s, cx| s.toggle_keys(window, cx));
                                 })
+                                .key("e")
                                 .chord("Ctrl+Shift+K"),
                                 MenuRow::rule(),
                                 MenuRow::new("Shortcuts on", move |_, cx| {
                                     let _ = shell2.update(cx, |s, cx| s.set_keys(Some(!on), cx));
                                 })
+                                .key("o")
                                 .checked(on),
                             ];
-                            s.host.menu(rows, e.position, cx);
-                        }),
-                    ),
+                            s.host.menu_on(rows, spot, cx);
+                            });
+                        }
+                    }),
             );
         kit::tab_bar(&t).flex_none().h(px(size::TAB_BAR)).child(bar)
     }

@@ -106,10 +106,10 @@ impl Origin {
             .inset_0()
     }
 
-    /// On the thing as last drawn, the popup hanging from its middle;
+    /// On the thing as last drawn, as a key opens it ([`Spot::thing`]);
     /// none before it was drawn.
     pub fn spot(&self) -> Option<Spot> {
-        self.0.get().map(|b| Spot::on(b, b.center()))
+        self.0.get().map(Spot::thing)
     }
 }
 
