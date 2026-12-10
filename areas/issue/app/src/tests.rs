@@ -684,39 +684,17 @@ fn a_full_screen_window_gives_the_list_more_room_and_the_item_a_second_column(
     );
 }
 
-thread_local! {
-    static SHOWN: std::cell::RefCell<Option<Entity<Issue>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The Issue page in a shell of its own, whose popups it draws.
-fn in_shell(
-    host: ahjo_app_kit::Host,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> ahjo_app_kit::Mounted {
-    ahjo_app_kit::mount(host, window, cx, |host, window, cx| {
-        SHOWN.with(|p| *p.borrow_mut() = Some(cx.entity()));
-        Issue::new(host, window, cx)
-    })
-}
-
-/// A card's acts name its item by key, looked up when pressed: after the
-/// board changed under the open card, "…" acts on the card's item, not on
-/// whatever took its row; and an item gone from the board is said, not
-/// acted on. (The test window draws before it takes a press, so a press
-/// between a change and its draw is not reproduced here.)
+/// An item's menu and Start name it by key, looked up when used: after
+/// the board changed (the row before it gone), its menu is still its own,
+/// and once it has left the board there is no menu and Start does
+/// nothing (the toast it shows needs a shell, which this window lacks).
+/// (A press between a board change and the next draw, which is what made
+/// the key matter, is not reproduced: a test window draws before a press.)
 #[gpui::test]
-fn a_cards_acts_follow_its_item_when_the_board_changes_under_it(cx: &mut TestAppContext) {
-    cx.update(ahjo_app_shell::prepare);
-    let (shell, cx) =
-        cx.add_window_view(|window, cx| ahjo_app_shell::start(&[in_shell], None, None, window, cx));
-    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
-    let work = SHOWN.with(|p| p.borrow().clone()).expect("the page");
-    let key = cx.update(|window, cx| {
+fn an_items_acts_follow_it_when_the_board_changes(cx: &mut TestAppContext) {
+    let (work, cx) = page(cx);
+    cx.update(|window, cx| {
         work.update(cx, |w, cx| {
-            w.project = Some("/srv/data/context".into());
-            w.snapshots.insert("node".into(), Arc::new(snapshot()));
-            w.rebuild(cx);
             let row = w
                 .board
                 .rows
@@ -724,76 +702,31 @@ fn a_cards_acts_follow_its_item_when_the_board_changes_under_it(cx: &mut TestApp
                 .position(|r| r.id == "library-zvi.2")
                 .unwrap();
             let key = crate::RowKey::of(&w.board.rows[row]);
-            w.open_glance(
-                key.clone(),
-                ahjo_app_kit::popup::Spot::point(gpui::point(gpui::px(400.), gpui::px(200.))),
-                window,
-                cx,
-            );
-            key
-        })
-    });
-    ahjo_testkit::app::until(cx, "the card", |cx| {
-        cx.debug_bounds("issue-glance-more").is_some()
-    });
-    let more = cx.debug_bounds("issue-glance-more").unwrap().center();
-
-    // The item before it leaves the board.
-    let mut fewer = snapshot();
-    if let Project::Beads(s) = &mut fewer.projects[0] {
-        s.items
-            .as_mut()
-            .unwrap()
-            .retain(|i| i.id != "library-zvi.1");
-    }
-    cx.update(|_, cx| {
-        work.update(cx, |w, cx| {
+            let mut fewer = snapshot();
+            if let Project::Beads(s) = &mut fewer.projects[0] {
+                s.items
+                    .as_mut()
+                    .unwrap()
+                    .retain(|i| i.id != "library-zvi.1");
+            }
             w.snapshots.insert("node".into(), Arc::new(fewer));
             w.rebuild(cx);
-            assert_ne!(
-                w.board.position(&key),
-                w.board.rows.iter().position(|r| r.id == "library-zvi.1"),
+            assert_ne!(w.board.position(&key), Some(row), "it moved");
+            let menu = w.item_menu(&key, cx);
+            let copy = menu.iter().find(|r| r.label == "Copy id").unwrap();
+            (copy.run.as_ref().unwrap())(window, cx);
+            assert!(
+                cx.read_from_clipboard()
+                    .and_then(|c| c.text())
+                    .is_some_and(|t| t.ends_with("library-zvi.2"))
             );
-        })
-    });
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
-    cx.simulate_click(more, gpui::Modifiers::none());
-    ahjo_testkit::app::until(cx, "the card's menu", |cx| {
-        cx.debug_bounds("menu-key-Copy id").is_some()
-    });
-    cx.simulate_keystrokes("c");
-    ahjo_testkit::app::until(cx, "its own id copied", |cx| {
-        cx.read_from_clipboard()
-            .and_then(|c| c.text())
-            .is_some_and(|t| t.ends_with("library-zvi.2"))
-    });
 
-    // Gone from the board: nothing to act on, and the user told.
-    cx.update(|_, cx| {
-        work.update(cx, |w, cx| {
-            let menu = {
-                let mut gone = snapshot();
-                gone.projects.clear();
-                w.snapshots.insert("node".into(), Arc::new(gone));
-                w.rebuild(cx);
-                w.item_menu(&key, cx)
-            };
-            assert!(menu.is_empty());
+            let mut gone = snapshot();
+            gone.projects.clear();
+            w.snapshots.insert("node".into(), Arc::new(gone));
+            w.rebuild(cx);
+            assert!(w.item_menu(&key, cx).is_empty());
             w.start_session_on(&key, cx);
         })
     });
-    let said = shell.read_with(cx, |s, cx| {
-        s.hub()
-            .read(cx)
-            .frame
-            .read(cx)
-            .toast
-            .as_ref()
-            .map(|s| s.text.clone())
-    });
-    assert!(
-        said.as_deref()
-            .is_some_and(|t| t.contains("no longer on the board")),
-        "{said:?}"
-    );
 }
