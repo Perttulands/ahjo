@@ -604,8 +604,6 @@ pub fn render_pictured(
         .text_color(t.text);
     if let Some(s) = &look.select {
         s.borrow_mut().begin();
-        let s = s.clone();
-        col = col.on_children_prepainted(move |_, _, _| s.borrow_mut().laid_out());
     }
     for (n, b) in blocks.iter().enumerate() {
         let eid = ElementId::Name(format!("{id}-{n}").into());

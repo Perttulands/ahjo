@@ -152,3 +152,86 @@ fn many_pins_leave_every_way_to_answer_in_reach(cx: &mut gpui::TestAppContext) {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// AH100 as it stood when the Desk fell over opening it (ahjo-ised), its
+/// words made up: round 3 asks two questions with options and fourteen
+/// with a picture to pin and a recommendation but no options; round 2,
+/// in its history, asked twenty questions over 24 pictures and holds 39
+/// pins.
+fn ah100() -> serde_json::Value {
+    use serde_json::json;
+    let picture = |n: usize| json!({"id": format!("m{n}"), "path": "slate.png", "caption": format!("Photo {n}")});
+    let choice = |q: usize| {
+        json!({"id": format!("q{q}"), "title": format!("Choice {q}?"), "question": "How should the names read?",
+               "recommend": "Name and relationship: it helps her place a face.",
+               "media": [], "options": [
+                   {"name": "Name and relationship", "why": "It reminds her who they are.", "media": []},
+                   {"name": "Name only", "why": "Shorter.", "media": []}]})
+    };
+    let to_pin = |q: usize, recommend: &str| {
+        json!({"id": format!("q{q}"), "title": format!("Photo {q}: who is here?"),
+               "question": "Pin each face you know and write the name on the pin.",
+               "recommend": recommend, "media": [picture(q)], "options": []})
+    };
+    let mut ask = grill_ask("AH100", 3);
+    ask["questions"] = (1..=16)
+        .map(|q| {
+            if q <= 2 {
+                choice(q)
+            } else {
+                to_pin(
+                    q,
+                    "Pin every face you can name and leave the others unpinned.",
+                )
+            }
+        })
+        .collect();
+    let mut two = ask["history"][1].clone();
+    two["questions"] = (1..=20)
+        .map(|q| if q == 1 { choice(q) } else { to_pin(q, "") })
+        .collect();
+    two["media"] = (1..=24).map(picture).collect();
+    two["marks"] = (1..=39)
+        .map(|n| {
+            json!({"id": format!("d{n}"), "kind": "pin", "media": format!("m{}", n % 24 + 1),
+                        "points": [[0.2, 0.4]], "text": format!("Name {n}, who they are to her")})
+        })
+        .collect();
+    two["answer"] = json!({"verdict": "elsewhere", "options": [], "comment": "", "at": "2026-12-10T12:30:00+00:00"});
+    ask["history"][1] = two;
+    ask
+}
+
+/// AH100's round 3 opens, the pointer moves over the whole conversation
+/// and down it, and the Desk stays up: a question with a picture to pin
+/// shows the agent's recommendation, which it once built and dropped
+/// undrawn, and the next mouse move panicked reading where it was.
+#[gpui::test]
+fn ah100s_shape_opens_and_takes_the_pointer(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    let desk = FakeDesk::start(vec![ah100()]);
+    let dir = scratch("ah100");
+    let (app, cx) = open(&desk, &dir, cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    let turns = app.read_with(cx, |a, _| a.turns.clone());
+    let column = turns.bounds();
+    for step in 0..40 {
+        for y in (0..9).map(|k| column.top() + column.size.height * (k as f32 / 9.)) {
+            let at = point(column.left() + column.size.width / 2., y);
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+        }
+        if step % 4 == 3 {
+            wheel(cx, column.center(), 6.);
+        }
+    }
+    cx.run_until_parked();
+    let shown = app.read_with(cx, |a, _| {
+        a.prose
+            .borrow()
+            .where_is("Pin every face you can name")
+            .is_some()
+    });
+    assert!(shown, "a picture question's recommendation is drawn");
+    let _ = std::fs::remove_dir_all(dir);
+}

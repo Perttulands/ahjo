@@ -460,7 +460,6 @@ impl Panel {
                 .map(|linked| linked.title.clone())
                 .filter(|title| !title.is_empty())
         });
-        let selection = self.select.clone();
         let blocks = markdown::parse(&text);
         let mut slugs = crate::prose::Slugger::default();
         if without_title.len() != page.body.len() {
@@ -482,7 +481,6 @@ impl Panel {
             .max_w(px(MEASURE * scale))
             .debug_selector(|| "brain-prose".into())
             .on_children_prepainted(move |bounds, window, cx| {
-                selection.borrow_mut().laid_out();
                 let Some(want) = anchor.borrow_mut().take() else {
                     return;
                 };

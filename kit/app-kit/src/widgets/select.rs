@@ -1,7 +1,11 @@
 //! Selectable prose: the texts of a column, drawn with the selection laid
 //! behind their runs and kept from one frame to the next so a press, a drag
-//! or a release can find the byte under the pointer. The column marks
-//! itself laid out (`laid_out`) before anything is looked up in it.
+//! or a release can find the byte under the pointer.
+//!
+//! Only a text that was drawn is ever looked up. A caller may build a text
+//! and not draw it (a parent that drops it, a list that measures an item
+//! and does not show it): it is passed over, never read for its place
+//! (ahjo-ised: such a text took the Desk down on the next mouse move).
 //!
 //! A press selects from where it lands, a double press the word there and
 //! a triple press the whole text. A text drawn with [`Selectable::linked`]
@@ -25,8 +29,6 @@ const SLOP: f32 = 3.;
 pub struct Selectable {
     pub selection: Selection,
     texts: Vec<Laid>,
-    /// The column holding this frame's texts is laid out.
-    ready: bool,
     /// Where the button went down, until the pointer leaves its slop.
     pressed: Option<Point<Pixels>>,
     /// A press away from every text selects nothing, so a column whose
@@ -62,16 +64,9 @@ impl Selectable {
         }
     }
 
-    /// A new frame: its texts follow, and nothing can be found until it is
-    /// laid out.
+    /// A new frame: its texts follow, each found once it is drawn.
     pub fn begin(&mut self) {
         self.texts.clear();
-        self.ready = false;
-    }
-
-    /// The column holding this frame's texts is laid out.
-    pub fn laid_out(&mut self) {
-        self.ready = true;
     }
 
     /// The column's next text, `sep` after the one before it when copied,
@@ -262,7 +257,9 @@ impl Selectable {
     /// out: the middle of their first line's height at their start and at
     /// their end, for a test to point at them.
     pub fn where_is(&self, words: &str) -> Option<(Point<Pixels>, Point<Pixels>)> {
-        let laid = self.texts.iter().find(|l| l.piece.text.contains(words))?;
+        let (_, laid, _) = self
+            .placed()
+            .find(|(_, l, _)| l.piece.text.contains(words))?;
         let start = laid.piece.text.find(words)?;
         let half = point(px(0.), laid.layout.line_height() / 2.);
         let at = |i: usize| laid.layout.position_for_index(i).map(|p| p + half);
@@ -273,16 +270,18 @@ impl Selectable {
         self.shared.selected.set(!self.selection.is_empty());
     }
 
+    /// The texts drawn this frame, each with its number and where it is:
+    /// the only ones a lookup reads.
+    fn placed(&self) -> impl Iterator<Item = (usize, &Laid, gpui::Bounds<Pixels>)> {
+        self.texts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.layout.placed_bounds().map(|b| (i, l, b)))
+    }
+
     /// The spot under `p` when `p` is on one of the texts.
     fn on_text(&self, p: Point<Pixels>) -> Option<Spot> {
-        if !self.ready {
-            return None;
-        }
-        let i = self
-            .texts
-            .iter()
-            .position(|l| l.layout.bounds().contains(&p))?;
-        let laid = &self.texts[i];
+        let (i, laid, _) = self.placed().find(|(_, _, b)| b.contains(&p))?;
         let at = index(&laid.layout, &laid.piece.text, p);
         Some(Spot { text: i, at })
     }
@@ -290,23 +289,14 @@ impl Selectable {
     /// The spot under `p`, or the nearest: past a text's foot its end,
     /// beside a line that line's nearest end, above the column its start.
     fn hit(&self, p: Point<Pixels>) -> Option<Spot> {
-        if !self.ready || self.texts.is_empty() {
-            return None;
-        }
+        let first = self.placed().next()?.0;
         if let Some(at) = self.on_text(p) {
             return Some(at);
         }
-        let mut above = None;
-        for (i, laid) in self.texts.iter().enumerate() {
-            if laid.layout.bounds().top() <= p.y {
-                above = Some(i);
-            }
-        }
-        let Some(i) = above else {
-            return Some(Spot::default());
+        let above = self.placed().filter(|(_, _, b)| b.top() <= p.y).last();
+        let Some((i, laid, b)) = above else {
+            return Some(Spot { text: first, at: 0 });
         };
-        let laid = &self.texts[i];
-        let b = laid.layout.bounds();
         let at = if p.y >= b.bottom() {
             laid.layout.len()
         } else {
@@ -409,5 +399,75 @@ fn index(layout: &TextLayout, text: &str, p: Point<Pixels>) -> usize {
     ) {
         (Some(a), Some(b)) if a.y == b.y && p.x > a.x + (b.x - a.x) / 2. => next,
         _ => at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        Context, Modifiers, ParentElement, Render, Styled, VisualTestContext, Window, div, hsla,
+    };
+
+    /// A column that builds three texts and draws only the first and last:
+    /// the middle one is dropped, as a parent that leaves out a child does.
+    struct Column {
+        select: Rc<RefCell<Selectable>>,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mark = hsla(0., 0., 0.5, 1.);
+            let mut s = self.select.borrow_mut();
+            s.begin();
+            let first = s.text("drawn first".into(), vec![], "\n", mark);
+            let _dropped = s.text("built and never drawn".into(), vec![], "\n", mark);
+            let last = s.text("drawn last".into(), vec![], "\n", mark);
+            drop(s);
+            track(
+                div().id("column").size_full().flex().flex_col(),
+                &self.select,
+                cx.entity_id(),
+                |_, _| {},
+            )
+            .child(div().h(px(40.)).child(first))
+            .child(div().h(px(40.)).child(last))
+        }
+    }
+
+    /// A text that is built but not drawn is passed over: the pointer
+    /// moving, pressing and dragging over the column finds the drawn ones
+    /// and never reads where the other one is (ahjo-ised).
+    #[gpui::test]
+    fn a_text_built_and_not_drawn_is_passed_over(cx: &mut gpui::TestAppContext) {
+        let select = Rc::new(RefCell::new(Selectable::default()));
+        let view = select.clone();
+        let (_, cx): (_, &mut VisualTestContext) =
+            cx.add_window_view(move |_, _| Column { select: view });
+        cx.run_until_parked();
+        let none = Modifiers::none();
+        for y in [5., 20., 45., 60., 200.] {
+            cx.simulate_mouse_move(point(px(10.), px(y)), None, none);
+        }
+        let (first, _) = select.borrow().where_is("drawn first").expect("drawn");
+        let (_, last) = select.borrow().where_is("drawn last").expect("drawn");
+        assert!(
+            select.borrow().where_is("never drawn").is_none(),
+            "a text not drawn has no place"
+        );
+        cx.simulate_mouse_down(first, MouseButton::Left, none);
+        cx.simulate_mouse_move(last, MouseButton::Left, none);
+        cx.simulate_mouse_up(last, MouseButton::Left, none);
+        cx.run_until_parked();
+        let s = select.borrow();
+        assert!(
+            s.selection
+                .within(0, "drawn first")
+                .is_some_and(|r| !r.is_empty())
+                && s.selection
+                    .within(2, "drawn last")
+                    .is_some_and(|r| !r.is_empty()),
+            "the drag selected from the first text into the last"
+        );
     }
 }

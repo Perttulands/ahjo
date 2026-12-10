@@ -964,6 +964,14 @@ impl TextLayout {
         self.0.borrow().as_ref().unwrap().bounds.unwrap()
     }
 
+    /// Ahjo: the bounds of this layout once it is laid out and placed, and
+    /// `None` for a text that was built but never drawn (dropped by its
+    /// parent, or measured by a list and not shown), where [`Self::bounds`]
+    /// panics.
+    pub fn placed_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.0.borrow().as_ref().and_then(|l| l.bounds)
+    }
+
     /// The line height for this layout.
     pub fn line_height(&self) -> Pixels {
         self.0.borrow().as_ref().unwrap().line_height

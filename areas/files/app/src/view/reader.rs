@@ -523,7 +523,6 @@ impl FilesPage {
         let room = self.body_room.get().unwrap_or(0.);
         let outline =
             headings.len() >= OUTLINE_MIN && room >= TEXT_MIN * scale + OUTLINE_W + size::PAD;
-        let selection = self.md_select.clone();
         let laid = self.md_blocks.clone();
         let go = self.md_go.clone();
         let scroll = self.md_scroll.clone();
@@ -558,7 +557,6 @@ impl FilesPage {
         let content =
             markdown::render_pictured(&look, "file-markdown", blocks, &marks, Some(&draw))
                 .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, window, cx| {
-                    selection.borrow_mut().laid_out();
                     *laid.borrow_mut() = bounds.clone();
                     let Some(i) = go.take() else {
                         return;

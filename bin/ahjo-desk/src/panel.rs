@@ -212,8 +212,6 @@ impl DeskApp {
     /// what is selected takes the keyboard from his words, so Ctrl+C
     /// copies it.
     pub fn selecting(&self, column: Div, cx: &mut Context<Self>) -> Div {
-        let laid = self.prose.clone();
-        let column = column.on_children_prepainted(move |_, _, _| laid.borrow_mut().laid_out());
         ahjo_app_kit::widgets::select::track(column, &self.prose, cx.entity_id(), |_, _| {})
             .on_mouse_up(
                 MouseButton::Left,
@@ -429,7 +427,11 @@ impl DeskApp {
                 card.into_any_element()
             });
         }
-        let cards = cards.children(unattached(&self.prose, t, &q.options, &q.recommend, &by));
+        // A recommendation naming no option stands under the cards, or on
+        // its own on a question that has none (a picture to pin).
+        let unattached = unattached(&self.prose, t, &q.options, &q.recommend, &by);
+        let has_cards = !q.options.is_empty() || unattached.is_some();
+        let cards = cards.children(unattached);
         // His words on the question, in a field of its own on each one
         // (DESIGN: one free text field per question). The one he is on
         // takes the keyboard; the others hold what he wrote at the same
@@ -497,7 +499,7 @@ impl DeskApp {
             .flex_col()
             .gap(px(tokens::CARD_GAP + 4.))
             .child(head)
-            .when(!q.options.is_empty(), |d| d.child(cards))
+            .when(has_cards, |d| d.child(cards))
             .children(words)
             .into_any_element()
     }
