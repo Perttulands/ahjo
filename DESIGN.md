@@ -46,7 +46,8 @@ read.
   Only the chosen result goes on. The others are kept to look at.
 - An **agent** is a model at work in a harness. A **saved agent** is an agent
   setup kept for reuse. It is made good and keeps getting better: its **track
-  record**, written beside it, says how it has done.
+  record**, written beside it, says how it has done. OpenAI models run in
+  Freehand unless Codex is chosen; Codex stays a choice everywhere (AH90).
 - A **run** is one time a relay is carried out.
   - The run's agents work in ordinary sessions. The user can talk to them
     while the run is going.

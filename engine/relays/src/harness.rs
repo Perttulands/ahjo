@@ -25,6 +25,18 @@ const HARNESSES: &[HarnessOptions] = &[
             Effort::Max,
         ],
     },
+    // OpenAI models run in Freehand first; Codex stays a choice (AH90).
+    // `freehand --effort` also takes `none`, thinking off, which no seat asks for.
+    HarnessOptions {
+        id: Harness::Freehand,
+        efforts: &[
+            Effort::Low,
+            Effort::Medium,
+            Effort::High,
+            Effort::Xhigh,
+            Effort::Max,
+        ],
+    },
     HarnessOptions {
         id: Harness::OpenAiCodex,
         efforts: &[
@@ -53,17 +65,6 @@ const HARNESSES: &[HarnessOptions] = &[
     HarnessOptions {
         id: Harness::Antigravity,
         efforts: ANTIGRAVITY_EFFORTS,
-    },
-    // `freehand --effort` also takes `none`, thinking off, which no seat asks for.
-    HarnessOptions {
-        id: Harness::Freehand,
-        efforts: &[
-            Effort::Low,
-            Effort::Medium,
-            Effort::High,
-            Effort::Xhigh,
-            Effort::Max,
-        ],
     },
 ];
 
@@ -749,6 +750,10 @@ mod tests {
                 .is_err()
         );
         assert!(harnesses.check("seat", "freehand", "", "ultra").is_err());
+        // OpenAI models are offered in Freehand before Codex (AH90).
+        let order: Vec<_> = harnesses.catalog().iter().map(|h| h.id.as_str()).collect();
+        let position = |id| order.iter().position(|h| *h == id).unwrap();
+        assert!(position("freehand") < position("openai-codex"), "{order:?}");
         // Without a sign-in there is no cache, and any model is Freehand's to refuse.
         assert_eq!(
             Harnesses::default().check_offered("seat", "freehand", "anything", "low"),

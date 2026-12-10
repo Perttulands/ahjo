@@ -74,3 +74,8 @@ once the session's `.state/meta.json` no longer says it runs; a model change
 shows in the next response, an effort change in the session's `config.json`.
 tmux names the program `python`, so the node takes a pane's foreground
 process name from `/proc` when tmux names a Python interpreter.
+
+Freehand is the default harness for OpenAI models (ahjo-d7we.3): it comes
+before Codex wherever harnesses are offered, and the agents' skill tells them
+to use it. Codex stays selectable, and saved agents and relays that name
+Codex keep it until someone changes them.
