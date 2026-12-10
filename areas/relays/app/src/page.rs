@@ -12,6 +12,7 @@ mod gate_panel;
 mod manage;
 mod navigator;
 mod run;
+mod run_card;
 mod run_conversation;
 mod run_panel;
 mod run_step;
@@ -60,6 +61,10 @@ pub struct RelaysPage {
     /// whether it is lent to the window's edge panel now.
     card_panel: Option<Entity<card_panel::CardPanel>>,
     is_panel_lent: bool,
+    /// The details card open on a run's board, and the card it is about.
+    details: Option<(PopupId, String)>,
+    details_opened: u64,
+    details_focus: FocusHandle,
     /// The lent card panel stands in columns (a step on a run).
     is_panel_wide: bool,
     focus: FocusHandle,
@@ -217,6 +222,9 @@ impl RelaysPage {
             host,
             card_panel: None,
             is_panel_lent: false,
+            details: None,
+            details_opened: 0,
+            details_focus: cx.focus_handle(),
             is_panel_wide: false,
             focus: cx.focus_handle(),
             state: Store::default(),

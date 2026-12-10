@@ -429,9 +429,15 @@ fn a_running_steps_panel_shows_its_seat_live_and_writes_to_it(cx: &mut TestAppCo
     until(cx, "the run's board", |cx| {
         cx.debug_bounds("canvas-play-inp_hello").is_some()
     });
-    // The step opens its panel at the window's edge: its seat, what its
-    // session shows, and its attempt under way.
+    // The step opens its details beside it, its seat named; its letter O
+    // opens its panel at the window's edge: its seat, what its session
+    // shows, and its attempt under way.
     click(cx, "relay-card-fmn_work");
+    until(cx, "the step's card", |cx| {
+        cx.debug_bounds("run-details").is_some()
+            && cx.debug_bounds("run-details-seat-seat_work").is_some()
+    });
+    cx.simulate_keystrokes("o");
     until(cx, "the step's panel", |cx| {
         cx.debug_bounds("run-seat-screen-seat_work").is_some()
             && cx.debug_bounds("run-attempt-1").is_some()
@@ -490,6 +496,10 @@ fn a_running_steps_panel_shows_its_seat_live_and_writes_to_it(cx: &mut TestAppCo
         cx.debug_bounds("relay-card-fmn_work").is_some()
     });
     click(cx, "relay-card-fmn_work");
+    until(cx, "the step's card again", |cx| {
+        cx.debug_bounds("run-details-open").is_some()
+    });
+    click(cx, "run-details-open");
     until(cx, "the step's panel again", |cx| {
         cx.debug_bounds("run-seat-seat_work").is_some()
     });

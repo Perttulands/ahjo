@@ -221,12 +221,14 @@ fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
     until(cx, "the first attempt waits on the user", |cx| {
         has(cx, "gate-tries-gate_review: ↺ attempt 1 of 3")
     });
-    // In a run the gate opens its panel too, with the user's answer.
+    // In a run the gate opens its details beside it, with the user's
+    // answer; no panel.
     click(cx, "relay-card-gate_review");
-    until(cx, "send back on the gate's panel", |cx| {
-        has(cx, "panel-gate-fail")
+    until(cx, "send back on the gate's card", |cx| {
+        has(cx, "run-details") && has(cx, "panel-gate-fail")
     });
-    // The run's panel reads the plan and takes only the user's answer.
+    assert!(!has(cx, "card-panel"));
+    // The card reads the plan and takes only the user's answer.
     assert!(has(
         cx,
         "run-fact: Goes back to Fix, up to 3 attempts; then the run fails"
@@ -236,17 +238,23 @@ fn a_runs_gate_says_which_attempt_the_work_is_on(cx: &mut TestAppContext) {
     until(cx, "the second attempt", |cx| {
         has(cx, "gate-tries-gate_review: ↺ attempt 2 of 3")
     });
-    // The input says what the run was given; the end, whether it ended there.
+    // The input says what the run was given; the end, whether it ended
+    // there. A press outside a card only closes it.
+    cx.simulate_keystrokes("escape");
+    until(cx, "the gate's card closed", |cx| !has(cx, "run-details"));
     click(cx, "relay-card-inp_bug");
     until(cx, "what the run was given", |cx| {
         has(cx, "run-given-report: it breaks")
     });
+    cx.simulate_keystrokes("escape");
+    until(cx, "the input's card closed", |cx| !has(cx, "run-details"));
     click(cx, "relay-card-end_done");
-    until(cx, "the end's panel", |cx| {
+    until(cx, "the end's card", |cx| {
         has(cx, "run-fact: Has not ended here")
     });
-    click(cx, "panel-close");
-    until(cx, "put away", |cx| !has(cx, "card-panel"));
+    cx.simulate_keystrokes("escape");
+    until(cx, "put away", |cx| !has(cx, "run-details"));
+    assert!(!has(cx, "card-panel"));
 }
 
 #[gpui::test]

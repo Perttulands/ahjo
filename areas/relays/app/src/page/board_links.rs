@@ -17,7 +17,7 @@ use gpui::{AnyElement, ObjectFit, SharedString, Stateful, img};
 const MOST_NUMBERS: usize = 7;
 
 impl RelaysPage {
-    fn step_attempts(&self, step: &str) -> Option<&StepAttempts> {
+    pub(super) fn step_attempts(&self, step: &str) -> Option<&StepAttempts> {
         self.run
             .attempts
             .as_ref()?
@@ -27,13 +27,13 @@ impl RelaysPage {
     }
 
     /// The attempt a step's links are for.
-    fn board_attempt(&self, step: &str) -> Option<&StepAttempt> {
+    pub(super) fn board_attempt(&self, step: &str) -> Option<&StepAttempt> {
         let attempts = &self.step_attempts(step)?.attempts;
         links::chosen(attempts, self.run.board_attempts.get(step).copied())
     }
 
     /// A step's rows under its card, for one of its attempts.
-    fn board_rows(&self, relay: &Relay, attempt: &StepAttempt, step: &str) -> Vec<Row> {
+    pub(super) fn board_rows(&self, relay: &Relay, attempt: &StepAttempt, step: &str) -> Vec<Row> {
         let seat = |id: &str| {
             relay
                 .steps
@@ -139,7 +139,7 @@ impl RelaysPage {
         cx.notify();
     }
 
-    fn open_link(&mut self, opens: &Opens, cx: &mut Context<Self>) {
+    pub(super) fn open_link(&mut self, opens: &Opens, cx: &mut Context<Self>) {
         let Some((node, _)) = self.state.selected.clone() else {
             return;
         };

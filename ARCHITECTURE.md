@@ -700,7 +700,11 @@ the real list.
     the card itself hears while it has the keyboard. It closes on a press
     outside. Its Edit and Duplicate open
     the editor where the card stood. Operations shows its prompts and
-    timers this way; nothing of it opens in the panel.
+    timers this way; nothing of it opens in the panel. A card on a
+    relay's run board does too: a gate, an end or the run's start is
+    read whole in its card, and a step's long reading opens in the
+    panel through its Open. A card on the relay's own board opens its
+    editor, since the panel stays for editing.
   - **In place.** What opens in place stays the page's own, such as a rename in
     a head or a tab, a relay's comment field, or the files palette.
   - **Centred.** Only a decision about the whole window is centred, such as the

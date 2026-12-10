@@ -488,4 +488,17 @@ fn the_board_links_a_steps_brief_and_outputs_beside_it(cx: &mut TestAppContext) 
         cx.debug_bounds("text-panel").is_some() && cx.debug_bounds("relay-canvas").is_some()
     });
     assert!(cx.debug_bounds("attempt-reader").is_none());
+
+    // The step's details card links the same outputs, and its link still
+    // opens through Files beside the board (fcwk.21).
+    click(cx, "relay-card-fmn_work");
+    until(cx, "the step's card", |cx| {
+        cx.debug_bounds("run-details-link-1-0").is_some()
+    });
+    opened(cx, "run-details-link-1-0", output(1));
+    until(cx, "the file beside the board, the card gone", |cx| {
+        cx.debug_bounds("opened-file").is_some()
+            && cx.debug_bounds("relay-canvas").is_some()
+            && cx.debug_bounds("run-details").is_none()
+    });
 }

@@ -185,6 +185,9 @@ fn a_steps_attempt_shows_what_came_in_what_it_was_told_and_what_it_gave(cx: &mut
     click(cx, "run-graph");
     until(cx, "the run's board", |cx| shows(cx, "relay-card-fmn_work"));
     click(cx, "relay-card-fmn_work");
+    // Its details card leads to the long reading in the panel.
+    until(cx, "the step's card", |cx| shows(cx, "run-details-open"));
+    click(cx, "run-details-open");
     // Its one attempt: the run's two inputs came in from the input card,
     // the brief is the seat's own, and the result went to the end.
     let at = "fmn_work/1";

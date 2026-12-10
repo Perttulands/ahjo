@@ -1079,7 +1079,10 @@ impl RelaysPage {
                 board::Kind::Gate | board::Kind::End | board::Kind::Input | board::Kind::Step => {
                     rendered
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |p, _, _, cx| p.open_run_card(&open, cx)))
+                        .on_popup_click(popup::to_page(
+                            cx.entity().downgrade(),
+                            move |p, spot, window, cx| p.open_run_details(&open, spot, window, cx),
+                        ))
                 }
                 _ => rendered.cursor_default(),
             };

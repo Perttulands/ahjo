@@ -3,6 +3,7 @@
 //! relay's own board; the run only takes the user's answers.
 use super::*;
 use crate::store::run_state::project;
+use ahjo_app_kit::theme::Theme;
 use ahjo_relays_contract::{EndOutcome, GateKind};
 
 impl RelaysPage {
@@ -56,26 +57,39 @@ impl RelaysPage {
     ) -> Option<gpui::AnyElement> {
         let t = theme(cx).clone();
         let relay = self.state.relay.as_ref()?;
-        let run = self.selected_run()?;
-        let fact = |label: &'static str, words: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(EDGE))
-                .child(kit::label(&t, label))
-                .child({
-                    let selector = format!("run-fact: {words}");
-                    div().debug_selector(move || selector).child(words)
-                })
-        };
-        let mut body = pane::scroll("run-card-panel")
+        let body = pane::scroll("run-card-panel")
             .track_scroll(&self.run.columns.scroll)
             .flex_1()
             .p(px(PAD))
             .gap(px(TAB_GAP));
+        let body = if relay.steps.iter().any(|s| s.id == id) {
+            body.children(self.step_run_part(&t, id, cx))
+        } else {
+            body.child(self.run_facts(&t, id, cx)?)
+        };
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// What a gate, an end or the run's start card is, and did in the run
+    /// shown: few enough lines to read in its details card as in its
+    /// panel. None for a step, or a card not on the relay.
+    pub(super) fn run_facts(&self, t: &Theme, id: &str, cx: &mut Context<Self>) -> Option<Div> {
+        let relay = self.state.relay.as_ref()?;
+        let run = self.selected_run()?;
+        let fact = |label: &'static str, words: String| fact(t, label, words);
+        let mut body = div().flex().flex_col().gap(px(TAB_GAP));
         if let Some(gate) = relay.gate(id) {
-            body = body.children(self.gate_run_part(&t, id, cx));
-            body = body.child(fact("Lets through when", gate.criterion.clone()));
+            body = body.children(self.gate_run_part(t, id, cx));
+            if !gate.criterion.trim().is_empty() {
+                body = body.child(fact("Lets through when", gate.criterion.clone()));
+            }
             let who = gate
                 .kinds
                 .iter()
@@ -111,8 +125,6 @@ impl RelaysPage {
                 },
             };
             body = body.child(fact("When it fails", fails));
-        } else if relay.steps.iter().any(|s| s.id == id) {
-            body = body.children(self.step_run_part(&t, id, cx));
         } else if let Some(end) = relay.end(id) {
             let reached = project(&run.events).states.contains_key(id);
             body = body
@@ -135,9 +147,9 @@ impl RelaysPage {
                 ));
         } else if relay.input_cards.iter().any(|c| c.id == id) {
             if run.input_card_id == id {
-                body = body.child(kit::label(&t, "This run was given"));
+                body = body.child(kit::label(t, "This run was given"));
                 for input in &run.inputs {
-                    body = body.child(fact_line(&t, &input.name, &input.value));
+                    body = body.child(fact_line(t, &input.name, &input.value));
                 }
                 if run.inputs.is_empty() {
                     body = body.child(div().text_color(t.text2).child("Nothing."));
@@ -152,19 +164,25 @@ impl RelaysPage {
         } else {
             return None;
         }
-        Some(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(body)
-                .into_any_element(),
-        )
+        Some(body)
     }
 }
 
+/// One thing a card is, under its label.
+fn fact(t: &Theme, label: &'static str, words: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(EDGE))
+        .child(kit::label(t, label))
+        .child({
+            let selector = format!("run-fact: {words}");
+            div().debug_selector(move || selector).child(words)
+        })
+}
+
 /// One value a run was given: its name over what it held.
-fn fact_line(t: &ahjo_app_kit::theme::Theme, name: &str, value: &str) -> Div {
+fn fact_line(t: &Theme, name: &str, value: &str) -> Div {
     let selector = format!("run-given-{name}: {value}");
     div()
         .flex()

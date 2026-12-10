@@ -1188,7 +1188,7 @@ fn primary_output(run: &RunProjection) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn state_word(state: Option<run_state::CardState>, asks_you: bool) -> &'static str {
+pub(super) fn state_word(state: Option<run_state::CardState>, asks_you: bool) -> &'static str {
     use run_state::CardState;
     if asks_you {
         return "needs you";
@@ -1206,7 +1206,11 @@ fn state_word(state: Option<run_state::CardState>, asks_you: bool) -> &'static s
 
 /// Colour means state: running, failed, needs you. Done and not yet are
 /// quiet.
-fn state_colour(t: &Theme, state: Option<run_state::CardState>, word: &str) -> gpui::Hsla {
+pub(super) fn state_colour(
+    t: &Theme,
+    state: Option<run_state::CardState>,
+    word: &str,
+) -> gpui::Hsla {
     use run_state::CardState;
     if word == "needs you" {
         return t.needs;
