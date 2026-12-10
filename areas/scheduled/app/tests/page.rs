@@ -23,6 +23,8 @@ const AREAS: &[Listing] = &[ahjo_terminals::LISTING, ahjo_scheduled::LISTING];
 struct Fixture {
     /// The prompt the CLI scheduled.
     prompt: String,
+    /// The stand-in sessions, on a node that has them ([`start_slow`]).
+    fakes: Option<std::sync::Arc<ahjo_testkit::sessions::FakeSessions>>,
 }
 
 /// A node with a session `alpha` and one prompt made through the CLI.
@@ -83,7 +85,14 @@ fn start() -> Option<Served<Fixture>> {
             .as_str()
             .expect("its id")
             .to_owned();
-        Started::new(node, Fixture { prompt: id }).then(move || drop(tmux))
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: None,
+            },
+        )
+        .then(move || drop(tmux))
     }))
 }
 
@@ -902,4 +911,133 @@ fn the_page_shows_prompts_on_the_week_and_makes_them_where_pressed(cx: &mut Test
         105
     );
     let _ = std::fs::remove_dir_all(settings_dir("journey"));
+}
+
+/// A node whose sessions are the testkit's stand-ins, so a test can hold
+/// their listings as on a slow node; one prompt to alpha, made through
+/// the CLI.
+fn start_slow() -> Served<Fixture> {
+    serve(move || async move {
+        let prompts = ahjo_testkit::fresh_dir("scheduled-slow").join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        let config = format!("[scheduled]\ndir = {prompts:?}\n");
+        let areas: &[Listing] = &[ahjo_testkit::sessions::LISTING, ahjo_scheduled::LISTING];
+        let node = Node::start(areas, &config).await.expect("a node");
+        let fakes = node.fake_sessions();
+        fakes.add("alpha");
+        let args: Vec<String> = [
+            "create",
+            "--name",
+            "slow",
+            "--prompt",
+            "echo hi",
+            "--sessions",
+            "alpha",
+            "--every",
+            "60",
+            "--node",
+            &node.url(),
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            cli::run("scheduled", &args, &mut Vec::new()).await.unwrap(),
+            0
+        );
+        let listed = node.call("scheduled_list", json!({})).await.expect("list");
+        let id = listed["scheduled_prompts"][0]["id"]
+            .as_str()
+            .expect("its id")
+            .to_owned();
+        Started::new(
+            node,
+            Fixture {
+                prompt: id,
+                fakes: Some(fakes),
+            },
+        )
+    })
+}
+
+/// While the node has not answered an act, every other act on the prompt
+/// is refused with the reason and runs nothing: on the card, in its "⋯"
+/// and in the prompt's right-click menu. Once it answers, they work again.
+#[gpui::test]
+fn acts_wait_for_the_nodes_answer_to_the_last(cx: &mut TestAppContext) {
+    let running = start_slow();
+    let fakes = running.fakes.clone().expect("the stand-in sessions");
+    let (_shell, cx) = open_page(cx, &running, "waits");
+    let band: &'static str = format!("band-{}", running.prompt).leak();
+    until(cx, "the prompt's band", |cx| {
+        cx.debug_bounds(band).is_some()
+    });
+    click(cx, band);
+    until(cx, "its card", |cx| {
+        cx.debug_bounds("prompt-send").is_some()
+    });
+
+    // Send now, on a node slow to list the sessions it checks.
+    fakes.hold();
+    cx.simulate_keystrokes("n");
+    until(cx, "the send on its way", |_| fakes.waiting() > 0);
+    let no_editor = |cx: &mut VisualTestContext, what: &str| {
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("scheduled-prompt").is_none(),
+            "{what} opened nothing"
+        );
+    };
+    cx.simulate_keystrokes("e");
+    no_editor(cx, "the card's E");
+    click(cx, "prompt-edit");
+    no_editor(cx, "the card's Edit");
+    click(cx, "prompt-more");
+    until(cx, "the card's menu", |cx| {
+        cx.debug_bounds("menu-label-Duplicate").is_some()
+    });
+    assert!(
+        cx.debug_bounds("menu-key-Duplicate").is_none(),
+        "refused, no letter"
+    );
+    assert!(
+        cx.debug_bounds("menu-key-Delete").is_none(),
+        "refused, no letter"
+    );
+    click(cx, "menu-label-Duplicate");
+    no_editor(cx, "Duplicate");
+    click(cx, "menu-label-Delete");
+    click(cx, "menu-label-Delete");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    right_click(cx, band);
+    until(cx, "the band's menu", |cx| {
+        cx.debug_bounds("menu-label-Edit").is_some()
+    });
+    for act in ["Edit", "Duplicate", "Delete", "Send now"] {
+        let key: &'static str = format!("menu-key-{act}").leak();
+        assert!(cx.debug_bounds(key).is_none(), "{act} refused");
+    }
+    click(cx, "menu-label-Edit");
+    no_editor(cx, "the menu's Edit");
+    cx.simulate_keystrokes("escape");
+
+    // Answered: Edit opens the editor again.
+    fakes.release();
+    until(cx, "the send answered", |cx| {
+        cx.simulate_keystrokes("escape");
+        right_click(cx, band);
+        cx.run_until_parked();
+        cx.debug_bounds("menu-key-Edit").is_some()
+    });
+    click(cx, "menu-label-Edit");
+    until(cx, "the editor", |cx| {
+        cx.debug_bounds("scheduled-prompt").is_some()
+    });
+    let listed = listed(&running.url);
+    assert!(
+        listed.iter().any(|p| p["id"] == running.prompt.as_str()),
+        "the refused Delete deleted nothing: {listed:?}"
+    );
+    let _ = std::fs::remove_dir_all(settings_dir("waits"));
 }
