@@ -140,6 +140,11 @@ fn every_alt_key_and_plain_ctrl_letter_is_the_programs(cx: &mut TestAppContext) 
         ("enter", true, "Send from the focused session"),
         ("space", true, "Go to the session that asks or reported"),
         ("n", true, "Launcher in the focused window"),
+        (
+            "t",
+            true,
+            "Quick shell: a terminal beside the focused window",
+        ),
         ("s", true, "Sessions panel"),
         ("e", true, "Menu of the focused window"),
         ("p", true, "Find a session by name; Enter peeks the match"),
@@ -170,4 +175,121 @@ fn every_alt_key_and_plain_ctrl_letter_is_the_programs(cx: &mut TestAppContext) 
             if shift { "+Shift" } else { "" }
         );
     }
+    // The Keys panel finds the quick shell by either word.
+    let rows = ahjo_app_kit::chords::rows(&all);
+    for word in ["terminal", "shell"] {
+        assert!(
+            ahjo_app_kit::chords::filter(&rows, word)
+                .iter()
+                .any(|r| r.label.starts_with("Quick shell")),
+            "{word}"
+        );
+    }
+    // While Files shows, Ctrl+Shift+T reopens its closed tab: the key is
+    // the page's, not the quick shell's (ahjo-idfw).
+    let all = shell.update_in(cx, |s, window, cx| {
+        assert!(s.show_id("files", window, cx));
+        s.chords(cx)
+    });
+    assert_eq!(label(&all, key("t", true, false, true)), None);
+}
+
+/// A key a page takes in its own key handler, without declaring it, is
+/// out of sight of the shell: another page's chord that works everywhere
+/// can take the same key and win it while this page shows, and the Keys
+/// panel does not list it (ahjo-idfw: Files' Ctrl+Shift+T, reopen the
+/// closed tab, under the quick shell). So every page, shown as Swarm
+/// shows it with shortcuts off, takes no chord-shaped key it has not
+/// declared among its own chords.
+#[gpui::test]
+fn every_key_a_page_takes_is_one_it_declares(cx: &mut TestAppContext) {
+    use ahjo_app_kit::chords::{Chord, KeyLike, direct};
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (tx, _rx) = async_channel::unbounded();
+    let mut declared: Vec<(&'static str, bool, Vec<Chord>)> = vec![];
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let hub = cx.new(|cx| Hub::new(Net::start(), tx, None, cx));
+        let pages = mount(ahjo_app_swarm::PAGES, &hub, window, cx).unwrap();
+        declared = (pages.iter())
+            .map(|p| (p.meta.id, p.meta.tab, p.chords(cx)))
+            .collect();
+        // Shortcuts off: every key but the Keys panel's own reaches the page.
+        hub.update(cx, |h, _| h.settings.keys = false);
+        ahjo_app_shell::Shell::new(hub, pages, window, cx)
+    });
+    cx.run_until_parked();
+    // The keys a chord may take (chords.rs): Ctrl+Shift and a letter, a
+    // digit or another key, and Ctrl with a digit, Tab, a function key or `,`.
+    let mut keys: Vec<(String, bool)> = ('a'..='z')
+        .filter(|c| *c != 'k')
+        .map(|c| (c.to_string(), true))
+        .collect();
+    for k in [
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "tab", "enter", "space", "=", "-",
+    ] {
+        keys.push((k.into(), true));
+    }
+    for k in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "tab", ","] {
+        keys.push((k.into(), false));
+    }
+    for n in 1..=12 {
+        keys.push((format!("f{n}"), false));
+        keys.push((format!("f{n}"), true));
+    }
+    // Redo, Ctrl+Shift+Z (or Y), is every editable surface's: the kit's
+    // fields and code, the Relays canvas. So no chord may take it.
+    let redo = |key: &str, shift: bool| shift && (key == "z" || key == "y");
+    for (page, _, own) in &declared {
+        for c in own {
+            assert!(
+                !c.keys.iter().any(|k| redo(k.key, k.shift)),
+                "{page}'s {} takes Redo",
+                c.label
+            );
+        }
+    }
+    let tabs: Vec<usize> = (0..declared.len()).filter(|&i| declared[i].1).collect();
+    let mut undeclared = vec![];
+    for &i in &tabs {
+        let (page, _, own) = &declared[i];
+        let away = *tabs.iter().find(|&&t| t != i).unwrap();
+        for (key, shift) in &keys {
+            // Shown afresh for each key, as the user comes to it: what an
+            // earlier key opened is put away and the page has the keyboard.
+            shell.update_in(cx, |s, window, cx| {
+                s.show(away, window, cx);
+                s.show(i, window, cx);
+            });
+            cx.run_until_parked();
+            let stroke = format!("ctrl-{}{key}", if *shift { "shift-" } else { "" });
+            let keystroke = gpui::Keystroke::parse(stroke.clone().leak()).expect("a keystroke");
+            // The app's zoom, and a focused field's own keys (its keymap:
+            // Redo on Ctrl+Shift+Z), are the kit's on every page, not this
+            // page's.
+            let kits = ahjo_app_kit::zoom::from_key(&keystroke).is_some()
+                || cx.update(|window, _| {
+                    !(window.possible_bindings_for_input(std::slice::from_ref(&keystroke)))
+                        .is_empty()
+                });
+            if kits || redo(key, *shift) {
+                continue;
+            }
+            let taken = cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+            cx.run_until_parked();
+            let like = KeyLike {
+                key: key.clone(),
+                ctrl: true,
+                shift: *shift,
+                ..Default::default()
+            };
+            if taken && direct(&like, own).is_none() {
+                undeclared.push(format!("{page}: {stroke}"));
+            }
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "keys a page takes without declaring them: {undeclared:?}"
+    );
 }

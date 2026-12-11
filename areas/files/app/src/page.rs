@@ -445,6 +445,18 @@ impl Page for FilesPage {
             )
             .ctrl_shift("f")
             .taken_by_page(),
+            Chord::new(
+                "Reopen the closed file tab",
+                page_key(|p, w, cx| p.reopen_closed(w, cx)),
+            )
+            .ctrl_shift("t")
+            .taken_by_page(),
+            Chord::new(
+                "Copy the picked file's path",
+                page_key(|p, _, cx| p.copy_picked_path(cx)),
+            )
+            .ctrl_shift("c")
+            .taken_by_page(),
         ]
     }
     fn focus(&self, _: &App) -> Option<FocusHandle> {
@@ -2319,11 +2331,7 @@ impl FilesPage {
                     return;
                 }
             }
-            "c" if m.control && m.shift => {
-                if let Some(path) = self.picked_path() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path))
-                }
-            }
+            "c" if m.control && m.shift => self.copy_picked_path(cx),
             "backspace" => self.up(window, cx),
             _ => {
                 // Letters typed go to the next row whose name starts so.
@@ -2337,6 +2345,12 @@ impl FilesPage {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+    /// Ctrl+Shift+C: the picked row's path to the clipboard.
+    pub(crate) fn copy_picked_path(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.picked_path() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path))
+        }
     }
     /// The path of the picked row.
     pub fn picked_path(&self) -> Option<String> {
