@@ -556,6 +556,15 @@ impl Shell {
         // each other page's that work everywhere. With shortcuts off the
         // app's come first: the way back is the first row, Enter away.
         let mut groups = self.chord_groups(cx);
+        // One meaning per key: a key a later chord takes is not listed on
+        // the one it shadows.
+        let sizes: Vec<usize> = groups.iter().map(|(_, c)| c.len()).collect();
+        let mut live =
+            chords::as_they_work(groups.iter_mut().flat_map(|(_, c)| c.drain(..)).collect())
+                .into_iter();
+        for ((_, chords), n) in groups.iter_mut().zip(sizes) {
+            chords.extend(live.by_ref().take(n));
+        }
         if self.shown.is_some()
             && self.hub.read(cx).settings.keys
             && let Some(shown) = groups.pop()

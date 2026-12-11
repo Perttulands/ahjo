@@ -98,11 +98,17 @@ impl KeysPanel {
         self.search.read(cx).focus_handle(cx)
     }
 
-    /// The rows that match the search, group by group; best first within
-    /// a group.
+    /// The rows that match the search, group by group: in the panel's
+    /// order with nothing typed, else the group of the best match first,
+    /// and best first within a group, so the first row is the best.
     fn rows(&self, cx: &gpui::App) -> Vec<Row> {
         let mut rows = chords::filter(&chords::rows(&self.chords), &self.search.read(cx).text);
-        rows.sort_by_key(|r| self.group[r.chord]);
+        let mut rank = vec![usize::MAX; self.names.len()];
+        for (at, r) in rows.iter().enumerate() {
+            let g = self.group[r.chord];
+            rank[g] = rank[g].min(at);
+        }
+        rows.sort_by_key(|r| rank[self.group[r.chord]]);
         rows
     }
 
@@ -135,7 +141,14 @@ impl KeysPanel {
             .rounded(px(size::RADIUS))
             .text_color(if lit { t.text } else { t.text2 })
             .child(pane::cell(r.label.clone()))
-            .child(div().w(px(KEYS_W)).flex_none().child(keys))
+            .child({
+                let of = format!("keys-of-{}-{keys}", r.label);
+                div()
+                    .debug_selector(move || of)
+                    .w(px(KEYS_W))
+                    .flex_none()
+                    .child(keys)
+            })
             .into_any_element()
     }
 }

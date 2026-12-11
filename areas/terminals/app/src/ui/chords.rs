@@ -71,7 +71,7 @@ fn chords(page: &WeakEntity<Terminals>, tabs: usize) -> Vec<Chord> {
         .ctrl_shift("p"),
         chord("Launcher in the focused window", Action::Launcher).ctrl_shift("n"),
         chord(
-            "Quick shell: a terminal beside the focused window",
+            "Quick shell (terminal) beside this window",
             Action::QuickShell,
         )
         .ctrl_shift("t"),

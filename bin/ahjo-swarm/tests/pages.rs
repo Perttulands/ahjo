@@ -140,11 +140,7 @@ fn every_alt_key_and_plain_ctrl_letter_is_the_programs(cx: &mut TestAppContext) 
         ("enter", true, "Send from the focused session"),
         ("space", true, "Go to the session that asks or reported"),
         ("n", true, "Launcher in the focused window"),
-        (
-            "t",
-            true,
-            "Quick shell: a terminal beside the focused window",
-        ),
+        ("t", true, "Quick shell (terminal) beside this window"),
         ("s", true, "Sessions panel"),
         ("e", true, "Menu of the focused window"),
         ("p", true, "Find a session by name; Enter peeks the match"),
@@ -324,7 +320,7 @@ fn the_keys_panel_lists_the_page_in_view_first_and_groups_the_rest(cx: &mut Test
         (
             "sessions",
             "Sessions",
-            "Quick shell: a terminal beside the focused window",
+            "Quick shell (terminal) beside this window",
         ),
         ("files", "Files", "Reopen the closed file tab"),
         ("scheduled", "Operations", "New scheduled prompt"),
@@ -348,20 +344,33 @@ fn the_keys_panel_lists_the_page_in_view_first_and_groups_the_rest(cx: &mut Test
                 "{title}: {other}'s everywhere keys after the app's"
             );
         }
+        if id == "files" {
+            // One meaning per key: on Files Ctrl+Shift+O goes to a symbol,
+            // so Find a file is listed without it.
+            assert!(top(cx, "keys-of-Go to a symbol in the file-Ctrl+Shift+O").is_some());
+            assert!(top(cx, "keys-of-Find a file and open it-").is_some());
+            assert!(top(cx, "keys-of-Find a file and open it-Ctrl+Shift+O").is_none());
+        }
         keys(cx);
     }
+    // With a search, the group of the best match comes first, and its
+    // row is the one Enter runs: on Files, 'close' finds Sessions' Close
+    // Peek before Files' Reopen the closed file tab.
+    shell.update_in(cx, |s, window, cx| assert!(s.show_id("files", window, cx)));
+    keys(cx);
+    cx.simulate_input("close");
+    cx.run_until_parked();
+    let sessions = top(cx, "keys-group-Sessions").expect("Sessions");
+    let best = top(cx, "keys-row-Close Peek").expect("Close Peek");
+    assert!(sessions < best);
+    assert!(top(cx, "keys-group-Files").is_some_and(|f| f > best));
+    keys(cx);
     // A search keeps the groups of what it finds, and only those.
     keys(cx);
     cx.simulate_input("terminal");
     cx.run_until_parked();
     assert!(top(cx, "keys-group-Sessions").is_some());
-    assert!(
-        top(
-            cx,
-            "keys-row-Quick shell: a terminal beside the focused window"
-        )
-        .is_some()
-    );
+    assert!(top(cx, "keys-row-Quick shell (terminal) beside this window").is_some());
     for gone in ["Operations", "Files", "Ahjo Swarm"] {
         assert!(top(cx, &format!("keys-group-{gone}")).is_none(), "{gone}");
     }

@@ -258,6 +258,20 @@ fn row(i: usize, c: &Chord) -> Row {
     }
 }
 
+/// The chords as their keys work: a key a later chord also takes (the
+/// shown page's own, which [`direct`] picks) is dropped from the earlier
+/// one, so every key the keys panel lists has one meaning. A chord left
+/// with no key is run from the panel.
+pub fn as_they_work(mut chords: Vec<Chord>) -> Vec<Chord> {
+    for i in 0..chords.len() {
+        let (mine, later) = chords.split_at_mut(i + 1);
+        let c = &mut mine[i];
+        c.keys
+            .retain(|k| !later.iter().any(|l| l.keys.iter().any(|o| k.overlaps(o))));
+    }
+    chords
+}
+
 /// Every chord in scope, for the keys panel, in the order registered.
 pub fn rows(chords: &[Chord]) -> Vec<Row> {
     chords.iter().enumerate().map(|(i, c)| row(i, c)).collect()
@@ -596,6 +610,19 @@ mod tests {
         // Keys off do not stop the way out.
         let off = Keyboard { on: false, ..peek };
         assert_eq!(route(&shifted, &off, &t), Verdict::Dismiss);
+    }
+
+    #[test]
+    fn a_key_the_shown_page_takes_is_listed_once() {
+        let c = |label: &str| Chord::new(label, |_, _| {});
+        let listed = as_they_work(vec![
+            c("Find a file").ctrl_shift("o").everywhere(),
+            c("Settings").ctrl("f8").ctrl(","),
+            c("Go to a symbol").ctrl_shift("o").taken_by_page(),
+            c("Comma").ctrl(","),
+        ]);
+        let keys: Vec<String> = rows(&listed).into_iter().map(|r| r.keys).collect();
+        assert_eq!(keys, ["", "Ctrl+F8", "Ctrl+Shift+O", "Ctrl+,"]);
     }
 
     #[test]
