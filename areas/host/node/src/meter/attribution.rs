@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ahjo_host_contract::record::{
-    CardClaim, GroupAttribution, HeavyReservation, Measured, RECORD_VERSION, SessionRef, UserRef,
+    GpuClaim, GroupAttribution, HeavyReservation, Measured, RECORD_VERSION, SessionRef, UserRef,
 };
 
 /// Where attribution reads from; tests point these at fakes.
@@ -37,15 +37,26 @@ impl Sources {
 }
 
 /// The environment keys read: where the process's tmux pane is, and the
-/// harness's own id for its conversation.
+/// harness's own id for its conversation. Never `AHJO_TMUX`: that names a
+/// program to run, and the meter runs only the node's own.
 const KEYS: &[&str] = &[
     "TMUX",
     "TMUX_PANE",
-    "AHJO_TMUX",
     "FREEHAND_SESSION",
     "CLAUDE_CODE_SESSION_ID",
     "CODEX_THREAD_ID",
 ];
+
+/// Whether a value taken from another program is a plain short token
+/// (a session id, a lane's name) and not free text that could carry
+/// anything.
+fn token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
 
 /// The group at `dir` (`unit` its last part), attributed at `at`.
 pub async fn attribute(
@@ -75,7 +86,7 @@ pub async fn attribute(
             project_folder: Measured::not("no process in it"),
             session: Measured::not("no process in it"),
             heavy: heavy.map(|(reserved, _)| reserved),
-            card: None,
+            gpu: None,
         };
     };
     let process = sources.proc.join(pid.to_string());
@@ -93,7 +104,7 @@ pub async fn attribute(
             Err(why) => Measured::not(why.clone()),
         },
         heavy: heavy.map(|(reserved, _)| reserved),
-        card: card(&sources.gpu_claims, pid),
+        gpu: gpu_claim(&sources.gpu_claims, pid),
     }
 }
 
@@ -114,7 +125,7 @@ fn reservation(state: &Path, token: &str) -> Option<(HeavyReservation, u32)> {
 
 /// gpu-lock's live claim for `pid`: the payload's process is its group
 /// leader (`group`), or the claim's own `pid`.
-fn card(claims: &Path, pid: u32) -> Option<CardClaim> {
+fn gpu_claim(claims: &Path, pid: u32) -> Option<GpuClaim> {
     let text = std::fs::read_to_string(claims).ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let pid = u64::from(pid);
@@ -122,9 +133,12 @@ fn card(claims: &Path, pid: u32) -> Option<CardClaim> {
         .as_array()?
         .iter()
         .find(|claim| claim["group"].as_u64() == Some(pid) || claim["pid"].as_u64() == Some(pid))?;
-    Some(CardClaim {
+    Some(GpuClaim {
         budget: claim["budget"].as_u64().unwrap_or(0) << 20,
-        lane: claim["lane"].as_str().map(str::to_owned),
+        lane: claim["lane"]
+            .as_str()
+            .filter(|lane| token(lane))
+            .map(str::to_owned),
         priority: claim["priority"].as_i64(),
         admitted: claim["admitted"].as_f64().map(|s| (s * 1000.) as u64),
     })
@@ -200,10 +214,10 @@ async fn session(environment: &HashMap<String, String>) -> Result<SessionRef, St
     }
     // Not the harness's id: given it, the lookup would read the
     // transcript for a model this record does not keep.
-    let var = |name: &str| {
-        (name != "CLAUDE_CODE_SESSION_ID")
-            .then(|| environment.get(name).cloned())
-            .flatten()
+    let var = |name: &str| match name {
+        "CLAUDE_CODE_SESSION_ID" => None,
+        "AHJO_TMUX" => std::env::var(name).ok(),
+        _ => environment.get(name).cloned(),
     };
     let session = ahjo_node_kit::from::Session::of(&var)
         .await
@@ -217,12 +231,7 @@ async fn session(environment: &HashMap<String, String>) -> Result<SessionRef, St
                 .file_name()
                 .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned())
         })
-        .filter(|key| {
-            key.len() <= 128
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        });
+        .filter(|key| token(key));
     Ok(SessionRef {
         name: session.name,
         tmux_id: session.id,
@@ -318,9 +327,9 @@ mod tests {
                 since: 1_797_018_136_900
             })
         );
-        let card = attribution.card.clone().unwrap();
+        let gpu = attribution.gpu.clone().unwrap();
         assert_eq!(
-            (card.budget, card.lane.as_deref()),
+            (gpu.budget, gpu.lane.as_deref()),
             (8 << 30, Some("uid-1000"))
         );
         let written = serde_json::to_string(&attribution).unwrap();
@@ -330,6 +339,36 @@ mod tests {
                 "{private} is not recorded: {written}"
             );
         }
+
+        // A process in a pane that names its own tmux program: the meter
+        // runs only the node's, so the program never runs.
+        let ran = root.join("ran");
+        let program = root.join("not-tmux");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch {}\n", ran.display())).unwrap();
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::write(
+            process.join("environ"),
+            format!(
+                "TMUX={}/no-socket,1,0\0TMUX_PANE=%1\0AHJO_TMUX={}\0",
+                root.display(),
+                program.display()
+            ),
+        )
+        .unwrap();
+        // A lane in words is free text, not a lane's name.
+        std::fs::write(
+            &sources.gpu_claims,
+            r#"{"claims": [{"pid": 4242, "budget": 8192, "lane": "fix the login for anna"}]}"#,
+        )
+        .unwrap();
+        let attribution = attribute(&sources, &group, "heavy-abc.scope", "b:1", 10).await;
+        assert!(!ran.exists(), "the process's own AHJO_TMUX was run");
+        assert!(matches!(attribution.session, Measured::NotMeasured { .. }));
+        assert_eq!(attribution.gpu.unwrap().lane, None);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

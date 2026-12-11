@@ -2,9 +2,11 @@
 //! and, after an OOM kill, the kernel's line naming the ceiling it hit.
 //! Each line is found by its message id, never by its words.
 //!
-//! Read from the journal on 2026-12-11 (ahjo-qznb): every heavy scope's
-//! end has a resources line with `CPU_USAGE_NSEC` (and `MEMORY_PEAK`,
-//! `MEMORY_SWAP_PEAK` when systemd printed them); a kill adds systemd's
+//! Read from the journal on 2026-12-11 (ahjo-qznb): a heavy scope's end
+//! has a resources line with `CPU_USAGE_NSEC` (`MEMORY_PEAK` on none seen)
+//! only sometimes: 54 of 68 scopes in six hours had one, and of 14 measured
+//! that evening only 7, so a scope's ending is often not measured and its
+//! last sample is the best known. A kill adds systemd's
 //! OOM line or systemd-oomd's with `N_PROCESSES`, then a failure line
 //! with `UNIT_RESULT=oom-kill`. The kernel's `oom-kill:` line names
 //! `oom_memcg`, but the journal kept 2 of 16 since 2026-12-08, so it is

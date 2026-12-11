@@ -1,6 +1,6 @@
 //! The machine's line each minute: Linux's memory, CPU and pressure from
 //! `/proc`, each slice's totals, Windows' memory with the WSL VM's share,
-//! and the card and disks from the node's own minute reading, so the card
+//! and the graphics card and disks from the node's own minute reading, so the card
 //! is asked once a minute, not twice.
 
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ahjo_host_contract::Reading;
 use ahjo_host_contract::record::{
-    CardSample, CpuCounters, DiskSample, LinuxMemory, MachinePressure, MachineSample, Measured,
+    CpuCounters, DiskSample, GpuSample, LinuxMemory, MachinePressure, MachineSample, Measured,
     RECORD_VERSION, SliceSample, WindowsMemory,
 };
 
@@ -35,12 +35,12 @@ pub struct Linux {
     cpu: Measured<CpuCounters>,
     pressure: Measured<MachinePressure>,
     slices: BTreeMap<String, Measured<SliceSample>>,
-    card: Measured<Vec<CardSample>>,
+    gpu: Measured<Vec<GpuSample>>,
     disks: Vec<DiskSample>,
 }
 
 /// Reads Linux's side now: `/proc` under `proc`, and each of `slices`
-/// below `root`, with the card and disks from `reading`.
+/// below `root`, with the graphics card and disks from `reading`.
 pub fn linux(t: u64, proc: &Path, root: &Path, slices: &[PathBuf], reading: &Reading) -> Linux {
     let text = |file: &str| {
         std::fs::read_to_string(proc.join(file)).map_err(|error| format!("{file}: {error}"))
@@ -58,19 +58,19 @@ pub fn linux(t: u64, proc: &Path, root: &Path, slices: &[PathBuf], reading: &Rea
                 (rel.to_string_lossy().into_owned(), sample)
             })
             .collect(),
-        card: if reading.gpus.is_empty() {
+        gpu: if reading.gpus.is_empty() {
             Measured::not(
                 reading
                     .gpu_reason
                     .clone()
-                    .unwrap_or_else(|| "no card reported".into()),
+                    .unwrap_or_else(|| "no graphics card reported".into()),
             )
         } else {
             Measured::Value(
                 reading
                     .gpus
                     .iter()
-                    .map(|gpu| CardSample {
+                    .map(|gpu| GpuSample {
                         name: gpu.name.clone(),
                         used: gpu.memory.map(|m| m.used),
                         total: gpu.memory.map(|m| m.total),
@@ -100,7 +100,7 @@ impl Linux {
             cpu: self.cpu,
             pressure: self.pressure,
             windows,
-            card: self.card,
+            gpu: self.gpu,
             slices: self.slices,
             disks: self.disks,
         }
@@ -249,6 +249,6 @@ mod tests {
             assert!(line.wsl.value().is_some_and(|m| m.available <= m.total));
             assert!(line.cpu.value().is_some());
         }
-        assert_eq!(line.card, Measured::not("no card reported"));
+        assert_eq!(line.gpu, Measured::not("no graphics card reported"));
     }
 }

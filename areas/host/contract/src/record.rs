@@ -255,7 +255,7 @@ pub struct GroupAttribution {
     /// heavy's reservation, when heavy admitted the group.
     pub heavy: Option<HeavyReservation>,
     /// gpu-lock's claim, when gpu-lock admitted the group's process.
-    pub card: Option<CardClaim>,
+    pub gpu: Option<GpuClaim>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -288,8 +288,8 @@ pub struct HeavyReservation {
 
 /// What gpu-lock granted the group's process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CardClaim {
-    /// The card memory it was budgeted; 0 means gpu-lock's whole-card
+pub struct GpuClaim {
+    /// The graphics card memory it was budgeted; 0 means gpu-lock's whole-card
     /// default.
     pub budget: u64,
     pub lane: Option<String>,
@@ -306,7 +306,7 @@ pub struct MachineSample {
     pub cpu: Measured<CpuCounters>,
     pub pressure: Measured<MachinePressure>,
     pub windows: Measured<WindowsMemory>,
-    pub card: Measured<Vec<CardSample>>,
+    pub gpu: Measured<Vec<GpuSample>>,
     /// Each slice by its path below `/sys/fs/cgroup`: the user slices,
     /// each user's manager and the slices in it, and `system.slice`.
     pub slices: BTreeMap<String, Measured<SliceSample>>,
@@ -374,7 +374,7 @@ impl WindowsMemory {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct CardSample {
+pub struct GpuSample {
     pub name: String,
     pub used: Option<u64>,
     pub total: Option<u64>,

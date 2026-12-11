@@ -368,3 +368,63 @@ async fn a_restart_names_its_gap_keeps_the_groups_that_lived_through_it_and_ends
     }
     std::fs::remove_dir_all(&machine.dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_used_again_quickly_is_a_new_group_and_the_old_ones_end_once() {
+    let machine = Machine::new("meter-reuse");
+    let process = job_process(&machine.dir);
+    let meter = machine.start();
+    machine
+        .until::<GroupEvent>("groups.jsonl", "start", |lines| !lines.is_empty())
+        .await;
+    let rel = format!("{MANAGER}/app.slice/again.service");
+    // Faster than the meter takes its events: several groups at one path.
+    // Each removed folder is held open so its inode is not given to the
+    // next, as cgroupfs never does at once (it counts inodes up).
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        machine.group(&rel, process.id());
+        held.push(std::fs::File::open(machine.root().join(&rel)).unwrap());
+        std::fs::remove_dir_all(machine.root().join(&rel)).unwrap();
+    }
+    machine.group(&rel, process.id());
+    let inode =
+        std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(machine.root().join(&rel)).unwrap());
+    let last = format!("test-node:{}:{inode}", boot_id());
+    machine
+        .until::<GroupEvent>("groups.jsonl", "the last group", |lines| {
+            lines
+                .iter()
+                .any(|l| matches!(l, GroupEvent::Appeared(a) if a.group == last))
+        })
+        .await;
+    // Let any late event and the journal's answers in.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let groups: Vec<GroupEvent> = machine.lines("groups.jsonl");
+    let mut open = std::collections::BTreeSet::new();
+    for line in &groups {
+        match line {
+            GroupEvent::Appeared(a) if a.unit == "again.service" => {
+                assert!(open.insert(a.group.clone()), "{} appeared twice", a.group);
+            }
+            GroupEvent::Ended(e) => {
+                assert!(open.remove(&e.group), "{} ended unopened", e.group);
+            }
+            _ => {}
+        }
+    }
+    let open: Vec<_> = open.into_iter().collect();
+    assert_eq!(open, [last], "only the group there now is open");
+    drop((meter, held));
+    let mut process = process;
+    process.kill().unwrap();
+    process.wait().unwrap();
+    std::fs::remove_dir_all(&machine.dir).unwrap();
+}
+
+fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .unwrap()
+        .trim()
+        .to_owned()
+}

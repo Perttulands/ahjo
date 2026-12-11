@@ -33,6 +33,9 @@ pub enum Change {
     /// The kernel dropped events: the caller compares [`Tree::groups`]
     /// with what it knows.
     Lost,
+    /// A slice that could not be watched (the kernel's watch limit, say):
+    /// its groups are not measured.
+    Unwatched(Rel, String),
 }
 
 pub struct Tree {
@@ -40,6 +43,8 @@ pub struct Tree {
     tops: Vec<Rel>,
     events: EventStream<Vec<u8>>,
     watched: HashMap<WatchDescriptor, Rel>,
+    /// Watches that failed since the last [`Tree::next`].
+    failed: Vec<(Rel, String)>,
 }
 
 const MASK: WatchMask = WatchMask::CREATE
@@ -57,6 +62,7 @@ impl Tree {
             tops: tops.to_vec(),
             events,
             watched: HashMap::new(),
+            failed: Vec::new(),
         };
         for top in tops {
             tree.watch(top)?;
@@ -75,12 +81,21 @@ impl Tree {
         self.watched.insert(wd, rel.to_owned());
         for child in children(&self.root.join(rel)) {
             if is_slice(&child) {
-                // A slice removed between the listing and its watch is
-                // simply not there.
-                let _ = self.watch(&rel.join(child));
+                self.watch_below(&rel.join(child));
             }
         }
         Ok(())
+    }
+
+    /// Watches a slice found below a top; a failure is kept for
+    /// [`Tree::next`] to report. A slice removed between its listing and
+    /// its watch is simply not there.
+    fn watch_below(&mut self, rel: &Path) {
+        match self.watch(rel) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.failed.push((rel.to_owned(), error.to_string())),
+        }
     }
 
     /// The groups now, from a listing of every watched slice.
@@ -114,6 +129,16 @@ impl Tree {
 
     /// The next changes, waiting for the kernel to report one.
     pub async fn next(&mut self) -> Vec<Change> {
+        let mut changes = self.next_event().await;
+        changes.extend(
+            self.failed
+                .drain(..)
+                .map(|(rel, error)| Change::Unwatched(rel, error)),
+        );
+        changes
+    }
+
+    async fn next_event(&mut self) -> Vec<Change> {
         let Some(event) = self.events.next().await else {
             return vec![Change::Lost];
         };
@@ -141,7 +166,7 @@ impl Tree {
             if is_slice(&name) {
                 // Groups made in it before its watch are found by listing.
                 let before = self.groups();
-                let _ = self.watch(&rel);
+                self.watch_below(&rel);
                 return self
                     .groups()
                     .into_iter()
@@ -166,7 +191,7 @@ impl Tree {
         self.watched
             .retain(|_, rel| self.root.join(rel.as_path()).is_dir());
         for top in self.tops.clone() {
-            let _ = self.watch(&top);
+            self.watch_below(&top);
         }
     }
 

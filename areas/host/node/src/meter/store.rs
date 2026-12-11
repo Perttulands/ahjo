@@ -136,13 +136,17 @@ pub fn day(t: u64) -> String {
         .unwrap_or_else(|_| "unknown".into())
 }
 
+/// `path` opened to add to, the user's alone even if it was made before
+/// with a wider mode.
 fn private(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
+    let file = OpenOptions::new()
         .create(true)
         .append(true)
         .read(true)
         .mode(0o600)
-        .open(path)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    Ok(file)
 }
 
 /// `path` opened to add lines; a last line a crash cut short is ended, so
@@ -352,12 +356,20 @@ mod tests {
     #[test]
     fn a_second_writer_is_refused_and_the_records_are_the_users_alone() {
         let dir = ahjo_testkit::fresh_dir("meter-lock");
+        // A record made before with a wider mode is narrowed.
+        std::fs::write(dir.join(ATTRIBUTION), "").unwrap();
+        std::fs::set_permissions(
+            dir.join(ATTRIBUTION),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
         let first = Store::open(&dir).unwrap();
         let second = Store::open(&dir).err().expect("one writer at a time");
         assert!(is_held(&second));
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join(GROUPS)), 0o600);
+        assert_eq!(mode(&dir.join(ATTRIBUTION)), 0o600);
         drop(first);
         assert!(Store::open(&dir).is_ok(), "free once the first has gone");
         std::fs::remove_dir_all(dir).unwrap();
@@ -375,7 +387,7 @@ mod tests {
                     &serde_json::from_value(serde_json::json!({
                         "v": 1, "t": t, "wsl": {"not_measured": "x"}, "cpu": {"not_measured": "x"},
                         "pressure": {"not_measured": "x"}, "windows": {"not_measured": "x"},
-                        "card": {"not_measured": "x"}, "slices": {}, "disks": []
+                        "gpu": {"not_measured": "x"}, "slices": {}, "disks": []
                     }))
                     .unwrap(),
                 )

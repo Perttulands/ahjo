@@ -20,8 +20,10 @@
 //!   journal says of them.
 //!
 //! One loop owns the records and writes every line; what takes time
-//! (attribution, the journal, Windows) runs beside it and sends its lines
-//! back.
+//! (attribution, the journal, Windows) runs beside it, a few at a time,
+//! and sends its lines back. A group is known by its cgroup's inode, not
+//! its path: what is read at a path counts only while the inode is the
+//! group's.
 
 mod attribution;
 mod cgroup;
@@ -31,6 +33,7 @@ mod store;
 mod tree;
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -41,7 +44,7 @@ use ahjo_host_contract::record::{
     MachineSample, Measured, MeterStarted, OpenGroup, RECORD_VERSION, SampleCadence,
 };
 use ahjo_node_kit::events::Log;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 pub use attribution::Sources;
@@ -126,7 +129,7 @@ impl Meter {
     }
 
     /// Where the node sends each of its readings: the meter's minute,
-    /// with the card and the disks as the node read them.
+    /// with the graphics card and the disks as the node read them.
     pub fn readings(&self) -> mpsc::Sender<Reading> {
         self.readings.clone()
     }
@@ -147,6 +150,9 @@ fn now_ms() -> u64 {
 /// A group being measured.
 struct Live {
     group: String,
+    /// Its cgroup's inode: a group read at its path is this one only while
+    /// the inode is the same.
+    inode: u64,
     unit: String,
     uid: Option<u32>,
     cadence: SampleCadence,
@@ -168,6 +174,7 @@ enum Done {
     Attributed(Box<(GroupAttribution, Option<GroupSample>)>),
     Ended(String, Measured<GroupEnding>),
     Machine(Box<MachineSample>),
+    Compressed(Result<usize, String>),
 }
 
 enum Wake {
@@ -177,9 +184,22 @@ enum Wake {
     Done(Done),
 }
 
+/// How many reads (attribution, the journal) run beside the loop at once;
+/// the rest wait their turn, so many groups ending together start no more
+/// processes than this.
+const READS_AT_ONCE: usize = 4;
+
+/// How long before the meter's last line a group that ended while the node
+/// was down is looked for in the journal: its own last sample may have
+/// been that much earlier.
+const GAP_MARGIN_MS: u64 = 10_000;
+
+/// How long after its cgroup went the journal may still log a group's end.
+const ENDING_LATE_MS: u64 = 2_000;
+
 async fn run(
     settings: Settings,
-    events: &Log,
+    events: &Arc<Log>,
     mut readings: mpsc::Receiver<Reading>,
 ) -> Result<(), String> {
     let store = open(&settings.records, events).await?;
@@ -193,9 +213,12 @@ async fn run(
         settings,
         boot_id,
         store,
+        events: events.clone(),
         live: HashMap::new(),
         gone: HashMap::new(),
         done,
+        reads: Arc::new(Semaphore::new(READS_AT_ONCE)),
+        machine_pending: false,
         last_minute: None,
         compressed_before: None,
     };
@@ -227,7 +250,7 @@ async fn run(
                     meter.change(change, &tree)?;
                 }
             }
-            Wake::Jobs => meter.sample(SampleCadence::Job)?,
+            Wake::Jobs => meter.sample(SampleCadence::Job, &tree)?,
             Wake::Minute(reading) => meter.minute(&reading, &tree)?,
             Wake::Done(done) => meter.write(done)?,
         }
@@ -261,16 +284,26 @@ struct State {
     settings: Settings,
     boot_id: String,
     store: Store,
+    events: Arc<Log>,
     /// By path: one group lives at a path at a time.
     live: HashMap<PathBuf, Live>,
     gone: HashMap<String, Gone>,
     done: mpsc::Sender<Done>,
+    reads: Arc<Semaphore>,
+    /// A machine line is being made beside the loop; the next minute does
+    /// not start another.
+    machine_pending: bool,
     last_minute: Option<u64>,
     compressed_before: Option<String>,
 }
 
 fn written(error: std::io::Error) -> String {
     format!("writing the records: {error}")
+}
+
+/// The inode of the cgroup at `dir` now, if there is one.
+fn inode_at(dir: &Path) -> Option<u64> {
+    std::fs::metadata(dir).ok().map(|m| m.ino())
 }
 
 impl State {
@@ -288,8 +321,21 @@ impl State {
         }
     }
 
+    /// A group's id: paths are reused, a boot id and an inode are not.
     fn id(&self, inode: u64) -> String {
-        format!("{}:{inode}", self.boot_id)
+        format!("{}:{}:{inode}", self.settings.node, self.boot_id)
+    }
+
+    fn live(&self, rel: &Path, inode: u64, since: u64) -> Live {
+        Live {
+            group: self.id(inode),
+            inode,
+            unit: unit(rel),
+            uid: tree::uid(rel),
+            cadence: self.cadence(rel),
+            since,
+            last_sample_at: None,
+        }
     }
 
     /// Takes over from the records as they were: the groups alive across
@@ -306,18 +352,17 @@ impl State {
             let Some(inode) = tree.inode(&rel) else {
                 continue;
             };
-            let group = self.id(inode);
-            if before.open.contains_key(&group) {
-                continuing.push((rel, group));
+            if before.open.contains_key(&self.id(inode)) {
+                continuing.push((rel, inode));
             } else {
-                new.push(rel);
+                new.push((rel, inode));
             }
         }
-        let alive: Vec<&String> = continuing.iter().map(|(_, group)| group).collect();
+        let alive: Vec<String> = continuing.iter().map(|(_, i)| self.id(*i)).collect();
         let ended: Vec<OpenGroup> = before
             .open
             .values()
-            .filter(|open| !alive.contains(&&open.group))
+            .filter(|open| !alive.contains(&open.group))
             .cloned()
             .collect();
         self.store
@@ -330,27 +375,25 @@ impl State {
                 gap_from: before.last_at,
                 continuing: continuing
                     .iter()
-                    .map(|(rel, group)| OpenGroup {
-                        group: group.clone(),
+                    .map(|(rel, inode)| OpenGroup {
+                        group: self.id(*inode),
                         path: rel.to_string_lossy().into_owned(),
                     })
                     .collect(),
             }))
             .map_err(written)?;
-        for (rel, group) in continuing {
-            let live = Live {
-                group,
-                unit: unit(&rel),
-                uid: tree::uid(&rel),
-                cadence: self.cadence(&rel),
-                since: now,
-                last_sample_at: None,
-            };
+        for (rel, inode) in continuing {
+            let live = self.live(&rel, inode, now);
             self.live.insert(rel, live);
         }
-        for rel in new {
-            self.appear(rel, tree, FoundBy::Start, now)?;
+        for (rel, inode) in new {
+            self.appear(rel, inode, FoundBy::Start, now)?;
         }
+        // Its end was after its last line, which was at or before the
+        // meter's last; a few seconds' margin finds lines logged then.
+        let from = before
+            .last_at
+            .map_or(0, |last| last.saturating_sub(GAP_MARGIN_MS));
         for open in ended {
             let rel = PathBuf::from(&open.path);
             self.gone.insert(
@@ -361,65 +404,58 @@ impl State {
                     last_sample_at: None,
                 },
             );
-            let from = before.last_at.unwrap_or(0);
-            self.ask_journal(open.group, &rel, tree::uid(&rel), from);
+            self.ask_journal(open.group, &rel, tree::uid(&rel), from, now);
         }
         self.compress(now);
         Ok(())
     }
 
+    /// An event is only word that something changed at a path: what is
+    /// there now decides. A group replaced at its path between two events
+    /// is ended and the new one appears; an event about a group already
+    /// replaced changes nothing.
     fn change(&mut self, change: Change, tree: &Tree) -> Result<(), String> {
         let now = now_ms();
         match change {
-            Change::Appeared(rel) => {
-                let Some(inode) = tree.inode(&rel) else {
-                    // Gone before it could be told apart from any other.
-                    return Ok(());
-                };
-                match self.live.get(&rel) {
-                    Some(live) if live.group == self.id(inode) => return Ok(()),
-                    Some(_) => self.end(&rel, Some(now)),
-                    None => {}
+            Change::Appeared(rel) | Change::Removed(rel) => self.reconcile(rel, tree, now),
+            Change::Lost => {
+                let mut paths = tree.groups();
+                paths.extend(self.live.keys().cloned());
+                paths.sort();
+                paths.dedup();
+                for rel in paths {
+                    self.reconcile(rel, tree, now)?;
                 }
-                self.appear(rel, tree, FoundBy::Event, now)
-            }
-            Change::Removed(rel) => {
-                self.end(&rel, Some(now));
                 Ok(())
             }
-            Change::Lost => {
-                let now_there = tree.groups();
-                let missing: Vec<PathBuf> = self
-                    .live
-                    .keys()
-                    .filter(|rel| !now_there.contains(rel))
-                    .cloned()
-                    .collect();
-                for rel in missing {
-                    self.end(&rel, Some(now));
-                }
-                for rel in now_there {
-                    if !self.live.contains_key(&rel) {
-                        self.appear(rel, tree, FoundBy::Event, now)?;
-                    }
-                }
+            Change::Unwatched(rel, error) => {
+                self.events.record(
+                    "host",
+                    true,
+                    format!(
+                        "Host's meter cannot watch {}, so its groups are not measured: {error}",
+                        rel.display()
+                    ),
+                );
                 Ok(())
             }
         }
     }
 
-    fn appear(&mut self, rel: PathBuf, tree: &Tree, found: FoundBy, at: u64) -> Result<(), String> {
-        let Some(inode) = tree.inode(&rel) else {
-            return Ok(());
-        };
-        let live = Live {
-            group: self.id(inode),
-            unit: unit(&rel),
-            uid: tree::uid(&rel),
-            cadence: self.cadence(&rel),
-            since: at,
-            last_sample_at: None,
-        };
+    fn reconcile(&mut self, rel: PathBuf, tree: &Tree, now: u64) -> Result<(), String> {
+        let there = tree.inode(&rel);
+        let known = self.live.get(&rel).map(|live| live.inode);
+        if known.is_some() && known != there {
+            self.end(&rel, Some(now));
+        }
+        match there {
+            Some(inode) if known != Some(inode) => self.appear(rel, inode, FoundBy::Event, now),
+            _ => Ok(()),
+        }
+    }
+
+    fn appear(&mut self, rel: PathBuf, inode: u64, found: FoundBy, at: u64) -> Result<(), String> {
+        let live = self.live(&rel, inode, at);
         self.store
             .group(&GroupEvent::Appeared(GroupAppeared {
                 v: RECORD_VERSION,
@@ -436,10 +472,23 @@ impl State {
         let dir = self.settings.root.join(&rel);
         let after = self.settings.attribute_after;
         let (unit, group, done) = (live.unit.clone(), live.group.clone(), self.done.clone());
+        let reads = self.reads.clone();
         tokio::spawn(async move {
             tokio::time::sleep(after).await;
+            let Ok(_turn) = reads.acquire_owned().await else {
+                return;
+            };
+            if inode_at(&dir) != Some(inode) {
+                return;
+            }
             let attribution = attribution::attribute(&sources, &dir, &unit, &group, now_ms()).await;
             let sample = cgroup::sample(&dir, &group, now_ms()).ok();
+            // Read from the group it was meant for, not one that took its
+            // path meanwhile; a group gone or replaced so soon has no
+            // attribution.
+            if inode_at(&dir) != Some(inode) {
+                return;
+            }
             let _ = done
                 .send(Done::Attributed(Box::new((attribution, sample))))
                 .await;
@@ -453,53 +502,77 @@ impl State {
         let Some(live) = self.live.remove(rel) else {
             return;
         };
+        let noticed_at = at.unwrap_or_else(now_ms);
         self.gone.insert(
             live.group.clone(),
             Gone {
                 at,
-                noticed_at: at.unwrap_or_else(now_ms),
+                noticed_at,
                 last_sample_at: live.last_sample_at,
             },
         );
-        self.ask_journal(live.group, rel, live.uid, live.since);
+        self.ask_journal(
+            live.group,
+            rel,
+            live.uid,
+            live.since,
+            noticed_at + ENDING_LATE_MS,
+        );
     }
 
-    /// Reads, a little later, what the journal says of the end of the
-    /// group at `rel`, from `from` on.
-    fn ask_journal(&self, group: String, rel: &Path, uid: Option<u32>, from: u64) {
+    /// Reads, a little later, what the journal says between `from` and
+    /// `until` of the end of the group at `rel`. The window is this group's
+    /// life, so the end of an earlier or later group of the same unit is
+    /// not taken for its own.
+    fn ask_journal(&self, group: String, rel: &Path, uid: Option<u32>, from: u64, until: u64) {
         let unit = unit(rel);
         let path = rel.to_string_lossy().into_owned();
         let journalctl = self.settings.journalctl.clone();
         let own = uid.is_none_or(|uid| uid == self.settings.uid);
-        let (after, done) = (self.settings.ending_after, self.done.clone());
+        let (after, done, reads) = (
+            self.settings.ending_after,
+            self.done.clone(),
+            self.reads.clone(),
+        );
         tokio::spawn(async move {
             tokio::time::sleep(after).await;
             let ending = match journalctl {
                 None => Measured::not("no journal on this node"),
                 Some(_) if !own => Measured::not("another user's journal"),
-                Some(journalctl) => journal::ending(&journalctl, &unit, &path, from, now_ms())
-                    .await
-                    .into(),
+                Some(journalctl) => {
+                    let Ok(_turn) = reads.acquire_owned().await else {
+                        return;
+                    };
+                    journal::ending(&journalctl, &unit, &path, from, until)
+                        .await
+                        .into()
+                }
             };
             let _ = done.send(Done::Ended(group, ending)).await;
         });
     }
 
-    /// Reads each live group of `cadence`; one found gone is ended.
-    fn sample(&mut self, cadence: SampleCadence) -> Result<(), String> {
+    /// Reads each live group of `cadence`. One found gone, or replaced by
+    /// another at its path, is ended.
+    fn sample(&mut self, cadence: SampleCadence, tree: &Tree) -> Result<(), String> {
         let t = now_ms();
-        let mut ended = Vec::new();
+        let mut changed = Vec::new();
         for (rel, live) in self.live.iter_mut().filter(|(_, l)| l.cadence == cadence) {
-            match cgroup::sample(&self.settings.root.join(rel), &live.group, t) {
-                Ok(sample) => {
+            let dir = self.settings.root.join(rel);
+            if inode_at(&dir) != Some(live.inode) {
+                changed.push(rel.clone());
+                continue;
+            }
+            match cgroup::sample(&dir, &live.group, t) {
+                Ok(sample) if inode_at(&dir) == Some(live.inode) => {
                     self.store.sample(&sample).map_err(written)?;
                     live.last_sample_at = Some(t);
                 }
-                Err(cgroup::Gone) => ended.push(rel.clone()),
+                Ok(_) | Err(cgroup::Gone) => changed.push(rel.clone()),
             }
         }
-        for rel in ended {
-            self.end(&rel, Some(t));
+        for rel in changed {
+            self.reconcile(rel, tree, t)?;
         }
         Ok(())
     }
@@ -514,16 +587,19 @@ impl State {
             return Ok(());
         }
         self.last_minute = Some(now);
-        self.sample(SampleCadence::Minute)?;
-        let slices = tree.slices(&self.settings.other_slices);
-        let linux = machine::linux(now, &self.settings.proc, tree.root(), &slices, reading);
-        let (powershell, done) = (self.settings.powershell.clone(), self.done.clone());
-        tokio::spawn(async move {
-            let windows = machine::windows(powershell.as_deref()).await;
-            let _ = done
-                .send(Done::Machine(Box::new(linux.with(windows))))
-                .await;
-        });
+        self.sample(SampleCadence::Minute, tree)?;
+        if !self.machine_pending {
+            self.machine_pending = true;
+            let slices = tree.slices(&self.settings.other_slices);
+            let linux = machine::linux(now, &self.settings.proc, tree.root(), &slices, reading);
+            let (powershell, done) = (self.settings.powershell.clone(), self.done.clone());
+            tokio::spawn(async move {
+                let windows = machine::windows(powershell.as_deref()).await;
+                let _ = done
+                    .send(Done::Machine(Box::new(linux.with(windows))))
+                    .await;
+            });
+        }
         self.compress(now);
         Ok(())
     }
@@ -536,8 +612,15 @@ impl State {
             return;
         }
         self.compressed_before = Some(before.clone());
-        let dir = self.store.dir().to_owned();
-        tokio::task::spawn_blocking(move || store::compress_closed(&dir, &before));
+        let (dir, done) = (self.store.dir().to_owned(), self.done.clone());
+        tokio::spawn(async move {
+            let compressed =
+                tokio::task::spawn_blocking(move || store::compress_closed(&dir, &before))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
+            let _ = done.send(Done::Compressed(compressed)).await;
+        });
     }
 
     fn write(&mut self, done: Done) -> Result<(), String> {
@@ -570,7 +653,18 @@ impl State {
                     }))
                     .map_err(written)?;
             }
-            Done::Machine(line) => self.store.machine(&line).map_err(written)?,
+            Done::Machine(line) => {
+                self.machine_pending = false;
+                self.store.machine(&line).map_err(written)?;
+            }
+            // A closed day left uncompressed loses nothing; it is said, and
+            // tried again the next day.
+            Done::Compressed(Err(error)) => self.events.record(
+                "host",
+                true,
+                format!("Host's meter could not compress a closed day's records: {error}"),
+            ),
+            Done::Compressed(Ok(_)) => {}
         }
         Ok(())
     }
