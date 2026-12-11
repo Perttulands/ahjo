@@ -20,15 +20,23 @@ worktree as it describes. Leave the shared checkout for integration.
 
 ## Stop before building
 
-Three cases mean the decision is not yours to make in code. Stop and get it
-from whoever leads the work, and from the user when it changes how
-something feels to use:
+Stop and bring it to whoever leads the work before you build when the change:
 
-- The change would break a boundary `ARCHITECTURE.md` lists.
-- The work needs an interaction shape no kit element has (`ARCHITECTURE.md`,
-  Kit). Extending an element that has the shape is ordinary work in `kit/`.
-- The work reverses a behaviour that `DESIGN.md`, `ARCHITECTURE.md` or an ADR
-  states.
+- crosses a boundary `ARCHITECTURE.md` lists;
+- needs an interaction shape no kit element has (`ARCHITECTURE.md`, Kit).
+  Extending an element that has the shape is ordinary work in `kit/`;
+- is hard to undo: it loses or rewrites stored data that cannot be rebuilt,
+  changes a contract that other programs or nodes rely on, or changes what
+  other clients of a shared tmux session see.
+
+That something is written down does not stop the work by itself: weigh
+what changing it costs (`/srv/AGENTS.md`, Information and decisions). A small
+change to how something looks or reads, within `DESIGN.md`'s intent and easy
+to undo, is the lead's to decide, with review. The lead brings the user a
+change to what `VISION.md`, `DESIGN.md`, `ARCHITECTURE.md`, `SECURITY.md`,
+`GLOSSARY.md`, this file, `CODING_STANDARDS.md` or a skill means. Lowering a size threshold
+within its stated purpose goes ahead with review; changing which session Send
+reaches, or who can reach a node, goes to the user.
 
 ## Owning a piece
 

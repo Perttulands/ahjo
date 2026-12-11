@@ -48,7 +48,7 @@ Take domain words from `GLOSSARY.md`.
 
 Fix names where your change touches them. Do not run a renaming campaign,
 except for a word the glossary avoids, which is renamed everywhere at once
-(ARCHITECTURE.md, Words).
+(GLOSSARY.md).
 
 Why: `--role` was stored as `agentId` and shown as role, and `sessionStem` held
 a role id (ahjo-biq.1). Both names pass a spelling check, and readers built on
@@ -117,8 +117,7 @@ relies on: a journey the user takes, the agreement between two parts, a
 boundary in the architecture, a bug that came back. A test goes through the way
 a thing is used, not how it is built. A test that fails when the code changes
 shape but not behaviour is a cost, and gets rewritten. When behaviour changes on
-purpose, its test changes with it, and that needs the user only when the user
-decided that behaviour.
+purpose, its test changes with it in the same change.
 
 ## Regression tests
 
@@ -144,14 +143,12 @@ cause.
 
 ## Decisions and docs
 
-**A change to a decided behaviour updates the `DESIGN.md`, `ARCHITECTURE.md`
-or ADR passage that states it in the same commit, and the commit message says
-why.**
+**A change of behaviour lands whole: the code, the tests that guard what is
+relied on, and the help and skill text that describe it, as one coherent,
+reviewed change that says why. `DESIGN.md`, `ARCHITECTURE.md`, `SECURITY.md`
+or an ADR changes only when the intent, boundary or trade-off it states
+changes, and that change is reviewed as one.**
 
-Update help and skill text that describes the behaviour in the same commit too.
-
-Why: `DESIGN.md` said nothing opened beside a terminal resizes it (031cf360).
-f9ed9583 made the windows narrower for a panel and left that sentence
-standing. The decision reached `DESIGN.md` only in 6d9c62dc. Send's rule for
-where it sends was rewritten at least four times (ahjo-j0f.19, 41225d42). Help
-for `--cwd` does not say the work happens in a copy (ahjo-lvo).
+Why: a document that restates what the code does is left saying the old
+thing when the code moves. `DESIGN.md` said nothing beside a terminal resizes
+it for days after the panel began squeezing the windows.

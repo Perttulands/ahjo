@@ -12,11 +12,11 @@ rules your change touches before you build, not after the review:
 
 | Change | Read |
 |---|---|
-| A page, or anything else on screen | `DESIGN.md` Principles and the surface it is on; `ARCHITECTURE.md` Kit and its page under App pages; then See it on screen. A new page, panel or plugin page is designed before it is built: the shared `surface-design` skill (its brief, a mock first, the relay `design-a-surface`) |
-| A page's behaviour: its store, pending choices, replies | `CODING_STANDARDS.md` State and Regression tests; its page under `ARCHITECTURE.md` App pages |
-| A command, contract or node area | `GLOSSARY.md`; `ARCHITECTURE.md` Words, Rules the compiler holds, Errors and its area under Node areas |
+| A page, or anything else on screen | `DESIGN.md` Principles and the surface it is on; `ARCHITECTURE.md` App pages and Kit, and the page crate's rustdoc; then See it on screen. A new page, panel or plugin page is designed before it is built: the shared `surface-design` skill (its brief, a mock first, the relay `design-a-surface`) |
+| A page's behaviour: its store, pending choices, replies | `CODING_STANDARDS.md` State and Regression tests; the page crate's rustdoc |
+| A command, contract or node area | `GLOSSARY.md`; `ARCHITECTURE.md` Rules the compiler holds, Node areas, Stored data and Errors; the area's node crate rustdoc |
 | `kit/` | `ARCHITECTURE.md` Kit and Rules the compiler holds; tell the other owners when its interface changes |
-| Install, upgrade or the Windows apps | `ARCHITECTURE.md` Install and upgrade, then [lead-and-deploy.md](lead-and-deploy.md) |
+| Install, upgrade or the Windows apps | `ARCHITECTURE.md` Install and upgrade and `bin/ahjo/src/install/mod.rs`, then [lead-and-deploy.md](lead-and-deploy.md) |
 | Leading lanes, trying a batch on Windows, deploying | [lead-and-deploy.md](lead-and-deploy.md) |
 
 ## Where a change lives
