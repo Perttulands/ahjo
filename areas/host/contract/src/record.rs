@@ -22,9 +22,9 @@
 //! reader takes differences between two samples of the same group.
 //!
 //! A **group** is a cgroup under the user slices: a job's scope, a
-//! service's unit, an agent pane's scope. Its id is `<boot_id>:<inode>`,
-//! which no other group on any machine shares: a path is reused (a service
-//! restarted), an inode within one boot is not. Every line carries `v`, the
+//! service's unit, an agent pane's scope. Its id is
+//! `<node>:<boot_id>:<inode>`, which no other group shares: a path is
+//! reused (a service restarted), an inode within one boot is not. Every line carries `v`, the
 //! [`RECORD_VERSION`] it was written at.
 
 use std::collections::BTreeMap;
@@ -192,10 +192,11 @@ pub struct GroupSample {
     pub t: u64,
     /// `memory.current`.
     pub current: Measured<u64>,
-    /// `memory.peak`: the most it has held since it began. A job's last
-    /// sample can be one sampling interval before its end,
-    /// and the kernel removes the group before anyone can read it again, so
-    /// where the journal gives no peak this is the best known.
+    /// `memory.peak`: the most it has held since it began, page cache
+    /// included, so it climbs toward the ceiling whatever the job needs
+    /// (a job's need is anonymous plus shared memory). Kept raw: the last
+    /// sample before an end, which the kernel's removal of the group leaves
+    /// unread, already holds the most it reached until then.
     pub memory_peak: Measured<u64>,
     /// From `memory.stat`: anonymous memory, shared memory, kernel
     /// memory, page cache and the part of it mapped into processes.
