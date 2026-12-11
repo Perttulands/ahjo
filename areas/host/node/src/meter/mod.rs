@@ -352,7 +352,14 @@ impl State {
             let Some(inode) = tree.inode(&rel) else {
                 continue;
             };
-            if before.open.contains_key(&self.id(inode)) {
+            // The same group: its inode, and its path, as cgroup v2 never
+            // renames one (a filesystem that gives a freed inode to the
+            // next folder would otherwise pass a new group for an old).
+            let same = before
+                .open
+                .get(&self.id(inode))
+                .is_some_and(|open| Path::new(&open.path) == rel);
+            if same {
                 continuing.push((rel, inode));
             } else {
                 new.push((rel, inode));

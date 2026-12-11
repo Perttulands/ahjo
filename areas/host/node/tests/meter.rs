@@ -21,6 +21,8 @@ const MANAGER: &str = "user.slice/user-1000.slice/user@1000.service";
 struct Machine {
     dir: PathBuf,
     settings: Settings,
+    /// The node's events, which say why a meter stopped.
+    events: Arc<Log>,
 }
 
 impl Machine {
@@ -73,7 +75,11 @@ echo "{\"MESSAGE_ID\":\"ae8f7b866b0347b9af31fe1c80b127c0\",\"USER_UNIT\":\"$unit
             attribute_after: Duration::from_millis(100),
             ending_after: Duration::from_millis(200),
         };
-        Machine { dir, settings }
+        Machine {
+            dir,
+            settings,
+            events: Arc::new(Log::default()),
+        }
     }
 
     fn root(&self) -> &Path {
@@ -81,7 +87,7 @@ echo "{\"MESSAGE_ID\":\"ae8f7b866b0347b9af31fe1c80b127c0\",\"USER_UNIT\":\"$unit
     }
 
     fn start(&self) -> Meter {
-        Meter::start(self.settings.clone(), Arc::new(Log::default()))
+        Meter::start(self.settings.clone(), self.events.clone())
     }
 
     /// A group as cgroupfs shows it, holding `pid`.
@@ -140,10 +146,13 @@ echo "{\"MESSAGE_ID\":\"ae8f7b866b0347b9af31fe1c80b127c0\",\"USER_UNIT\":\"$unit
             if found(&lines) {
                 return lines;
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "no {what} in {file}"
-            );
+            if tokio::time::Instant::now() >= deadline {
+                let said: Vec<String> =
+                    self.events.listen().0.into_iter().map(|e| e.text).collect();
+                let text =
+                    std::fs::read_to_string(self.settings.records.join(file)).unwrap_or_default();
+                panic!("no {what} in {file}\nevents: {said:#?}\n{file}:\n{text}");
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
