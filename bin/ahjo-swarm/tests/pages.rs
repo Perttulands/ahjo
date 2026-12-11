@@ -293,3 +293,76 @@ fn every_key_a_page_takes_is_one_it_declares(cx: &mut TestAppContext) {
         "keys a page takes without declaring them: {undeclared:?}"
     );
 }
+
+/// The keys panel lists the shortcuts by where they work: the page in view
+/// first under its name, then Ahjo Swarm's own, then each other page's
+/// that work everywhere. A search keeps the groups of the rows it finds
+/// (ahjo-zv5h).
+#[gpui::test]
+fn the_keys_panel_lists_the_page_in_view_first_and_groups_the_rest(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(ahjo_app_shell::prepare);
+    let (tx, _rx) = async_channel::unbounded();
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let hub = cx.new(|cx| Hub::new(Net::start(), tx, None, cx));
+        let pages = mount(ahjo_app_swarm::PAGES, &hub, window, cx).unwrap();
+        ahjo_app_shell::Shell::new(hub, pages, window, cx)
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(4000.)));
+    cx.run_until_parked();
+    // The panel's own chord, as Ctrl+Shift+K runs it.
+    let keys = |cx: &mut gpui::VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| {
+            assert!(s.run_chord("Every shortcut", window, cx))
+        });
+        cx.run_until_parked();
+    };
+    let top = |cx: &mut gpui::VisualTestContext, what: &str| {
+        cx.debug_bounds(what.to_string().leak()).map(|b| b.top())
+    };
+    for (id, title, own) in [
+        (
+            "sessions",
+            "Sessions",
+            "Quick shell: a terminal beside the focused window",
+        ),
+        ("files", "Files", "Reopen the closed file tab"),
+        ("scheduled", "Operations", "New scheduled prompt"),
+    ] {
+        shell.update_in(cx, |s, window, cx| {
+            assert!(s.show_id(id, window, cx), "{id}")
+        });
+        keys(cx);
+        let page = top(cx, &format!("keys-group-{title}")).expect(title);
+        let app = top(cx, "keys-group-Ahjo Swarm").expect("the app's own");
+        let row = top(cx, &format!("keys-row-{own}")).expect(own);
+        assert!(page < row && row < app, "{title}: its keys come first");
+        assert!(
+            top(cx, "keys-row-Every shortcut").is_some_and(|r| r > app),
+            "{title}: the app's own under its name"
+        );
+        let others = ["Sessions", "Files"].into_iter().filter(|o| *o != title);
+        for other in others {
+            assert!(
+                top(cx, &format!("keys-group-{other}")).is_some_and(|o| o > app),
+                "{title}: {other}'s everywhere keys after the app's"
+            );
+        }
+        keys(cx);
+    }
+    // A search keeps the groups of what it finds, and only those.
+    keys(cx);
+    cx.simulate_input("terminal");
+    cx.run_until_parked();
+    assert!(top(cx, "keys-group-Sessions").is_some());
+    assert!(
+        top(
+            cx,
+            "keys-row-Quick shell: a terminal beside the focused window"
+        )
+        .is_some()
+    );
+    for gone in ["Operations", "Files", "Ahjo Swarm"] {
+        assert!(top(cx, &format!("keys-group-{gone}")).is_none(), "{gone}");
+    }
+}

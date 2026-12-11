@@ -24,6 +24,10 @@ pub struct KeysPanel {
     host: Host,
     search: Entity<TextField>,
     chords: Vec<Chord>,
+    /// Each chord's group, by its place in `names`.
+    group: Vec<usize>,
+    /// The groups' names, in the order the panel lists them.
+    names: Vec<&'static str>,
     /// The lit row, by its chord: the first row shown until one is moved to.
     lit: Highlight<usize>,
     _search: Subscription,
@@ -60,14 +64,29 @@ impl KeysPanel {
             host,
             search,
             chords: vec![],
+            group: vec![],
+            names: vec![],
             lit: Highlight::new(),
             _search: sub,
         }
     }
 
-    /// The chords it lists; `fresh` clears the search.
-    pub fn set_chords(&mut self, chords: Vec<Chord>, fresh: bool, cx: &mut Context<Self>) {
-        self.chords = chords;
+    /// The chords it lists, under their groups' names in the order given;
+    /// `fresh` clears the search.
+    pub fn set_chords(
+        &mut self,
+        groups: Vec<(&'static str, Vec<Chord>)>,
+        fresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.chords.clear();
+        self.group.clear();
+        self.names.clear();
+        for (g, (name, chords)) in groups.into_iter().enumerate() {
+            self.names.push(name);
+            self.group.extend(chords.iter().map(|_| g));
+            self.chords.extend(chords);
+        }
         if fresh {
             self.lit.set(None);
             self.search.update(cx, |f, cx| f.set("", false, cx));
@@ -79,8 +98,12 @@ impl KeysPanel {
         self.search.read(cx).focus_handle(cx)
     }
 
+    /// The rows that match the search, group by group; best first within
+    /// a group.
     fn rows(&self, cx: &gpui::App) -> Vec<Row> {
-        chords::filter(&chords::rows(&self.chords), &self.search.read(cx).text)
+        let mut rows = chords::filter(&chords::rows(&self.chords), &self.search.read(cx).text);
+        rows.sort_by_key(|r| self.group[r.chord]);
+        rows
     }
 
     /// The lit row among `order`: the one moved to while it is shown, else
@@ -100,7 +123,9 @@ impl KeysPanel {
         let t = theme(cx).clone();
         let keys = r.keys.clone();
         let lit = rows.is_lit(&r.chord);
+        let label = r.label.clone();
         rows.row(r.chord)
+            .debug_selector(move || format!("keys-row-{label}"))
             .h(px(size::ROW))
             .mx(px(size::ROW_INSET))
             .px(px(size::ROW_PAD - size::ROW_INSET))
@@ -147,7 +172,18 @@ impl Render for KeysPanel {
         // The rows take what the window leaves; they scroll only when
         // they do not fit.
         let mut list = picks.scroll().flex_1().py(px(size::ROW_INSET));
+        // Each group under its name; arrows and Enter move through the
+        // rows alone.
+        let mut group = None;
         for r in &rows {
+            let g = self.group[r.chord];
+            if group != Some(g) {
+                let name = self.names[g];
+                list = list.child(
+                    pane::label(&t, name).debug_selector(move || format!("keys-group-{name}")),
+                );
+                group = Some(g);
+            }
             list = list.child(self.row(&picks, r, cx));
         }
         if rows.is_empty() {

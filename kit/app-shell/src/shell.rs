@@ -147,6 +147,9 @@ pub fn check_chords(pages: &[(&'static str, Vec<Chord>)]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The group the app's own keys are listed under in the keys panel.
+const APP: &str = "Ahjo Swarm";
+
 /// The function keys a page's key names, Ctrl+F1 to Ctrl+F12.
 const F_KEYS: [&str; 12] = [
     "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
@@ -473,6 +476,14 @@ impl Shell {
     /// The chords live now: the shell's, those of pages not shown that are
     /// live everywhere, then the shown page's, which win a key both take.
     pub fn chords(&self, cx: &mut Context<Self>) -> Vec<Chord> {
+        (self.chord_groups(cx).into_iter())
+            .flat_map(|(_, chords)| chords)
+            .collect()
+    }
+
+    /// [`Self::chords`] by whose they are: the app's own, each page not
+    /// shown, then the shown page, each under its name.
+    fn chord_groups(&self, cx: &mut Context<Self>) -> Vec<(&'static str, Vec<Chord>)> {
         let shell = cx.entity().downgrade();
         let shell2 = shell.clone();
         let on = self.hub.read(cx).settings.keys;
@@ -519,15 +530,17 @@ impl Shell {
             }
             all.push(chord);
         }
+        let mut groups = vec![(APP, all)];
         for (i, page) in self.pages.iter().enumerate() {
             if self.shown != Some(i) {
-                all.extend(page.chords(cx).into_iter().filter(|c| c.everywhere));
+                let live = page.chords(cx).into_iter().filter(|c| c.everywhere);
+                groups.push((page.meta.title, live.collect()));
             }
         }
         if let Some(i) = self.shown {
-            all.extend(self.pages[i].chords(cx));
+            groups.push((self.pages[i].meta.title, self.pages[i].chords(cx)));
         }
-        all
+        groups
     }
 
     pub(crate) fn toggle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -539,10 +552,19 @@ impl Shell {
     }
 
     fn open_keys(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let chords = self.chords(cx);
+        // The keys of the page in view first, then the app's own, then
+        // each other page's that work everywhere. With shortcuts off the
+        // app's come first: the way back is the first row, Enter away.
+        let mut groups = self.chord_groups(cx);
+        if self.shown.is_some()
+            && self.hub.read(cx).settings.keys
+            && let Some(shown) = groups.pop()
+        {
+            groups.insert(0, shown);
+        }
         let was_open = self.host.is_open(crate::keys::LAYER, cx);
         let focus = self.keys.update(cx, |k, cx| {
-            k.set_chords(chords, !was_open, cx);
+            k.set_chords(groups, !was_open, cx);
             k.focus(cx)
         });
         let layer = Layer::new(crate::keys::LAYER, self.keys.clone())
