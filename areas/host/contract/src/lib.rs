@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod commands;
+pub mod record;
 
 pub const HOST: u8 = 0x30;
 pub const HOST_STATE: u8 = 0x31;

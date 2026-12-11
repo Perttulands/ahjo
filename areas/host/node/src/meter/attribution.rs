@@ -1,0 +1,335 @@
+//! Who a group belongs to, while heavy and gpu-lock still admit work: their
+//! own files for what they reserved, and the group's process for its
+//! program, folder, user and session.
+//!
+//! Only named fields are read. heavy's reservation carries a `note` (by
+//! default the command line) and gpu-lock's claim a `purpose`; neither is
+//! copied. From the process's environment only the keys in [`KEYS`] are
+//! kept, and from its folder only the project folder above it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use ahjo_host_contract::record::{
+    CardClaim, GroupAttribution, HeavyReservation, Measured, RECORD_VERSION, SessionRef, UserRef,
+};
+
+/// Where attribution reads from; tests point these at fakes.
+#[derive(Clone, Debug)]
+pub struct Sources {
+    /// heavy's `state` folder, where `reservation-<token>` names each job.
+    pub heavy_state: PathBuf,
+    /// gpu-lock's claims file.
+    pub gpu_claims: PathBuf,
+    pub proc: PathBuf,
+    pub passwd: PathBuf,
+}
+
+impl Sources {
+    pub fn of_this_machine() -> Sources {
+        Sources {
+            heavy_state: "/srv/tools/heavy/state".into(),
+            gpu_claims: "/srv/gpu-lock/state/gpu.lock.claims.json".into(),
+            proc: "/proc".into(),
+            passwd: "/etc/passwd".into(),
+        }
+    }
+}
+
+/// The environment keys read: where the process's tmux pane is, and the
+/// harness's own id for its conversation.
+const KEYS: &[&str] = &[
+    "TMUX",
+    "TMUX_PANE",
+    "AHJO_TMUX",
+    "FREEHAND_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+];
+
+/// The group at `dir` (`unit` its last part), attributed at `at`.
+pub async fn attribute(
+    sources: &Sources,
+    dir: &Path,
+    unit: &str,
+    group: &str,
+    at: u64,
+) -> GroupAttribution {
+    let heavy = unit
+        .strip_prefix("heavy-")
+        .and_then(|rest| rest.strip_suffix(".scope"))
+        .and_then(|token| reservation(&sources.heavy_state, token));
+    let procs = super::cgroup::processes(dir);
+    let pid = match heavy.as_ref().map(|(_, pid)| *pid) {
+        Some(pid) if procs.contains(&pid) => Some(pid),
+        _ => procs.first().copied(),
+    };
+    let Some(pid) = pid else {
+        return GroupAttribution {
+            v: RECORD_VERSION,
+            group: group.to_owned(),
+            at,
+            pid: Measured::not("no process in it"),
+            program: Measured::not("no process in it"),
+            user: Measured::not("no process in it"),
+            project_folder: Measured::not("no process in it"),
+            session: Measured::not("no process in it"),
+            heavy: heavy.map(|(reserved, _)| reserved),
+            card: None,
+        };
+    };
+    let process = sources.proc.join(pid.to_string());
+    let environment = environment(&process);
+    GroupAttribution {
+        v: RECORD_VERSION,
+        group: group.to_owned(),
+        at,
+        pid: Measured::Value(pid),
+        program: program(&process).into(),
+        user: user(&process, &sources.passwd).into(),
+        project_folder: project_folder(&process).into(),
+        session: match &environment {
+            Ok(environment) => session(environment).await.into(),
+            Err(why) => Measured::not(why.clone()),
+        },
+        heavy: heavy.map(|(reserved, _)| reserved),
+        card: card(&sources.gpu_claims, pid),
+    }
+}
+
+/// heavy's reservation for the job `token`, and the job's process.
+fn reservation(state: &Path, token: &str) -> Option<(HeavyReservation, u32)> {
+    let text = std::fs::read_to_string(state.join(format!("reservation-{token}"))).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mib = |key: &str| record[key].as_u64().map(|mib| mib << 20);
+    Some((
+        HeavyReservation {
+            memory: mib("memory_mb")?,
+            windows_memory: mib("windows_mb").unwrap_or(0),
+            since: (record["since_epoch"].as_f64()? * 1000.) as u64,
+        },
+        u32::try_from(record["pid"].as_u64()?).ok()?,
+    ))
+}
+
+/// gpu-lock's live claim for `pid`: the payload's process is its group
+/// leader (`group`), or the claim's own `pid`.
+fn card(claims: &Path, pid: u32) -> Option<CardClaim> {
+    let text = std::fs::read_to_string(claims).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = u64::from(pid);
+    let claim = record["claims"]
+        .as_array()?
+        .iter()
+        .find(|claim| claim["group"].as_u64() == Some(pid) || claim["pid"].as_u64() == Some(pid))?;
+    Some(CardClaim {
+        budget: claim["budget"].as_u64().unwrap_or(0) << 20,
+        lane: claim["lane"].as_str().map(str::to_owned),
+        priority: claim["priority"].as_i64(),
+        admitted: claim["admitted"].as_f64().map(|s| (s * 1000.) as u64),
+    })
+}
+
+fn program(process: &Path) -> Result<String, String> {
+    match std::fs::read_link(process.join("exe")) {
+        Ok(exe) => exe
+            .file_name()
+            .map(|name| {
+                name.to_string_lossy()
+                    .trim_end_matches(" (deleted)")
+                    .to_owned()
+            })
+            .ok_or_else(|| "its executable has no name".into()),
+        // Another user's process: its name is still readable.
+        Err(_) => std::fs::read_to_string(process.join("comm"))
+            .map(|comm| comm.trim().to_owned())
+            .map_err(|error| format!("its executable: {error}")),
+    }
+}
+
+fn user(process: &Path, passwd: &Path) -> Result<UserRef, String> {
+    let status = std::fs::read_to_string(process.join("status"))
+        .map_err(|error| format!("its status: {error}"))?;
+    let uid: u32 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|ids| ids.split_whitespace().next()?.parse().ok())
+        .ok_or("no Uid in its status")?;
+    let name = std::fs::read_to_string(passwd).ok().and_then(|passwd| {
+        passwd.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            (fields.nth(1)?.parse::<u32>().ok()? == uid).then(|| name.to_owned())
+        })
+    });
+    Ok(UserRef { uid, name })
+}
+
+/// The nearest folder at or above the process's working folder that holds
+/// a Beads store (`.beads/metadata.json`; a bare `.beads` folder is no
+/// store): the project it works in.
+fn project_folder(process: &Path) -> Result<String, String> {
+    let cwd = std::fs::read_link(process.join("cwd"))
+        .map_err(|error| format!("its working folder: {error}"))?;
+    cwd.ancestors()
+        .find(|folder| folder.join(".beads/metadata.json").is_file())
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .ok_or_else(|| "its working folder is in no project".into())
+}
+
+/// The process's environment, [`KEYS`] only.
+fn environment(process: &Path) -> Result<HashMap<String, String>, String> {
+    let raw = std::fs::read(process.join("environ"))
+        .map_err(|error| format!("its environment: {error}"))?;
+    Ok(raw
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let entry = std::str::from_utf8(entry).ok()?;
+            let (key, value) = entry.split_once('=')?;
+            KEYS.contains(&key)
+                .then(|| (key.to_owned(), value.to_owned()))
+        })
+        .collect())
+}
+
+/// The agent session the environment's tmux pane belongs to, as Ahjo's
+/// own commands tell their sender.
+async fn session(environment: &HashMap<String, String>) -> Result<SessionRef, String> {
+    if !environment.contains_key("TMUX_PANE") {
+        return Err("it runs outside tmux".into());
+    }
+    // Not the harness's id: given it, the lookup would read the
+    // transcript for a model this record does not keep.
+    let var = |name: &str| {
+        (name != "CLAUDE_CODE_SESSION_ID")
+            .then(|| environment.get(name).cloned())
+            .flatten()
+    };
+    let session = ahjo_node_kit::from::Session::of(&var)
+        .await
+        .ok_or("its pane runs no agent harness")?;
+    let key = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+        .iter()
+        .find_map(|name| environment.get(*name))
+        .or(environment.get("FREEHAND_SESSION"))
+        .map(|key| {
+            Path::new(key)
+                .file_name()
+                .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned())
+        })
+        .filter(|key| {
+            key.len() <= 128
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    Ok(SessionRef {
+        name: session.name,
+        tmux_id: session.id,
+        harness: session.harness,
+        key,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_heavy_job_is_attributed_from_its_reservation_and_process_without_its_note() {
+        let root = ahjo_testkit::fresh_dir("meter-attribution");
+        let state = root.join("state");
+        let proc = root.join("proc");
+        let process = proc.join("4242");
+        let project = root.join("srv/korpi");
+        let group = root.join("heavyjobs.slice/heavy-abc.scope");
+        for dir in [
+            &state,
+            &process,
+            &project.join(".beads"),
+            &project.join("src"),
+            &group,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(group.join("cgroup.procs"), "4242\n4250\n").unwrap();
+        std::fs::write(
+            state.join("reservation-abc"),
+            r#"{"pid": 4242, "note": "cargo build --token sk-secret", "user": "perttu",
+                "since": "2026-12-11 21:42:16", "since_epoch": 1797018136.9, "memory_mb": 2048,
+                "windows_mb": 0, "cgroup": "/x", "path": "/y"}"#,
+        )
+        .unwrap();
+        let claims = root.join("claims.json");
+        std::fs::write(
+            &claims,
+            r#"{"claims": [{"pid": 4240, "group": 4242, "budget": 8192, "lane": "uid-1000",
+                "priority": 0, "admitted": 1797018136.5, "purpose": "private prompt"}]}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/usr/bin/cargo", process.join("exe")).unwrap();
+        std::fs::write(project.join(".beads/metadata.json"), "{}").unwrap();
+        // A stray `.beads` folder nearer the process is no store.
+        std::fs::create_dir_all(project.join("src/.beads")).unwrap();
+        std::os::unix::fs::symlink(project.join("src"), process.join("cwd")).unwrap();
+        std::fs::write(
+            process.join("status"),
+            "Name:\tcargo\nUid:\t1000\t1000\t1000\t1000\n",
+        )
+        .unwrap();
+        std::fs::write(
+            process.join("environ"),
+            "SECRET_TOKEN=sk-secret\0HOME=/home/x\0CLAUDE_CODE_SESSION_ID=abc-1\0",
+        )
+        .unwrap();
+        let passwd = root.join("passwd");
+        std::fs::write(
+            &passwd,
+            "root:x:0:0::/root:/bin/sh\nperttu:x:1000:1000::/home/perttu:/bin/bash\n",
+        )
+        .unwrap();
+        let sources = Sources {
+            heavy_state: state,
+            gpu_claims: claims,
+            proc,
+            passwd,
+        };
+
+        let attribution = attribute(&sources, &group, "heavy-abc.scope", "b:1", 9).await;
+        assert_eq!(attribution.pid, Measured::Value(4242));
+        assert_eq!(attribution.program, Measured::Value("cargo".into()));
+        assert_eq!(
+            attribution.user,
+            Measured::Value(UserRef {
+                uid: 1000,
+                name: Some("perttu".into())
+            })
+        );
+        assert_eq!(
+            attribution.project_folder,
+            Measured::Value(project.to_string_lossy().into_owned())
+        );
+        assert_eq!(attribution.session, Measured::not("it runs outside tmux"));
+        assert_eq!(
+            attribution.heavy,
+            Some(HeavyReservation {
+                memory: 2 << 30,
+                windows_memory: 0,
+                since: 1_797_018_136_900
+            })
+        );
+        let card = attribution.card.clone().unwrap();
+        assert_eq!(
+            (card.budget, card.lane.as_deref()),
+            (8 << 30, Some("uid-1000"))
+        );
+        let written = serde_json::to_string(&attribution).unwrap();
+        for private in ["sk-secret", "cargo build", "private prompt", "/home/x"] {
+            assert!(
+                !written.contains(private),
+                "{private} is not recorded: {written}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

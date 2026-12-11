@@ -1,6 +1,17 @@
-//! Host readings, service management and the host's timers.
+//! Host readings, service management, the host's timers and the meter.
+//!
+//! Its `config.toml` section, `[host]`:
+//!
+//! - `catalog`: the services file, `services.json` in the node's folder
+//!   if not named.
+//! - `records`: the folder the meter writes its records to
+//!   (`/srv/data/host` on the user's machine). Without it there is no
+//!   meter. Linux only: the meter reads cgroups. What it writes is
+//!   `ahjo_host_contract::record`.
 mod commands;
 pub mod host;
+#[cfg(target_os = "linux")]
+pub mod meter;
 use ahjo_node_kit::{Area, BoxFuture, Built, Channel, Client, Command, Listing, Setup};
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
@@ -16,9 +27,12 @@ pub const LISTING: Listing = Listing {
 #[serde(default, deny_unknown_fields)]
 struct Section {
     catalog: Option<PathBuf>,
+    records: Option<PathBuf>,
 }
 struct HostArea {
     host: Arc<host::Host>,
+    #[cfg(target_os = "linux")]
+    _meter: Option<meter::Meter>,
     services: Arc<host::services::Services>,
     node: String,
     events: Arc<ahjo_node_kit::events::Log>,
@@ -53,12 +67,32 @@ pub fn build_timed(setup: &Setup, timings: HostTimings) -> anyhow::Result<Built>
         .as_ref()
         .map(|p| setup.config.path(p))
         .unwrap_or_else(|| setup.dir.join("services.json"));
+    #[cfg(target_os = "linux")]
+    let meter = section.records.as_ref().map(|records| {
+        meter::Meter::start(
+            meter::Settings::of_this_machine(setup.config.path(records), setup.node.id.to_string()),
+            setup.events.clone(),
+        )
+    });
+    #[cfg(not(target_os = "linux"))]
+    if section.records.is_some() {
+        anyhow::bail!(
+            "[host] records: the meter reads Linux cgroups, and this node is not on Linux"
+        );
+    }
+    #[cfg(target_os = "linux")]
+    let readings = meter.as_ref().map(meter::Meter::readings);
+    #[cfg(not(target_os = "linux"))]
+    let readings = None;
     Built::now(HostArea {
-        host: Arc::new(host::Host::start(
+        host: Arc::new(host::Host::feeding(
             timings.every,
             timings.idle,
             setup.events.clone(),
+            readings,
         )),
+        #[cfg(target_os = "linux")]
+        _meter: meter,
         services: Arc::new(
             host::services::Services::new(catalog).with_events(setup.events.clone()),
         ),

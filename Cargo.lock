@@ -497,7 +497,9 @@ dependencies = [
  "ahjo-testkit",
  "anyhow",
  "axum",
+ "flate2",
  "futures-util",
+ "inotify",
  "jiff",
  "libc",
  "schemars",
@@ -4006,8 +4008,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cc00ea907cab49550b7da656f80ebb97be1b997d931fbcd28d39734e17ce592"
 dependencies = [
  "bitflags 2.13.2",
+ "futures-util",
  "inotify-sys",
  "libc",
+ "tokio",
 ]
 
 [[package]]

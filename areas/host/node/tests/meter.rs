@@ -1,0 +1,370 @@
+//! The meter on a cgroup tree of its own: folders and files shaped as
+//! cgroupfs makes them, heavy's reservation file, a journal that is a
+//! script, and a child process of the test as the job. Nothing of the
+//! machine's own is measured or touched.
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ahjo_host::meter::{Meter, Settings, Sources};
+use ahjo_host_contract::Reading;
+use ahjo_host_contract::record::{
+    FoundBy, GroupAttribution, GroupEvent, GroupSample, MachineSample, Measured, SampleCadence,
+};
+use ahjo_node_kit::events::Log;
+
+const MANAGER: &str = "user.slice/user-1000.slice/user@1000.service";
+
+struct Machine {
+    dir: PathBuf,
+    settings: Settings,
+}
+
+impl Machine {
+    fn new(label: &str) -> Machine {
+        let dir = ahjo_testkit::fresh_dir(label);
+        let root = dir.join("cgroup");
+        std::fs::create_dir_all(root.join(MANAGER).join("app.slice")).unwrap();
+        let state = dir.join("heavy-state");
+        std::fs::create_dir_all(&state).unwrap();
+        // The journal: every unit asked about was killed at its ceiling.
+        let journalctl = dir.join("journalctl");
+        std::fs::write(
+            &journalctl,
+            r#"#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    USER_UNIT=*) unit=${arg#USER_UNIT=} ;;
+    _TRANSPORT=kernel) exit 0 ;;
+  esac
+done
+now=$(date +%s%6N)
+echo "{\"MESSAGE_ID\":\"fe6faa94e7774663a0da52717891d8ef\",\"USER_UNIT\":\"$unit\",\"__REALTIME_TIMESTAMP\":\"$now\"}"
+echo "{\"MESSAGE_ID\":\"d9b373ed55a64feb8242e02dbe79a49c\",\"USER_UNIT\":\"$unit\",\"UNIT_RESULT\":\"oom-kill\",\"__REALTIME_TIMESTAMP\":\"$now\"}"
+echo "{\"MESSAGE_ID\":\"ae8f7b866b0347b9af31fe1c80b127c0\",\"USER_UNIT\":\"$unit\",\"CPU_USAGE_NSEC\":\"2600406000\",\"__REALTIME_TIMESTAMP\":\"$now\"}"
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&journalctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = Settings {
+            records: dir.join("records"),
+            node: "test-node".into(),
+            build: "test".into(),
+            root,
+            tops: vec!["user.slice".into()],
+            other_slices: vec!["system.slice".into()],
+            job_slices: vec!["heavyjobs.slice".into()],
+            proc: "/proc".into(),
+            uid: 1000,
+            journalctl: Some(journalctl),
+            powershell: None,
+            sources: Sources {
+                heavy_state: state,
+                gpu_claims: dir.join("no-claims.json"),
+                proc: "/proc".into(),
+                passwd: "/etc/passwd".into(),
+            },
+            job_every: Duration::from_millis(200),
+            minute: Duration::ZERO,
+            attribute_after: Duration::from_millis(100),
+            ending_after: Duration::from_millis(200),
+        };
+        Machine { dir, settings }
+    }
+
+    fn root(&self) -> &Path {
+        &self.settings.root
+    }
+
+    fn start(&self) -> Meter {
+        Meter::start(self.settings.clone(), Arc::new(Log::default()))
+    }
+
+    /// A group as cgroupfs shows it, holding `pid`.
+    fn group(&self, rel: &str, pid: u32) {
+        let dir = self.root().join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [
+            (
+                "memory.stat",
+                "anon 1000\nfile 2000\nkernel 30\nshmem 0\nfile_mapped 500\nworkingset_refault_file 0\npgmajfault 1\n",
+            ),
+            ("memory.events", "low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n"),
+            ("memory.current", "3030\n"),
+            ("memory.swap.current", "0\n"),
+            ("memory.peak", "8192\n"),
+            ("memory.swap.peak", "0\n"),
+            ("memory.max", "4096\n"),
+            (
+                "memory.pressure",
+                "some avg10=0.00 avg60=0.00 avg300=0.00 total=10\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=5\n",
+            ),
+            (
+                "io.pressure",
+                "some avg10=0.00 avg60=0.00 avg300=0.00 total=7\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=2\n",
+            ),
+            ("cpu.stat", "usage_usec 4200\n"),
+            ("pids.current", "1\n"),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        std::fs::write(dir.join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    }
+
+    fn lines<T: serde::de::DeserializeOwned>(&self, file: &str) -> Vec<T> {
+        let path = self.settings.records.join(file);
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        if path.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                text += &std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            }
+        }
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
+            .collect()
+    }
+
+    async fn until<T: serde::de::DeserializeOwned>(
+        &self,
+        file: &str,
+        what: &str,
+        found: impl Fn(&[T]) -> bool,
+    ) -> Vec<T> {
+        let deadline = tokio::time::Instant::now() + ahjo_testkit::timeout(Duration::from_secs(10));
+        loop {
+            let lines = self.lines::<T>(file);
+            if found(&lines) {
+                return lines;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no {what} in {file}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// A process to stand for the job, with an environment of its own.
+fn job_process(cwd: &Path) -> Child {
+    Command::new("sleep")
+        .arg("60")
+        .env_clear()
+        .env("SECRET_TOKEN", "sk-do-not-record")
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn appeared(lines: &[GroupEvent], unit: &str) -> Option<(String, FoundBy, SampleCadence)> {
+    lines.iter().find_map(|line| match line {
+        GroupEvent::Appeared(a) if a.unit == unit => Some((a.group.clone(), a.found, a.cadence)),
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jobs_life_is_measured_from_outside_and_its_end_read_from_the_journal() {
+    let machine = Machine::new("meter-job");
+    let meter = machine.start();
+    machine
+        .until::<GroupEvent>("groups.jsonl", "start", |lines| {
+            matches!(lines.first(), Some(GroupEvent::Started(_)))
+        })
+        .await;
+
+    let mut job = job_process(&machine.dir);
+    let token = "64b5d561b0e54382970768f1f5c59485";
+    std::fs::write(
+        machine
+            .settings
+            .sources
+            .heavy_state
+            .join(format!("reservation-{token}")),
+        format!(
+            r#"{{"pid": {}, "note": "secret-tool --password hunter2", "memory_mb": 2048,
+                "windows_mb": 0, "since_epoch": 1797018136.9, "user": "perttu"}}"#,
+            job.id()
+        ),
+    )
+    .unwrap();
+    let unit = format!("heavy-{token}.scope");
+    let rel = format!("{MANAGER}/heavyjobs.slice/{unit}");
+    machine.group(&rel, job.id());
+
+    let groups = machine
+        .until::<GroupEvent>("groups.jsonl", "the job", |lines| {
+            appeared(lines, &unit).is_some()
+        })
+        .await;
+    let (group, found, cadence) = appeared(&groups, &unit).unwrap();
+    assert_eq!((found, cadence), (FoundBy::Event, SampleCadence::Job));
+
+    let attribution = machine
+        .until::<GroupAttribution>("attribution.jsonl", "its attribution", |lines| {
+            lines.iter().any(|a| a.group == group)
+        })
+        .await;
+    let attribution = attribution.iter().find(|a| a.group == group).unwrap();
+    assert_eq!(attribution.pid, Measured::Value(job.id()));
+    assert_eq!(attribution.program, Measured::Value("sleep".into()));
+    assert_eq!(attribution.heavy.as_ref().map(|h| h.memory), Some(2 << 30));
+    assert_eq!(attribution.session, Measured::not("it runs outside tmux"));
+
+    // Sampled every 200 ms while it runs.
+    let samples = machine
+        .until::<GroupSample>("series", "samples", |lines| {
+            lines.iter().filter(|s| s.group == group).count() >= 3
+        })
+        .await;
+    let sample = samples.iter().find(|s| s.group == group).unwrap();
+    assert_eq!(sample.anon, Measured::Value(1000));
+    assert_eq!(sample.oom_kills, Measured::Value(1));
+    assert_eq!(sample.memory_peak, Measured::Value(8192));
+
+    // The kernel removes the cgroup at its end; the journal says why.
+    std::fs::remove_dir_all(machine.root().join(&rel)).unwrap();
+    job.kill().unwrap();
+    job.wait().unwrap();
+    let groups = machine
+        .until::<GroupEvent>("groups.jsonl", "its end", |lines| {
+            lines
+                .iter()
+                .any(|l| matches!(l, GroupEvent::Ended(e) if e.group == group))
+        })
+        .await;
+    let ended = groups
+        .iter()
+        .find_map(|l| match l {
+            GroupEvent::Ended(e) if e.group == group => Some(e.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(ended.at.is_some());
+    assert!(ended.last_sample_at.is_some_and(|t| t <= ended.at.unwrap()));
+    let ending = ended.ending.value().expect("the journal answered");
+    assert_eq!(ending.result.as_deref(), Some("oom-kill"));
+    assert_eq!(ending.kernel_oom_kills, 1);
+    assert_eq!(ending.oomd_killed, None);
+    assert_eq!(ending.cpu_usec, Some(2_600_406));
+
+    // Nothing more is read once no job runs.
+    let count = machine.lines::<GroupSample>("series").len();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(machine.lines::<GroupSample>("series").len(), count);
+
+    // A minute of the node: the machine's line, with the slices. The
+    // slice's count of kills still holds the ended job's.
+    let slice = machine.root().join(MANAGER).join("heavyjobs.slice");
+    std::fs::write(slice.join("memory.events"), "max 3\noom 1\noom_kill 1\n").unwrap();
+    meter.readings().send(Reading::default()).await.unwrap();
+    let machine_lines = machine
+        .until::<MachineSample>("machine", "a machine line", |lines| !lines.is_empty())
+        .await;
+    let line = &machine_lines[0];
+    let slice = &line.slices[&format!("{MANAGER}/heavyjobs.slice")];
+    assert_eq!(
+        slice.value().map(|s| &s.oom_kills),
+        Some(&Measured::Value(1))
+    );
+    assert_eq!(
+        line.windows,
+        Measured::not("Windows is not reachable from this node")
+    );
+
+    for file in ["groups.jsonl", "attribution.jsonl", "series", "machine"] {
+        let path = machine.settings.records.join(file);
+        let text = if path.is_dir() {
+            std::fs::read_dir(&path)
+                .unwrap()
+                .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+                .collect()
+        } else {
+            std::fs::read_to_string(&path).unwrap()
+        };
+        for private in ["hunter2", "secret-tool", "sk-do-not-record"] {
+            assert!(!text.contains(private), "{file} holds {private}");
+        }
+    }
+    drop(meter);
+    std::fs::remove_dir_all(&machine.dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_names_its_gap_keeps_the_groups_that_lived_through_it_and_ends_the_rest() {
+    let machine = Machine::new("meter-restart");
+    let kept = job_process(&machine.dir);
+    let mut lost = job_process(&machine.dir);
+    let kept_rel = format!("{MANAGER}/app.slice/kept.service");
+    let lost_rel = format!("{MANAGER}/app.slice/lost.service");
+    machine.group(&kept_rel, kept.id());
+    machine.group(&lost_rel, lost.id());
+
+    let meter = machine.start();
+    let groups = machine
+        .until::<GroupEvent>("groups.jsonl", "both services", |lines| {
+            appeared(lines, "kept.service").is_some() && appeared(lines, "lost.service").is_some()
+        })
+        .await;
+    let (kept_id, found, cadence) = appeared(&groups, "kept.service").unwrap();
+    assert_eq!((found, cadence), (FoundBy::Start, SampleCadence::Minute));
+    let (lost_id, _, _) = appeared(&groups, "lost.service").unwrap();
+    drop(meter);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // While the node is down, one service stops and another starts.
+    std::fs::remove_dir_all(machine.root().join(&lost_rel)).unwrap();
+    lost.kill().unwrap();
+    lost.wait().unwrap();
+    let new = job_process(&machine.dir);
+    machine.group(&format!("{MANAGER}/app.slice/new.service"), new.id());
+
+    let meter = machine.start();
+    let groups = machine
+        .until::<GroupEvent>("groups.jsonl", "the second start's lines", |lines| {
+            lines
+                .iter()
+                .any(|l| matches!(l, GroupEvent::Ended(e) if e.group == lost_id))
+                && appeared(lines, "new.service").is_some()
+        })
+        .await;
+    let starts: Vec<_> = groups
+        .iter()
+        .filter_map(|l| match l {
+            GroupEvent::Started(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 2);
+    let second = &starts[1];
+    assert!(second.gap_from.is_some_and(|from| from < second.at));
+    let continuing: Vec<&str> = second.continuing.iter().map(|o| o.group.as_str()).collect();
+    assert_eq!(continuing, [kept_id.as_str()], "kept goes on under its id");
+    let kept_appearances = groups
+        .iter()
+        .filter(|l| matches!(l, GroupEvent::Appeared(a) if a.group == kept_id))
+        .count();
+    assert_eq!(kept_appearances, 1, "no second appeared line");
+    let ended = groups
+        .iter()
+        .find_map(|l| match l {
+            GroupEvent::Ended(e) if e.group == lost_id => Some(e.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(ended.at, None, "it went in the gap");
+    assert_eq!(ended.last_sample_at, None);
+    assert_eq!(appeared(&groups, "new.service").unwrap().1, FoundBy::Start);
+
+    drop(meter);
+    for mut child in [kept, new] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    std::fs::remove_dir_all(&machine.dir).unwrap();
+}

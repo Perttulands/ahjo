@@ -75,6 +75,8 @@ struct Shared {
     watchers: AtomicUsize,
     /// Rung when the first stream opens.
     looked: Notify,
+    /// Where each reading goes besides: the meter, whose minute it is.
+    meter: Option<mpsc::Sender<Reading>>,
 }
 
 struct Kept {
@@ -96,6 +98,16 @@ impl Host {
     /// and every `every` while someone does, keeping a day of minutes. The
     /// first reading is taken at once.
     pub fn start(every: Duration, idle: Duration, events: Arc<ahjo_node_kit::events::Log>) -> Host {
+        Host::feeding(every, idle, events, None)
+    }
+
+    /// [`Host::start`], sending each reading to `meter` too.
+    pub fn feeding(
+        every: Duration,
+        idle: Duration,
+        events: Arc<ahjo_node_kit::events::Log>,
+        meter: Option<mpsc::Sender<Reading>>,
+    ) -> Host {
         let shared = Arc::new(Shared {
             events,
             facts: facts::read(),
@@ -106,6 +118,7 @@ impl Host {
             readings: broadcast::channel(4).0,
             watchers: AtomicUsize::new(0),
             looked: Notify::new(),
+            meter,
         });
         let sampler = tokio::spawn(sample(shared.clone(), every, idle));
         Host { shared, sampler }
@@ -246,6 +259,10 @@ async fn sample(shared: Arc<Shared>, every: Duration, idle: Duration) {
         }
         killed = now_killed.or(killed);
         let frame = Arc::new(ahjo_host_contract::reading(&reading));
+        if let Some(meter) = &shared.meter {
+            // A meter still busy with the last minute skips this one.
+            let _ = meter.try_send(reading.clone());
+        }
         {
             let mut kept = shared.kept.lock().unwrap();
             kept.history.push(&ahjo_host_contract::Point::of(&reading));

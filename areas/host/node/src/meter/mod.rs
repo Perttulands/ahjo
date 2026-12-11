@@ -1,0 +1,584 @@
+//! Host's meter: measures every group under the user slices and writes
+//! what it read to the records folder (`[host] records`), defined in
+//! `ahjo_host_contract::record`. It changes nothing on the machine: it
+//! admits, stops and slows no work.
+//!
+//! - **Groups** are found by the kernel's inotify events on each slice
+//!   (`tree.rs`), so finding them costs nothing while nothing changes.
+//! - **Samples.** A job (a group in a job slice, `heavyjobs.slice`) is read
+//!   every [`JOB_EVERY`] while one runs, and not at all while none does.
+//!   Every other group, each slice and the machine are read once a minute,
+//!   with the node's own minute reading (`Meter::minute`), and each group
+//!   once more a second after it appears, with its attribution.
+//! - **Endings.** A group's cgroup is gone when it ends, so nothing is
+//!   read from it then: its counters stop at its last sample, and how it
+//!   ended (a clean exit, a kill and by which guard, its final CPU time) is
+//!   read from the journal a few seconds later (`journal.rs`).
+//! - **Gaps.** While the node is down nothing is measured. Each start
+//!   writes a `started` line naming the gap and the groups alive across it;
+//!   groups that ended in the gap are written as ended then, with what the
+//!   journal says of them.
+//!
+//! One loop owns the records and writes every line; what takes time
+//! (attribution, the journal, Windows) runs beside it and sends its lines
+//! back.
+
+mod attribution;
+mod cgroup;
+mod journal;
+mod machine;
+mod store;
+mod tree;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ahjo_host_contract::Reading;
+use ahjo_host_contract::record::{
+    FoundBy, GroupAppeared, GroupAttribution, GroupEnded, GroupEnding, GroupEvent, GroupSample,
+    MachineSample, Measured, MeterStarted, OpenGroup, RECORD_VERSION, SampleCadence,
+};
+use ahjo_node_kit::events::Log;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+pub use attribution::Sources;
+use store::Store;
+use tree::{Change, Tree};
+
+/// How often a running job is read.
+pub const JOB_EVERY: Duration = Duration::from_secs(2);
+
+/// What the meter reads and where it writes; [`Settings::of_this_machine`]
+/// is the real machine, a test points each at a fake.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// The records folder.
+    pub records: PathBuf,
+    /// The node's id and build, for the `started` line.
+    pub node: String,
+    pub build: String,
+    /// The cgroup root, the folders below it whose groups are measured,
+    /// and slices outside those whose totals the machine's line keeps.
+    pub root: PathBuf,
+    pub tops: Vec<PathBuf>,
+    pub other_slices: Vec<PathBuf>,
+    /// Slices whose groups are jobs, read every `job_every`.
+    pub job_slices: Vec<String>,
+    pub proc: PathBuf,
+    /// This node's user: only its journal is readable.
+    pub uid: u32,
+    pub journalctl: Option<PathBuf>,
+    pub powershell: Option<PathBuf>,
+    pub sources: Sources,
+    pub job_every: Duration,
+    /// The least time between two machine lines.
+    pub minute: Duration,
+    pub attribute_after: Duration,
+    pub ending_after: Duration,
+}
+
+const POWERSHELL: &str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+
+impl Settings {
+    pub fn of_this_machine(records: PathBuf, node: String) -> Settings {
+        let found = |path: &str| Some(PathBuf::from(path)).filter(|p| p.is_file());
+        Settings {
+            records,
+            node,
+            build: ahjo_node_kit::VERSION.to_owned(),
+            root: "/sys/fs/cgroup".into(),
+            tops: vec!["user.slice".into()],
+            other_slices: vec!["system.slice".into()],
+            job_slices: vec!["heavyjobs.slice".into()],
+            proc: "/proc".into(),
+            uid: unsafe { libc::getuid() },
+            journalctl: found("/usr/bin/journalctl").or_else(|| found("/bin/journalctl")),
+            powershell: found(POWERSHELL),
+            sources: Sources::of_this_machine(),
+            job_every: JOB_EVERY,
+            minute: Duration::from_secs(55),
+            attribute_after: Duration::from_secs(1),
+            ending_after: Duration::from_secs(3),
+        }
+    }
+}
+
+/// The meter while it runs; dropping it stops it.
+pub struct Meter {
+    readings: mpsc::Sender<Reading>,
+    task: JoinHandle<()>,
+}
+
+impl Meter {
+    /// Starts measuring into `settings.records`. A failure it cannot get
+    /// past stops it, with a failure in the node's events.
+    pub fn start(settings: Settings, events: Arc<Log>) -> Meter {
+        let (readings, received) = mpsc::channel(4);
+        let task = tokio::spawn(async move {
+            if let Err(why) = run(settings, &events, received).await {
+                events.record("host", true, format!("Host's meter stopped: {why}"));
+            }
+        });
+        Meter { readings, task }
+    }
+
+    /// Where the node sends each of its readings: the meter's minute,
+    /// with the card and the disks as the node read them.
+    pub fn readings(&self) -> mpsc::Sender<Reading> {
+        self.readings.clone()
+    }
+}
+
+impl Drop for Meter {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// A group being measured.
+struct Live {
+    group: String,
+    unit: String,
+    uid: Option<u32>,
+    cadence: SampleCadence,
+    /// Since when the meter knows it alive: the journal is read from here
+    /// for its end.
+    since: u64,
+    last_sample_at: Option<u64>,
+}
+
+/// A group gone, waiting for the journal.
+struct Gone {
+    at: Option<u64>,
+    noticed_at: u64,
+    last_sample_at: Option<u64>,
+}
+
+/// What a task beside the loop has for it to write.
+enum Done {
+    Attributed(Box<(GroupAttribution, Option<GroupSample>)>),
+    Ended(String, Measured<GroupEnding>),
+    Machine(Box<MachineSample>),
+}
+
+enum Wake {
+    Changes(Vec<Change>),
+    Jobs,
+    Minute(Reading),
+    Done(Done),
+}
+
+async fn run(
+    settings: Settings,
+    events: &Log,
+    mut readings: mpsc::Receiver<Reading>,
+) -> Result<(), String> {
+    let store = open(&settings.records, events).await?;
+    let boot_id = std::fs::read_to_string(settings.proc.join("sys/kernel/random/boot_id"))
+        .map(|id| id.trim().to_owned())
+        .map_err(|error| format!("the boot id: {error}"))?;
+    let mut tree = Tree::open(&settings.root, &settings.tops)
+        .map_err(|error| format!("watching {}: {error}", settings.root.display()))?;
+    let (done, mut finished) = mpsc::channel(256);
+    let mut meter = State {
+        settings,
+        boot_id,
+        store,
+        live: HashMap::new(),
+        gone: HashMap::new(),
+        done,
+        last_minute: None,
+        compressed_before: None,
+    };
+    meter.start(&tree)?;
+    events.record(
+        "host",
+        false,
+        format!(
+            "Host's meter records to {}",
+            meter.settings.records.display()
+        ),
+    );
+    let mut jobs = tokio::time::interval(meter.settings.job_every);
+    jobs.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let any_job = meter
+            .live
+            .values()
+            .any(|live| live.cadence == SampleCadence::Job);
+        let wake = tokio::select! {
+            changes = tree.next() => Wake::Changes(changes),
+            _ = jobs.tick(), if any_job => Wake::Jobs,
+            Some(reading) = readings.recv() => Wake::Minute(reading),
+            Some(done) = finished.recv() => Wake::Done(done),
+        };
+        match wake {
+            Wake::Changes(changes) => {
+                for change in changes {
+                    meter.change(change, &tree)?;
+                }
+            }
+            Wake::Jobs => meter.sample(SampleCadence::Job)?,
+            Wake::Minute(reading) => meter.minute(&reading, &tree)?,
+            Wake::Done(done) => meter.write(done)?,
+        }
+    }
+}
+
+/// The records, once no other process writes them: an upgrade's new node
+/// waits here for the old one to go.
+async fn open(dir: &Path, events: &Log) -> Result<Store, String> {
+    let mut said = false;
+    loop {
+        match Store::open(dir) {
+            Ok(store) => return Ok(store),
+            Err(error) if store::is_held(&error) => {
+                if !said {
+                    events.record(
+                        "host",
+                        false,
+                        "Host's meter waits for another node to stop writing its records",
+                    );
+                    said = true;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(error) => return Err(format!("{}: {error}", dir.display())),
+        }
+    }
+}
+
+struct State {
+    settings: Settings,
+    boot_id: String,
+    store: Store,
+    /// By path: one group lives at a path at a time.
+    live: HashMap<PathBuf, Live>,
+    gone: HashMap<String, Gone>,
+    done: mpsc::Sender<Done>,
+    last_minute: Option<u64>,
+    compressed_before: Option<String>,
+}
+
+fn written(error: std::io::Error) -> String {
+    format!("writing the records: {error}")
+}
+
+impl State {
+    fn cadence(&self, rel: &Path) -> SampleCadence {
+        let in_job_slice = rel.components().any(|part| {
+            self.settings
+                .job_slices
+                .iter()
+                .any(|slice| part.as_os_str() == slice.as_str())
+        });
+        if in_job_slice {
+            SampleCadence::Job
+        } else {
+            SampleCadence::Minute
+        }
+    }
+
+    fn id(&self, inode: u64) -> String {
+        format!("{}:{inode}", self.boot_id)
+    }
+
+    /// Takes over from the records as they were: the groups alive across
+    /// the gap go on, the ones gone in it are ended, the new ones appear.
+    fn start(&mut self, tree: &Tree) -> Result<(), String> {
+        let now = now_ms();
+        let before = self
+            .store
+            .before(&store::day(now))
+            .map_err(|error| format!("reading the records: {error}"))?;
+        let mut continuing = Vec::new();
+        let mut new = Vec::new();
+        for rel in tree.groups() {
+            let Some(inode) = tree.inode(&rel) else {
+                continue;
+            };
+            let group = self.id(inode);
+            if before.open.contains_key(&group) {
+                continuing.push((rel, group));
+            } else {
+                new.push(rel);
+            }
+        }
+        let alive: Vec<&String> = continuing.iter().map(|(_, group)| group).collect();
+        let ended: Vec<OpenGroup> = before
+            .open
+            .values()
+            .filter(|open| !alive.contains(&&open.group))
+            .cloned()
+            .collect();
+        self.store
+            .group(&GroupEvent::Started(MeterStarted {
+                v: RECORD_VERSION,
+                at: now,
+                node: self.settings.node.clone(),
+                build: self.settings.build.clone(),
+                boot_id: self.boot_id.clone(),
+                gap_from: before.last_at,
+                continuing: continuing
+                    .iter()
+                    .map(|(rel, group)| OpenGroup {
+                        group: group.clone(),
+                        path: rel.to_string_lossy().into_owned(),
+                    })
+                    .collect(),
+            }))
+            .map_err(written)?;
+        for (rel, group) in continuing {
+            let live = Live {
+                group,
+                unit: unit(&rel),
+                uid: tree::uid(&rel),
+                cadence: self.cadence(&rel),
+                since: now,
+                last_sample_at: None,
+            };
+            self.live.insert(rel, live);
+        }
+        for rel in new {
+            self.appear(rel, tree, FoundBy::Start, now)?;
+        }
+        for open in ended {
+            let rel = PathBuf::from(&open.path);
+            self.gone.insert(
+                open.group.clone(),
+                Gone {
+                    at: None,
+                    noticed_at: now,
+                    last_sample_at: None,
+                },
+            );
+            let from = before.last_at.unwrap_or(0);
+            self.ask_journal(open.group, &rel, tree::uid(&rel), from);
+        }
+        self.compress(now);
+        Ok(())
+    }
+
+    fn change(&mut self, change: Change, tree: &Tree) -> Result<(), String> {
+        let now = now_ms();
+        match change {
+            Change::Appeared(rel) => {
+                let Some(inode) = tree.inode(&rel) else {
+                    // Gone before it could be told apart from any other.
+                    return Ok(());
+                };
+                match self.live.get(&rel) {
+                    Some(live) if live.group == self.id(inode) => return Ok(()),
+                    Some(_) => self.end(&rel, Some(now)),
+                    None => {}
+                }
+                self.appear(rel, tree, FoundBy::Event, now)
+            }
+            Change::Removed(rel) => {
+                self.end(&rel, Some(now));
+                Ok(())
+            }
+            Change::Lost => {
+                let now_there = tree.groups();
+                let missing: Vec<PathBuf> = self
+                    .live
+                    .keys()
+                    .filter(|rel| !now_there.contains(rel))
+                    .cloned()
+                    .collect();
+                for rel in missing {
+                    self.end(&rel, Some(now));
+                }
+                for rel in now_there {
+                    if !self.live.contains_key(&rel) {
+                        self.appear(rel, tree, FoundBy::Event, now)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn appear(&mut self, rel: PathBuf, tree: &Tree, found: FoundBy, at: u64) -> Result<(), String> {
+        let Some(inode) = tree.inode(&rel) else {
+            return Ok(());
+        };
+        let live = Live {
+            group: self.id(inode),
+            unit: unit(&rel),
+            uid: tree::uid(&rel),
+            cadence: self.cadence(&rel),
+            since: at,
+            last_sample_at: None,
+        };
+        self.store
+            .group(&GroupEvent::Appeared(GroupAppeared {
+                v: RECORD_VERSION,
+                group: live.group.clone(),
+                at,
+                path: rel.to_string_lossy().into_owned(),
+                unit: live.unit.clone(),
+                uid: live.uid,
+                cadence: live.cadence,
+                found,
+            }))
+            .map_err(written)?;
+        let sources = self.settings.sources.clone();
+        let dir = self.settings.root.join(&rel);
+        let after = self.settings.attribute_after;
+        let (unit, group, done) = (live.unit.clone(), live.group.clone(), self.done.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let attribution = attribution::attribute(&sources, &dir, &unit, &group, now_ms()).await;
+            let sample = cgroup::sample(&dir, &group, now_ms()).ok();
+            let _ = done
+                .send(Done::Attributed(Box::new((attribution, sample))))
+                .await;
+        });
+        self.live.insert(rel, live);
+        Ok(())
+    }
+
+    /// The group at `rel` is gone, seen at `at`.
+    fn end(&mut self, rel: &Path, at: Option<u64>) {
+        let Some(live) = self.live.remove(rel) else {
+            return;
+        };
+        self.gone.insert(
+            live.group.clone(),
+            Gone {
+                at,
+                noticed_at: at.unwrap_or_else(now_ms),
+                last_sample_at: live.last_sample_at,
+            },
+        );
+        self.ask_journal(live.group, rel, live.uid, live.since);
+    }
+
+    /// Reads, a little later, what the journal says of the end of the
+    /// group at `rel`, from `from` on.
+    fn ask_journal(&self, group: String, rel: &Path, uid: Option<u32>, from: u64) {
+        let unit = unit(rel);
+        let path = rel.to_string_lossy().into_owned();
+        let journalctl = self.settings.journalctl.clone();
+        let own = uid.is_none_or(|uid| uid == self.settings.uid);
+        let (after, done) = (self.settings.ending_after, self.done.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let ending = match journalctl {
+                None => Measured::not("no journal on this node"),
+                Some(_) if !own => Measured::not("another user's journal"),
+                Some(journalctl) => journal::ending(&journalctl, &unit, &path, from, now_ms())
+                    .await
+                    .into(),
+            };
+            let _ = done.send(Done::Ended(group, ending)).await;
+        });
+    }
+
+    /// Reads each live group of `cadence`; one found gone is ended.
+    fn sample(&mut self, cadence: SampleCadence) -> Result<(), String> {
+        let t = now_ms();
+        let mut ended = Vec::new();
+        for (rel, live) in self.live.iter_mut().filter(|(_, l)| l.cadence == cadence) {
+            match cgroup::sample(&self.settings.root.join(rel), &live.group, t) {
+                Ok(sample) => {
+                    self.store.sample(&sample).map_err(written)?;
+                    live.last_sample_at = Some(t);
+                }
+                Err(cgroup::Gone) => ended.push(rel.clone()),
+            }
+        }
+        for rel in ended {
+            self.end(&rel, Some(t));
+        }
+        Ok(())
+    }
+
+    fn minute(&mut self, reading: &Reading, tree: &Tree) -> Result<(), String> {
+        let now = now_ms();
+        let minute = self.settings.minute.as_millis() as u64;
+        if self
+            .last_minute
+            .is_some_and(|last| now.saturating_sub(last) < minute)
+        {
+            return Ok(());
+        }
+        self.last_minute = Some(now);
+        self.sample(SampleCadence::Minute)?;
+        let slices = tree.slices(&self.settings.other_slices);
+        let linux = machine::linux(now, &self.settings.proc, tree.root(), &slices, reading);
+        let (powershell, done) = (self.settings.powershell.clone(), self.done.clone());
+        tokio::spawn(async move {
+            let windows = machine::windows(powershell.as_deref()).await;
+            let _ = done
+                .send(Done::Machine(Box::new(linux.with(windows))))
+                .await;
+        });
+        self.compress(now);
+        Ok(())
+    }
+
+    /// Compresses, beside the loop, the day files before yesterday: the
+    /// store may still add a late line to yesterday's.
+    fn compress(&mut self, now: u64) {
+        let before = store::day(now.saturating_sub(86_400_000));
+        if self.compressed_before.as_ref() == Some(&before) {
+            return;
+        }
+        self.compressed_before = Some(before.clone());
+        let dir = self.store.dir().to_owned();
+        tokio::task::spawn_blocking(move || store::compress_closed(&dir, &before));
+    }
+
+    fn write(&mut self, done: Done) -> Result<(), String> {
+        match done {
+            Done::Attributed(attributed) => {
+                let (attribution, sample) = *attributed;
+                self.store.attribution(&attribution).map_err(written)?;
+                if let Some(sample) = sample {
+                    self.store.sample(&sample).map_err(written)?;
+                    let t = Some(sample.t);
+                    if let Some(live) = self.live.values_mut().find(|l| l.group == sample.group) {
+                        live.last_sample_at = live.last_sample_at.max(t);
+                    } else if let Some(gone) = self.gone.get_mut(&sample.group) {
+                        gone.last_sample_at = gone.last_sample_at.max(t);
+                    }
+                }
+            }
+            Done::Ended(group, ending) => {
+                let Some(gone) = self.gone.remove(&group) else {
+                    return Ok(());
+                };
+                self.store
+                    .group(&GroupEvent::Ended(GroupEnded {
+                        v: RECORD_VERSION,
+                        group,
+                        at: gone.at,
+                        noticed_at: gone.noticed_at,
+                        last_sample_at: gone.last_sample_at,
+                        ending,
+                    }))
+                    .map_err(written)?;
+            }
+            Done::Machine(line) => self.store.machine(&line).map_err(written)?,
+        }
+        Ok(())
+    }
+}
+
+/// A group's unit: its path's last part.
+fn unit(rel: &Path) -> String {
+    rel.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
