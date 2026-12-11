@@ -183,6 +183,11 @@ meaning changes, together with an upgrade that moves older files on. An added
 optional field leaves the number as it is. The relays' upgrade
 (`engine/relays/src/state_upgrade.rs`) is the example to follow.
 
+Host's records, the machine measurements its meter
+(`areas/host/node/src/meter`) appends while `[host] records` is set, are
+defined in `areas/host/contract/src/record.rs`, with their version and file
+layout.
+
 ## Errors
 
 Every error has one shape, defined in `core`: a stable `code` and a `message`
