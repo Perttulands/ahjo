@@ -1,12 +1,22 @@
 //! A drag: the pointer held from a press until it is let go, followed
-//! across the whole window. Every drag in the apps holds the pointer here
-//! (a scroll area's thumb, a grip, a divider, a board's card), so how one
-//! goes on and ends is decided once: it follows the pointer wherever it
-//! goes, a move is the drag's alone, and it ends one way, where the button
-//! came up or, when that release never arrived (focus taken away during the
-//! drag), where the pointer was last seen. What starts a drag stays the
-//! press's own (a double click, the thumb or its track, a slop), and so
-//! does what a move means.
+//! across the whole window. The kit's drag for every drag that holds the
+//! pointer: a scroll area's thumb, a grip, the terminals' divider and
+//! selection and the Relays board hold it here; the pin layer and the
+//! issue chart still catch their own moves and release. How a drag goes on
+//! and ends is decided once: it follows the pointer wherever it goes, a
+//! move is the drag's alone, and it ends one way, where the button came up
+//! or, when that release never arrived (focus taken away during the drag),
+//! where the pointer was last seen. What starts a drag stays the press's
+//! own (a double click, the thumb or its track, a slop), and so does what a
+//! move means.
+//!
+//! Each drag once held the pointer by its own copy of this, and the copies
+//! differed in what they got right: one followed the pointer after a
+//! release the window never heard, another heard the release only over
+//! itself and lost a card let go elsewhere. With one ending, every owner
+//! writes one end, and one test covers a lost release. A drag that carries
+//! a value from one place to another (a session's tag, a file) is a
+//! different gesture and stays GPUI's `on_drag` and `on_drop`.
 
 use gpui::{
     App, AppContext, DispatchPhase, ElementId, Entity, MouseButton, MouseMoveEvent, MouseUpEvent,

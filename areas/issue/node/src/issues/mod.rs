@@ -1,8 +1,8 @@
 //! Issues: the work seam. Each configured project names its tracker, a Beads
 //! store read with `bd` or a GitHub repository read with `gh api`, and one
 //! interface serves the Issues tab, Relays and the other modules
-//! (ARCHITECTURE.md: Issues; `docs/work.md`). Ahjo files items through their configured trackers and never
-//! handles a token.
+//! Ahjo files items through their configured trackers and never handles a
+//! token (SECURITY.md, Credentials and builds).
 //!
 //! The public interface: [`Config`] says which projects; [`Issues`] keeps
 //! their snapshot current while watched, resolves a written reference to a

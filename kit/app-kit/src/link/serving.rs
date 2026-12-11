@@ -1,5 +1,4 @@
-//! Which node the app enters the fleet through (ARCHITECTURE.md, Clients and
-//! the serving node). The configured node serves while it answers. When its
+//! Which node the app enters the fleet through. The configured node serves while it answers. When its
 //! link has missed [`MISSES`] dials in a row, the app dials another node it
 //! last saw directly, the same device's other environment first, then nodes
 //! last listed online. While away it keeps the configured node's own link

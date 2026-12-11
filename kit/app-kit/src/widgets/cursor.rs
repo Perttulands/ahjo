@@ -7,6 +7,12 @@
 //! order; [`step`] says which row a key chooses next. A grid of things
 //! (Desk's pictures, all in one view) moves the same way in two directions:
 //! [`grid`].
+//!
+//! A list with this cursor, where the arrows choose the thing the page
+//! shows (Files' entries, Issues' list, Desk's asks, the Host page), is a
+//! selection list, not a pick list ([`super::pick`]): the pointer moving
+//! over it chooses nothing, and its hover tint stays the pointer's mark
+//! beside the chosen row. Only the arrows and a click choose.
 
 /// One move of the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

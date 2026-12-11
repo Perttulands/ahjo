@@ -365,7 +365,7 @@ fn a_board_placed_by_hand_keeps_its_places_when_loaded_again(cx: &mut TestAppCon
 
 /// A card carried off the board and let go there, over the relays list,
 /// keeps its move: the drag follows the pointer across the window and ends
-/// where the button came up (ahjo-c2hi.2, ADR 0009). It used to hear only
+/// where the button came up (ahjo-c2hi.2, `drag::Held`). It used to hear only
 /// the board, so the card went back and the move was lost.
 #[gpui::test]
 fn a_card_let_go_off_the_board_keeps_its_move(cx: &mut TestAppContext) {

@@ -2,9 +2,15 @@
 //! conversation where the harness keeps it: the run's ledger names each
 //! conversation file a seat's turn was found in (`seat_prompt_consumed`),
 //! and the attempt's part of it runs from the seat's first dispatch in the
-//! attempt to its first dispatch in a later one. Nothing is copied into
-//! the run (ARCHITECTURE.md, Relays' conversations). Only a file in the
-//! harness's own folder on this node is read.
+//! attempt to its first dispatch in a later one. Only a file in the
+//! harness's own folder on this node is read, and it is parsed here, so an
+//! app on another machine needs only the command.
+//!
+//! Nothing is copied into the run: a conversation runs to tens of megabytes
+//! (pictures, tool output) against a run's few hundred kilobytes, and how
+//! long a harness keeps it is the user's harness setting. A file the
+//! harness has removed is told as gone, and a line that cannot be read is
+//! counted in the answer, not dropped quietly.
 
 use crate::RunEvent;
 use crate::TranscriptRoots;

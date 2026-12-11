@@ -392,9 +392,14 @@ thread_local! {
 
 /// The one close control: a small drawn ×, saying "Close" and the keys
 /// that close it too (`keys`, when there are any) on hover. Every surface
-/// that opens shows it (docs/adr/0002): the kit's popups, panel and status
-/// line draw it themselves, and a layer or a thing opened in place puts
-/// it at its head, wired to close itself.
+/// that opens shows it (docs/adr/0002), so Escape is not the only way to
+/// close one: the kit's popups (at the frame's top right), the panel's
+/// header and the status line draw it themselves; a layer has it at the
+/// top right of its card, or of the room a covering layer fills; and a
+/// thing opened in place in a page (Brain's reading sheet, a find bar,
+/// Desk's pen) puts it at its own head, wired to close itself. A menu, a
+/// confirm, an edit in place and a toast have none. A click on it closes
+/// its surface as Escape does, asking a popup's `may_close` first.
 pub fn close(t: &Theme, id: impl Into<SharedString>, keys: Option<&str>) -> Stateful<Div> {
     let why = match keys {
         Some(keys) => format!("Close ({keys})"),

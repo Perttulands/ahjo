@@ -488,7 +488,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "areas/terminals/app/src/ui/rail.rs",
         "a press outside caught by hand (on_mouse_down_out)",
         "Peek closes on any press outside it and lets that press act where \
-         it lands (ARCHITECTURE.md, The panel); a popup's Outside::Close \
+         it lands, being a glance (docs/adr/0001); a popup's Outside::Close \
          swallows it",
     ),
     (

@@ -191,7 +191,14 @@ pub fn launch_paste(all: &[Session], node: &str, sid: &str) -> Option<(Key, bool
 /// none named, the session of the terminal window that last had focus.
 /// Only a session still listed in `all`, and never one picked by the
 /// list's order. A named session that has gone leaves no target, so Send
-/// asks: sending elsewhere would be a guessed target (ADR 0004).
+/// asks: sending elsewhere would be a guessed target.
+///
+/// Send opens from many pages (Files, Issues, Harness, the Brain, the
+/// terminals), so its rule must be one the user can predict from any of
+/// them. Other fallbacks (the terminal beside the asking view, the session
+/// last sent to, the focused session in place of a named one that has
+/// gone) were tried and dropped: they did not work in use, and a guessed
+/// target sends somewhere the user did not mean.
 pub fn first_target(all: &[Session], named: Option<&Key>, focused: Option<&Key>) -> Option<Key> {
     let live = |k: &&Key| crate::store::sessions::find(all, k).is_some();
     match named {

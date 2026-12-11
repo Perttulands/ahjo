@@ -25,6 +25,15 @@ pub const HINT: &str = "Zoom: Ctrl+wheel over a terminal, code, a picture, a pag
 /// The whole app's size, in percent of its own measures: the `size`
 /// setting. Terminals keep their text size through it; code, pictures and
 /// the relay canvas zoom on top of it.
+///
+/// It is the window's own scale, which `vendor/gpui-pre` adds to GPUI
+/// (`Window::set_ui_scale`, marked `Ahjo:`). It works as a browser's zoom
+/// does: GPUI multiplies the display's scale factor by it and divides the
+/// viewport and every input position by it, so every measure grows
+/// together (tokens, a page's own pixels, what a canvas draws, a measured
+/// text width) and no view needs to know the zoom. GPUI's rem size is not
+/// used: it would scale only what is written in rems, and the apps size
+/// everything in pixels, much of it from measured widths.
 pub mod app {
     use super::Zoom;
 

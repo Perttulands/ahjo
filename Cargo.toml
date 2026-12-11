@@ -14,6 +14,10 @@ schemars = { version = "1.2.3", features = ["preserve_order"] }
 
 [patch.crates-io]
 vt100 = { path = "vendor/vt100" }
+# GPUI with Ahjo's changes, each marked `Ahjo:` where it is made: the
+# window's own scale that the app's zoom is (`kit/app-kit/src/zoom.rs`), an
+# RGB icon shown, and others. When you raise it to a new release, carry
+# every `Ahjo:` change over: `grep -rn "Ahjo:" vendor/gpui-pre/src`.
 gpui-pre = { path = "vendor/gpui-pre" }
 
 [workspace.lints.clippy]

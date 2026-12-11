@@ -1776,6 +1776,14 @@ impl Terminals {
 
     /// Asks tmux for the grid window `at`'s paint holds: at once the first
     /// time, else once the grid has held for [`RESIZE_SETTLE`].
+    ///
+    /// A session is shared with its other clients (the phone, other apps),
+    /// and a new grid reflows its program for every one of them. So what
+    /// may change a window's room is kept to the user's own acts, such as
+    /// opening or putting away the panel and dragging an edge (`DESIGN.md`,
+    /// Never disturb the work). This follows the painted grid and does not
+    /// check what changed it. A new grid settles first, so a sliding panel
+    /// or a drag reflows the program once, not at every frame.
     fn want_grid(&mut self, at: &PaneAt, grid: (u16, u16), cx: &mut Context<Self>) {
         match self.fleet.claimed(&at.node, at.pane) {
             None => {

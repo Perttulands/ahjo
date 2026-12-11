@@ -125,6 +125,14 @@ panel, follows these rules:
   back to the work.
 - When it closes, the keyboard goes back to the work.
 
+A session is shared with its other clients (the phone, other apps), and
+resizing its terminal window reflows its program for all of them. So a
+terminal window changes size only when the user acts: they open or put away
+the panel, for example when a path they click, Send or an item's card opens
+it, or they drag an edge. A page showing, the panel's content changing and
+Peek never resize it. The panel still makes room rather than covering the
+windows, because what it shows is used while working in a terminal.
+
 **Act where it is.** When you start an action from a thing, the action happens
 at that thing. The user's eyes and hand stay where they were.
 
@@ -135,6 +143,20 @@ at that thing. The user's eyes and hand stay where they were.
 - The form needs no title, because its place shows what it works on.
 - The form may cover neighbouring things, but never the work.
 - Only a decision about the whole window opens in the centre.
+- What a thing is and what can be done with it opens in a details card
+  beside it, opened by a click on the thing. Long reading and editing go to
+  the panel:
+  - On a run's board, a gate, an end or the run's start is read whole in
+    its card, and a step's long reading opens in the panel through the
+    card's Open.
+  - A card on a relay's own board opens its editor in the panel.
+  - A row of the Issue panel's tree opens its item's card, and the card's
+    Open reads the item in the panel. A Bead id pressed in a terminal opens
+    straight in the panel, since that is reading.
+  - Operations shows its prompts and timers in cards, and opens the editor
+    where the card stood; nothing of it opens in the panel.
+  - A page whose detail already stands beside its list (Issues, Host) keeps
+    it there and needs no card.
 
 **Fast and forgiving.**
 

@@ -10,7 +10,7 @@
 //!
 //! A request Tailscale Funnel brought from the public internet is refused
 //! on every route, whatever the node's serve settings: there is no public
-//! endpoint (VISION.md).
+//! endpoint (SECURITY.md).
 
 use std::sync::{Arc, RwLock};
 

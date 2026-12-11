@@ -10,7 +10,7 @@ pub enum Ask {
     /// Hand a reference to a session, as Send to Session does: the one
     /// `target` names, or with none named the one the answering page has
     /// in focus. A named session that has gone is not replaced: Send asks
-    /// for a target (ADR 0004).
+    /// for a target (`first_target` in the terminals' Send says why).
     Send {
         reference: String,
         target: Option<SessionTarget>,

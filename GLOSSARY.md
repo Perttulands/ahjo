@@ -138,7 +138,8 @@ operation's owner says.
 
 **Panel**:
 The one column at the edge of the window. What a page opens next to itself
-stands there, and so does a plugin's page.
+stands there, and so does a plugin's page. In code, `Host::show_panel` with a
+`PanelView`.
 _Avoid_: dock, drawer, side panel, edge panel, beside view, view beside, beside panel
 
 **Plugin**:
@@ -149,12 +150,12 @@ _Avoid_: add-on
 
 **Side section**:
 A page's part of the left column, which is on every page. Sessions' list is
-one, shown on every page.
+one, shown on every page. In code, `Host::lend_side` with its `SideOn`.
 _Avoid_: side panel
 
 **Popup**:
 A small menu, question or form that opens against what you clicked, which stays
-outlined while it is open, and closes with Escape.
+outlined while it is open, and closes with Escape. In code, `Host::popup`.
 _Avoid_: popover
 
 **Layer**:

@@ -1351,7 +1351,7 @@ impl Issue {
     pub fn send(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(line) = self.line() {
             // The terminals choose the target by their own rule (with no
-            // session named, the focused window's; ADR 0004), never by
+            // session named, the focused window's), never by
             // guessing from the item's folder. Issue stays shown, with
             // Send in the panel beside it.
             let _ = self.host.ask(

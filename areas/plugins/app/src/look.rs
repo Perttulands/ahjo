@@ -1,7 +1,17 @@
 //! The second fact a plugin's page is told (ADR 0007): the theme Swarm is
 //! drawn in, so the page can stand on Swarm's ground. Its surfaces, text
 //! colours, the five meaning colours (`DESIGN.md`, Look and feel), type
-//! faces and type sizes, under the theme's own token names.
+//! faces and type sizes, under the theme's own token names ([`values`]).
+//!
+//! This is a contract outside programs lean on. The page is told the theme
+//! before the session, once after every load and whenever the user chooses
+//! another; `window.ahjo.theme` is unset until then. Every value but `name`
+//! and `light` is also a `--ahjo-<key>` variable on the document's root, so
+//! a style sheet uses them with no script and a fallback of its own for a
+//! plain browser. Faces are named, not carried: a page that wants a face
+//! the system may lack brings the file itself or names a fallback. A
+//! meaning colour means in the page what it means in Swarm, and nothing
+//! else there takes one.
 
 use ahjo_app_kit::theme::{FAMILY, Theme, size, ty};
 use gpui::{Hsla, Rgba};

@@ -1,5 +1,5 @@
 //! Reads one repository through `gh api graphql`. gh holds the token and
-//! Ahjo never sees it (ARCHITECTURE.md: Issues).
+//! Ahjo never sees it (SECURITY.md, Credentials and builds).
 
 use std::time::Duration;
 

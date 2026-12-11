@@ -61,7 +61,7 @@ const OUTLINE: f32 = 6.;
 /// A seat's mark: a harness's, or an empty seat's ring.
 const SEAT: f32 = 16.;
 /// What the pointer holds on the board, from its press until it is let go
-/// (ADR 0009).
+/// ([`ahjo_app_kit::widgets::drag::Held`]).
 #[derive(Clone, Debug)]
 pub(super) enum Drag {
     Pan(Point<Pixels>, (f32, f32)),

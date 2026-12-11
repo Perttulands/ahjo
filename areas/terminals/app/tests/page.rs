@@ -530,7 +530,7 @@ fn an_ask_that_names_a_session_aims_send_at_it_not_at_the_focused_one(cx: &mut T
 }
 
 /// The session an ask names has gone: Send opens with no target and asks
-/// for one, rather than sending to the focused session (ahjo-x3w, ADR 0004).
+/// for one, rather than sending to the focused session (ahjo-x3w).
 #[gpui::test]
 fn an_ask_whose_named_session_has_gone_asks_for_a_target(cx: &mut TestAppContext) {
     let Some(running) = start("terminals-page-target-gone") else {
