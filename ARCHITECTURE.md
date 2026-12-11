@@ -13,8 +13,8 @@ ways:
 
 - One piece of work stays inside one directory.
 - A build covers only the area being changed.
-- The boundaries are not a convention: the build refuses code that breaks
-  them (Rules the compiler holds).
+- The boundaries are not a convention: the build and the source guards in
+  `bin/ahjo/tests` refuse code that breaks them (Rules the compiler holds).
 
 ## Apps and the node
 
@@ -42,9 +42,11 @@ These boundaries hold across them:
 - **Sessions survive the node.** tmux holds terminal sessions on Linux and
   WSL, and the session holder (`engine/holder`) holds them on Windows.
   Installing, upgrading or restarting Ahjo never stops a session.
-- **A node acts only for itself.** A request names its node; the node never
-  forwards a request to another node, and refuses one that names another node
-  (`unknown_node`, HTTP 421) without running it.
+- **A node acts only for itself.** A request may name its node; the node
+  never forwards a request to another node, and refuses one that names
+  another node as `unknown_node` without running it: HTTP 421 on a route
+  and on `/api/call`, an error in the tool's result over MCP
+  (`kit/node-kit/src/serve/addressed.rs`).
 
 ## Layout
 
@@ -74,7 +76,9 @@ areas are listed in `bin/ahjo`'s `AREAS`, and Swarm's pages in
 
 ## Rules the compiler holds
 
-The build fails when code breaks one of these rules.
+Code that breaks one of these rules fails the build or the source guards in
+`bin/ahjo/tests` (`layout.rs`, `areas.rs`), which run in CI. The compiler
+holds the contracts; the guards hold the layout and the dependency rules.
 
 1. **One contract per area.** Both sides of an area use the same `contract`
    crate, and so does a standalone app that uses the area's data. When a
@@ -87,8 +91,9 @@ The build fails when code breaks one of these rules.
      channels, the asks it answers and its chords.
    - The binaries hold only the lists.
 
-   So a change inside an area touches only that area's directory, and a new
-   area adds one line to each list.
+   So a change inside an area touches only that area's directory. A new
+   area adds a line to `AREAS`, one to `PAGES` if it has a page, and the
+   matching dependency line in each binary's `Cargo.toml`.
 3. **Dependencies point one way.**
    - `contract` depends on `core` and on two crates in `engine/`: `issue-ref`
      (an issue's reference, plain data) and `relay-model` (the relays' wire
@@ -181,9 +186,11 @@ optional field leaves the number as it is. The relays' upgrade
 ## Errors
 
 Every error has one shape, defined in `core`: a stable `code` and a `message`
-for people. Each area owns its codes in its `contract`. Routes, commands and
-the app all use that shape; nothing returns a bare string. The command line's
-exit codes are in `ahjo --help`.
+for people. Each area owns its codes in its `contract`. Every command handler
+and area route answers an error in that shape, never a bare string, and the
+app and the command line read it. (A few transport refusals before any
+handler runs, such as a message too large, are plain HTTP.) The command
+line's exit codes are in `ahjo --help`.
 
 ## Install and upgrade
 
@@ -214,8 +221,8 @@ Paths are under `kit/app-kit/src` (`ahjo_app_kit`). `kit::` means
 | Menu | a list of acts with keys, rules, refused rows and submenus | `Host::menu_on`, `menu_from`, `menu_keyed`, `menu_armed`; `menu::MenuRow` |
 | Confirm | a dangerous act asked about before it runs: one armed row | `Host::confirm` |
 | Layer | a surface across the page or window, such as Overview or Peek | `Host::layer`, `frame::Layer`, `frame::Shape` |
-| Close control | the one small × every surface that opens shows; `kit::cross` for removing something | `kit::close`, `kit::cross` |
-| Escape and the stack | Escape closes only the top popup, menu or layer | `frame::key`, `frame::dismiss_top` |
+| Close control | the one small × on every surface that opens, except a menu, a confirm, an edit in place and a toast; `kit::cross` for removing something | `kit::close`, `kit::cross` |
+| Escape and the stack | Escape closes only the top popup, menu or layer; a layer that keeps Escape for its content does not close on it (Peek closes on Shift+Escape), and a popup may refuse to close | `frame::key`, `frame::dismiss_top`, `Layer::keeps_escape`, `Popup::may_close` |
 | Panel | content opened beside the page | `Host::show_panel`, `panel::Panel`, `panel::PanelView` |
 | Edge column | a column at the window's edge in an app without the shell | `panel::EdgeColumn` |
 | Side section | a page's part of the shell's left column | `Host::lend_side`, `SideOn` |
@@ -254,9 +261,11 @@ Paths are under `kit/app-kit/src` (`ahjo_app_kit`). `kit::` means
 | App zoom | the whole app's size, the window's own scale | `zoom::app` |
 | AppFrame and Hub | a window's stack and notices with no node; Swarm's shared state (App pages) | `frame::AppFrame`, `hub::Hub` |
 
-`bin/ahjo/tests/layout.rs` refuses hand-made versions of these elements
-outside the kit and names the element to use. Its list of allowed exceptions,
-each with its reason, only shrinks.
+`bin/ahjo/tests/layout.rs` refuses selected hand-made patterns outside the
+kit (a page's own scroll area, a popup placed by hand, a press outside caught
+by hand, a page's own close button, a literal size or colour) and names the
+element to use. It does not catch every element. Its list of allowed
+exceptions, each with its reason, only shrinks.
 
 ## Trust
 

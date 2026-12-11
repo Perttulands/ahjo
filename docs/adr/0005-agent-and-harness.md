@@ -21,7 +21,11 @@ as records of their own.
 
 ## Consequences
 
-- Seats, relays and a run's frozen copy of a seat's setup refer to saved
-  agents by id, so splitting the record again needs a stored-data upgrade
+- A relay's seat names a saved agent by its id. A run's binding for a seat
+  keeps the id together with a frozen copy of the saved agent's file and its
+  hash (`engine/relays/src/run_bindings.rs`), so a run reads the setup it
+  started with. Splitting the record again needs a stored-data upgrade
   (`engine/relays/src/agents_migration.rs`).
-- The command noun is `agent`: every verb under it works on saved agents.
+- The command noun stays `agent` (`ahjo agent ...`), not `saved-agent`: it is
+  the word an agent guesses, every verb under it works on saved agents, and
+  its help says so.

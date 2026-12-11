@@ -11,52 +11,81 @@ its own (`VISION.md`, No permissions inside Swarm). An agent has the access
 it already has on the machine. A remote tool set runs every command as the
 user.
 
-So the guards stand at the edges: who can reach the node, what a remote
-client can run, and what the user is told.
+That principle is about who the caller is, not about what a call may do. A
+handler may still hold an agent's call to more than the user's own, by the
+way the call came in: Files asks its `[files] guards` before an MCP call
+writes a path, and not before the app's (`kit/node-kit/src/mcp/mod.rs`,
+`transport`). Keep such checks.
+
+The guards are of three kinds, and this file says which is which: what the
+node enforces, what the deployment provides, and what a client provides.
 
 ## Who can reach a node
 
-- **Every request passes the trust check** (`kit/node-kit/src/serve/trust.rs`),
-  on every HTTP route and socket upgrade. `Host` must name this node: an IP
-  literal, `localhost` or one of its own names, which defeats DNS rebinding.
-  A present `Origin` must name the same host and port as `Host`, so a page
-  from another site cannot drive the node. A client that sends no `Origin`
-  is not a browser and passes.
-- **There is no public endpoint.** The node refuses, on every route, a
-  request that Tailscale Funnel brought from the public internet. A
-  Cloudflare tunnel is not Funnel: whom it lets through is Cloudflare
-  Access's decision.
-- **Tunnels reach only the connectors' door.** A remote connector's tunnel
-  reaches the node at a second loopback listener (`[node] connectors`),
-  never at the node's own port. The door serves the tool sets and nothing
-  else.
+The node enforces:
+
+- **The request guard** (`kit/node-kit/src/serve/trust.rs`), on every HTTP
+  route and socket upgrade. `Host` must name this node (an IP literal,
+  `localhost` or one of its own names), which defeats DNS rebinding. When
+  `Origin` is present, its scheme, host and port must be this node's own, so
+  a page from another site cannot drive the node from a browser. A request
+  without `Origin` passes after the `Host` check: this guard is against
+  browser requests, not against other programs. Tests:
+  `kit/node-kit/tests/areas.rs`, `foreign_origins_and_rebinding_hosts_are_refused`.
+- **The Funnel rule.** A request carrying Tailscale Funnel's header, which
+  Funnel adds to what it brings from the public internet, is refused on
+  every route.
+- **The connectors' door serves only the tool sets.** `[node] connectors` is a
+  second listener whose router has the tool sets and nothing else
+  (`kit/node-kit/src/mcp/http.rs`).
+
+The deployment provides:
+
+- **Loopback.** Each listener binds the address its config names. Keeping
+  both on loopback is the configuration's job, not the node's.
+- **Tunnels.** A remote connector's tunnel is routed to the connectors' door,
+  never to the node's own port. A Cloudflare tunnel is not Funnel: whom it
+  lets through is Cloudflare Access's decision.
 
 ## What a remote client can run
 
-- **A connector's reach is its tool set's list.** Each write a connector can
-  make is a tool of its own, named in the set (`bin/ahjo/src/lib.rs`,
-  `CONNECTOR_TOOLS`). No connector's set has `swarm_change`, so a chat that
-  reads an injected page cannot turn it into an arbitrary change.
-- **The client confirms changes.** Each command declares its effect, and its
-  MCP tool carries it. A client such as ChatGPT asks the user before it runs
-  a tool not marked read-only, so a command marked as a read must only read.
-  `bin/ahjo/tests/effects.txt` is the reviewed list.
+- **A connector's direct reach is its tool set's list.** Each Ahjo write a
+  connector can make is a tool of its own, named in the set
+  (`bin/ahjo/src/lib.rs`, `CONNECTOR_TOOLS`). No connector's set has
+  `swarm_change`, so a chat that reads an injected page cannot turn it into
+  an arbitrary Ahjo command. The sets that forward the brain's MCP bridge
+  also list the bridge's tools, outside that list; what they may do is
+  Context Citadel's.
+- **Confirmation is the client's.** Each command declares its effect, and its
+  MCP tool carries it; a command marked as a read must only read
+  (`bin/ahjo/tests/effects.txt` is the reviewed list). A client such as
+  ChatGPT asks the user before a tool not marked read-only. The node does not
+  enforce that.
 - **A chat's words are marked.** A connector's set starts a launch's brief
   and a reply's text with a line naming the connector and the call, so an
-  agent can tell what came from a chat from what the user typed.
+  agent can tell what came from a chat from what the user typed. A reply
+  that answers a menu, and a slash command, pass unmarked, since the program
+  must read them as typed (`bin/ahjo/src/lib.rs`, `mark_arrival`).
 
-## What the user is told
+## What is recorded and told
 
-- **Every call through the door is recorded**, reads too, with its arguments,
-  whole and append-only, in `connector-calls.jsonl` in the node's folder
-  (`kit/node-kit/src/mcp/notice.rs`).
-- **A client never seen before is told at once**, on its first message, even
-  a read: its set, its User-Agent's product and the Cloudflare Access user.
-  This is what tells the user of a stolen connector credential used from
-  another client.
-- The user is also told of a write that could not be recorded, and of a call
-  to a tool a set names in `alerts`. A change the user asks for in a chat is
+What the door keeps and tells is in `kit/node-kit/src/mcp/notice.rs`; its
+tests are in `kit/node-kit/tests/areas.rs`.
+
+- **Every call through the door is recorded**, reads too, with its arguments
+  as the chat sent them, append-only, in `connector-calls.jsonl` in the
+  node's folder. A text longer than 64 KiB is cut, and the line says so.
+- **A new client is told.** The door tells apart clients by their set, the
+  product their User-Agent names and the Cloudflare Access user. The first
+  message from one not seen before, even a read, raises a notice: this is
+  what tells the user of a stolen connector credential used from another
+  client.
+- A write that could not be recorded, and a call to a tool a set names in
+  `alerts`, raise a notice too. A change the user asks for in a chat is
   routine and is only recorded.
+- **A notice reaches the user only through the configured notifier**
+  (`[node] connectors` `notify_command`). With none configured nothing is
+  sent; a notifier that fails is logged, and the user is not told.
 
 ## Pages inside the app
 

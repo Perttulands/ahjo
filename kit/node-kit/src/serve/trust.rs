@@ -1,5 +1,5 @@
 //! The trust check every node makes on every HTTP request and socket
-//! upgrade (ARCHITECTURE.md, Trust). `Host` must name this node: an IP
+//! upgrade (SECURITY.md, Who can reach a node). `Host` must name this node: an IP
 //! literal, `localhost`, or one of its own names, which defeats DNS
 //! rebinding. A present `Origin` must name the same host and port as `Host`,
 //! so a page from another site cannot drive the node. Clients that send no
@@ -9,8 +9,8 @@
 //! connections to the node use HTTP.
 //!
 //! A request Tailscale Funnel brought from the public internet is refused
-//! on every route, whatever the node's serve settings: there is no public
-//! endpoint (SECURITY.md).
+//! on every route, whatever the node's serve settings (SECURITY.md, the
+//! Funnel rule).
 
 use std::sync::{Arc, RwLock};
 

@@ -7,8 +7,10 @@ own, from a scheme of the app's own, and reads each request from the node's
 read-only folder route, which confines it to that folder
 (`areas/files/app/src/live.rs`). The same web view plays sound and video,
 shows PDFs and turns 3D models. On Linux, where a GPUI window cannot hold a
-web view, Files opens the file at its own path in the system's browser or
-program.
+web view, Files opens a page at its own path in the system's browser, once
+each time it is asked for, when the file is on this computer; for another
+device's file it says why it does not run. Media and models open in the
+system's own program.
 
 We chose this because agents make HTML prototypes that are only seen by
 running them, and running one beside the work is what the panel is for.

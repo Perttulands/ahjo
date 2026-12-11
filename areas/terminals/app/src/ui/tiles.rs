@@ -1784,6 +1784,12 @@ impl Terminals {
     /// Never disturb the work). This follows the painted grid and does not
     /// check what changed it. A new grid settles first, so a sliding panel
     /// or a drag reflows the program once, not at every frame.
+    ///
+    /// Known divergence from that rule, not yet settled: a command can open
+    /// the panel through view control (`ahjo plugin open`), which resizes
+    /// the windows with no act of the user's in Swarm; and a click or typing
+    /// in a window takes its grid back after another client sized it
+    /// (`retake` in `remote.rs` and `remotes.rs`).
     fn want_grid(&mut self, at: &PaneAt, grid: (u16, u16), cx: &mut Context<Self>) {
         match self.fleet.claimed(&at.node, at.pane) {
             None => {

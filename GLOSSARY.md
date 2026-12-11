@@ -6,7 +6,8 @@ agent, saved agent, harness, session, conversation, node, environment, issue
 and the rest. Read that file first. This file never redefines a word in it and
 holds only Ahjo's own words, for all three apps: Swarm, Brain and Desk. One
 word means one thing, everywhere: in a command, in a saved file and on the
-screen. Words under _Avoid_ are old names; search maps them to the word here.
+screen. A word keeps the same name in all three; only the casing changes, as
+in `issue_id` and `--issue-id`. Words under _Avoid_ are old names; search maps them to the word here.
 
 ## Code
 

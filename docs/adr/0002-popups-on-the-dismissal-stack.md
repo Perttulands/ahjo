@@ -24,6 +24,11 @@ its place says what it acts on (`DESIGN.md`, Act where it is).
 
 - Escape closes only the top surface. A layer whose content needs Escape
   keeps it (`Layer::keeps_escape`): Peek gives plain Escape to the session's
-  program. So every surface that opens also shows the one close control
-  (`kit::close`).
+  program and closes on Shift+Escape. A popup may refuse to close for now
+  (`Popup::may_close`), such as one holding a draft.
+- Since Escape is not the only way to close, every surface that opens shows
+  the one close control (`kit::close`), except a menu or a confirm (Escape or
+  a press outside lets it go, and its rows are all it shows), an edit in
+  place (Enter and Escape settle it) and a toast (it fades and takes no
+  action).
 - A press outside never reaches what is under the popup.

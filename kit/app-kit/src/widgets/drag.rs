@@ -17,6 +17,11 @@
 //! writes one end, and one test covers a lost release. A drag that carries
 //! a value from one place to another (a session's tag, a file) is a
 //! different gesture and stays GPUI's `on_drag` and `on_drop`.
+//!
+//! What places a press strip (a thumb, a grip, a hitbox a drag starts from)
+//! reads where its owner stands in the same frame and draws from that same
+//! reading, so what is seen is what a press takes. A text area that kept its
+//! box from the frame before broke this (`widgets::field`).
 
 use gpui::{
     App, AppContext, DispatchPhase, ElementId, Entity, MouseButton, MouseMoveEvent, MouseUpEvent,

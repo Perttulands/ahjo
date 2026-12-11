@@ -1,4 +1,6 @@
 [package]
+# Apps are `ahjo-app-<name>` because `ahjo-brain` is the brain area's node
+# crate; the binary keeps the name the user runs.
 name = "ahjo-app-brain"
 version.workspace = true
 edition.workspace = true

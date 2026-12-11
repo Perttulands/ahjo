@@ -4,8 +4,9 @@ While Swarm runs on Windows, it registers one global key with the system
 (`bin/ahjo-swarm/src/global_key.rs`). The key freezes the monitor under the
 pointer before anything draws, and opens the pin layer over it
 (`kit/app-kit/src/pin_layer.rs`), where the user points at what the report is
-about and writes a line. The node keeps each report whole, picture and facts,
-before any issue exists (`areas/issue/node/src/reports.rs`), so a report
+about and writes a line. The node keeps each report whole, its picture when
+it has one and its facts, before any issue exists
+(`areas/issue/node/src/reports.rs`), so a report
 needs no project when it is made and is filed into a project's store when
 someone knows whose it is.
 
