@@ -123,8 +123,12 @@ These come after Swarm is finished:
 - moving files between devices;
 - an agent arranging the user's view.
 
-There is no phone app. Any MCP client in the inner ring (ChatGPT, Grok,
-Claude, Gemini on the user's own subscriptions) reaches every command now.
+There is no phone app. A client in the inner ring (ChatGPT, Grok, Claude,
+Gemini on the user's own subscriptions) reaches Swarm through MCP. It is meant
+to get everything meaningful in the ecosystem done, through capabilities
+deliberately exposed to it and by handing work to agents. Today each connected
+client uses its connector's tool set: a change needs a tool for that
+operation, and no connector has a general change command.
 
 The data model is built for a fleet of machines from the start. Every resource
 is named by its node and a local id. So these can be added without rebuilding
